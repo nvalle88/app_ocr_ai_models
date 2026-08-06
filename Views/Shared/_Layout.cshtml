@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en-us">
+<head>
+    <meta charset="utf-8" />
+
+    <title>Nexus</title>
+    <meta name="description" content="Nexus" />
+    <meta name="author" content="Saludsa" />
+
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+
+    <!-- Basic Styles -->
+    @{ await Html.RenderPartialAsync("_StylesheetsPartial"); }
+
+    <link href="~/css/sweetalert2.min.css" rel="stylesheet" />
+
+    <!-- FAVICONS -->
+    <link rel="shortcut icon" href="~/img/logo_saludsa_home.svg" type="image/x-icon" />
+    <link rel="icon" href="~/img/logo_saludsa_home.svg" type="image/x-icon" />
+
+    <!-- GOOGLE FONT -->
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Open+Sans:400italic,700italic,300,400,700" />
+
+    <!-- Specifying a Webpage Icon for Web Clip Ref: https://developer.apple.com/library/ios/documentation/AppleApplications/Reference/SafariWebContent/ConfiguringWebApplications/ConfiguringWebApplications.html -->
+    <link rel="apple-touch-icon" href="~/img/splash/sptouch-icon-iphone.png" />
+    <link rel="apple-touch-icon" sizes="76x76" href="~/img/splash/touch-icon-ipad.png" />
+    <link rel="apple-touch-icon" sizes="120x120" href="~/img/splash/touch-icon-iphone-retina.png" />
+    <link rel="apple-touch-icon" sizes="152x152" href="~/img/splash/touch-icon-ipad-retina.png" />
+
+    <!-- iOS web-app metas : hides Safari UI Components and Changes Status Bar Appearance -->
+    <!-- Startup image for web apps -->
+    <link rel="apple-touch-startup-image" href="~/img/splash/ipad-landscape.png" media="screen and (min-device-width: 481px) and (max-device-width: 1024px) and (orientation:landscape)" />
+    <link rel="apple-touch-startup-image" href="~/img/splash/ipad-portrait.png" media="screen and (min-device-width: 481px) and (max-device-width: 1024px) and (orientation:portrait)" />
+    <link rel="apple-touch-startup-image" href="~/img/splash/iphone.png" media="screen and (max-device-width: 320px)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <link href="~/js/waitme/waitme.min.css" rel="stylesheet" />
+    <link href="~/js/waitme/waitme.css" rel="stylesheet" />
+
+    <link  href="~/css/cssdetails.css" rel="stylesheet" />
+
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet" />
+    <link rel="stylesheet" href="~/css/app/mantenedores.css" />
+    <style>
+        /* Oculta el panel lateral si existe */
+        #left-panel,
+        .page-sidebar,
+        .sidebar,
+        #sidebar,
+        .smart-left-panel {
+            display: none !important;
+        }
+
+        /* Elimina m�rgenes/paddings reservados */
+        #main,
+        #content,
+        .page-content,
+        .container,
+        .container-fluid {
+            margin-left: 0 !important;
+            padding-left: 0 !important;
+            width: 100% !important;
+            box-sizing: border-box;
+        }
+
+        /* Si el template aplica transform/translate para reserva de espacio */
+        body[style],
+        body.minified,
+        body.hidden-menu {
+            padding-left: 0 !important;
+        }
+    </style>
+    @RenderSection("Styles", required: false)
+
+</head>
+<body class="smart-style-4">
+    @{ await Html.RenderPartialAsync("_Header"); }
+    <div id="main" role="main">
+        @{
+            var _ctrl = ViewContext.RouteData.Values["controller"]?.ToString() ?? "";
+            var _maint = new HashSet<string>{ "ConfiguracionAi","Agente","Prompt","AsignacionPrompt","Proceso","AgentProcess","AccessAgentPolicy","AzureBlobConf","Usuarios","Mantenedores" };
+            bool _isMaint = _maint.Contains(_ctrl);
+        }
+        <div style="display:none">@RenderSection("Migas", required: false)</div>
+        <div id="content">
+            @if (_isMaint && _ctrl != "Mantenedores")
+            {
+                <div class="mant-ctx-bar">
+                    <a asp-controller="Mantenedores" asp-action="Index" onclick="cargando()" class="mant-ctx-link">
+                        <i class="fa fa-cogs"></i>&nbsp; Configuración del Sistema
+                    </a>
+                    <i class="fa fa-angle-right mant-ctx-sep"></i>
+                    <span class="mant-ctx-current">@_ctrl</span>
+                </div>
+            }
+            @RenderBody()
+        </div>
+    </div>
+
+    @{ await Html.RenderPartialAsync("_Scripts"); }
+    <script src="~/js/waitme/waitme.min.js"></script>
+    <script src="~/js/waitme/waitme.js"></script>
+    <script>
+        $(function () {
+            // DO NOT REMOVE : GLOBAL FUNCTIONS!
+            pageSetUp();
+        });
+    </script>
+
+    <span class="hide" id="span_mensaje">@TempData["Mensaje"]</span>
+    <span class="hide" id="span_mensaje_timer">@TempData["MensajeTimer"]</span>
+    @RenderSection("Scripts", required: false)
+    <script src="~/js/sweetalert2.all.min.js"></script>
+    <script src="~/js/global.js"></script>
+</body>
+</html>
