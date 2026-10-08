@@ -67,6 +67,8 @@ public static class ReglasPrestador
             f.Resumen = string.Join(" · ", partes);
             f.Tono = TonoDe(p, FuentesPrestador.SriEstablecimientos);
         }
+        // Un RUC puede tener varios convenios: nuestra base y la red hablan del MISMO, el de la factura.
+        var elegido = ConvenioDeLaFactura(p.Nombre, nuestra, red);
         // ── Nuestra base ──
         if (nuestra != null)
         {
@@ -80,11 +82,16 @@ public static class ReglasPrestador
             }
             else
             {
-                var c = activos[0];
-                var que = string.Join(", ", new[] { c.TipoPrestador?.ToLowerInvariant(), c.NombreComercial }.Where(x => !string.IsNullOrWhiteSpace(x)));
-                var partes = new List<string> { $"convenio {c.NumeroConvenio} activo{(que.Length > 0 ? " (" + que + ")" : "")}" };
+                var c = activos.FirstOrDefault(x => x.NumeroConvenio == elegido?.Numero) ?? activos[0];
+                string Que(ConvenioNuestro x) => string.Join(", ", new[] { x.TipoPrestador?.ToLowerInvariant(), x.NombreComercial }.Where(s => !string.IsNullOrWhiteSpace(s)));
+                var que = Que(c);
+                var otros = activos.Where(x => x != c).ToList();
+                var partes = new List<string> { $"convenio {c.NumeroConvenio} activo{(que.Length > 0 ? " (" + que + ")" : "")}{(otros.Count > 0 && elegido?.PorNombre == true ? ", el de la factura" : "")}" };
                 if (!string.IsNullOrWhiteSpace(c.FechaPermisoFin)) partes.Add("fecha de permiso anotada en el convenio: " + Fecha(c.FechaPermisoFin));
-                if (activos.Count > 1) partes.Add($"y {activos.Count - 1} convenio{(activos.Count - 1 == 1 ? "" : "s")} más activo{(activos.Count - 1 == 1 ? "" : "s")}");
+                if (otros.Count > 0)
+                    partes.Add((otros.Count == 1 ? "otro convenio activo con este RUC: " : $"otros {otros.Count} convenios activos con este RUC: ")
+                               + string.Join(", ", otros.Take(2).Select(x => $"{x.NumeroConvenio}{(Que(x).Length > 0 ? " (" + Que(x) + ")" : "")}"))
+                               + (otros.Count > 2 ? $" y {otros.Count - 2} más" : ""));
                 f.Resumen = string.Join(" · ", partes);
                 f.Tono = "ok";
             }
@@ -140,7 +147,7 @@ public static class ReglasPrestador
             }
         }
         // ── Red del plan (con el plan, la versión y el nivel del contrato del caso) ──
-        if (red != null) EvaluarRed(p, red);
+        if (red != null) EvaluarRed(p, red, elegido?.Numero);
         p.Tono = p.Fuentes.Count == 0 ? "sin"
                : p.Alertas.Any(a => a.Tono == "bad") ? "bad"
                : p.Alertas.Any(a => a.Tono == "warn") ? "warn"
@@ -152,13 +159,44 @@ public static class ReglasPrestador
     /// Tradicionales: cuenta el nivel (regla EncontrarNivel de Armonix). La red preferencial de los corporativos no
     /// cambia el porcentaje. Estar fuera de la red es un AVISO: cambia lo que se paga, no dice nada de fraude.
     /// </summary>
-    private static void EvaluarRed(PrestadorVerificado p, RedDelPlan red)
+    /// <summary>
+    /// De los convenios de un RUC, el de la FACTURA. Un mismo RUC puede tener varios —Arboleda: 5097608 «Hospital General
+    /// Arboleda» (clínica) y 69929 «Centro de Especialidades Arboleda» (centro médico)— y nuestra base y la red tomaban cada
+    /// una el suyo (8-oct-2026). Gana el activo cuyo nombre se parece al que trae la factura, si el nombre los distingue;
+    /// si no, el que prefiere la consulta de la red (el que está en la red, luego el activo); si no hay red, el activo de
+    /// número más alto, como antes. Null si el RUC no tiene convenios.
+    /// </summary>
+    public static (int Numero, bool PorNombre)? ConvenioDeLaFactura(string? nombreFactura, ConveniosNuestros? nuestra, RedDelPlan? red)
+    {
+        // Candidatos: los de nuestra base (traen el nombre comercial); sin ella, los de la red.
+        var candidatos = nuestra?.Convenios is { Count: > 0 } lista
+            ? lista.Select(c => (c.NumeroConvenio, Activo: c.Estado == 1, Nombres: new[] { c.NombreComercial, c.NombrePrestador })).ToList()
+            : (red?.Convenios ?? new()).Select(c => (c.NumeroConvenio, Activo: c.Convenio == "EN CONVENIO", Nombres: new[] { c.Prestador })).ToList();
+        if (candidatos.Count == 0) return null;
+        var pool = candidatos.Any(c => c.Activo) ? candidatos.Where(c => c.Activo).ToList() : candidatos;
+        if (pool.Count == 1) return (pool[0].NumeroConvenio, false);
+
+        if (!string.IsNullOrWhiteSpace(nombreFactura))
+        {
+            var porParecido = pool.Select(c => (c.NumeroConvenio, S: c.Nombres.Max(n => Parecido(nombreFactura, n))))
+                                  .OrderByDescending(x => x.S).ToList();
+            // Solo decide el nombre si distingue: se parece bien y más que el siguiente.
+            if (porParecido[0].S >= 0.6 && porParecido[0].S > porParecido[1].S) return (porParecido[0].NumeroConvenio, true);
+        }
+        var deLaRed = red?.Convenios.FirstOrDefault(r => pool.Any(c => c.NumeroConvenio == r.NumeroConvenio));
+        if (deLaRed != null) return (deLaRed.NumeroConvenio, false);
+        return (pool.Max(c => c.NumeroConvenio), false);
+    }
+
+    private static void EvaluarRed(PrestadorVerificado p, RedDelPlan red, int? convenioElegido = null)
     {
         var f = Fuente(p, FuentesPrestador.Red);
         var plan = red.Plan ?? "su plan";
         // La evidencia: las redes del plan y las del convenio, como están en Armonix. Sin ellas, el texto de antes.
         var redesPlan = red.RedesDelPlan.Count > 0 ? $"; el plan {plan} usa {(red.RedesDelPlan.Count == 1 ? "la red" : "las redes")} {Lista(red.RedesDelPlan)}" : "";
-        var c = red.Convenios.FirstOrDefault();
+        // El convenio de la factura (el mismo de «nuestra base»); sin elegido, el primero de la consulta.
+        var c = red.Convenios.FirstOrDefault(x => x.NumeroConvenio == convenioElegido) ?? red.Convenios.FirstOrDefault();
+        var orden = c == null ? new List<RedConvenio>() : new[] { c }.Concat(red.Convenios.Where(x => x != c)).ToList();
         if (c == null)
         {
             if (red.Modelo == 1)
@@ -196,7 +234,7 @@ public static class ReglasPrestador
                 if (redesPlan.Length == 0) f.Resumen = $"fuera de la red del plan {plan} ({conv})";
                 else
                 {
-                    var cada = red.Convenios.Take(3).Select((x, i) =>
+                    var cada = orden.Take(3).Select((x, i) =>
                     {
                         var el = i == 0 ? elConv : $"el {x.NumeroConvenio}";
                         return x.Redes.Count > 0 ? $"{el} está en {Lista(x.Redes)}" : $"{el} no está en ninguna red";
@@ -230,9 +268,9 @@ public static class ReglasPrestador
                 f.Tono = enConvenio ? "ok" : "muted";
                 break;
         }
-        var resto = red.Convenios.Count - yaContados;
-        if (resto > 0)
-            f.Resumen += $" · {resto} convenio{(resto == 1 ? "" : "s")} más con el mismo RUC";
+        var resto = orden.Skip(yaContados).Select(x => x.NumeroConvenio).ToList();
+        if (resto.Count > 0)
+            f.Resumen += $" · {(resto.Count == 1 ? "otro convenio" : $"otros {resto.Count} convenios")} con el mismo RUC: {string.Join(", ", resto.Take(3))}{(resto.Count > 3 ? " y más" : "")}";
     }
 
     /// <summary>«SKY» · «SKY y STAR» · «PRO, SKY y STAR» (hasta 6; el resto se cuenta).</summary>

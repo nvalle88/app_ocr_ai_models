@@ -421,9 +421,14 @@
             this._msg('No se pudo cargar PDF.js (revisa /lib/pdfjs).', true);
             return Promise.resolve();
         }
-        // Clic repetido sobre el documento que YA se está abriendo: no se reinicia la carga.
-        if (this._cargandoUrl && this._cargandoUrl === o.url && this._prom) return this._prom;
+        // Clic repetido sobre el documento que YA se está abriendo: no se reinicia la carga, pero la hoja pedida
+        // se recuerda y se abre en ella al terminar (antes se perdía y abría en la hoja 1).
+        if (this._cargandoUrl && this._cargandoUrl === o.url && this._prom) {
+            if (o.pagina) this._hojaPedida = o.pagina;
+            return this._prom;
+        }
         var mio = this._turno = (this._turno || 0) + 1;
+        this._hojaPedida = null;
         this._evMarcada = null;
 
         this.url = o.url;
@@ -497,7 +502,9 @@
             self._msg('');
             return self._construirPaginas().then(function () {
                 if (mio !== self._turno) return null;
-                self.pagina = Math.min(Math.max(1, destino), self.total);
+                // La última hoja que el auditor pidió mientras bajaba gana sobre la del primer clic.
+                self.pagina = Math.min(Math.max(1, self._hojaPedida || destino), self.total);
+                self._hojaPedida = null;
                 self._pintarBarra();
                 self._irScroll(self.pagina, false);
                 // la carga termina cuando la hoja pedida está pintada, no antes; las miniaturas van
@@ -1005,6 +1012,13 @@
 
     Visor.prototype.irAPagina = function (n, evidencia) {
         var self = this;
+        // El documento todavía está bajando: this.doc es el ANTERIOR. Se recuerda la hoja y se abre en ella al
+        // terminar; antes el clic en una hoja se perdía («doy clic en las hojas y no se corre», 8-oct-2026).
+        if (this._cargandoUrl && this._cargandoUrl === this.url) {
+            var pedida = parseInt(n, 10);
+            if (!isNaN(pedida)) this._hojaPedida = pedida;
+            return this._prom || Promise.resolve();
+        }
         if (!this.doc) return Promise.resolve();
         n = parseInt(n, 10);
         if (isNaN(n)) { this.inPag.value = this.pagina; return Promise.resolve(); }
