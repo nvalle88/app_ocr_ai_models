@@ -1,0 +1,62 @@
+@using app_ocr_ai_models.Services
+@using app_ocr_ai_models.Services.Sobres
+@model VinculoSobre?
+@{
+    // Lo que la FICHA del paciente dice del vínculo del sobre, en dos partes (ViewData["parte"]):
+    //   "anterior" → celda "Reembolso anterior": si completa a otro (broker) o no, dicho SIEMPRE.
+    //   "chips"    → chips de lo que muestra Zendesk: tickets relacionados y documentos pedidos.
+    // El detalle (comentarios, notas, documentos) vive en el bloque/panel de Zendesk.
+    var v = Model;
+    var parte = ViewData["parte"] as string ?? "anterior";
+}
+@if (parte == "anterior")
+{
+    <label>Reembolso anterior</label>
+    if (v == null)
+    {
+        <b class="aud-vf-nd">Sin registro</b><small>el sobre no está en el broker</small>
+    }
+    else if (v.CompletaAnterior)
+    {
+        <b class="aud-vf-si">Completa el @(v.SobreAnterior ?? "anterior")</b>
+        <small>
+            @(v.TicketAnterior is long ta ? $"ticket #{ta}" : "")@(v.AnteriorRecibido is DateTime ar ? " · recibido " + ar.ToString("dd/MM/yyyy") : "")
+            @if (!v.DocumentosAnteriorRecuperados) { <em>· llegó SIN sus documentos</em> }
+        </small>
+        @if (v.TicketAnterior is long tz)
+        {
+            <button type="button" class="aud-vf-link js-abrir-zd" data-zd-ticket="@tz">por qué se devolvió</button>
+        }
+    }
+    else
+    {
+        <b class="aud-vf-no">No completa otro</b><small>según el registro del sobre</small>
+    }
+}
+else if (v != null)
+{
+    // Primero lo del PROPIO sobre (su ticket y, si hubo, los documentos que se le pidieron); después
+    // los tickets relacionados por fecha, del más antiguo al más reciente.
+    if (v.ZendeskActual != null)
+    {
+        if (v.PidioDocumentos is { } pd)
+        {
+            <button type="button" class="aud-chip-rel is-sobre js-abrir-zd" data-zd-ticket="@v.Ticket" data-zd-destino="zd-pedido-@v.NumeroSobre"
+                    title="@string.Join(" · ", pd.Items)">
+                <i class="fa fa-folder-open-o"></i> Este sobre · se pidieron documentos @HoraEcuador.Texto(pd.Cuando, "dd/MM")@(pd.RespuestaCuando != null ? " · respondido " + HoraEcuador.Texto(pd.RespuestaCuando, "dd/MM") : " · sin respuesta")
+            </button>
+        }
+        else
+        {
+            <button type="button" class="aud-chip-rel is-sobre js-abrir-zd" data-zd-ticket="@v.Ticket" title="@v.ZendeskActual.Asunto">
+                <i class="fa fa-folder-open-o"></i> Este sobre · #@v.Ticket@(v.ZendeskActual.EstadoSignifica != null ? " · " + v.ZendeskActual.EstadoSignifica : "")
+            </button>
+        }
+    }
+    foreach (var t in v.ZendeskMencionados.OrderBy(t => DateTimeOffset.TryParse(t.Creado, out var c) ? c : DateTimeOffset.MaxValue))
+    {
+        <button type="button" class="aud-chip-rel js-abrir-zd" data-zd-ticket="@t.Id" title="Relacionado en Zendesk: @t.Asunto">
+            <i class="fa fa-link"></i> @t.Tipo · #@t.Id@(string.IsNullOrWhiteSpace(t.Creado) ? "" : " · " + HoraEcuador.Texto(t.Creado, "dd/MM"))
+        </button>
+    }
+}

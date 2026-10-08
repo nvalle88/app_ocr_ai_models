@@ -1,0 +1,1682 @@
+@model ChatClienteVm
+@{
+    ViewData["Title"] = "Consulta del afiliado";
+    var embed = ViewData["Embed"] as bool? ?? false;
+    Layout = embed ? null : "~/Areas/Studio/Views/Shared/_Layout.cshtml";
+}
+
+@* ══════════════════════════════════════════════════════════════════════════
+   El chat del afiliado.
+
+   No es el Chat de /Studio/Chat: ese es del operador, habla en jerga y puede
+   buscar por nombre. Este habla con la persona, así que se parece a un chat de
+   verdad —burbujas, escribir abajo, Enter para enviar— y no a un formulario.
+
+   La conversación vive en el navegador. En el servidor no se acumula historial:
+   no hace falta para contestar «cuánto me falta del deducible», y una
+   conversación guardada de temas médicos es un dato sensible más que custodiar.
+   ══════════════════════════════════════════════════════════════════════════ *@
+
+<style>
+    /* ── Los afiliados encontrados, en tarjetas ─────────────────────────────
+       Colores de la identidad Saludsa (estilo-saludsa/assets/tokens.json).
+       Era una tabla de nueve columnas que obligaba a deslizarse de lado para
+       llegar al botón. Una tarjeta por contrato se lee de arriba abajo: quién
+       es, qué contrato tiene y qué ha pasado con él. Toda la tarjeta abre la
+       consulta: no hay que apuntarle a un botón pequeño al final de la fila. */
+    .cc-afis { --af-azul:#002F87;          /* color.azul */
+               --af-azul-medio:#2E6DB4;    /* color.azul_medio */
+               --af-azul-fondo:#EAF1FB;    /* relleno.tarjeta */
+               --af-tinta:#1F2A33;         /* color.tinta */
+               --af-gris:#5B6672;          /* color.gris */
+               --af-gris-suave:#E8EAEE;    /* color.gris_suave */
+               --af-gris-claro:#AAAEB4;    /* color.gris_claro */
+               --af-neutro:#F7F7F7;        /* relleno.neutro */
+               display:grid; gap:14px;
+               grid-template-columns:repeat(auto-fill, minmax(min(100%, 330px), 1fr)); }
+    .cc-afis-tit { margin:0 0 10px; font-size:12px; font-weight:700; color:#5B6672;
+                   text-transform:uppercase; letter-spacing:.5px; }
+    .cc-af { display:flex; flex-direction:column; gap:12px; min-width:0;
+             padding:16px 18px 14px; background:#fff; color:var(--af-tinta);
+             border:1px solid var(--af-gris-suave); border-left:4px solid var(--af-azul);
+             border-radius:12px; text-decoration:none;
+             box-shadow:0 1px 2px rgba(16,24,40,.05);
+             transition:box-shadow .15s ease, transform .15s ease, border-color .15s ease; }
+    .cc-af:hover, .cc-af:focus-visible { color:var(--af-tinta); text-decoration:none;
+             border-color:var(--af-azul-fondo); border-left-color:var(--af-azul);
+             box-shadow:0 10px 24px -12px rgba(0,47,135,.35); transform:translateY(-1px); }
+    .cc-af:focus-visible { outline:2px solid var(--af-azul-medio); outline-offset:2px; }
+
+    .cc-af-cab { display:flex; align-items:center; gap:12px; min-width:0; }
+    .cc-af-ini { flex:0 0 auto; width:42px; height:42px; border-radius:50%;
+                 display:flex; align-items:center; justify-content:center;
+                 background:var(--af-azul-fondo); color:var(--af-azul);
+                 font-weight:700; font-size:15px; letter-spacing:.5px; }
+    .cc-af-quien { min-width:0; }
+    /* El nombre completo, en dos líneas si hace falta: cortarlo con puntos
+       suspensivos escondía justo el apellido que distingue a dos hermanos. */
+    .cc-af-nombre { font-size:15px; font-weight:700; color:var(--af-azul); line-height:1.25;
+                    text-transform:capitalize; overflow-wrap:anywhere; }
+    .cc-af-ced { margin-top:2px; font-size:12.5px; color:var(--af-gris);
+                 font-variant-numeric:tabular-nums; }
+    .cc-af-dep { margin-top:3px; font-size:12px; color:var(--af-azul-medio); font-weight:600;
+                 text-transform:none; }
+    .cc-af-dep::first-letter { text-transform:uppercase; }
+
+    /* Producto, plan y región juntos: son lo que distingue dos contratos de la
+       misma persona, y en la tabla quedaban repartidos en tres columnas. */
+    .cc-af-chips { display:flex; flex-wrap:wrap; gap:6px; }
+    .cc-af-chip { display:inline-flex; align-items:center; gap:5px; max-width:100%;
+                  padding:3px 9px; border-radius:999px; font-size:12px; line-height:1.4;
+                  background:var(--af-neutro); color:var(--af-tinta); border:1px solid var(--af-gris-suave);
+                  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .cc-af-chip .fa { color:var(--af-gris-claro); font-size:11px; }
+    .cc-af-chip.is-prod { background:var(--af-azul); color:#fff; border-color:var(--af-azul);
+                          font-weight:700; letter-spacing:.3px; }
+
+    .cc-af-datos { display:grid; grid-template-columns:1fr 1fr; gap:10px 14px;
+                   padding-top:12px; border-top:1px solid var(--af-gris-suave); }
+    .cc-af-dato span { display:block; font-size:10.5px; font-weight:700; color:var(--af-gris);
+                       text-transform:uppercase; letter-spacing:.4px; }
+    .cc-af-dato b { display:block; margin-top:2px; font-size:13.5px; font-weight:600;
+                    font-variant-numeric:tabular-nums; }
+    .cc-af-dato small { font-size:12px; font-weight:400; color:var(--af-gris); }
+    .cc-af-dato.is-nunca b { color:var(--af-gris-claro); font-weight:400; font-style:italic; }
+    .cc-af-dato.is-ancho { grid-column:1 / -1; }
+
+    .cc-af-pie { display:flex; align-items:center; justify-content:flex-end; }
+    .cc-af-ir { display:inline-flex; align-items:center; gap:7px; font-size:13px; font-weight:700;
+                color:var(--af-azul); }
+    .cc-af-ir .fa-arrow-right { transition:transform .15s ease; }
+    .cc-af:hover .cc-af-ir .fa-arrow-right { transform:translateX(3px); }
+
+    .cc-caja { display:flex; flex-direction:column; height:@(embed ? "calc(100vh - 40px)" : "76vh");
+               max-width:960px; margin:0 auto; background:#fff;
+               border:1px solid #E1E7F0; border-radius:14px; overflow:hidden;
+               box-shadow:0 1px 3px rgba(16,24,40,.06), 0 8px 24px rgba(0,47,135,.05); }
+
+    /* ── El carnet ────────────────────────────────────────────────────────
+       Lo que el afiliado lleva en la cartera. Es la pieza donde se gasta toda
+       la audacia de la pantalla: campo azul solido, etiquetas diminutas en
+       versalita y el dato en grande. Lo demas se queda callado a proposito. */
+    .cc-cab { padding:16px 20px 14px; background:#002F87; color:#fff;
+              background-image:linear-gradient(180deg,#00379E 0%,#002F87 100%); }
+    .cc-cab h2 { margin:0; font-size:15px; font-weight:700; color:#fff;
+                 letter-spacing:-.1px; }
+    .cc-cab p  { margin:2px 0 0; font-size:12.5px; color:#BBCBEA; }
+
+    /* Los datos del contrato, como en una tarjeta: etiqueta arriba, dato
+       debajo. En una linea corrida -"IND · Elite 5 · contrato 4102902"- hay que
+       leerla entera para encontrar el numero. */
+    .cc-datos { display:flex; flex-wrap:wrap; gap:0 26px; margin-top:12px; }
+    .cc-dato  { min-width:0; }
+    .cc-dato .et { display:block; font-size:9.5px; font-weight:700;
+                   letter-spacing:.9px; text-transform:uppercase; color:#8FAAD9; }
+    .cc-dato .va { display:block; font-size:14px; font-weight:700; color:#fff;
+                   font-variant-numeric:tabular-nums; margin-top:1px; }
+    .cc-dato.ancho .va { font-weight:400; }
+
+    .cc-hilo { flex:1 1 auto; overflow-y:auto; padding:20px 22px; display:flex;
+               flex-direction:column; gap:20px; background:#FBFCFE; }
+
+    .cc-msg { font-size:14px; line-height:1.6; white-space:pre-wrap; word-wrap:break-word; }
+
+    /* La PREGUNTA es del afiliado: corta, a la derecha, en el azul de la casa. */
+    .cc-msg.es-yo { align-self:flex-end; max-width:72%; padding:10px 15px;
+                    border-radius:14px 14px 4px 14px; background:#002F87; color:#fff; }
+    /* El globo de la respuesta va BLANCO, no gris.
+       Con una tabla dentro, un globo gris sobre fondo gris deja todo del mismo
+       color: la tabla no se despega del globo ni el globo de la pagina, y se lee
+       como una mancha. En blanco, cada cosa tiene su plano. */
+    /* La RESPUESTA no es una burbuja: es una consulta resuelta. Ocupa el ancho
+       y se ancla con una regla azul, como una anotacion sobre el expediente. De
+       paso deja de estrangular las tablas, que era el problema de verdad. */
+    .cc-msg.es-ella { align-self:stretch; max-width:100%; color:#1F2A33;
+                      background:#fff; border:0; border-left:3px solid #002F87;
+                      border-radius:0 10px 10px 0; padding:4px 0 6px 16px; }
+
+    /* Una respuesta con TABLA necesita ancho. El 78% esta pensado para texto
+       -una linea larga cansa de leer-, pero a una tabla de cinco columnas la
+       estrangula: cada celda parte en dos y se pierde justo la comparacion que
+       la tabla venia a dar. Solo se ensancha cuando hay tabla. */
+    /* (El ensanchado condicional se cayo: la respuesta ya ocupa el ancho.) */
+    .cc-msg.es-mal  { align-self:flex-start; max-width:78%; padding:11px 14px;
+                      border-radius:12px; background:#FDECEA; color:#D42118;
+                      border:1px solid #F3D3CD; }
+
+    /* Lo que consultó para contestar. Que se vea el trabajo hace la respuesta
+       creíble, pero va discreto: es respaldo, no el mensaje. */
+    .cc-consulto { align-self:flex-start; max-width:78%; margin-top:-6px; }
+    .cc-consulto summary { font-size:11.5px; color:#8792a2; cursor:pointer; list-style:none; }
+    .cc-consulto summary::-webkit-details-marker { display:none; }
+    .cc-consulto summary:hover { color:#002F87; }
+    .cc-consulto ul { list-style:none; margin:7px 0 0; padding:0;
+                      border-left:2px solid #e8ecf3; }
+    .cc-consulto li { display:flex; gap:8px; align-items:baseline;
+                      padding:3px 0 3px 10px; font-size:12px; }
+    .cc-consulto .q { color:#4a5568; }
+    .cc-consulto .r { font-weight:600; margin-left:auto; }
+    .cc-consulto li.ok .r       { color:#1a7f4b; }
+    .cc-consulto li.atencion .r { color:#8a6100; }
+    .cc-consulto li.fallo .r    { color:#b42318; }
+
+    .cc-pie { border-top:1px solid #eef1f6; padding:12px; background:#fafbfd; }
+    .cc-fila { display:flex; gap:9px; align-items:flex-end; }
+    .cc-fila textarea { flex:1 1 auto; resize:none; min-height:42px; max-height:120px;
+                        padding:11px 13px; font-size:14px; font-family:inherit;
+                        border:1px solid #d5dbe6; border-radius:9px; }
+    .cc-fila textarea:focus { outline:none; border-color:#002F87; }
+    .cc-enviar { flex:0 0 auto; padding:11px 17px; border:0; border-radius:9px;
+                 background:#002F87; color:#fff; font-size:14px; font-weight:600;
+                 cursor:pointer; }
+    .cc-enviar:disabled { background:#a9b4c6; cursor:default; }
+
+    /* Subir un papel: la liquidacion o la carta que no entiende. */
+    .cc-clip { flex:0 0 auto; width:42px; height:42px; border:1px solid #d5dbe6;
+               border-radius:9px; background:#fff; color:#5B6672; cursor:pointer;
+               font-size:16px; }
+    .cc-clip:hover { border-color:#002F87; color:#002F87; }
+    .cc-clip:disabled { opacity:.5; cursor:default; }
+    .cc-adjuntos { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 8px; }
+    .cc-adjuntos[hidden] { display:none; }
+    .cc-adjunto { display:inline-flex; align-items:center; gap:8px; max-width:100%;
+                  padding:6px 8px 6px 11px; border:1px solid color-mix(in srgb, currentColor 20%, transparent);
+                  border-radius:9px; background:Canvas; font-size:12.5px; }
+    .cc-adjunto-nombre { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+    .cc-adjunto-quitar { flex:0 0 auto; width:24px; height:24px; border:0; border-radius:6px; background:none;
+                         color:inherit; opacity:.6; cursor:pointer; }
+    .cc-adjunto-quitar:hover { opacity:1; }
+
+    /* Ejemplos: sin ellos, el afiliado mira un campo en blanco y no pregunta. */
+    .cc-ideas { display:flex; flex-wrap:wrap; gap:7px; margin-bottom:11px; }
+    .cc-idea { border:1px solid #d5dbe6; background:#fff; border-radius:999px;
+               padding:5px 12px; font-size:12.5px; color:#3d4757; cursor:pointer; }
+    .cc-idea:hover { border-color:#002F87; color:#002F87; }
+    /* Las preguntas sugeridas: un panel que se sube y se oculta, como una bandeja.
+       Oculto deja a la vista solo su asa; al tocarla, el panel sube con las preguntas. */
+    .cc-ideas-panel { margin:-6px 0 8px; }
+    .cc-ideas-asa { display:flex; flex-direction:column; align-items:center; gap:4px; width:100%; padding:0 0 6px;
+                    border:0; background:none; cursor:pointer; font:inherit; color:inherit; }
+    .cc-ideas-raya { width:38px; height:4px; border-radius:2px; background:currentColor; opacity:.25; }
+    .cc-ideas-asa-txt { display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:600; opacity:.7; }
+    .cc-ideas-asa:hover .cc-ideas-asa-txt, .cc-ideas-asa:focus-visible .cc-ideas-asa-txt { opacity:1; }
+    .cc-ideas-asa:hover .cc-ideas-raya { opacity:.45; }
+    .cc-ideas-flecha { transition:transform .25s ease; }
+    .cc-ideas-panel.is-abierto .cc-ideas-flecha { transform:rotate(180deg); }
+    .cc-ideas-cuerpo { display:grid; grid-template-rows:0fr; transition:grid-template-rows .25s ease; }
+    .cc-ideas-panel.is-abierto .cc-ideas-cuerpo { grid-template-rows:1fr; }
+    .cc-ideas-cuerpo > div { overflow:hidden; min-height:0; }
+    @@media (prefers-reduced-motion: reduce) { .cc-ideas-cuerpo, .cc-ideas-flecha { transition:none; } }
+
+    /* ── Lo que esta consultando, mientras lo consulta ──────────────────
+       Antes solo latian tres puntos. Con varias tools por pregunta eso es
+       medio minuto mirando una animacion sin saber si avanza o se colgo. */
+    .cc-espera { align-self:flex-start; max-width:78%; background:#f1f4f9;
+                 border-radius:12px; border-bottom-left-radius:3px;
+                 padding:10px 13px; font-size:13px; color:#3d4757; }
+    .cc-espera .cc-pasos { list-style:none; margin:8px 0 0; padding:0; }
+    .cc-espera .cc-pasos li { display:flex; align-items:baseline; gap:8px;
+                              padding:2px 0; font-size:12.5px;
+                              animation:cc-entra .2s ease; }
+    .cc-espera .cc-pasos li .ic { width:13px; text-align:center; flex:0 0 13px; }
+    .cc-espera .cc-pasos li.corriendo    { color:#4a5568; }
+    .cc-espera .cc-pasos li.ok       .ic { color:#1a7f4b; }
+    .cc-espera .cc-pasos li.atencion .ic { color:#8a6100; }
+    .cc-espera .cc-pasos li.fallo    .ic { color:#b42318; }
+    .cc-espera .cc-pasos li .seg { margin-left:auto; color:#98a2b3; font-size:11px; }
+    @@keyframes cc-entra { from { opacity:0; transform:translateY(-2px); } to { opacity:1; } }
+    @@media (prefers-reduced-motion: reduce) { .cc-espera .cc-pasos li { animation:none; } }
+
+    .cc-puntos span { display:inline-block; width:6px; height:6px; margin-right:3px;
+                      border-radius:50%; background:#8792a2; animation:cc-lat 1.1s infinite; }
+    .cc-puntos span:nth-child(2) { animation-delay:.15s; }
+    .cc-puntos span:nth-child(3) { animation-delay:.30s; }
+    @@keyframes cc-lat { 0%,60%,100%{opacity:.25} 30%{opacity:1} }
+
+    @@media (prefers-reduced-motion: reduce) { .cc-puntos span { animation:none; } }
+
+    /* ── El formato de la respuesta ──────────────────────────────────────────
+       El agente escribe tablas e importes. Sin esto llegaba el pipe en crudo,
+       que es peor que no haber hecho la tabla. */
+    .cc-msg .md-p     { margin:0 0 8px; }
+    .cc-msg .md-p:last-child { margin-bottom:0; }
+    .cc-msg .md-h     { margin:12px 0 6px; font-size:13.5px; font-weight:700; color:#002F87; }
+    .cc-msg .md-h:first-child { margin-top:0; }
+    .cc-msg .md-lista { margin:0 0 8px; padding-left:20px; }
+    .cc-msg .md-lista li { margin-bottom:3px; }
+    .cc-msg code      { background:#e7ebf2; padding:1px 5px; border-radius:4px; font-size:12.5px; }
+    .cc-msg strong    { color:#002F87; }
+    .cc-msg.es-yo strong, .cc-msg.es-yo code { color:#fff; background:rgba(255,255,255,.18); }
+
+    /* La cita es el texto literal del contrato: se distingue a propósito. */
+    .cc-msg .md-cita  { margin:10px 0; padding:10px 14px; border-left:3px solid #002F87;
+                        background:#f4f7fd; border-radius:0 8px 8px 0;
+                        font-size:13px; color:#33415c; font-style:normal; }
+
+    .cc-msg .md-tabla-wrap { overflow-x:auto; margin:10px 0; }
+    .cc-msg .md-tabla { width:100%; border-collapse:separate; border-spacing:0;
+                        font-size:13px; background:#fff;
+                        border:1px solid #dde3ec; border-radius:9px; overflow:hidden; }
+    /* Cabecera con peso: es lo que ancla la lectura de una tabla. Antes era un
+       azul palido que se confundia con las filas y la tabla parecia un bloque
+       unico de un solo color. */
+    .cc-msg .md-tabla th { background:#002F87; color:#fff; font-weight:700; font-size:11px;
+                           text-transform:uppercase; letter-spacing:.4px;
+                           padding:9px 11px; text-align:left; white-space:nowrap; }
+    .cc-msg .md-tabla td { padding:9px 11px; border-top:1px solid #edf0f6;
+                           vertical-align:top; line-height:1.45; }
+    .cc-msg .md-tabla tbody tr:first-child td { border-top:0; }
+    /* La fila bajo el cursor: en una tabla de varias columnas, saber en cual
+       esta uno evita leer el precio de la fila de al lado. */
+    .cc-msg .md-tabla tbody tr:hover td { background:#f4f8ff; }
+    .cc-msg .md-tabla td.num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+    /* Sin zebra: con cabecera solida, separadores y hover, las bandas solo
+       añaden un tercer gris. */
+
+    /* ── Que se lea una tabla de precios ──────────────────────────────────
+       Los importes en columna solo se comparan de un vistazo si van alineados
+       a la derecha y con cifras de ancho fijo. Y la primera columna -el nombre
+       del prestador, el numero de la autorizacion- es la que se busca con el
+       ojo, asi que va destacada. */
+    .cc-msg .md-tabla td:first-child { font-weight:600; color:#1f2733; }
+    .cc-msg .md-tabla td.num, .cc-msg .md-tabla th.num {
+        text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+    .cc-msg .md-tabla .md-plata { font-weight:700; color:#00224f; }
+    /* Un dato que NO consta se dice, no se deja en blanco: una celda vacia en
+       una columna de precios se lee como gratis. */
+    .cc-msg .md-tabla .md-nada { color:#98a2b3; font-style:italic; font-weight:400;
+                                 white-space:nowrap; }
+
+    /* ── La historia de un tramite ────────────────────────────────────────
+       Una tabla de cuatro filas diciendo "Ingresado" no contesta "por que se
+       demora": eso es una LINEA DE TIEMPO, y en una linea de tiempo lo que se
+       busca con el ojo es DONDE SE PARO. Por eso el punto vivo va marcado y en
+       azul, y lo ya pasado en gris: el contraste hace el trabajo. */
+    .cc-msg .md-linea { list-style:none; margin:12px 0; padding:0 0 0 22px;
+                        position:relative; }
+    .cc-msg .md-linea:before { content:''; position:absolute; left:5px; top:6px;
+                               bottom:6px; width:2px; background:#dde3ec; }
+    .cc-msg .md-linea li { position:relative; margin:0 0 10px; padding:0 0 0 4px;
+                           font-size:13px; line-height:1.5; color:#5b6672; }
+    .cc-msg .md-linea li:before { content:''; position:absolute; left:-21px; top:5px;
+                                  width:9px; height:9px; border-radius:50%;
+                                  background:#fff; border:2px solid #c3ccdb; }
+    .cc-msg .md-linea li:last-child { margin-bottom:0; }
+    /* El paso actual: el unico que la persona necesita encontrar. */
+    .cc-msg .md-linea li.md-aqui { color:#1f2a33; font-weight:600; }
+    .cc-msg .md-linea li.md-aqui:before { background:#002F87; border-color:#002F87;
+                                          box-shadow:0 0 0 3px rgba(0,47,135,.15); }
+    .cc-msg .md-linea .md-cuando { color:#8a94a3; font-weight:400; margin-right:6px;
+                                   font-variant-numeric:tabular-nums; }
+
+    /* ── Las cifras que contestan solas ───────────────────────────────────
+       Presento 382, le reconocen 300: lo que la persona quiere saber son esos
+       82. Enterrados en una tabla no se ven; en tres tarjetas, si. La de la
+       diferencia se pinta segun lo que significa, no siempre igual. */
+    .cc-msg .md-cifras { display:flex; flex-wrap:wrap; gap:10px; margin:12px 0; }
+    .cc-msg .md-cifras > div { flex:1 1 130px; background:#f7f9fc;
+                               border:1px solid #e3e9f2; border-radius:9px;
+                               padding:10px 13px; }
+    .cc-msg .md-cifras .md-rotulo { display:block; font-size:10.5px; color:#5b6672;
+                                    text-transform:uppercase; letter-spacing:.5px;
+                                    font-weight:700; margin-bottom:3px; }
+    .cc-msg .md-cifras .md-valor { display:block; font-size:19px; font-weight:700;
+                                   color:#002F87; font-variant-numeric:tabular-nums;
+                                   line-height:1.2; }
+    .cc-msg .md-cifras .md-detalle { display:block; font-size:11.5px; color:#5b6672;
+                                     margin-top:3px; line-height:1.4; }
+    .cc-msg .md-cifras .ok   { background:#eaf5eb; border-color:#c9e4cd; }
+    .cc-msg .md-cifras .ok   .md-valor { color:#1A7F37; }
+    .cc-msg .md-cifras .mal  { background:#fdecea; border-color:#f5cdc9; }
+    .cc-msg .md-cifras .mal  .md-valor { color:#E2231A; }
+    .cc-msg .md-cifras .aviso{ background:#fff6e5; border-color:#f2dfb4; }
+    .cc-msg .md-cifras .aviso .md-valor { color:#936B00; }
+
+    /* ── La liquidacion, como la carta (REQ-046p) ─────────────────────────
+       El modelo solo escribe CLASES (md-recibe, md-barra, md-resumen, md-motivos);
+       la barra la dibuja la pantalla con los montos que el modelo pone en cada
+       tramo: el modelo no puede escribir anchos ni estilos. Colores = tokens de
+       marca (azul, azul_palido, rojo, gris_claro, relleno.neutro/negativo). */
+    /* la burbuja conserva los saltos de linea (pre-line): dentro de estas piezas se verian
+       como renglones vacios entre las etiquetas */
+    .cc-msg .md-recibe, .cc-msg .md-resumen, .cc-msg .md-motivos, .cc-msg .md-barra { white-space:normal; }
+    .cc-msg .md-recibe { text-align:center; margin:12px 0 10px; }
+    .cc-msg .md-recibe .md-rotulo { display:block; font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; color:#8a94a3; }
+    .cc-msg .md-recibe .md-valor { display:block; font-size:30px; font-weight:800; color:#2E6DB4; line-height:1.15; }
+    .cc-msg .md-recibe .md-detalle { display:block; font-size:12px; font-weight:600; color:#1F2A33; margin-top:2px; }
+    .cc-msg .md-barra { display:flex; height:26px; border-radius:6px; overflow:hidden; margin:10px 0 4px; background:#E8EAEE; }
+    .cc-msg .md-barra > span { flex:1 1 0; min-width:0; display:flex; align-items:center; justify-content:center;
+                               font-size:11px; font-weight:700; white-space:nowrap; overflow:hidden; }
+    .cc-msg .md-barra .md-seg-reembolso  { background:#002F87; color:#fff; }
+    .cc-msg .md-barra .md-seg-copago     { background:#D0DEF4; color:#002F87; }
+    .cc-msg .md-barra .md-seg-nocubierto { background:#fff; color:#E2231A; box-shadow:inset 0 0 0 1.5px #E2231A; }
+    .cc-msg .md-barra .md-seg-servicio   { background:#AAAEB4; color:#1F2A33; }
+    .cc-msg .md-barra .md-seg-deducible  { background:#FFF6E5; color:#936B00; box-shadow:inset 0 0 0 1.5px #E0A200; }
+    .cc-msg .md-barra > span.md-angosto { color:transparent; }
+    .cc-msg .md-leyenda { display:flex; flex-wrap:wrap; justify-content:center; gap:4px 14px; margin:0 0 12px; font-size:11px; color:#5B6672; }
+    .cc-msg .md-leyenda span::before { content:""; display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px; vertical-align:-1px; }
+    .cc-msg .md-leyenda .md-seg-reembolso::before  { background:#002F87; }
+    .cc-msg .md-leyenda .md-seg-copago::before     { background:#D0DEF4; }
+    .cc-msg .md-leyenda .md-seg-nocubierto::before { background:#E2231A; }
+    .cc-msg .md-leyenda .md-seg-servicio::before   { background:#AAAEB4; }
+    .cc-msg .md-leyenda .md-seg-deducible::before  { background:#E0A200; }
+    .cc-msg .md-resumen { background:#F7F7F7; border-radius:10px; padding:10px 14px; margin:10px 0; }
+    .cc-msg .md-resumen > div { display:grid; grid-template-columns:1fr auto; gap:0 12px; padding:7px 0; border-bottom:1px solid #E8EAEE; }
+    .cc-msg .md-resumen > div:last-child { border-bottom:0; }
+    .cc-msg .md-resumen .md-rotulo { font-size:12.5px; font-weight:700; color:#1F2A33; }
+    .cc-msg .md-resumen .md-detalle { grid-column:1; font-size:11px; color:#8a94a3; }
+    .cc-msg .md-resumen .md-valor { grid-column:2; grid-row:1 / span 2; align-self:center; font-size:13px; font-weight:700; color:#1F2A33; text-align:right; }
+    .cc-msg .md-resumen .md-total { border-top:2px solid #D0DEF4; margin-top:4px; padding-top:9px; }
+    .cc-msg .md-resumen .md-total .md-rotulo { font-size:14px; color:#002F87; }
+    .cc-msg .md-resumen .md-total .md-valor { font-size:17px; color:#2E6DB4; }
+    .cc-msg .md-motivos { background:#FDECEA; border-radius:10px; padding:10px 14px; margin:10px 0; font-size:12.5px; color:#1F2A33; }
+    .cc-msg .md-motivos .md-h { color:#D42118; margin:0 0 4px; }
+
+    /* El mapa junto a la direccion: discreto, que la direccion sigue siendo el
+       dato y el mapa es la ayuda. */
+    .cc-msg .md-mapa { display:inline-block; margin-left:6px; white-space:nowrap;
+                       font-size:11.5px; font-weight:600; color:#2E6DB4;
+                       text-decoration:none; }
+    .cc-msg .md-mapa:hover { color:#002F87; text-decoration:underline; }
+
+    /* ── Distintivos ──────────────────────────────────────────────────────
+       Para lo que se responde de un vistazo: si el prestador esta en su red,
+       si la autorizacion salio o no. El color no va solo: lleva texto, porque
+       un tercio de los hombres distingue mal el rojo del verde y porque en un
+       correo reenviado o impreso el color se pierde. */
+    .cc-msg .md-marca {
+        display:inline-block; padding:2px 9px; border-radius:999px;
+        font-size:11.5px; font-weight:700; letter-spacing:.2px;
+        border:1px solid transparent; white-space:nowrap; }
+    .cc-msg .md-marca.ok    { background:#e7f6ee; color:#1a7f4b; border-color:#bfe5d0; }
+    .cc-msg .md-marca.aviso { background:#fff6e0; color:#8a6100; border-color:#f0dfae; }
+    .cc-msg .md-marca.mal   { background:#fdeceb; color:#b42318; border-color:#f3d3cd; }
+
+    /* ── Ficha ────────────────────────────────────────────────────────────
+       Cuando es UN prestador y no una lista, una tabla de una fila se lee
+       peor que una ficha. */
+    .cc-msg .md-ficha { border:1px solid #dde3ec; border-radius:9px; padding:11px 13px;
+                        margin:10px 0; background:#fff; }
+    .cc-msg .md-ficha .md-h { margin-top:0; }
+
+    /* Pares dato/valor: 'Usted paga … 20,00'. En dos columnas se leen; en una
+       lista con guiones, no. */
+    .cc-msg .md-datos { display:grid; grid-template-columns:auto 1fr; gap:3px 14px;
+                        margin:8px 0; font-size:13px; }
+    .cc-msg .md-datos dt { color:#6b7684; }
+    .cc-msg .md-datos dd { margin:0; font-weight:600; color:#1f2733; }
+
+    /* Lo que hay que entender aunque se lea en diagonal. */
+    .cc-msg .md-clave { margin:10px 0; padding:9px 12px; border-radius:8px;
+                        background:#f4f7fd; border-left:3px solid #002F87;
+                        font-size:13px; color:#1f2733; }
+    .cc-msg .md-clave.aviso { background:#fff6e0; border-left-color:#c99a00; color:#6b4d00; }
+
+    .cc-msg .md-tabla caption { caption-side:top; text-align:left; padding:0 0 6px;
+                                font-size:11.5px; color:#6b7684; }
+
+    /* ── Dos tablas relacionadas, lado a lado ─────────────────────────────
+       Detalle y resumen juntos se comparan; uno debajo del otro obligan a
+       recordar el primero mientras se lee el segundo.
+
+       Va por CLASES y no por style= en linea: el filtro de etiquetas quita
+       cualquier atributo que no sea una clase conocida, y es a proposito —dejar
+       que el modelo escriba CSS libre en lo que ve el afiliado es abrirle la
+       maqueta entera—. Con esto consigue el mismo reparto sin poder inventarse
+       nada. */
+    .cc-msg .md-columnas { display:flex; flex-wrap:wrap; gap:14px; margin:10px 0; }
+    .cc-msg .md-columna  { flex:1 1 46%; min-width:250px; }
+    .cc-msg .md-columna .md-h { margin-top:0; }
+    .cc-msg .md-columna .md-tabla { font-size:12.5px; }
+    .cc-msg .md-columna .md-tabla th,
+    .cc-msg .md-columna .md-tabla td { padding:7px 9px; }
+    /* En movil no hay dos columnas que valgan: apiladas se leen, encogidas no. */
+    @@media (max-width: 620px) { .cc-msg .md-columna { flex:1 1 100%; } }
+
+    /* .cc-msg lleva white-space:pre-wrap para el texto suelto, donde los saltos
+       del modelo SI son parte del mensaje. Pero dentro de HTML estructurado eso
+       convierte la sangria del codigo en espacios de verdad: un parrafo
+       indentado sale con la segunda linea metida hacia dentro y la tabla con
+       celdas descuadradas. Dentro de cada bloque, el salto vuelve a ser lo que
+       es en HTML: nada. */
+    .cc-msg .md-p, .cc-msg .md-h, .cc-msg .md-clave, .cc-msg .md-cita,
+    .cc-msg .md-lista li, .cc-msg .md-ficha,
+    .cc-msg .md-datos dt, .cc-msg .md-datos dd,
+    .cc-msg .md-tabla th, .cc-msg .md-tabla td,
+    .cc-msg .md-tabla caption { white-space:normal; }
+
+    /* Descargar: la conversación entera, para llevársela o adjuntarla. */
+    .cc-bajar { background:none; border:0; color:#6b7684; font-size:11.5px;
+                cursor:pointer; padding:0; }
+    .cc-bajar:hover { color:#002F87; text-decoration:underline; }
+    .cc-cab-fila { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+
+    /* Barra de la conversacion: empezar una nueva y volver a las de antes. */
+    /* Con el padding de la caja: son hijos directos de .cc-caja, que no lo
+       lleva -lo llevan la cabecera y el hilo-, y salian pegados a los bordes. */
+    .cc-conv { display:flex; align-items:center; gap:8px; flex-wrap:wrap;
+               padding:10px 18px 0; }
+    .cc-conv a, .cc-conv button {
+        display:inline-flex; align-items:center; gap:6px;
+        border:1px solid #d5dbe6; background:#fff; border-radius:7px;
+        padding:5px 11px; font-size:12.5px; color:#3d4757; cursor:pointer;
+        text-decoration:none; }
+    .cc-conv a:hover, .cc-conv button:hover { border-color:#002F87; color:#002F87; }
+    .cc-conv .nueva { background:#002F87; border-color:#002F87; color:#fff; font-weight:600; }
+    .cc-conv .nueva:hover { background:#00224f; color:#fff; }
+    .cc-conv .cual { margin-left:auto; font-size:11.5px; color:#8792a2; }
+
+    .cc-antes { padding:8px 18px 0; }
+    .cc-antes summary { font-size:11.5px; color:#8792a2; cursor:pointer; list-style:none; }
+    .cc-antes summary::-webkit-details-marker { display:none; }
+    .cc-antes summary:hover { color:#002F87; }
+    .cc-antes ol { list-style:none; margin:8px 0 0; padding:0;
+                   border-left:2px solid #e8ecf3; }
+    .cc-antes li { padding:4px 0 4px 11px; font-size:12.5px; }
+    .cc-antes li a { color:#3d4757; text-decoration:none; }
+    .cc-antes li a:hover { color:#002F87; text-decoration:underline; }
+    .cc-antes li.actual { color:#002F87; font-weight:600; }
+    .cc-antes .meta { color:#98a2b3; font-size:11px; margin-left:6px; }
+
+    /* Al imprimir -que es como se saca el PDF- sobra todo lo que no es la
+       conversacion: cabeceras, el campo de escribir y los botones. */
+    @@media print {
+        body * { visibility:hidden; }
+        .cc-hilo, .cc-hilo * { visibility:visible; }
+        .cc-hilo { position:absolute; left:0; top:0; width:100%; overflow:visible; }
+        .cc-msg { max-width:100% !important; break-inside:avoid; }
+        .cc-espera, .cc-consulto { display:none !important; }
+    }
+
+    /* ── El visor de la carta ─────────────────────────────────────────────
+       La carta se VE aqui, al lado de la conversacion. Bajarla sacaba al
+       afiliado del chat -a la carpeta de descargas, a otro programa- y para
+       seguir preguntando tenia que rehacer el camino. Asi la mira, la contrasta
+       con lo que acaba de leer y sigue escribiendo.
+
+       Va fija a la derecha y por encima: la caja del chat esta centrada con
+       max-width, y meterla en el flujo obligaria a rehacer ese centrado. En
+       pantalla ancha el chat se corre a la izquierda para que se vean los dos. */
+    .cc-visor { position:fixed; top:0; right:0; bottom:0; width:min(var(--cc-vw, 620px), 100%);
+                background:#fff; border-left:1px solid #dde3ec;
+                box-shadow:-8px 0 24px rgba(16,24,40,.10);
+                display:flex; flex-direction:column; z-index:1050;
+                transform:translateX(101%); transition:transform .22s ease;
+                visibility:hidden; }
+    .cc-visor.abierto { transform:none; visibility:visible; }
+
+    /* El borde izquierdo se arrastra para ajustar el ancho; doble clic lo devuelve
+       al de siempre. Se recuerda en este navegador. Mientras se arrastra, el PDF y
+       el iframe no se comen el ratón. */
+    .cc-visor-asa { position:absolute; left:-6px; top:0; bottom:0; width:12px; cursor:col-resize; z-index:3; }
+    .cc-visor-asa::after { content:''; position:absolute; left:4px; top:50%; height:56px; margin-top:-28px;
+                           width:4px; border-radius:4px; background:#c9d3e3; transition:background .15s ease; }
+    .cc-visor-asa:hover::after, .cc-visor.arrastrando .cc-visor-asa::after { background:#2E6DB4; }
+    .cc-visor.arrastrando { transition:none; user-select:none; }
+    .cc-visor.arrastrando iframe, .cc-visor.arrastrando .cc-visor-pdf { pointer-events:none; }
+
+    .cc-visor-cab { display:flex; align-items:center; gap:10px;
+                    padding:12px 14px; border-bottom:1px solid #eef1f6; background:#fafbfd; }
+    .cc-visor-cab h3 { margin:0; font-size:14px; font-weight:700; color:#002F87;
+                       white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .cc-visor-cab .sep { margin-left:auto; }
+    .cc-visor-cab a, .cc-visor-cab button {
+        border:1px solid #d5dbe6; background:#fff; border-radius:7px;
+        padding:5px 11px; font-size:12.5px; color:#3d4757; cursor:pointer;
+        text-decoration:none; white-space:nowrap; }
+    .cc-visor-cab a:hover, .cc-visor-cab button:hover { border-color:#002F87; color:#002F87; }
+
+    .cc-visor-cuerpo { flex:1 1 auto; position:relative; background:#f1f4f9; }
+    .cc-visor-cuerpo iframe { width:100%; height:100%; border:0; display:block; }
+    .cc-visor-cuerpo iframe[hidden] { display:none; }
+    .cc-visor-pdf { position:absolute; inset:0; background:#fff; overflow:hidden; }
+    .cc-visor-pdf[hidden] { display:none; }
+    /* El visor pone la clase .stpdf en el MISMO contenedor, no en un hijo. */
+    .cc-visor-pdf.stpdf { display:flex; flex-direction:column; border:0; border-radius:0; }
+    .cc-visor-pdf[hidden].stpdf { display:none; }
+    .cc-visor-pdf .stpdf-body { height:auto; flex:1 1 auto; min-height:0; }
+    /* La cita del contrato se distingue de un enlace cualquiera: lleva su icono. */
+    .cc-msg a.md-doc { font-weight:600; white-space:normal; }
+    .cc-msg a.md-doc .fa { margin-right:3px; }
+
+    /* Mientras Armonix genera el PDF. Tarda: se avisa en vez de dejar un
+       rectangulo gris que parece que se rompio. */
+    .cc-visor-esperando { position:absolute; inset:0; display:flex; gap:9px;
+                          align-items:center; justify-content:center;
+                          font-size:13px; color:#6b7684; background:#f1f4f9; }
+    .cc-visor-esperando.oculto { display:none; }
+
+    /* En pantalla ancha el chat se aparta; en estrecha el visor lo tapa entero,
+       que es lo unico que cabe. */
+    @@media (min-width: 1180px) {
+        body.cc-con-visor .cc-caja { margin-left:24px; margin-right:calc(var(--cc-vw, 620px) + 40px); transition:margin .22s ease; }
+    }
+
+    /* Reintentar. Un error sin salida obliga a volver a escribir la pregunta,
+       y quien ya la escribio una vez no deberia tener que teclearla otra. */
+    .cc-msg.es-mal .cc-reintentar {
+        display:inline-flex; align-items:center; gap:6px; margin-top:9px;
+        padding:5px 12px; border:1px solid #e0b4ac; border-radius:7px;
+        background:#fff; color:#b42318; font-size:12.5px; font-weight:600;
+        cursor:pointer;
+    }
+    .cc-msg.es-mal .cc-reintentar:hover { background:#fff0ec; }
+
+    /* Consultar otro plan. El aviso es permanente a propósito. */
+    .cc-otroplan { margin-top:9px; padding:7px 11px; border-radius:7px;
+                   background:#fff6e0; border:1px solid #f0dfae; color:#8a6100;
+                   font-size:12.5px; }
+    .cc-otroplan a { color:#8a6100; text-decoration:underline; margin-left:6px; }
+
+    .cc-cambiar { margin-top:8px; }
+    .cc-cambiar summary { font-size:11.5px; color:#8792a2; cursor:pointer; list-style:none; }
+    .cc-cambiar summary::-webkit-details-marker { display:none; }
+    .cc-cambiar summary:hover { color:#002F87; }
+    .cc-cambiar form { display:flex; gap:7px; align-items:center; flex-wrap:wrap; margin-top:8px; }
+    .cc-cambiar input { padding:6px 10px; font-size:12.5px; border:1px solid #d5dbe6; border-radius:7px; }
+    .cc-cambiar button { padding:6px 12px; font-size:12.5px; border:0; border-radius:7px;
+                         background:#002F87; color:#fff; cursor:pointer; }
+    .cc-cambiar span { font-size:11.5px; color:#8792a2; }
+</style>
+
+@* Sin caso: se entro por la pildora de rol. Lo primero es elegir a quien se
+   atiende — un error ahi seria absurdo, porque es justo lo que viene a hacer. *@
+@if (!Model.Listo)
+{
+    <div style="max-width:860px;margin:0 auto;">
+        <div class="st-head">
+            <div class="st-head-main">
+                <div class="st-crumbs">Studio / Consulta del afiliado</div>
+                <h1 class="st-title"><i class="fa fa-comments"></i>¿A quién atiende?</h1>
+                <p class="st-sub">Busque por cédula, contrato o nombre. Después podrá consultarle
+                   lo de su contrato: coberturas, deducible, el estado de sus reembolsos o qué
+                   dice su póliza.</p>
+            </div>
+        </div>
+
+        @* El buscador va SIEMPRE que no haya chat abierto, tambien cuando la
+           busqueda no encontro nada: es justo cuando hace falta volver a
+           buscar, y esconderlo obligaria a recargar a mano. *@
+        <div class="st-card is-principal" style="margin-bottom:16px">
+            <div class="st-card-cuerpo">
+                <form id="cc-form-buscar" method="get" asp-area="Studio" asp-controller="ChatCliente" asp-action="Index">
+                    <div class="st-buscador">
+                        <input name="buscar" type="text" value="@Model.Buscar"
+                               placeholder="Cédula, número de contrato o nombre del afiliado" autofocus />
+                        <button type="submit" class="st-btn"><i class="fa fa-search"></i> Buscar</button>
+                    </div>
+                    <div class="st-pistas">
+                        Por ejemplo:
+                        <code class="st-pista">0911002475</code>
+                        <code class="st-pista">549616</code>
+                        <code class="st-pista">Cume Ortiz</code>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        @* Pantalla de espera. Buscar por cédula resuelve el contrato EN VIVO
+           contra Salud S.A. y eso tarda unos segundos; sin esto la página se
+           queda en blanco y no se sabe si está trabajando o se colgó. *@
+        <div id="cc-espera" class="cc-espera">
+            <div class="cc-espera-caja">
+                <div class="cc-espera-anillo"></div>
+                <div class="cc-espera-tit">Buscando al afiliado…</div>
+                <div id="cc-espera-sub" class="cc-espera-sub">Consultando sus contratos en Salud&nbsp;S.A.</div>
+                <div class="cc-espera-pie">Puede tomar unos segundos</div>
+            </div>
+        </div>
+        <style>
+            /* Oculto por defecto. Se controla por CLASE, no por el atributo
+               hidden: una regla de clase (.cc-espera) le gana en especificidad
+               al [hidden]{display:none} del navegador, y el velo se quedaba
+               pegado al cargar. Con display:none aqui y .cc-on para mostrarlo
+               no hay ambiguedad. */
+            .cc-espera { display:none; position:fixed; inset:0; z-index:2000;
+                         align-items:center; justify-content:center;
+                         background:rgba(244,247,252,.82); backdrop-filter:blur(3px);
+                         animation:cc-fade .18s ease; }
+            .cc-espera.cc-on { display:flex; }
+            @@keyframes cc-fade { from { opacity:0 } to { opacity:1 } }
+            .cc-espera-caja { text-align:center; max-width:320px; padding:28px 30px;
+                              background:#fff; border:1px solid #E3E9F3; border-radius:16px;
+                              box-shadow:0 18px 50px -18px rgba(0,47,135,.28); }
+            .cc-espera-anillo { width:46px; height:46px; margin:0 auto 16px;
+                                border:4px solid #E3E9F3; border-top-color:#002F87;
+                                border-radius:50%; animation:cc-giro .8s linear infinite; }
+            @@keyframes cc-giro { to { transform:rotate(360deg) } }
+            .cc-espera-tit { font-size:16px; font-weight:700; color:#1F2A33; }
+            .cc-espera-sub { margin-top:6px; font-size:13.5px; color:#4A5A6A;
+                             min-height:19px; transition:opacity .2s ease; }
+            .cc-espera-pie { margin-top:12px; font-size:11px; text-transform:uppercase;
+                             letter-spacing:.5px; color:#8FAAD9; }
+        </style>
+        <script>
+            (function () {
+                var form = document.getElementById('cc-form-buscar');
+                var espera = document.getElementById('cc-espera');
+                if (!form || !espera) return;
+                var sub = document.getElementById('cc-espera-sub');
+                // Los pasos van avanzando para que se vea que sigue trabajando,
+                // no que se colgó. El texto acompaña lo que de verdad pasa.
+                var pasos = [
+                    'Consultando sus contratos en Salud S.A.',
+                    'Leyendo su plan y sus coberturas…',
+                    'Ordenando sus contratos…',
+                    'Casi listo…'
+                ];
+                var timer = null;
+                form.addEventListener('submit', function () {
+                    var v = (form.querySelector('input[name=buscar]') || {}).value || '';
+                    if (!v.trim()) return;            // sin texto no hay espera
+                    espera.classList.add('cc-on');    // se muestra SOLO al enviar
+                    var i = 0;
+                    timer = setInterval(function () {
+                        i = Math.min(i + 1, pasos.length - 1);
+                        if (sub) { sub.style.opacity = 0;
+                            setTimeout(function () { sub.textContent = pasos[i]; sub.style.opacity = 1; }, 180); }
+                    }, 2200);
+                });
+                // Al cargar (incluida la vuelta por el historial) el velo NUNCA
+                // debe quedar puesto: la respuesta ya llegó.
+                window.addEventListener('pageshow', function () {
+                    espera.classList.remove('cc-on');
+                    if (timer) { clearInterval(timer); timer = null; }
+                });
+            })();
+        </script>
+
+        @if (!string.IsNullOrWhiteSpace(Model.Error))
+        {
+            <div class="alert alert-warning"><i class="fa fa-info-circle"></i> @Model.Error</div>
+        }
+
+        @if (Model.Elegir.Count > 0)
+        {
+        <p class="cc-afis-tit">@Model.Elegir.Count @(Model.Elegir.Count == 1 ? "contrato encontrado" : "contratos encontrados")</p>
+        <div class="cc-afis">
+            @foreach (var a in Model.Elegir)
+            {
+                @* Iniciales del nombre y del primer apellido: con dos contratos de
+                   la misma familia, el círculo ayuda a no abrir el que no es. *@
+                var partes = (a.Nombre ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                var iniciales = partes.Length == 0 ? "?"
+                    : (partes[0][..1] + (partes.Length > 2 ? partes[2][..1] : partes.Length > 1 ? partes[1][..1] : "")).ToUpperInvariant();
+                <a class="cc-af"
+                   asp-area="Studio" asp-controller="ChatCliente" asp-action="Index"
+                   asp-route-caseCode="@a.CaseCode"
+                   aria-label="Consultar a @a.Nombre, contrato @a.Contrato">
+                    <div class="cc-af-cab">
+                        <span class="cc-af-ini" aria-hidden="true">@iniciales</span>
+                        <div class="cc-af-quien">
+                            <div class="cc-af-nombre">@a.Nombre?.ToLowerInvariant()</div>
+                            <div class="cc-af-ced">C.I. @a.Cedula</div>
+                            @if (a.EsDependiente)
+                            {
+                                <div class="cc-af-dep">Dependiente · @a.Relacion@(string.IsNullOrWhiteSpace(a.Titular) ? "" : " · titular: " + a.Titular.ToLowerInvariant())</div>
+                            }
+                        </div>
+                    </div>
+
+                    @* Producto y región van SIEMPRE: una persona con dos contratos
+                       sale dos veces, y sin ellos las dos tarjetas son idénticas. *@
+                    <div class="cc-af-chips">
+                        <span class="cc-af-chip is-prod" title="Producto">@a.Producto</span>
+                        <span class="cc-af-chip" title="Plan"><i class="fa fa-file-text-o"></i>@a.PlanVisible</span>
+                        <span class="cc-af-chip" title="Región"><i class="fa fa-map-marker"></i>@a.Region</span>
+                    </div>
+
+                    @* Dos fechas distintas con su propia etiqueta: la última
+                       solicitud que presentó y la última vez que se le consultó por
+                       este chat. Se guardan en UTC; se enseñan en hora de Ecuador. *@
+                    <div class="cc-af-datos">
+                        <div class="cc-af-dato">
+                            <span>N.&ordm; de contrato</span>
+                            <b>@a.Contrato</b>
+                        </div>
+                        <div class="cc-af-dato">
+                            <span>Solicitudes</span>
+                            <b>@a.Solicitudes @if (a.UltimaSolicitud is DateTime us) {<small>· última @app_ocr_ai_models.Services.HoraEcuador.DeUtc(us).ToString("dd/MM/yy")</small>}</b>
+                        </div>
+                        <div class="cc-af-dato is-ancho @(a.UltimaConsulta.HasValue ? "" : "is-nunca")">
+                            <span>Última consulta por el chat</span>
+                            <b>@(a.UltimaConsulta is DateTime uc ? app_ocr_ai_models.Services.HoraEcuador.DeUtc(uc).ToString("dd/MM/yyyy HH:mm") : "Nunca se le ha consultado")</b>
+                        </div>
+                    </div>
+
+                    <div class="cc-af-pie">
+                        <span class="cc-af-ir"><i class="fa fa-comments" data-st-giro></i> Consultar <i class="fa fa-arrow-right"></i></span>
+                    </div>
+                </a>
+            }
+        </div>
+        }
+    </div>
+}
+else
+{
+<div class="cc-caja">
+    <div class="cc-cab">
+      <div class="cc-cab-fila">
+        <div>
+        <h2>@Model.NombrePaciente</h2>
+        <p>Consulta sobre su cobertura</p>
+
+        @* Los datos del contrato como en el carnet: etiqueta y dato. En una
+           linea corrida hay que leerla entera para encontrar el numero, y el
+           numero es lo que se busca. *@
+        <div class="cc-datos">
+            @if (!string.IsNullOrWhiteSpace(Model.NumeroContrato))
+            {
+                <div class="cc-dato">
+                    <span class="et">Contrato</span>
+                    <span class="va">@Model.NumeroContrato</span>
+                </div>
+            }
+            @* El PRODUCTO decide de que contrato se le habla: un IND y un TRK no
+               tienen ni las mismas coberturas ni el mismo anexo. *@
+            @if (!string.IsNullOrWhiteSpace(Model.CodigoProducto))
+            {
+                <div class="cc-dato">
+                    <span class="et">Producto</span>
+                    <span class="va">@Model.CodigoProducto</span>
+                </div>
+            }
+            @if (!string.IsNullOrWhiteSpace(Model.NombrePlan) || !string.IsNullOrWhiteSpace(Model.CodigoPlan))
+            {
+                <div class="cc-dato ancho">
+                    <span class="et">Plan</span>
+                    <span class="va">@(string.IsNullOrWhiteSpace(Model.NombrePlan) ? Model.CodigoPlan : Model.NombrePlan)@(Model.VersionPlan.HasValue ? $" · v{Model.VersionPlan}" : "")</span>
+                </div>
+            }
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(Model.PlanConsultado))
+        {
+            <div class="cc-otroplan">
+                <i class="fa fa-exchange"></i>
+                Está consultando el plan <strong>@Model.PlanConsultado</strong>, que
+                <strong>no es el suyo</strong> (@Model.CodigoPlan).
+                <a asp-area="Studio" asp-controller="ChatCliente" asp-action="Index"
+                   asp-route-caseCode="@Model.CaseCode">volver a su plan</a>
+            </div>
+        }
+        else
+        {
+            <details class="cc-cambiar">
+                <summary>Consultar sobre otro plan</summary>
+                <form method="get" asp-area="Studio" asp-controller="ChatCliente" asp-action="Index">
+                    <input type="hidden" name="caseCode" value="@Model.CaseCode" />
+                    <input name="plan" type="text" placeholder="Código de plan, p. ej. N4-D-C" />
+                    <button type="submit">Consultar ese plan</button>
+                    <span>Para comparar. Se avisa en pantalla de que no es el suyo.</span>
+                </form>
+            </details>
+        }
+        </div>
+        <button type="button" class="cc-bajar" id="ccBajar" title="Guardar en texto">
+            <i class="fa fa-download"></i> Texto
+        </button>
+        <button type="button" class="cc-bajar" id="ccPdf" title="Guardar en PDF">
+            <i class="fa fa-file-pdf-o"></i> PDF
+        </button>
+      </div>
+    </div>
+
+    @* Empezar de cero, o volver a una de antes. Antes era UN hilo infinito por
+       afiliado: al atenderle otra vez aparecia debajo la charla del mes pasado. *@
+    <div class="cc-conv">
+        <a class="nueva" asp-action="Index" asp-route-caseCode="@Model.CaseCode"
+           asp-route-conv="nueva" asp-route-plan="@Model.PlanConsultado">
+            <i class="fa fa-plus"></i> Nueva consulta
+        </a>
+        <span class="cual">Consulta n.º @Model.Conversacion</span>
+    </div>
+
+    @if (Model.Conversaciones.Count > 0)
+    {
+        <details class="cc-antes">
+            <summary><i class="fa fa-history"></i> Consultas anteriores (@Model.Conversaciones.Count)</summary>
+            <ol>
+                @foreach (var c in Model.Conversaciones)
+                {
+                    <li class="@(c.Numero == Model.Conversacion ? "actual" : "")">
+                        @if (c.Numero == Model.Conversacion)
+                        {
+                            <text>N.º @c.Numero — está viéndola</text>
+                        }
+                        else
+                        {
+                            <a asp-action="Index" asp-route-caseCode="@Model.CaseCode"
+                               asp-route-conv="@c.Numero" asp-route-plan="@Model.PlanConsultado">
+                                N.º @c.Numero@(string.IsNullOrWhiteSpace(c.Sobre) ? "" : " — " + (c.Sobre!.Length > 58 ? c.Sobre[..58] + "…" : c.Sobre))
+                            </a>
+                        }
+                        <span class="meta">@c.Turnos @(c.Turnos == 1 ? "pregunta" : "preguntas") · @c.Cuando?.ToString("dd/MM/yyyy")</span>
+                    </li>
+                }
+            </ol>
+        </details>
+    }
+
+    <div class="cc-hilo" id="ccHilo">
+        @if (Model.Hilo.Count == 0)
+        {
+            <div class="cc-msg es-ella">Buenos días. Puedo consultarle lo de su contrato: qué le cubre su plan, en qué van sus autorizaciones y reembolsos, dónde atenderse, y qué dice su contrato y en qué página lo dice. ¿Qué necesita saber?<br><small>Si se siente mal ahora, vaya a la emergencia más cercana o llame al 6020920.</small></div>
+        }
+        else
+        {
+            @* La conversación de antes. Sale de StepExecution, donde ya se
+               guardaba cada turno: al volver, sigue donde la dejó. *@
+            foreach (var t in Model.Hilo)
+            {
+                <div class="cc-msg es-yo">@t.Pregunta</div>
+                <div class="cc-msg es-ella" data-md="@t.Respuesta"></div>
+            }
+        }
+    </div>
+
+    <div class="cc-pie">
+        @* Una por cada motivo por el que más llaman al call center (Zendesk, jun-sep
+           2026), de mayor a menor. Vitality y el certificado solo a los productos que
+           los tienen: a quien no puede pedirlos no se le ofrecen. *@
+        @{
+            var prodIdeas = (Model.CodigoProducto ?? "").Trim().ToUpperInvariant();
+            var sinProducto = prodIdeas.Length == 0;
+            var conVitality = sinProducto || prodIdeas is "IND" or "ONC" or "XPR" or "COR";
+            var conCertificado = sinProducto || prodIdeas is "IND" or "ONC" or "XPR" or "PCA";
+        }
+        @* Un panel que se sube y se oculta: fijas encima del cuadro le quitaban espacio a la conversación. *@
+        <div class="cc-ideas-panel is-abierto" id="ccIdeasPanel">
+        <button type="button" class="cc-ideas-asa" id="ccIdeasAsa" aria-expanded="true" aria-controls="ccIdeasCuerpo">
+            <span class="cc-ideas-raya" aria-hidden="true"></span>
+            <span class="cc-ideas-asa-txt"><i class="fa fa-lightbulb-o" aria-hidden="true"></i> <span id="ccIdeasAsaTxt">Ocultar las preguntas sugeridas</span> <i class="fa fa-angle-up cc-ideas-flecha" aria-hidden="true"></i></span>
+        </button>
+        <div class="cc-ideas-cuerpo" id="ccIdeasCuerpo"><div>
+        <div class="cc-ideas" id="ccIdeas">
+            <button type="button" class="cc-idea">¿Cuánto me cubren las medicinas y los exámenes?</button>
+            <button type="button" class="cc-idea">¿En qué va mi autorización?</button>
+            <button type="button" class="cc-idea">¿Dónde me puedo hacer un examen?</button>
+            @if (conVitality)
+            {
+                <button type="button" class="cc-idea">¿Cómo me registro en la App Vitality?</button>
+            }
+            <button type="button" class="cc-idea">¿Por qué me pagaron menos en mi reembolso?</button>
+            <button type="button" class="cc-idea">¿Qué no me cubre mi contrato?</button>
+            <button type="button" class="cc-idea">Explíqueme mi carta de cobertura</button>
+            @if (conCertificado)
+            {
+                <button type="button" class="cc-idea">Necesito mi certificado de cobertura</button>
+            }
+        </div>
+        </div></div>
+        </div>
+        @* Los documentos elegidos esperan aquí a que la persona escriba qué quiere saber de ellos. *@
+        <div class="cc-adjuntos" id="ccAdjuntos" hidden></div>
+        <div class="cc-fila">
+            @* Un papel que no entiende: la liquidacion, la carta de cobertura.
+               Se lee, se identifica y se le explica CONTRA LA BASE, no contra la
+               foto. *@
+            <input type="file" id="ccArchivo" style="display:none" multiple
+                   accept=".pdf,.jpg,.jpeg,.png,.heic,.heif,.webp,.tif,.tiff" />
+            <button type="button" class="cc-clip" id="ccClip"
+                    title="Adjuntar una liquidación o una carta para preguntar sobre ella">
+                <i class="fa fa-paperclip"></i>
+            </button>
+            <textarea id="ccTexto" rows="1" maxlength="600"
+                      placeholder="Escriba su pregunta…" aria-label="Su pregunta"></textarea>
+            <button type="button" class="cc-enviar" id="ccEnviar">Enviar</button>
+        </div>
+    </div>
+</div>
+
+@* El visor de la carta. Vacio hasta que se pide una: el iframe se rellena al
+   abrirlo para no pedirle a Armonix un PDF que nadie ha mirado. *@
+<aside class="cc-visor" id="ccVisor" aria-hidden="true" aria-label="Carta de autorización">
+    <div class="cc-visor-asa" id="ccVisorAsa" title="Arrastre para ajustar el ancho · doble clic: ancho normal"></div>
+    <div class="cc-visor-cab">
+        <h3 id="ccVisorTitulo">Carta de autorización</h3>
+        <span class="sep"></span>
+        <a id="ccVisorBajar" href="#" target="_blank" rel="noopener">
+            <i class="fa fa-download"></i> Descargar
+        </a>
+        <button type="button" id="ccVisorCerrar" title="Cerrar (Esc)">
+            <i class="fa fa-times"></i> Cerrar
+        </button>
+    </div>
+    <div class="cc-visor-cuerpo">
+        <div class="cc-visor-esperando" id="ccVisorEsperando">
+            <span class="cc-puntos"><span></span><span></span><span></span></span>
+            Trayendo la carta…
+        </div>
+        <iframe id="ccVisorMarco" title="Carta de autorización"></iframe>
+        @* El contrato y el anexo del plan se ven con el mismo visor de Auditoría:
+           abre en la página citada y marca el texto. Una carta sigue yendo al iframe. *@
+        <div class="cc-visor-pdf" id="ccVisorPdf" hidden></div>
+    </div>
+</aside>
+
+@Html.AntiForgeryToken()
+
+<link rel="stylesheet" href="~/css/app/st-pdf-viewer.css" asp-append-version="true" />
+<script src="~/lib/pdfjs/pdf.min.js"></script>
+<script src="~/js/app/st-pdf-viewer.js" asp-append-version="true"></script>
+<script src="~/js/app/st-markdown.js" asp-append-version="true"></script>
+<script>
+(function () {
+    'use strict';
+    var hilo   = document.getElementById('ccHilo');
+    var texto  = document.getElementById('ccTexto');
+    var boton  = document.getElementById('ccEnviar');
+    var caso   = '@Model.CaseCode';
+
+    // El enlace de la carta lo arma el renderizador, y necesita saber de quien
+    // es el caso: la identidad la pone la pantalla, nunca el texto del modelo.
+    if (window.StMarkdown) StMarkdown.caso = caso;
+
+    // En segundo plano: que el contrato y el anexo de su plan ya estén leídos
+    // cuando pregunte por ellos. La primera vez tarda unos 20 s; sin esto los
+    // esperaba él.
+    if (caso && caso !== '00000000-0000-0000-0000-000000000000') {
+        setTimeout(function () {
+            fetch('@Url.Action("PrecalentarContrato", "ChatCliente", new { area = "Studio" })?caseCode='
+                  + encodeURIComponent(caso), { method: 'POST', credentials: 'same-origin' })
+                .catch(function () { });
+        }, 1500);
+    }
+
+    /* ── Abrir la carta en el visor ───────────────────────────────────────
+       Los enlaces los escribe el modelo dentro de su respuesta, asi que no se
+       les puede poner un manejador al crearlos: se escucha en el hilo entero y
+       se mira si lo pulsado es un enlace de carta. Asi vale igual para los
+       mensajes de ahora y para los que se pinten despues. */
+    var visor      = document.getElementById('ccVisor');
+    var marco      = document.getElementById('ccVisorMarco');
+    var esperando  = document.getElementById('ccVisorEsperando');
+    var visorTit   = document.getElementById('ccVisorTitulo');
+    var visorBajar = document.getElementById('ccVisorBajar');
+
+    var hostPdf  = document.getElementById('ccVisorPdf');
+    var visorPdf = null;
+
+    // Carta, certificado y mapa van en el iframe; el contrato, en el visor de PDF.
+    function modoMarco() { hostPdf.hidden = true; marco.hidden = false; }
+
+    function mostrarPanel() {
+        visor.classList.add('abierto');
+        visor.setAttribute('aria-hidden', 'false');
+        document.body.classList.add('cc-con-visor');
+    }
+
+    /* La cita del contrato: el visor abre en la página y marca el comienzo del
+       texto citado. El documento lo decide el servidor por el caso; el enlace
+       solo dice si es el anexo del plan o el contrato. */
+    function abrirDocumento(href) {
+        var u;
+        try { u = new URL(href, location.href); } catch (e) { return; }
+        var doc = u.searchParams.get('doc') === 'plan' ? 'plan' : 'contrato';
+        var pagina = parseInt(u.searchParams.get('pagina') || '1', 10) || 1;
+        var cita = u.searchParams.get('texto') || '';
+        var archivo = '@Url.Action("DocumentoArchivo", "ChatCliente", new { area = "Studio" })'
+                    + '?doc=' + doc + '&caseCode=' + encodeURIComponent(caso);
+        visorTit.textContent = (doc === 'plan' ? 'Anexo de su plan' : 'Su contrato') + ' · pág. ' + pagina;
+        visorBajar.href = archivo + '&descargar=1';
+        visorBajar.innerHTML = '<i class="fa fa-download"></i> Descargar';
+        mostrarPanel();
+        if (!window.StPdfViewer) {            // sin el visor, el del navegador en esa página
+            modoMarco();
+            marco.src = archivo + '#page=' + pagina;
+            return;
+        }
+        marco.src = 'about:blank';
+        marco.hidden = true;
+        esperando.classList.add('oculto');
+        hostPdf.hidden = false;
+        if (!visorPdf) visorPdf = StPdfViewer.create(hostPdf, {});
+        // El nombre tiene que terminar en .pdf: el visor decide por él si es un PDF o una imagen.
+        visorPdf.abrir({ url: archivo, nombre: (doc === 'plan' ? 'anexo-del-plan' : 'contrato') + '.pdf',
+                         pagina: pagina, evidencia: cita || null });
+    }
+
+    /* El ancho del panel, ajustable y recordado. */
+    var ANCHO_KEY = 'ccVisorAncho';
+    function ponerAncho(px) {
+        var max = Math.max(380, Math.round(window.innerWidth * 0.8));
+        var w = Math.min(max, Math.max(380, Math.round(px)));
+        document.documentElement.style.setProperty('--cc-vw', w + 'px');
+        return w;
+    }
+    try { var guardado = parseInt(localStorage.getItem(ANCHO_KEY), 10); if (guardado) ponerAncho(guardado); } catch (e) { }
+    var asa = document.getElementById('ccVisorAsa');
+    asa.addEventListener('pointerdown', function (ev) {
+        ev.preventDefault();
+        try { asa.setPointerCapture(ev.pointerId); } catch (e) { }
+        visor.classList.add('arrastrando');
+        var ultimo = null;
+        function mover(e) { ultimo = ponerAncho(window.innerWidth - e.clientX); }
+        function soltar() {
+            visor.classList.remove('arrastrando');
+            asa.removeEventListener('pointermove', mover);
+            asa.removeEventListener('pointerup', soltar);
+            if (ultimo) { try { localStorage.setItem(ANCHO_KEY, String(ultimo)); } catch (e) { } }
+            // El PDF se reacomoda al ancho nuevo.
+            if (visorPdf && visorPdf.doc && visorPdf.ajustarAncho) visorPdf._relayout();
+        }
+        asa.addEventListener('pointermove', mover);
+        asa.addEventListener('pointerup', soltar);
+    });
+    asa.addEventListener('dblclick', function () {
+        ponerAncho(620);
+        try { localStorage.removeItem(ANCHO_KEY); } catch (e) { }
+        if (visorPdf && visorPdf.doc && visorPdf.ajustarAncho) visorPdf._relayout();
+    });
+
+    /* Un enlace a un documento (el PDF del anexo o del contrato que trae una
+       herramienta, «Ver las condiciones de su plan») se abre en el panel, no en otra
+       pestaña. Si es el anexo o el contrato de ESTE caso, con el visor del contrato;
+       si no, tal cual en el panel. */
+    function abrirEnlaceDocumento(href) {
+        var urlTipo = '@Url.Action("DocumentoDeUrl", "ChatCliente", new { area = "Studio" })'
+                    + '?caseCode=' + encodeURIComponent(caso) + '&url=' + encodeURIComponent(href);
+        fetch(urlTipo, { credentials: 'same-origin' })
+            .then(function (r) { return r.ok ? r.json() : {}; })
+            .catch(function () { return {}; })
+            .then(function (j) {
+                if (j && (j.doc === 'plan' || j.doc === 'contrato')) {
+                    abrirDocumento('/Studio/ChatCliente/Documento?doc=' + j.doc + '&pagina=1');
+                    return;
+                }
+                modoMarco();
+                visorTit.textContent = 'Documento';
+                visorBajar.href = href;
+                visorBajar.innerHTML = '<i class="fa fa-external-link"></i> Abrir aparte';
+                esperando.classList.remove('oculto');
+                marco.src = href;
+                mostrarPanel();
+            });
+    }
+
+    function abrirCertificado(href) {
+        modoMarco();
+        visorTit.textContent = 'Su certificado';
+        visorBajar.href = href + '&descargar=1';
+        visorBajar.innerHTML = '<i class="fa fa-download"></i> Descargar';
+        esperando.classList.remove('oculto');
+        marco.src = href + '#toolbar=1&navpanes=0&view=FitH';
+        mostrarPanel();
+    }
+
+    function abrirCarta(href, numero) {
+        modoMarco();
+        visorTit.textContent = numero ? ('Carta de la autorización ' + numero)
+                                      : 'Carta de autorización';
+        visorBajar.href = href + '&descargar=1';
+        visorBajar.innerHTML = '<i class="fa fa-download"></i> Descargar';
+        esperando.classList.remove('oculto');
+        // El visor del navegador abre con el panel de miniaturas y al 40%: en
+        // 620 px la carta se queda ilegible, que es justo lo que se venia a
+        // resolver. Se le pide sin miniaturas y ajustada al ancho. Si algun
+        // navegador ignora estos parametros, los ignora y ya: no rompe nada.
+        marco.src = href + '#toolbar=1&navpanes=0&view=FitH';
+        visor.classList.add('abierto');
+        visor.setAttribute('aria-hidden', 'false');
+        document.body.classList.add('cc-con-visor');
+    }
+
+    function abrirCartaLiquidacion(href, sobre) {
+        modoMarco();
+        visorTit.textContent = sobre ? ('Carta de liquidación ' + sobre)
+                                     : 'Carta de liquidación';
+        visorBajar.href = href + '&descargar=1';
+        visorBajar.innerHTML = '<i class="fa fa-download"></i> Descargar';
+        esperando.classList.remove('oculto');
+        marco.src = href + '#toolbar=1&navpanes=0&view=FitH';
+        visor.classList.add('abierto');
+        visor.setAttribute('aria-hidden', 'false');
+        document.body.classList.add('cc-con-visor');
+    }
+
+    function cerrarCarta() {
+        visor.classList.remove('abierto');
+        visor.setAttribute('aria-hidden', 'true');
+        document.body.classList.remove('cc-con-visor');
+        // Se vacia al cerrar: un PDF de 80 KB por carta abierta se queda en
+        // memoria si no, y al reabrir conviene que vuelva a pedirse.
+        marco.src = 'about:blank';
+        // El visor del contrato se queda armado: si vuelve a citarlo, abre al instante.
+        hostPdf.hidden = true;
+    }
+
+    marco.addEventListener('load', function () {
+        if (marco.src && marco.src !== 'about:blank') esperando.classList.add('oculto');
+    });
+
+    /* Abrir el mapa en el MISMO visor de la carta: es el mismo gesto -mirar algo
+       al lado sin perder la conversacion- y no hay razon para dos paneles. */
+    function abrirMapa(direccion) {
+        modoMarco();
+        visorTit.textContent = 'Cómo llegar';
+        visorBajar.href = 'https://www.google.com/maps/search/?api=1&query='
+                        + encodeURIComponent(direccion + ', Ecuador');
+        visorBajar.innerHTML = '<i class="fa fa-external-link"></i> Abrir en Maps';
+        esperando.classList.remove('oculto');
+        marco.src = 'https://maps.google.com/maps?output=embed&z=16&q='
+                  + encodeURIComponent(direccion + ', Ecuador');
+        visor.classList.add('abierto');
+        visor.setAttribute('aria-hidden', 'false');
+        document.body.classList.add('cc-con-visor');
+    }
+
+    hilo.addEventListener('click', function (ev) {
+        var mapa = ev.target.closest ? ev.target.closest('a.md-mapa') : null;
+        if (mapa) {
+            ev.preventDefault();
+            abrirMapa(mapa.getAttribute('data-mapa') || '');
+            return;
+        }
+        var a = ev.target.closest ? ev.target.closest('a') : null;
+        if (!a || !a.getAttribute('href')) return;
+        var href = a.getAttribute('href');
+        // La carta de LIQUIDACION: mismo gesto -verla al lado sin salir del
+        // chat-, en el mismo visor. Abre el PDF inline; el boton Descargar del
+        // visor le agrega &descargar=1 para bajarlo. Se acepta la ruta venga
+        // RELATIVA o como URL completa -el modelo la escribe de las dos formas-,
+        // por eso se busca la ruta EN CUALQUIER posicion, no solo al inicio.
+        // La cita del contrato: venga relativa o como URL completa, se abre en el
+        // visor con el caso de ESTA pantalla, no con el que traiga el enlace.
+        if (href.indexOf('/Studio/ChatCliente/Documento?') >= 0) {
+            ev.preventDefault();
+            abrirDocumento(href);
+            return;
+        }
+        if (href.indexOf('/Studio/ChatCliente/Certificado?numero=') >= 0) {
+            ev.preventDefault();
+            abrirCertificado(href);
+            return;
+        }
+        if (href.indexOf('/Studio/ChatCliente/CartaLiquidacion?numeroSobre=') >= 0) {
+            ev.preventDefault();
+            var ms = href.match(/numeroSobre=(NA-\d+)/);
+            abrirCartaLiquidacion(href, ms ? ms[1] : '');
+            return;
+        }
+        // Un PDF o un documento de Saludsa que trae una herramienta: al panel.
+        if (/^https?:\/\//i.test(href) && (/\.pdf(?:[?#]|$)/i.test(href) || /(^|\.)saludsa\.com(\.ec)?$/i.test((function () {
+                try { return new URL(href).hostname; } catch (e) { return ''; } })()))) {
+            ev.preventDefault();
+            abrirEnlaceDocumento(href);
+            return;
+        }
+        if (href.indexOf('/Studio/ChatCliente/Carta?id=') !== 0) return;   // otro enlace
+        ev.preventDefault();
+
+        // El numero del titulo sale de la FILA, no del enlace. El enlace lleva
+        // el Id interno de la autorizacion -4879459-, y el afiliado conoce el
+        // numero -6399932-, que es el que tiene delante en la tabla y el que le
+        // piden por telefono. Ensenarle el id interno es ensenarle un dato que
+        // no es suyo ni le sirve.
+        //
+        // El prompt manda poner el numero en la PRIMERA columna. Si aun asi no
+        // sale un numero de ahi, el titulo va sin el: mejor generico que
+        // equivocado.
+        var fila = a.closest ? a.closest('tr') : null;
+        var primera = fila && fila.cells.length ? fila.cells[0].textContent.trim() : '';
+        abrirCarta(href, /^[0-9]{4,12}$/.test(primera) ? primera : '');
+    });
+
+    document.getElementById('ccVisorCerrar').addEventListener('click', cerrarCarta);
+    document.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Escape' && visor.classList.contains('abierto')) cerrarCarta();
+    });
+    var url    = '@Url.Action("Preguntar", "ChatCliente", new { area = "Studio" })';
+    var urlProgreso = '@Url.Action("Progreso", "ChatCliente", new { area = "Studio" })';
+    var ocupado = false;
+
+    function token() {
+        var i = document.querySelector('input[name="__RequestVerificationToken"]');
+        return i ? i.value : '';
+    }
+
+    function esc(s) {
+        var d = document.createElement('div');
+        d.textContent = s == null ? '' : s;
+        return d.innerHTML;
+    }
+
+    /* La respuesta se formatea; lo que escribio el afiliado, NO.
+       Formatear su texto seria interpretar lo que escribio, y un asterisco suyo
+       no es una negrita. */
+    /* ── El globo de espera ───────────────────────────────────────────────
+       Se sondea Progreso mientras el modelo trabaja. No hace falta streaming:
+       el ejecutor escribe una fila en ToolInvocation por cada llamada en cuanto
+       empieza, asi que la lista ya existe en la base; aqui solo se mira.
+
+       Cada segundo, que es el ritmo al que aparecen las tools. Mas rapido seria
+       machacar la base para ver lo mismo. */
+    var ICONOS = { ok: 'fa-check', atencion: 'fa-exclamation', fallo: 'fa-times',
+                   neutro: 'fa-circle-o-notch fa-spin' };
+
+    /* Adonde se lleva la vista cuando llega una respuesta.
+
+       Antes se bajaba del todo -scrollTop = scrollHeight-, y con una respuesta
+       larga el afiliado aterrizaba en la ULTIMA linea: tenia que subir a mano
+       para empezar a leer. Nestor: "al llegar al chat baja completamente abajo,
+       cuando debe ponerse justo despues de la consulta que se hace para que
+       empiece a leer".
+
+       Asi que se lleva arriba SU PREGUNTA, y la respuesta queda justo debajo,
+       empezando por el principio. Si la respuesta es corta y cabe entera, se
+       baja del todo como antes: dejar hueco en blanco abajo se ve roto. */
+    function irALaRespuesta() {
+        var mias = hilo.querySelectorAll('.es-yo');
+        var ultima = mias.length ? mias[mias.length - 1] : null;
+        if (!ultima) { hilo.scrollTop = hilo.scrollHeight; return; }
+
+        // Medido con rectangulos relativos al hilo: offsetTop se cuenta contra el
+        // ancestro POSICIONADO, no contra el hilo, y puede correrse.
+        var destino = hilo.scrollTop + ultima.getBoundingClientRect().top - hilo.getBoundingClientRect().top - 8;
+        // Nunca mas alla del final: si se pasa, el navegador lo recorta solo y
+        // el resultado seria el mismo salto de antes.
+        hilo.scrollTop = Math.min(destino, hilo.scrollHeight - hilo.clientHeight);
+    }
+
+    function globoEspera() {
+        var d = document.createElement('div');
+        d.className = 'cc-espera';
+        d.innerHTML = '<span class="cc-puntos"><span></span><span></span><span></span></span> '
+                    + 'Consultando sus datos…<ul class="cc-pasos"></ul>';
+        hilo.appendChild(d);
+        hilo.scrollTop = hilo.scrollHeight;
+
+        var lista = d.querySelector('.cc-pasos');
+        var vistos = {};
+        var timer = setInterval(function () {
+            fetch(urlProgreso + '?caseCode=' + encodeURIComponent(caso), { cache: 'no-store' })
+                .then(function (r) { return r.json(); })
+                .then(function (p) {
+                    if (!p || !p.ok || !p.pasos) return;
+                    p.pasos.forEach(function (x) {
+                        /* Una fila se repinta cuando termina -entra sin fin y
+                           vuelve con veredicto-, asi que se indexa por id. */
+                        var li = vistos[x.id];
+                        if (!li) {
+                            li = document.createElement('li');
+                            vistos[x.id] = li;
+                            lista.appendChild(li);
+                        }
+                        var tono = x.tono || 'neutro';
+                        li.className = (tono === 'neutro') ? 'corriendo' : tono;
+                        li.innerHTML =
+                            '<i class="ic fa ' + (ICONOS[tono] || ICONOS.neutro) + '"></i>'
+                          + '<span></span>'
+                          + (x.segundos != null ? '<span class="seg">' + x.segundos + 's</span>' : '');
+                        li.querySelector('span').textContent =
+                            x.resultado ? (x.que + ' · ' + x.resultado) : x.que;
+                    });
+                    hilo.scrollTop = hilo.scrollHeight;
+                })
+                .catch(function () { /* un sondeo fallido no rompe la espera */ });
+        }, 1000);
+
+        d.parar = function () { clearInterval(timer); d.remove(); };
+        return d;
+    }
+
+    /* La barra de la liquidacion (como la carta): el modelo pone el MONTO de cada tramo
+       (reembolsado, copago, no cubierto, deducible, copago de servicio) y aqui se reparte
+       el ancho en proporcion y se arma la leyenda. El ancho lo decide esta pantalla, no
+       el modelo. */
+    var TRAMOS = { 'md-seg-reembolso': 'Lo que recibe', 'md-seg-copago': 'Su copago',
+                   'md-seg-nocubierto': 'No cubierto', 'md-seg-deducible': 'Deducible', 'md-seg-servicio': 'Copago de servicio' };
+    function monto(txt) {
+        var s = (txt || '').replace(/[^0-9.,]/g, '');
+        if (/,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');   // 1.234,56
+        else s = s.replace(/,/g, '');                                         // 1,234.56
+        var n = parseFloat(s);
+        return isNaN(n) ? 0 : n;
+    }
+    function pintarBarras(raiz) {
+        Array.prototype.forEach.call(raiz.querySelectorAll('.md-barra'), function (barra) {
+            if (barra.getAttribute('data-lista')) return;
+            barra.setAttribute('data-lista', '1');
+            var tramos = Array.prototype.filter.call(barra.children, function (t) { return TRAMOS[t.className]; });
+            var montos = tramos.map(function (t) { return monto(t.textContent); });
+
+            /* El tramo azul es lo que llega a su cuenta. Si el texto trae el
+               reembolsado ANTES del copago de servicio (recibe + servicio), la
+               barra cuenta el servicio dos veces y suma mas que lo presentado:
+               NA-2979944 daba 24,50 + 10,50 + 65 + 3,38 = 103,38 sobre 100. Se
+               corrige con la cifra grande de la misma burbuja. */
+            var caja = barra.closest('.cc-msg') || raiz;
+            var grande = caja.querySelector('.md-recibe .md-valor');
+            var recibe = grande ? monto(grande.textContent) : 0;
+            var iR = -1, iS = -1;
+            tramos.forEach(function (t, i) {
+                if (t.className === 'md-seg-reembolso') iR = i;
+                if (t.className === 'md-seg-servicio') iS = i;
+            });
+            if (iR >= 0 && iS >= 0 && recibe && Math.abs(montos[iR] - montos[iS] - recibe) < 0.015) {
+                montos[iR] = recibe;
+                tramos[iR].textContent = grande.textContent.replace('US$', '').trim();
+            }
+
+            var total = montos.reduce(function (a, b) { return a + b; }, 0);
+            if (!total) return;
+            var ley = document.createElement('div');
+            ley.className = 'md-leyenda';
+            tramos.forEach(function (t, i) {
+                if (!montos[i]) { t.style.display = 'none'; return; }
+                t.style.flexGrow = montos[i];
+                if (montos[i] * 100 / total < 9) t.classList.add('md-angosto');   // no cabe el numero
+                t.title = TRAMOS[t.className.split(' ')[0]] + ': ' + t.textContent.trim();
+                var e = document.createElement('span');
+                e.className = t.className.split(' ')[0];
+                e.textContent = TRAMOS[e.className] + ' ' + t.textContent.trim();
+                ley.appendChild(e);
+            });
+            barra.parentNode.insertBefore(ley, barra.nextSibling);
+        });
+    }
+
+    window.ccPintarBarras = pintarBarras;   // para verificar la pieza sin un chat real
+
+    function burbuja(clase, contenido, reintentar) {
+        var d = document.createElement('div');
+        d.className = 'cc-msg ' + clase;
+        if (clase === 'es-ella' && window.StMarkdown) { d.innerHTML = StMarkdown.render(contenido); pintarBarras(d); }
+        else d.textContent = contenido;
+
+        /* Un error sin salida obliga a volver a teclear la pregunta. El boton
+           la recuerda: se pulsa y se reintenta la MISMA, sin escribirla otra
+           vez. Al reintentar se borra el error, para que no queden dos globos
+           rojos de la misma pregunta. */
+        if (clase === 'es-mal' && reintentar) {
+            var b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'cc-reintentar';
+            b.innerHTML = '<i class="fa fa-refresh"></i> Volver a intentarlo';
+            b.addEventListener('click', function () {
+                d.remove();
+                preguntar(reintentar);
+            });
+            d.appendChild(document.createElement('br'));
+            d.appendChild(b);
+        }
+
+        hilo.appendChild(d);
+        irALaRespuesta();
+        return d;
+    }
+
+    /* El hilo que vino del servidor: se guarda en data-md para no meter HTML
+       desde Razor, y se formatea aqui con las mismas reglas. */
+    Array.prototype.forEach.call(hilo.querySelectorAll('[data-md]'), function (el) {
+        el.innerHTML = window.StMarkdown
+            ? StMarkdown.render(el.getAttribute('data-md'))
+            : StMarkdown.escapar(el.getAttribute('data-md'));
+        el.removeAttribute('data-md');
+        pintarBarras(el);
+    });
+    irALaRespuesta();
+
+    /* Descargar la consulta.
+       El afiliado quiere poder guardarla o adjuntarla a un correo. Va en texto
+       plano y con fecha: es lo que se abre en cualquier sitio y lo que se puede
+       reenviar sin depender de esta pantalla. */
+    /* PDF: sin libreria en el servidor, se usa la impresion del navegador, que
+       ya sabe hacer "Guardar como PDF". El @@media print de arriba deja solo la
+       conversacion. Es una dependencia menos que mantener y sale igual. */
+    document.getElementById('ccPdf').addEventListener('click', function () { window.print(); });
+
+    /* ── Subir un documento ───────────────────────────────────────────────
+       Va por el MISMO camino que una pregunta escrita: el servidor le pasa el
+       OCR al agente y este identifica que es, busca el numero en la base y lo
+       explica. Aqui solo se manda el fichero y se pinta lo que vuelve.
+
+       Elegir el archivo NO lo envia: queda adjunto encima del cuadro para que
+       la persona escriba que quiere saber de el («¿por qué me pagaron menos?»).
+       Se envia con Enviar, con o sin pregunta. Antes salia solo al elegirlo y
+       la respuesta explicaba el papel entero, no lo que la persona preguntaba. */
+    var urlSubir = '@Url.Action("SubirDocumento", "ChatCliente", new { area = "Studio" })';
+    var campoArchivo = document.getElementById('ccArchivo');
+    var cajaAdjuntos = document.getElementById('ccAdjuntos');
+    var adjuntos = [];
+    var placeholderNormal = texto.getAttribute('placeholder');
+    // Los mismos topes que el servidor: 5 documentos y 25 MB entre todos (más arriba, el
+    // servidor web corta el envío con un error que la persona no entendería).
+    var MAX_DOCS = @app_ocr_ai_models.Areas.Studio.Controllers.ChatClienteController.MaxDocumentosPorEnvio;
+    var MAX_BYTES = 25 * 1024 * 1024;
+
+    function pintarAdjuntos() {
+        cajaAdjuntos.innerHTML = '';
+        adjuntos.forEach(function (f, i) {
+            var c = document.createElement('span');
+            c.className = 'cc-adjunto';
+            c.innerHTML = '<i class="fa fa-paperclip" aria-hidden="true"></i><span class="cc-adjunto-nombre"></span>'
+                        + '<button type="button" class="cc-adjunto-quitar" title="Quitar este documento" aria-label="Quitar este documento"><i class="fa fa-times"></i></button>';
+            c.querySelector('.cc-adjunto-nombre').textContent = f.name;
+            c.querySelector('button').addEventListener('click', function () {
+                adjuntos.splice(i, 1);
+                pintarAdjuntos();
+                texto.focus({ preventScroll: true });
+            });
+            cajaAdjuntos.appendChild(c);
+        });
+        cajaAdjuntos.hidden = adjuntos.length === 0;
+        texto.setAttribute('placeholder', adjuntos.length === 0 ? placeholderNormal
+            : '¿Qué quiere saber de ' + (adjuntos.length === 1 ? 'este documento' : 'estos documentos') + '? (puede enviarlos sin escribir nada)');
+    }
+
+    document.getElementById('ccClip').addEventListener('click', function () {
+        if (!ocupado) campoArchivo.click();
+    });
+
+    campoArchivo.addEventListener('change', function () {
+        var nuevos = Array.prototype.slice.call(campoArchivo.files || []);
+        campoArchivo.value = '';           // para poder elegir el MISMO fichero otra vez
+        if (!nuevos.length || ocupado) return;
+
+        // Se suman a los ya elegidos (se pueden ir agregando de a uno), sin repetir.
+        var aviso = null;
+        nuevos.forEach(function (f) {
+            if (adjuntos.some(function (a) { return a.name === f.name && a.size === f.size; })) return;
+            if (adjuntos.length >= MAX_DOCS) { aviso = 'Puedo leer hasta ' + MAX_DOCS + ' documentos a la vez. Mándeme los demás en otro mensaje.'; return; }
+            var total = adjuntos.reduce(function (s, a) { return s + a.size; }, 0);
+            if (total + f.size > MAX_BYTES) { aviso = 'Entre todos pesan demasiado (máximo 25 MB). Mande fotos o PDF más ligeros, o en otro mensaje.'; return; }
+            adjuntos.push(f);
+        });
+        if (aviso) burbuja('es-mal', aviso);
+        pintarAdjuntos();
+        if (adjuntos.length) texto.focus({ preventScroll: true });
+    });
+
+    /* Enviar: con documentos adjuntos van los documentos y lo escrito como su
+       pregunta; sin documentos, la pregunta de siempre. */
+    function enviar(q) {
+        if (adjuntos.length) enviarDocumentos(adjuntos.slice(), q);
+        else preguntar(q);
+    }
+
+    async function enviarDocumentos(fs, q) {
+        if (ocupado || !fs.length) return;
+        ocupado = true;
+        boton.disabled = true;
+        burbuja('es-yo', 'He subido: ' + fs.map(function (f) { return f.name; }).join(', ')
+                         + (q ? String.fromCharCode(10) + q : ''));
+        adjuntos = [];
+        pintarAdjuntos();
+        texto.value = '';
+        texto.style.height = 'auto';
+        var esperando = globoEspera();
+
+        try {
+            var fd = new FormData();
+            fd.append('caseCode', caso);
+            fd.append('conv', '@Model.Conversacion');
+            fs.forEach(function (f) { fd.append('archivos', f); });
+            if (q) fd.append('pregunta', q);
+            fd.append('__RequestVerificationToken', token());
+
+            var resp = await fetch(urlSubir, {
+                method: 'POST', credentials: 'same-origin',
+                headers: { 'RequestVerificationToken': token() }, body: fd
+            });
+            esperando.parar();
+
+            if (!resp.ok) {
+                burbuja('es-mal', 'No pude leer ese documento ahora.');
+            } else {
+                var d = await resp.json();
+                burbuja(d.ok ? 'es-ella' : 'es-mal', d.texto || 'No obtuve respuesta.');
+                if (d.ok) consultas(d.consulto);
+            }
+        } catch (e) {
+            esperando.parar();
+            burbuja('es-mal', 'Se perdió la conexión al subir el documento.');
+        } finally {
+            ocupado = false;
+            boton.disabled = false;
+            texto.focus({ preventScroll: true });
+        }
+    }
+
+    document.getElementById('ccBajar').addEventListener('click', function () {
+        var lineas = ['Consulta sobre su cobertura - Salud S.A.',
+                      '@Model.NombrePaciente' + '  ·  @Model.NombrePlan',
+                      'Contrato @Model.NumeroContrato',
+                      new Date().toLocaleString('es-EC'),
+                      '', '─'.repeat(60), ''];
+
+        Array.prototype.forEach.call(hilo.children, function (el) {
+            if (!el.classList || !el.classList.contains('cc-msg')) return;
+            var quien = el.classList.contains('es-yo') ? 'USTED PREGUNTO' : 'SALUD S.A.';
+            lineas.push(quien + ':', (el.innerText || el.textContent || '').trim(), '');
+        });
+
+        lineas.push('─'.repeat(60));
+        lineas.push('Esta consulta es informativa. El valor final de un reembolso');
+        lineas.push('lo determina la liquidacion formal en Salud S.A.');
+
+        var blob = new Blob([lineas.join(String.fromCharCode(10))],
+                            { type: 'text/plain;charset=utf-8' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'consulta-cobertura-' + new Date().toISOString().slice(0, 10) + '.txt';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+    });
+
+    /* Lo que consultó, plegado: respalda la respuesta sin robarle la atención. */
+    function consultas(pasos) {
+        if (!pasos || !pasos.length) return;
+        var d = document.createElement('details');
+        d.className = 'cc-consulto';
+        var lis = pasos.map(function (p) {
+            var tono = p.tono || 'neutro';
+            return '<li class="' + tono + '"><span class="q">' + esc(p.que) + '</span>'
+                 + (p.resultado ? '<span class="r">' + esc(p.resultado) + '</span>' : '')
+                 + '</li>';
+        }).join('');
+        d.innerHTML = '<summary>Qué consulté para responderle (' + pasos.length + ')</summary>'
+                    + '<ul>' + lis + '</ul>';
+        hilo.appendChild(d);
+        // Llega DESPUES de la respuesta: bajar del todo aqui deshacia irALaRespuesta
+        // y el afiliado volvia a quedar en la ultima linea.
+        irALaRespuesta();
+    }
+
+    async function preguntar(q) {
+        if (ocupado || !q) return;
+        ocupado = true;
+        boton.disabled = true;
+        burbuja('es-yo', q);
+        texto.value = '';
+        texto.style.height = 'auto';
+
+        // El globo que va contando lo que consulta, en vez de tres puntos mudos.
+        var esperando = globoEspera();
+
+        try {
+            var fd = new FormData();
+            fd.append('caseCode', caso);
+            fd.append('pregunta', q);
+            fd.append('plan', '@Model.PlanConsultado');
+            // La conversacion en la que se pregunta: sin esto todo caeria en la
+            // misma y "nueva consulta" no serviria de nada.
+            fd.append('conv', '@Model.Conversacion');
+            fd.append('__RequestVerificationToken', token());
+
+            var resp = await fetch(url, {
+                method: 'POST', credentials: 'same-origin',
+                headers: { 'RequestVerificationToken': token() }, body: fd
+            });
+
+            esperando.parar();
+
+            if (!resp.ok) {
+                burbuja('es-mal', 'No pude consultarlo ahora.', q);
+            } else {
+                var d = await resp.json();
+                burbuja(d.ok ? 'es-ella' : 'es-mal', d.texto || 'No obtuve respuesta.', d.ok ? null : q);
+                if (d.ok) consultas(d.consulto);
+            }
+        } catch (e) {
+            esperando.parar();
+            burbuja('es-mal', 'Se perdió la conexión.', q);
+        } finally {
+            ocupado = false;
+            boton.disabled = false;
+            // Sin mover la vista: el cuadro esta abajo y el foco arrastraba la pagina hasta el.
+            texto.focus({ preventScroll: true });
+        }
+    }
+
+    boton.addEventListener('click', function () { enviar(texto.value.trim()); });
+
+    /* Enter envía, Mayús+Enter hace salto de línea: es lo que la gente espera. */
+    texto.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); enviar(texto.value.trim()); }
+    });
+
+    /* Crece con lo que se escribe, hasta el tope del CSS. */
+    texto.addEventListener('input', function () {
+        texto.style.height = 'auto';
+        texto.style.height = Math.min(texto.scrollHeight, 120) + 'px';
+    });
+
+    /* El panel de las preguntas sugeridas se sube y se oculta con su asa. Al entrar:
+       arriba si la conversación está vacía, oculto si ya tiene mensajes; si la persona
+       lo subió u ocultó a mano, manda lo que eligió (en este navegador). Al usar una
+       pregunta, se oculta para dejarle sitio a la respuesta. */
+    var panelIdeas = document.getElementById('ccIdeasPanel');
+    var asaIdeas = document.getElementById('ccIdeasAsa');
+    var cuerpoIdeas = document.getElementById('ccIdeasCuerpo');
+    var asaTxt = document.getElementById('ccIdeasAsaTxt');
+    var PREF_IDEAS = 'nexus.chatCliente.ideas';
+    function mostrarIdeas(abierto) {
+        panelIdeas.classList.toggle('is-abierto', abierto);
+        asaIdeas.setAttribute('aria-expanded', abierto ? 'true' : 'false');
+        asaTxt.textContent = abierto ? 'Ocultar las preguntas sugeridas' : 'Preguntas sugeridas';
+        cuerpoIdeas.inert = !abierto;   // oculto, sus botones no reciben el tabulador
+    }
+    (function () {
+        var pref = null;
+        try { pref = localStorage.getItem(PREF_IDEAS); } catch (e) { /* sin almacenamiento: el valor por defecto */ }
+        mostrarIdeas(pref ? pref === 'abierto' : !hilo.querySelector('.cc-msg'));
+    })();
+    asaIdeas.addEventListener('click', function () {
+        var abrir = !panelIdeas.classList.contains('is-abierto');
+        mostrarIdeas(abrir);
+        try { localStorage.setItem(PREF_IDEAS, abrir ? 'abierto' : 'cerrado'); } catch (e) { }
+    });
+
+    document.getElementById('ccIdeas').addEventListener('click', function (e) {
+        if (!e.target.classList.contains('cc-idea')) return;
+        enviar(e.target.textContent.trim());   // con un documento adjunto, es su pregunta
+        mostrarIdeas(false);
+    });
+
+    texto.focus({ preventScroll: true });
+})();
+</script>
+}

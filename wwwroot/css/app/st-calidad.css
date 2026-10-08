@@ -1,0 +1,261 @@
+﻿/* ============================================================
+   REQ-046w — Revisión humana de los dictámenes y tablero de calidad.
+   Sobre studio.css: usa sus tokens (--st-*) y sus piezas (st-card, st-btn,
+   st-chip). Los tonos claros salen de mezclar un token con el fondo
+   (color-mix): ningún color nuevo.
+   ============================================================ */
+
+/* ── La barra de revisión, encima del veredicto ─────────────────────── */
+.aud-rev-barra {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
+    margin: 0 0 12px; padding: 10px 14px;
+    border: 1px solid var(--st-line); border-radius: 10px; background: var(--st-bg-soft);
+    scroll-margin-top: 12px;
+}
+.aud-rev-estado { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1 1 260px; min-width: 0; }
+.aud-rev-meta { font-size: 12.5px; color: var(--st-muted); }
+.aud-rev-mia { flex: 1 1 100%; font-size: 12.5px; color: var(--st-ink); }
+.aud-rev-mia .fa { color: var(--st-blue); }
+.aud-rev-acc { display: flex; flex-wrap: wrap; gap: 8px; }
+.aud-rev-ok {
+    flex: 1 1 100%; font-size: 12.5px; color: var(--st-ok);
+    padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--st-ok) 9%, transparent);
+}
+.aud-dict-body.is-revisando #audRevAbrir { background: var(--st-bg-soft); color: var(--st-blue); border-color: var(--st-blue); }
+
+/* Lo que el dictamen no pudo consultar */
+.aud-rev-fallas { margin: 0 0 12px; font-size: 12.5px; line-height: 1.5; }
+
+/* ── «De acuerdo / Corregir» en cada sección ────────────────────────── */
+.aud-rev-marca {
+    display: inline-flex; align-items: center; gap: 6px; margin-top: 10px;
+    font-size: 12px; color: var(--st-muted);
+}
+.aud-rev-marca.is-ok .fa { color: var(--st-ok); }
+.aud-rev-marca.is-no .fa { color: var(--st-err); }
+.aud-rev-ctl, .aud-rev-corr { display: none; }
+
+.aud-dict-body.is-revisando .aud-rev-sec {
+    margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--st-line);
+    border-radius: 6px; scroll-margin: 80px;
+}
+.aud-dict-body.is-revisando .aud-rev-marca { display: none; }
+.aud-dict-body.is-revisando .aud-rev-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.aud-dict-body.is-revisando .aud-rev-sec.is-corrigiendo .aud-rev-corr { display: grid; gap: 6px; margin-top: 8px; }
+.aud-rev-sec.is-falta { box-shadow: 0 0 0 2px color-mix(in srgb, var(--st-err) 45%, transparent); padding: 10px 8px 8px; }
+
+.aud-rev-q { font-size: 12.5px; font-weight: 600; color: var(--st-ink); margin-right: 4px; }
+.aud-rev-op {
+    display: inline-flex; align-items: center; gap: 6px; margin: 0; cursor: pointer;
+    padding: 5px 12px; border: 1px solid var(--st-line); border-radius: 999px;
+    font-size: 12.5px; font-weight: 600; color: var(--st-ink); background: var(--st-bg-soft);
+}
+.aud-rev-op input { position: absolute; opacity: 0; pointer-events: none; }
+.aud-rev-op:has(input:focus-visible) { outline: 2px solid var(--st-accent); outline-offset: 2px; }
+.aud-rev-op:has(input:checked) { border-color: var(--st-ok); color: var(--st-ok); background: color-mix(in srgb, var(--st-ok) 10%, transparent); }
+.aud-rev-op.is-no:has(input:checked) { border-color: var(--st-err); color: var(--st-err); background: color-mix(in srgb, var(--st-err) 9%, transparent); }
+
+/* ── El selector de «qué estuvo mal» (st-multiselect.js) ──────────────
+   Sin JavaScript: las casillas agrupadas. Con él: un campo con etiquetas y una lista
+   agrupada con buscador; las casillas quedan ocultas y siguen siendo los campos. */
+.st-multi { position: relative; }
+.st-multi-grupo { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.st-multi-grupo-tit { flex: 1 1 100%; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--st-muted); }
+.st-multi.is-mejorado > .st-multi-grupo { display: none; }
+
+.stm { position: relative; }
+.stm-campo {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-height: 38px; cursor: text;
+    padding: 4px 30px 4px 6px; border: 1px solid var(--st-line); border-radius: 8px; background: Canvas;
+}
+.stm.is-abierto .stm-campo { border-color: var(--st-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--st-accent) 15%, transparent); }
+.stm-chips { display: contents; }
+.stm-chip {
+    display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
+    padding: 2px 4px 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    color: var(--st-err); background: color-mix(in srgb, var(--st-err) 9%, transparent);
+    border: 1px solid color-mix(in srgb, var(--st-err) 35%, transparent);
+}
+.stm-chip-x {
+    display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0;
+    border: 0; border-radius: 50%; background: none; color: inherit; cursor: pointer; font-size: 11px;
+}
+.stm-chip-x:hover { background: color-mix(in srgb, var(--st-err) 18%, transparent); }
+.stm-buscar { flex: 1 1 140px; min-width: 120px; border: 0; outline: 0; background: none; font: inherit; font-size: 13px; color: var(--st-ink); padding: 4px 2px; }
+.stm-flecha { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); color: var(--st-muted); pointer-events: none; transition: transform .15s; }
+.stm.is-abierto .stm-flecha { transform: translateY(-50%) rotate(180deg); }
+
+.stm-lista {
+    position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 40;
+    max-height: 300px; overflow-y: auto; padding: 6px;
+    border: 1px solid var(--st-line); border-radius: 10px; background: Canvas;
+    box-shadow: 0 14px 34px -14px color-mix(in srgb, var(--st-blue) 45%, transparent);
+}
+.stm.is-arriba .stm-lista { top: auto; bottom: calc(100% + 4px); }
+.stm-lista[hidden], .stm-grupo[hidden], .stm-op[hidden], .stm-vacio[hidden] { display: none; }
+.stm-grupo + .stm-grupo { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--st-line); }
+.stm-grupo-tit { padding: 4px 8px 2px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--st-muted); }
+.stm-op {
+    display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px;
+    font-size: 13px; color: var(--st-ink); cursor: pointer; user-select: none;
+}
+.stm-op:hover, .stm-op.is-activa { background: color-mix(in srgb, var(--st-accent) 10%, transparent); }
+.stm-check {
+    position: relative; flex: 0 0 15px; width: 15px; height: 15px; box-sizing: border-box;
+    border: 1.5px solid var(--st-muted); border-radius: 4px; background: Canvas;
+}
+.stm-op.is-marcada { font-weight: 600; }
+.stm-op.is-marcada .stm-check { background: var(--st-err); border-color: var(--st-err); }
+.stm-op.is-marcada .stm-check::after {
+    content: ""; position: absolute; left: 4px; top: 1px; width: 4px; height: 8px;
+    border: solid Canvas; border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.stm-vacio { padding: 8px; font-size: 12.5px; color: var(--st-muted); }
+
+/* Las casillas, cuando no hay JavaScript (y dentro de cada grupo) */
+.aud-rev-mots { display: flex; flex-wrap: wrap; gap: 6px; }
+.aud-rev-mots-tit { flex: 1 1 100%; font-size: 12.5px; font-weight: 600; color: var(--st-ink); }
+.aud-rev-mots-tit small { font-weight: 400; color: var(--st-muted); margin-left: 4px; }
+.aud-rev-mot {
+    display: inline-flex; align-items: center; gap: 6px; margin: 0; cursor: pointer;
+    padding: 4px 10px; border: 1px solid var(--st-line); border-radius: 999px;
+    font-size: 12px; font-weight: 400; color: var(--st-ink); background: var(--st-bg-soft);
+}
+.aud-rev-mot input { margin: 0; accent-color: var(--st-err); }
+.aud-rev-mot:has(input:checked) { border-color: var(--st-err); color: var(--st-err); background: color-mix(in srgb, var(--st-err) 8%, transparent); }
+.aud-rev-mot:has(input:focus-visible) { outline: 2px solid var(--st-accent); outline-offset: 2px; }
+
+.aud-rev-corr select, .aud-rev-corr textarea, .aud-rev-panel select, .aud-rev-panel textarea {
+    width: 100%; box-sizing: border-box; padding: 7px 10px; font: inherit; font-size: 13px;
+    color: var(--st-ink); border: 1px solid var(--st-line); border-radius: 8px; background: var(--st-bg-soft);
+}
+.aud-rev-corr textarea, .aud-rev-panel textarea { resize: vertical; min-height: 40px; }
+
+/* ── El panel de abajo: veredicto, comentario y guardar ─────────────── */
+.aud-rev-panel { display: none; }
+.aud-dict-body.is-revisando .aud-rev-panel {
+    display: grid; gap: 10px; position: sticky; bottom: 0; z-index: 5;
+    margin-top: 14px; padding: 14px 16px;
+    border: 1px solid var(--st-line); border-top: 3px solid var(--st-blue); border-radius: 10px;
+    background: var(--st-bg-soft); box-shadow: 0 -8px 22px -16px color-mix(in srgb, var(--st-blue) 60%, transparent);
+}
+.aud-rev-panel-tit { font-size: 14px; font-weight: 700; color: var(--st-blue); }
+.aud-rev-panel-tit small { font-weight: 400; color: var(--st-muted); margin-left: 6px; }
+.aud-rev-fila { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 10px; }
+.aud-rev-fila label { margin: 0; font-size: 13px; font-weight: 600; color: var(--st-ink); }
+.aud-rev-panel .aud-rev-corr { display: none; }
+.aud-rev-panel .aud-rev-corr.is-visible { display: grid; gap: 6px; }
+.aud-rev-ayuda { margin: 0; font-size: 12px; color: var(--st-muted); }
+.aud-rev-err { margin: 0; font-size: 12.5px; color: var(--st-err); min-height: 0; }
+.aud-rev-err:empty { display: none; }
+.aud-rev-pie { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+
+/* ── «Esta cita no dice eso» ────────────────────────────────────────── */
+.aud-cita-mal { display: none; }
+.aud-dict-body.is-revisando .aud-cita-mal {
+    display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px;
+    margin: 0 6px 0 2px; vertical-align: middle; cursor: pointer;
+    border: 1px solid var(--st-line); border-radius: 6px; background: var(--st-bg-soft); color: var(--st-muted);
+}
+.aud-dict-body.is-revisando .aud-cita-mal:hover { color: var(--st-err); border-color: var(--st-err); }
+.aud-dict-body.is-revisando .aud-cita-mal.is-on {
+    color: var(--st-err); border-color: var(--st-err); background: color-mix(in srgb, var(--st-err) 10%, transparent);
+}
+.aud-dict-body.is-revisando .js-verfuente.is-cita-mal { text-decoration: line-through; opacity: .75; }
+
+/* ── «¿Es correcta?» bajo cada respuesta del copiloto ───────────────── */
+.aud-msg-rev { margin-top: 8px; padding-top: 7px; border-top: 1px dashed var(--st-line); white-space: normal; font-size: 12px; }
+.aud-msg-rev-q { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--st-muted); }
+.aud-msg-rev button {
+    display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; cursor: pointer;
+    border: 1px solid var(--st-line); border-radius: 999px; background: var(--st-bg-soft);
+    font: inherit; font-size: 12px; color: var(--st-ink);
+}
+.aud-msg-rev button:hover { border-color: var(--st-blue); color: var(--st-blue); }
+.aud-msg-rev-no { display: grid; gap: 5px; margin-top: 6px; }
+.aud-msg-rev-no[hidden], .aud-msg-rev-ok[hidden], .aud-msg-rev-q[hidden] { display: none; }
+.aud-msg-rev-no select, .aud-msg-rev-no input {
+    width: 100%; box-sizing: border-box; padding: 5px 8px; font: inherit; font-size: 12px;
+    border: 1px solid var(--st-line); border-radius: 7px;
+}
+.aud-msg-rev-env { justify-self: end; }
+.aud-msg-rev-ok { color: var(--st-ok); }
+.aud-msg-rev-ok button { margin-left: 4px; }
+
+/* ── Revisiones de un caso ──────────────────────────────────────────── */
+.rev-version { margin-bottom: 16px; }
+.rev-version.is-vieja .st-card-tit { color: var(--st-muted); }
+.rev-ia { font-size: 13px; color: var(--st-ink); margin: 0 0 10px; }
+.rev-ia strong { color: var(--st-blue); }
+.rev-lista { display: grid; gap: 10px; }
+.rev-item { border: 1px solid var(--st-line); border-radius: 10px; padding: 10px 14px; background: var(--st-bg-soft); }
+.rev-item-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; }
+.rev-item-cab .rev-quien { font-weight: 700; color: var(--st-ink); }
+.rev-item-cab .rev-cuando { font-size: 12px; color: var(--st-muted); }
+.rev-secs { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
+.rev-secs li { font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--st-line); background: var(--st-bg-soft); }
+.rev-secs li.is-ok { color: var(--st-ok); border-color: color-mix(in srgb, var(--st-ok) 45%, transparent); }
+.rev-secs li.is-no { color: var(--st-err); border-color: color-mix(in srgb, var(--st-err) 45%, transparent); }
+.rev-corrs { margin: 8px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--st-ink); }
+.rev-coment { margin: 8px 0 0; font-size: 12.5px; color: var(--st-ink); font-style: italic; }
+.rev-control { margin-top: 8px; display: flex; justify-content: flex-end; }
+.rev-turno { border-top: 1px solid var(--st-line); padding: 12px 0; }
+.rev-turno:first-child { border-top: 0; padding-top: 0; }
+.rev-turno-q { font-weight: 700; font-size: 13px; color: var(--st-ink); margin: 0 0 4px; }
+.rev-turno-r { font-size: 13px; color: var(--st-ink); white-space: pre-wrap; margin: 0; max-height: 160px; overflow: auto; }
+.rev-turno-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.rev-turno-form select, .rev-turno-form input[type=text] {
+    padding: 5px 8px; font: inherit; font-size: 12.5px; border: 1px solid var(--st-line); border-radius: 7px;
+}
+.rev-turno-form input[type=text] { flex: 1 1 200px; }
+
+/* ── Historial: estado de la revisión y filtro ──────────────────────── */
+.axh-rev { margin-left: 6px; }
+.axh-revfiltro { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.axh-revfiltro button {
+    padding: 5px 12px; border-radius: 999px; border: 1px solid var(--st-line); background: var(--st-bg-soft);
+    font-size: 12.5px; font-weight: 600; color: var(--st-muted); cursor: pointer;
+}
+.axh-revfiltro button.is-activo { border-color: var(--st-blue); color: var(--st-blue); background: color-mix(in srgb, var(--st-blue) 8%, transparent); }
+.axh-revisar { font-size: 11.5px; font-weight: 700; color: var(--st-accent); text-decoration: none; margin-left: 6px; }
+.axh-revisar:hover { text-decoration: underline; }
+
+/* ── Tablero de calidad ─────────────────────────────────────────────── */
+.cal-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-bottom: 16px; }
+.cal-kpi { border: 1px solid var(--st-line); border-radius: 12px; padding: 12px 14px; background: var(--st-bg-soft); }
+.cal-kpi b { display: block; font-size: 24px; line-height: 1.1; color: var(--st-blue); }
+.cal-kpi span { display: block; font-size: 11.5px; color: var(--st-muted); margin-top: 4px; }
+.cal-kpi small { display: block; font-size: 11.5px; color: var(--st-ink); margin-top: 2px; }
+.cal-tabla { width: 100%; border-collapse: collapse; font-size: 13px; color: var(--st-ink); }
+.cal-tabla th {
+    text-align: left; font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em;
+    color: var(--st-muted); padding: 7px 9px; border-bottom: 2px solid var(--st-line); white-space: nowrap;
+}
+.cal-tabla td { padding: 8px 9px; border-bottom: 1px solid var(--st-line); vertical-align: top; }
+.cal-tabla .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Barra del gasto por día (Consumo de Claude): el ancho sale de --p, sin colores fuera de los tokens. */
+.cal-barra { display: inline-block; width: 64px; height: 6px; border-radius: 3px; vertical-align: middle; margin-right: 6px;
+             background: linear-gradient(to right, var(--st-blue) var(--p, 0%), var(--st-line) var(--p, 0%)); }
+.cal-tabla tr.is-no td { background: color-mix(in srgb, var(--st-err) 6%, transparent); }
+.cal-tabla tr.is-ok td .cal-marca { color: var(--st-ok); }
+.cal-tabla .cal-marca.is-no { color: var(--st-err); }
+.cal-barra { display: inline-block; height: 8px; border-radius: 4px; background: var(--st-blue); vertical-align: middle; margin-right: 6px; }
+.cal-matriz td.is-diag { font-weight: 700; color: var(--st-ok); }
+.cal-scroll { overflow-x: auto; }
+.cal-dos { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+.cal-filtro { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cal-filtro select { padding: 6px 10px; border: 1px solid var(--st-line); border-radius: 8px; font-size: 13px; }
+.cal-nota { font-size: 12px; color: var(--st-muted); margin: 6px 0 0; }
+.cal-prompt { width: 100%; box-sizing: border-box; min-height: 160px; font-family: Consolas, monospace; font-size: 12px;
+              padding: 10px; border: 1px solid var(--st-line); border-radius: 8px; }
+.cal-json { max-height: 220px; overflow: auto; font-size: 11.5px; white-space: pre-wrap; background: var(--st-bg-soft);
+            border: 1px solid var(--st-line); border-radius: 8px; padding: 8px; margin: 6px 0 0; }
+
+@media (max-width: 640px) {
+    .aud-rev-fila { grid-template-columns: 1fr; }
+    .aud-dict-body.is-revisando .aud-rev-panel { position: static; }
+}
+.rev-muted { color: var(--st-muted); font-weight: 400; }
+/* Secciones del tablero que llegan por su cuenta (Calidad/Fallas, Calidad/Armonix). */
+.cal-seccion .st-card-cuerpo { min-height: 72px; }
+.cal-cargando { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

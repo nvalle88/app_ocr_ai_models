@@ -1,0 +1,4 @@
+@model List<app_ocr_ai_models.Services.Prestadores.PrestadorVerificado>
+@* Respuesta de VerificarPrestadores: el chip y el detalle, para ponerlos en la pantalla del caso sin recargarla. *@
+<div data-prest="chip">@await Html.PartialAsync("_Prestadores", Model, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["parte"] = "chip", ["id"] = "audPrest" })</div>
+<div data-prest="panel">@await Html.PartialAsync("_Prestadores", Model, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["parte"] = "panel", ["id"] = "audPrest" })</div>

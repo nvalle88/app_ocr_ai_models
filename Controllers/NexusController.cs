@@ -310,16 +310,29 @@ namespace SmartAdmin.Web.Controllers
         }
 
         [HttpGet]
-        public async Task<IActionResult> DownloadCaseDocument(Guid caseCode, int fileId)
+        public async Task<IActionResult> DownloadCaseDocument(Guid caseCode, int fileId, bool inline = false)
         {
             if (caseCode == Guid.Empty || fileId <= 0)
                 return BadRequest(new { success = false, message = "caseCode y fileId son requeridos." });
 
-            var processCase = await nexusService.ObtenerProcessCase(caseCode);
-            if (processCase == null)
-                return NotFound(new { success = false, message = "Caso no encontrado." });
+            // Un documento de un caso de Auditoría de otro auditor no se sirve (los demás
+            // procesos no se reparten por dueño).
+            var acceso = HttpContext.RequestServices.GetService(typeof(app_ocr_ai_models.Services.Seguridad.AccesoCasos))
+                         as app_ocr_ai_models.Services.Seguridad.AccesoCasos;
+            if (acceso != null && !acceso.VeTodos(User)
+                && await db.ProcessCase.AnyAsync(c => c.CaseCode == caseCode && c.DefinitionCode == "AUDITORIA_MEDICINA"))
+            {
+                var dueno = await app_ocr_ai_models.Services.Seguridad.AccesoCasos.DuenoAsync(db, caseCode);
+                if (!acceso.EsSuyo(User, dueno))
+                    return StatusCode(403, "Este documento es de un caso de otro auditor.");
+            }
 
-            var file = processCase.DataFile.FirstOrDefault(x => x.Id == fileId);
+            // Solo el documento pedido, y solo si es de ESE caso. Antes se cargaba el caso entero
+            // (todos sus documentos con su texto OCR) por cada documento que se abría.
+            var file = await db.DataFile.AsNoTracking()
+                .Where(x => x.Id == fileId && x.CaseCode == caseCode)
+                .Select(x => new DataFile { Id = x.Id, CaseCode = x.CaseCode, FileUri = x.FileUri, OriginalName = x.OriginalName, Text = "" })
+                .FirstOrDefaultAsync();
             if (file == null)
                 return NotFound(new { success = false, message = "Documento no encontrado." });
 
@@ -327,6 +340,37 @@ namespace SmartAdmin.Web.Controllers
                 return BadRequest(new { success = false, message = "El documento no tiene una ubicación válida." });
 
             var blobCfg = await db.AzureBlobConf.AsNoTracking().FirstOrDefaultAsync();
+
+            // Visor: el blob se entrega EN FLUJO y con rangos (Accept-Ranges). PDF.js pide solo los
+            // trozos que necesita y pinta la primera hoja sin esperar el archivo entero (antes el
+            // servidor bajaba los 9,8 MB completos antes del primer byte: 3,8 s). Queda en la caché
+            // del navegador: reabrirlo es inmediato.
+            if (inline)
+            {
+                var blobInline = TryCreateBlobClient(file.FileUri, blobCfg);
+                if (blobInline != null)
+                {
+                    try
+                    {
+                        var props = await blobInline.GetPropertiesAsync();
+                        var nombreInline = !string.IsNullOrWhiteSpace(file.OriginalName) ? file.OriginalName : Path.GetFileName(file.FileUri);
+                        var tipoInline = props.Value.ContentType;
+                        if (string.IsNullOrWhiteSpace(tipoInline) || tipoInline.StartsWith("application/octet-stream", StringComparison.OrdinalIgnoreCase))
+                            tipoInline = GetContentTypeForExtension(Path.GetExtension(nombreInline)?.ToLowerInvariant() ?? string.Empty);
+                        var flujo = await blobInline.OpenReadAsync(new Azure.Storage.Blobs.Models.BlobOpenReadOptions(allowModifications: false) { BufferSize = 1024 * 1024 });
+                        var cd = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue("inline");
+                        cd.SetHttpFileName(nombreInline);
+                        Response.Headers["Content-Disposition"] = cd.ToString();
+                        Response.Headers["Cache-Control"] = "private, max-age=3600";
+                        return File(flujo, tipoInline, enableRangeProcessing: true);
+                    }
+                    catch (Azure.RequestFailedException)
+                    {
+                        // sigue por la vía de siempre (descarga completa + respaldo HTTP)
+                    }
+                }
+            }
+
             var download = await DownloadStoredDocumentAsync(file, blobCfg);
             if (download.Bytes == null)
                 return BadRequest(new { success = false, message = $"No se pudo descargar el documento. {download.Error}" });
@@ -337,8 +381,29 @@ namespace SmartAdmin.Web.Controllers
             var extension = Path.GetExtension(originalName)?.ToLowerInvariant() ?? string.Empty;
             var contentType = download.ContentType;
 
-            if (string.IsNullOrWhiteSpace(contentType))
-                contentType = GetContentTypeForExtension(extension);
+            // El Blob de M-Files/Azure suele venir como "application/octet-stream": con
+            // ese MIME el navegador NO puede renderizar el PDF en un <iframe> (marco en
+            // blanco + descarga forzada). Cuando la extensión nos dice qué es, manda la
+            // extensión sobre el genérico del storage.
+            var porExtension = GetContentTypeForExtension(extension);
+            if (string.IsNullOrWhiteSpace(contentType)
+                || contentType.StartsWith("application/octet-stream", StringComparison.OrdinalIgnoreCase))
+            {
+                contentType = porExtension;
+            }
+
+            if (inline)
+            {
+                // Visor embebido: 'inline' + nombre para que el visor nativo del navegador
+                // lo abra en el marco en vez de descargarlo.
+                Response.Headers["Content-Disposition"] =
+                    new System.Net.Mime.ContentDisposition
+                    {
+                        Inline = true,
+                        FileName = originalName
+                    }.ToString();
+                return File(download.Bytes, contentType);
+            }
 
             return File(download.Bytes, contentType, originalName);
         }

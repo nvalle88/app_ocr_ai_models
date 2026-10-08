@@ -1,0 +1,68 @@
+@model SeguridadRolVm
+@{
+    var r = Model.Rol;
+    var esAdmin = r.Nombre == app_ocr_ai_models.Services.Seguridad.AccesoCasos.RolAdministrador;
+    var deBase = esAdmin || r.Nombre is "Supervisor" or "Auditor";
+    ViewData["Title"] = "Rol " + r.Nombre;
+    ViewData["SegActiva"] = "roles";
+}
+@section Styles { <link rel="stylesheet" href="~/css/app/st-seguridad.css" asp-append-version="true" /> }
+
+<div class="st-head">
+    <div class="st-head-main">
+        <div class="st-crumbs"><a asp-action="Roles">Seguridad · Roles</a></div>
+        <h1 class="st-title"><i class="fa fa-id-badge"></i> @r.Nombre</h1>
+        <p class="st-sub">@(r.Usuarios == 1 ? "1 persona tiene" : $"{r.Usuarios} personas tienen") este rol. @(esAdmin ? "El Administrador puede todo." : "Marque lo que puede hacer; el cambio se aplica en menos de un minuto.")</p>
+    </div>
+    <div class="st-actions">
+        <a class="st-btn is-suave" asp-action="Roles"><i class="fa fa-arrow-left"></i> Volver a roles</a>
+    </div>
+</div>
+
+<partial name="_SegNav" />
+
+@if (!string.IsNullOrEmpty(Model.Mensaje))
+{
+    <div class="seg-ok"><i class="fa fa-check-circle"></i> @Model.Mensaje</div>
+}
+
+<form method="post" asp-action="Rol" asp-route-id="@r.Id">
+    @Html.AntiForgeryToken()
+    <div class="st-card">
+        <div class="st-card-cuerpo">
+            <div class="seg-matriz">
+                @foreach (var f in app_ocr_ai_models.Services.Seguridad.Funcionalidades.Catalogo)
+                {
+                    <label class="seg-func">
+                        @* El Administrador no guarda funcionalidades (puede todo por su nombre): se ven todas marcadas. *@
+                        <input type="checkbox" name="funcionalidades" value="@f.Codigo" @(esAdmin || r.Funcionalidades.Contains(f.Codigo) ? "checked" : null) @(esAdmin ? "disabled" : null) />
+                        <span>
+                            <strong>@f.Nombre</strong>
+                            <small>@f.Descripcion</small>
+                        </span>
+                    </label>
+                }
+            </div>
+            <div class="seg-pie">
+                <a class="st-btn is-suave" asp-action="Roles">Volver</a>
+                @if (!esAdmin)
+                {
+                    <button type="submit" class="st-btn"><i class="fa fa-check"></i> Guardar</button>
+                }
+            </div>
+        </div>
+    </div>
+</form>
+
+@if (!deBase)
+{
+    <form method="post" asp-action="EliminarRol" class="seg-eliminar" data-confirmar="¿Eliminar el rol «@r.Nombre»? No se puede deshacer."
+          onsubmit="return confirm(this.dataset.confirmar);">
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="id" value="@r.Id" />
+        <button type="submit" class="st-btn is-suave is-bajo seg-peligro" @(r.Usuarios > 0 ? "disabled" : null)
+                title="@(r.Usuarios > 0 ? "Hay personas con este rol: cámbieles el rol antes de eliminarlo." : "Eliminar este rol")">
+            <i class="fa fa-trash"></i> Eliminar rol
+        </button>
+    </form>
+}

@@ -1,0 +1,22 @@
+@model app_ocr_ai_models.Areas.Studio.Models.MotivosMultiVM
+@*
+    Qué estuvo mal: las casillas agrupadas por tema. st-multiselect.js las convierte en un
+    selector compacto (etiquetas + buscador + lista agrupada); sin JavaScript se ven las
+    casillas tal cual, y el formulario las manda igual: las casillas siguen siendo los campos.
+*@
+<div class="st-multi @Model.Clase" data-placeholder="@Model.Placeholder" role="group" aria-label="@Model.Etiqueta">
+    @foreach (var g in Model.Opciones.GroupBy(o => app_ocr_ai_models.Services.Calidad.CatalogoRevision.GrupoDe(o.Codigo)))
+    {
+        <div class="st-multi-grupo" data-grupo="@g.Key">
+            <span class="st-multi-grupo-tit">@g.Key</span>
+            @foreach (var m in g)
+            {
+                <label class="aud-rev-mot">
+                    <input type="checkbox" value="@m.Codigo" name="@Model.Nombre" form="@Model.Form" checked="@Model.Marcados.Contains(m.Codigo)"
+                           data-buscar="@app_ocr_ai_models.Services.Calidad.CatalogoRevision.PalabrasDe(m.Codigo)" />
+                    @m.Nombre
+                </label>
+            }
+        </div>
+    }
+</div>

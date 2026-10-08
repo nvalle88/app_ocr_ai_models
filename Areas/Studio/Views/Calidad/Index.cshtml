@@ -1,0 +1,255 @@
+﻿@model app_ocr_ai_models.Services.Calidad.TableroCalidadVM
+@using app_ocr_ai_models.Services.Calidad
+@{
+    ViewData["Title"] = "Calidad de los dictámenes";
+    string Pct(int a, int b) => b == 0 ? "—" : (a * 100.0 / b).ToString("0") + " %";
+    var veredictos = CatalogoRevision.Veredictos;
+}
+@section Styles { <link rel="stylesheet" href="~/css/app/st-calidad.css" asp-append-version="true" /> }
+
+<div class="st-head">
+    <div class="st-head-main">
+        <div class="st-crumbs">Auditoría de Casos</div>
+        <h1 class="st-title"><i class="fa fa-line-chart"></i> Calidad de los dictámenes</h1>
+        <p class="st-sub">Dónde se equivoca la IA según quienes revisan los dictámenes, qué no pudo consultar y cómo terminó cada sobre en Armonix. Dictámenes de los últimos @Model.Dias días.</p>
+    </div>
+    <div class="st-actions">
+        <form method="get" class="cal-filtro">
+            <select name="dias" onchange="this.form.submit()" aria-label="Periodo">
+                @foreach (var d in new[] { 7, 30, 90, 180, 365 })
+                {
+                    <option value="@d" selected="@(d == Model.Dias)">Últimos @d días</option>
+                }
+            </select>
+            <input type="hidden" name="muestra" value="@Model.MuestraPorcentaje" />
+        </form>
+        <a class="st-btn is-suave" asp-action="Control"><i class="fa fa-flask"></i> Casos de control</a>
+    </div>
+</div>
+
+@if (Model.HerramientasRotas.Count > 0)
+{
+    <div class="aud-falta" style="margin-bottom:14px">
+        <i class="fa fa-plug"></i>
+        <b>@Model.HerramientasRotas.Count de @Model.HerramientasComprobadas herramienta(s) del agente no pueden funcionar</b>
+        @if (Model.HerramientasComprobadasEn != null) { <small class="rev-muted"> · comprobado el @app_ocr_ai_models.Services.HoraEcuador.DeUtc(Model.HerramientasComprobadasEn.Value).ToString("dd/MM HH:mm")</small> }
+        <ul style="margin:6px 0 0 18px;padding:0">
+            @foreach (var h in Model.HerramientasRotas) { <li><code>@h.Herramienta</code>: @h.Problema</li> }
+        </ul>
+    </div>
+}
+<div class="cal-kpis">
+    <div class="cal-kpi"><b>@Model.Dictamenes</b><span>dictámenes en el periodo</span></div>
+    <div class="cal-kpi"><b>@Pct(Model.Revisados, Model.Dictamenes)</b><span>revisados por una persona</span><small>@Model.Revisados de @Model.Dictamenes</small></div>
+    <div class="cal-kpi"><b>@Model.FaltaSupervisor</b><span>esperan el visto bueno del supervisor</span></div>
+    <div class="cal-kpi"><b>@Pct(Model.RevisionesDeAcuerdo, Model.RevisionesTotal)</b><span>de las revisiones coinciden con el veredicto de la IA</span><small>@Model.RevisionesDeAcuerdo de @Model.RevisionesTotal revisiones</small></div>
+    <div class="cal-kpi"><b>@Model.ConDiscrepancia</b><span>casos donde alguien cambió el veredicto</span></div>
+    <div class="cal-kpi"><b>@Pct(Model.RespuestasCorrectas, Model.RespuestasRevisadas)</b><span>respuestas del copiloto correctas</span><small>@Model.RespuestasCorrectas de @Model.RespuestasRevisadas revisadas</small></div>
+</div>
+
+<div class="cal-dos">
+    <div class="st-card">
+        <div class="st-card-cab"><i class="fa fa-th-list"></i><h2 class="st-card-tit">Acuerdo por sección</h2></div>
+        <div class="st-card-cuerpo cal-scroll">
+            @if (Model.RevisionesTotal == 0)
+            {
+                <p class="st-card-sub">Todavía no hay revisiones en el periodo. Se hacen desde cada caso, con «Revisar este dictamen».</p>
+            }
+            else
+            {
+                <table class="cal-tabla">
+                    <thead><tr><th>Sección</th><th class="num">Revisadas</th><th class="num">De acuerdo</th><th>Lo que más se corrige</th></tr></thead>
+                    <tbody>
+                    @foreach (var s in Model.Secciones)
+                    {
+                        <tr>
+                            <td>@s.Seccion</td>
+                            <td class="num">@s.Marcas</td>
+                            <td class="num">
+                                @if (s.Marcas > 0) { <span class="cal-barra" style="width:@(Math.Round(s.Acuerdo * 60.0 / s.Marcas))px"></span> }
+                                @Pct(s.Acuerdo, s.Marcas)
+                            </td>
+                            <td>@(s.MotivoPrincipal ?? "—")</td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            }
+        </div>
+    </div>
+
+    <div class="st-card">
+        <div class="st-card-cab"><i class="fa fa-random"></i><h2 class="st-card-tit">Veredicto de la IA frente al del revisor</h2></div>
+        <div class="st-card-cuerpo cal-scroll">
+            @if (Model.Matriz.Count == 0)
+            {
+                <p class="st-card-sub">Sin revisiones en el periodo.</p>
+            }
+            else
+            {
+                var columnas = veredictos.Where(v => Model.Matriz.Values.Any(f => f.ContainsKey(v))).ToList();
+                <table class="cal-tabla cal-matriz">
+                    <thead><tr><th>La IA dijo ↓ · el revisor →</th>@foreach (var c in columnas) { <th class="num">@c</th> }</tr></thead>
+                    <tbody>
+                    @foreach (var fila in Model.Matriz.OrderBy(f => veredictos.ToList().IndexOf(f.Key)))
+                    {
+                        <tr>
+                            <td>@fila.Key</td>
+                            @foreach (var c in columnas)
+                            {
+                                fila.Value.TryGetValue(c, out var n);
+                                <td class="num @(c == fila.Key && n > 0 ? "is-diag" : null)">@(n == 0 ? "" : n.ToString())</td>
+                            }
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+                <p class="cal-nota">En la diagonal, el revisor dijo lo mismo que la IA.</p>
+            }
+        </div>
+    </div>
+</div>
+
+<div class="cal-dos">
+    <div class="st-card">
+        <div class="st-card-cab"><i class="fa fa-pencil"></i><h2 class="st-card-tit">Por qué se corrige</h2></div>
+        <div class="st-card-cuerpo">
+            @if (Model.Motivos.Count == 0) { <p class="st-card-sub">Nadie ha corregido una sección en el periodo.</p> }
+            else
+            {
+                <table class="cal-tabla">
+                    <tbody>@foreach (var (m, n) in Model.Motivos) { <tr><td>@m</td><td class="num">@n</td></tr> }</tbody>
+                </table>
+            }
+            @if (Model.MotivosRespuesta.Count > 0)
+            {
+                <p class="st-card-sub" style="margin-top:12px">Respuestas del copiloto con error:</p>
+                <table class="cal-tabla">
+                    <tbody>@foreach (var (m, n) in Model.MotivosRespuesta) { <tr><td>@m</td><td class="num">@n</td></tr> }</tbody>
+                </table>
+            }
+        </div>
+    </div>
+
+    @* Se pide aparte (Calidad/Fallas): el tablero no la espera. *@
+    <div class="st-card cal-seccion" data-seccion-url="@Url.Action("Fallas", new { dias = Model.Dias })" data-cargando="Revisando las consultas de los dictámenes…">
+        <div class="st-card-cab"><i class="fa fa-plug"></i><h2 class="st-card-tit">Lo que la IA no pudo consultar</h2></div>
+        <div class="st-card-cuerpo"><p class="st-card-sub cal-cargando" role="status"></p></div>
+    </div>
+</div>
+
+@* Se pide aparte (Calidad/Armonix): depende de la base de reclamos on-premise. Si no contesta, solo este
+   recuadro lo dice; lo demás del tablero ya está a la vista. *@
+<div class="st-card cal-seccion" data-seccion-url="@Url.Action("Armonix", new { dias = Model.Dias })" data-cargando="Consultando la liquidación en Armonix…">
+    <div class="st-card-cab"><i class="fa fa-balance-scale"></i><h2 class="st-card-tit">Frente a Armonix: cómo se liquidó cada sobre</h2></div>
+    <div class="st-card-cuerpo"><p class="st-card-sub cal-cargando" role="status"></p></div>
+</div>
+
+@* Se pide aparte (Calidad/Consumo): cuánto cuesta Claude por caso, incluido lo que se cobra y el auditor no ve. *@
+<div class="st-card cal-seccion" data-seccion-url="@Url.Action("Consumo", new { dias = Model.Dias })" data-cargando="Sumando lo que consumió Claude…">
+    <div class="st-card-cab"><i class="fa fa-usd"></i><h2 class="st-card-tit">Consumo de Claude</h2></div>
+    <div class="st-card-cuerpo"><p class="st-card-sub cal-cargando" role="status"></p></div>
+</div>
+
+<div class="cal-dos">
+    <div class="st-card">
+        <div class="st-card-cab">
+            <i class="fa fa-random"></i><h2 class="st-card-tit">Muestra para el supervisor</h2>
+            <form method="get" class="cal-filtro" style="margin-left:auto">
+                <input type="hidden" name="dias" value="@Model.Dias" />
+                <select name="muestra" onchange="this.form.submit()" aria-label="Porcentaje de la muestra">
+                    @foreach (var p in new[] { 5, 10, 20, 50, 100 })
+                    {
+                        <option value="@p" selected="@(p == Model.MuestraPorcentaje)">@p %</option>
+                    }
+                </select>
+            </form>
+        </div>
+        <div class="st-card-cuerpo">
+            <p class="st-card-sub">De los dictámenes revisados que aún no tienen visto bueno de un supervisor, el @Model.MuestraPorcentaje % (siempre los mismos: no cambia en cada visita).</p>
+            @if (Model.Muestra.Count == 0) { <p class="st-card-sub">No hay casos para muestrear.</p> }
+            else
+            {
+                <table class="cal-tabla">
+                    <tbody>
+                    @foreach (var c in Model.Muestra)
+                    {
+                        <tr>
+                            <td><a asp-controller="AuditoriaCasos" asp-action="Caso" asp-route-caseCode="@c.CaseCode" asp-route-revisar="true">@(c.Sobre ?? "caso")</a></td>
+                            <td>@(c.Paciente ?? "")</td>
+                            <td>IA: @(c.VeredictoIa ?? "—") · revisor: @(c.VeredictoFinal ?? "—")</td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            }
+        </div>
+    </div>
+
+    <div class="st-card">
+        <div class="st-card-cab"><i class="fa fa-flag"></i><h2 class="st-card-tit">Citas marcadas como falsas</h2></div>
+        <div class="st-card-cuerpo">
+            @if (Model.Citas.Count == 0) { <p class="st-card-sub">Nadie ha marcado una cita en el periodo.</p> }
+            else
+            {
+                <table class="cal-tabla">
+                    <tbody>
+                    @foreach (var c in Model.Citas)
+                    {
+                        <tr>
+                            <td><a asp-controller="AuditoriaCasos" asp-action="Revisiones" asp-route-caseCode="@c.CaseCode">@(c.Sobre ?? "caso")</a></td>
+                            <td>@(c.Etiqueta ?? "cita")@(c.Pagina != null && (c.Etiqueta ?? "").IndexOf("pág", StringComparison.OrdinalIgnoreCase) < 0 ? $" · pág. {c.Pagina}" : "")</td>
+                            <td class="rev-muted">@c.Usuario</td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            }
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+(function () {
+    // Las secciones que dependen de otras bases llegan por su cuenta: cada una reemplaza su recuadro
+    // al llegar y, si falla, solo ella lo dice (con «Reintentar»).
+    function cargar(el) {
+        var msg = el.querySelector('.cal-cargando');
+        el.setAttribute('aria-busy', 'true');
+        msg.innerHTML = '<i class="fa fa-spinner fa-spin" aria-hidden="true"></i> ';
+        msg.appendChild(document.createTextNode(el.getAttribute('data-cargando')));
+        var ctl = window.AbortController ? new AbortController() : null;
+        var reloj = ctl ? setTimeout(function () { ctl.abort(); }, 90000) : null;
+        fetch(el.getAttribute('data-seccion-url'), { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' }, signal: ctl ? ctl.signal : undefined })
+            .then(function (r) {
+                // Sesión vencida: el servidor manda al ingreso. Esa página no se pega dentro del recuadro.
+                if (r.redirected && /\/Account\//i.test(r.url)) throw new Error('sesion');
+                if (!r.ok) throw new Error('http ' + r.status);
+                return r.text();
+            })
+            .then(function (html) {
+                var t = document.createElement('template');
+                t.innerHTML = html.trim();
+                var nuevo = t.content.firstElementChild;
+                if (!nuevo) throw new Error('vacio');
+                el.replaceWith(nuevo);
+            })
+            .catch(function (e) {
+                el.setAttribute('aria-busy', 'false');
+                msg.textContent = e && e.message === 'sesion'
+                    ? 'Tu sesión venció: recarga la página para ver esta sección.'
+                    : 'No se pudo cargar esta sección.';
+                if (!(e && e.message === 'sesion')) {
+                    var b = document.createElement('button');
+                    b.type = 'button'; b.className = 'st-btn is-suave'; b.textContent = 'Reintentar';
+                    b.addEventListener('click', function () { cargar(el); });
+                    msg.appendChild(b);
+                }
+            })
+            .finally(function () { if (reloj) clearTimeout(reloj); });
+    }
+    document.querySelectorAll('[data-seccion-url]').forEach(cargar);
+})();
+</script>
+}

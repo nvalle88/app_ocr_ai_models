@@ -1,0 +1,223 @@
+@using app_ocr_ai_models.Areas.Studio.Models
+@model ExportarCasoVM
+@{
+    Layout = null;
+    var d = Model.Dictamen;
+    var f = Model.Ficha;
+    var titulo = Model.Que switch { "resolucion" => "Resolución de auditoría", "chat" => "Consulta del caso (chat)", _ => "Auditoría del caso" };
+}
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="utf-8" />
+    <title>@titulo — @Model.NumeroSobre</title>
+    <style>
+        :root { --azul:#002F87; --acento:#0057c8; --linea:#dde3ec; --gris:#6b7688; --ok:#137333; --amb:#a15c00; --bad:#c5221f; }
+        * { box-sizing:border-box; }
+        body { font-family:'Segoe UI',Arial,sans-serif; color:#1f2733; margin:0; background:#f2f4f8; }
+        .hoja { max-width:900px; margin:20px auto; background:#fff; padding:34px 44px; box-shadow:0 2px 14px rgba(0,0,0,.08); }
+        header.enc { display:flex; align-items:center; justify-content:space-between; border-bottom:3px solid var(--azul); padding-bottom:14px; margin-bottom:20px; }
+        .logo { display:flex; align-items:center; gap:12px; }
+        .logo img { height:42px; }
+        .logo .marca { font-size:19px; font-weight:700; color:var(--azul); }
+        .meta { text-align:right; font-size:11.5px; color:var(--gris); line-height:1.5; }
+        h1 { font-size:20px; color:var(--azul); margin:0 0 2px; }
+        h2 { font-size:14.5px; color:var(--azul); border-bottom:1px solid var(--linea); padding-bottom:5px; margin:22px 0 10px; }
+        .kv { width:100%; border-collapse:collapse; font-size:12.5px; }
+        .kv th { text-align:left; color:var(--gris); font-weight:600; width:170px; padding:3px 12px 3px 0; vertical-align:top; }
+        .kv td { padding:3px 0; }
+        .veredicto { display:inline-block; font-size:16px; font-weight:800; border-radius:6px; padding:6px 14px; margin:2px 0 8px; }
+        .veredicto.ok{background:#eef8f1;color:var(--ok);} .veredicto.warn{background:#fdf5e9;color:var(--amb);}
+        .veredicto.bad{background:#fdeeed;color:var(--bad);} .veredicto.muted{background:#eef2f8;color:var(--azul);}
+        .bloque { font-size:12.5px; line-height:1.55; background:#f8fafd; border-left:3px solid var(--acento); padding:11px 15px; border-radius:0 4px 4px 0; margin:6px 0; }
+        .chip { display:inline-block; font-size:11px; font-weight:600; border-radius:10px; padding:2px 9px; margin:2px 4px 2px 0; }
+        .chip.ok{background:#eef8f1;color:var(--ok);} .chip.warn{background:#fdf5e9;color:var(--amb);} .chip.mut{background:#eef2f8;color:#33507d;}
+        .cita { font-size:11.5px; color:#3a4a6b; background:#eef2f8; border-radius:5px; padding:3px 9px; display:inline-block; margin-top:5px; }
+        .fuente { font-size:11px; color:var(--gris); margin-top:3px; }
+        .qa { margin:0 0 14px; }
+        .qa .q { font-weight:700; color:var(--azul); font-size:13px; background:#eaf0fb; border-radius:8px; padding:8px 12px; }
+        .qa .a { font-size:12.5px; line-height:1.55; padding:9px 12px; border:1px solid var(--linea); border-radius:8px; margin-top:5px; white-space:pre-line; }
+        .pie { margin-top:28px; padding-top:10px; border-top:1px solid var(--linea); font-size:10.5px; color:var(--gris); display:flex; justify-content:space-between; }
+        .acciones { position:sticky; top:0; background:var(--azul); padding:10px 16px; display:flex; gap:10px; justify-content:flex-end; z-index:5; }
+        .acciones button, .acciones a { background:#fff; color:var(--azul); border:0; border-radius:5px; padding:8px 18px; font-size:13px; font-weight:700; cursor:pointer; text-decoration:none; }
+        .vacio { color:var(--gris); font-size:12.5px; font-style:italic; }
+        @@media print { .acciones{display:none !important;} body{background:#fff;} .hoja{box-shadow:none;margin:0;max-width:none;padding:0 8mm;} h2{break-after:avoid;} .qa,.bloque{break-inside:avoid;} }
+    </style>
+</head>
+<body>
+    <div class="acciones">
+        <a href="#" onclick="history.back();return false;">← Volver</a>
+        <button type="button" onclick="window.print()">⬇ Descargar PDF / Imprimir</button>
+    </div>
+
+    <div class="hoja">
+        <header class="enc">
+            <div class="logo">
+                <img src="~/img/logo_saludsa_home.svg" alt="Saludsa" />
+                <span class="marca">Saludsa · Nexus IA</span>
+            </div>
+            <div class="meta">
+                @titulo<br />
+                Sobre @Model.NumeroSobre · @Model.Producto · Contrato @Model.NumeroContrato<br />
+                Impreso: @DateTime.Now.ToString("dd/MM/yyyy HH:mm")
+            </div>
+        </header>
+
+        <h1>@titulo</h1>
+
+        @if (Model.IncluyeResolucion)
+        {
+            @* ── Ficha del paciente ── *@
+            @if (f != null && f.PlanResuelto)
+            {
+                <h2>Paciente y plan</h2>
+                <table class="kv">
+                    <tr><th>Paciente</th><td>
+                        @if (f.PacientePorIdentificar) { <em>Por identificar (el sobre no lo dice)</em> }
+                        else { <strong>@f.PacienteNombre</strong> <text>— CI @f.PacienteCedula · @f.PacienteRelacion@(f.PacienteEsTitular ? "" : " de " + f.TitularNombre)</text>
+                               @if (f.PacienteEsBeneficiario == false) { <span class="chip warn">NO es beneficiario del contrato</span> }
+                               else if (f.PacienteVigente == false) { <span class="chip warn">Excluido desde @f.PacienteHasta</span> } }
+                    </td></tr>
+                    <tr><th>Contrato / plan</th><td>@f.NumeroContrato · @f.Producto · @f.Region — @(f.NombreComercial ?? f.NombrePlan) (@f.CodigoPlanInterno v@(f.VersionPlan))
+                        · <span class="chip @(f.ContratoVigente == true ? "ok" : "warn")">@(f.ContratoVigente == true ? "Vigente" : "NO vigente · " + (f.EstadoContratoNombre ?? f.EstadoContrato) + (f.FechaFin != null ? " · fin " + f.FechaFin : ""))</span></td></tr>
+                    <tr><th>Beneficiarios</th><td>@(f.Beneficiarios.Any() ? string.Join(" · ", f.Beneficiarios.Select(b => $"{b.Nombre} ({(b.EsTitular ? "Titular" : b.Relacion)}, {b.FechaInclusion}→{b.FechaExclusion ?? "…"})")) : "—")</td></tr>
+                    <tr><th>Deducible</th><td>@(f.DeducibleMonto is decimal dd ? $"USD {dd:0.00}" : (f.Deducibles.Any() ? f.DeducibleNombre : "—"))</td></tr>
+                    <tr><th>Estado del paciente</th><td>
+                        Carencia ambulatoria: @(f.DiasCarenciaAmbulatorio is int da ? (da <= 0 ? "sin carencia" : (f.CarenciaAmbCumplida == true ? "cumplida" : "en carencia") + $" ({da} d, se cumple el {f.CarenciaAmbHasta})") : "no determinada") ·
+                        Carencia hospitalaria: @(f.DiasCarenciaHospitalario is int dh ? (dh <= 0 ? "sin carencia" : (f.CarenciaHospCumplida == true ? "cumplida" : "en carencia") + $" ({dh} d, se cumple el {f.CarenciaHospHasta})") : "no determinada") ·
+                        @if (f.CarenciasContrato.Any()) { <text>Carencias propias del contrato en @f.CarenciasContrato.Count cobertura(s) ·</text> }
+                        @(f.Preexistencias is { Count: > 0 } pxs
+                            ? "Preexistencias: " + string.Join("; ", pxs.Select(x => $"{x.Codigo} {x.Nombre} ({app_ocr_ai_models.Services.Afiliado.ReglasPreexistencias.NombreTipo(x.Tipo).ToLowerInvariant()}: {app_ocr_ai_models.Services.Afiliado.ReglasPreexistencias.Detalle(x)})"))
+                            : f.PacientePreexistencias.Any() ? "Preexistencias: " + string.Join(", ", f.PacientePreexistencias) : "Sin preexistencias")
+                        @if (!string.IsNullOrWhiteSpace(f.PacienteDesde)) { <text> · Afiliado desde @f.PacienteDesde</text> }
+                    </td></tr>
+                    <tr><th>Anexo vinculado</th><td>@(f.AnexoCodigoPlan ?? "—") (@(f.AnexoManual == true ? "elegido por el auditor" : "resuelto automáticamente"))</td></tr>
+                </table>
+            }
+
+            @* ── Dictamen ── *@
+            <h2>Dictamen</h2>
+            @if (d?.Recomendacion != null)
+            {
+                var rc = (d.Recomendacion.Resolucion ?? "").ToLower();
+                var cls = rc.Contains("aprob") ? "ok" : rc.Contains("neg") ? "bad" : rc.Contains("parc") || rc.Contains("escal") ? "warn" : "muted";
+                <div class="veredicto @cls">@d.Recomendacion.Resolucion</div>
+                <div class="bloque">@d.Recomendacion.MotivoPrincipal</div>
+                <p style="font-size:12px;color:var(--gris);">Confianza: <strong>@d.Recomendacion.NivelConfianza</strong> · Riesgo legal: <strong>@(d.Recomendacion.RiesgoLegal?.Nivel ?? "—")</strong>@if (!string.IsNullOrEmpty(d.Recomendacion.RiesgoLegal?.Razon)) { <text> — @d.Recomendacion.RiesgoLegal!.Razon</text> }</p>
+            }
+            @* Quién revisó lo que se exporta. Sin revisión humana, el documento lo dice: es una recomendación de la IA. *@
+            @if (Model.Resumen != null)
+            {
+                if (Model.Revisiones.Count == 0)
+                {
+                    <div class="bloque" style="border-left-color:var(--amb)"><strong>Borrador de la IA, sin revisión humana.</strong> Este dictamen es una recomendación: ningún auditor lo ha revisado todavía@(Model.Version != null ? $" (versión {Model.Version})" : "").</div>
+                }
+                else
+                {
+                    <table class="kv" style="margin-top:6px">
+                        <tr><th>Revisión</th><td>@Model.Resumen.Texto@(Model.Version != null ? $" · versión {Model.Version}" : "")</td></tr>
+                        @foreach (var r in Model.Revisiones)
+                        {
+                            <tr><th>@(r.EsSupervisor ? "Supervisor" : "Auditor")</th><td>
+                                <strong>@(r.Nombre ?? r.Usuario)</strong> · @app_ocr_ai_models.Services.HoraEcuador.DeUtc(r.Modificado ?? r.FechaHora).ToString("dd/MM/yyyy HH:mm")
+                                · veredicto <strong>@r.Veredicto</strong>@(r.Discrepa ? " (distinto de la IA)" : "")
+                                @if (!string.IsNullOrWhiteSpace(r.Comentario)) { <div class="fuente">«@r.Comentario»</div> }
+                            </td></tr>
+                        }
+                    </table>
+                }
+            }
+            @if (d?.DatosCaso != null)
+            {
+                <h2>Lo reclamado</h2>
+                <table class="kv">
+                    <tr><th>Monto</th><td>@(d.DatosCaso.MontoSolicitado ?? "—")</td></tr>
+                    <tr><th>Fecha atención</th><td>@(d.DatosCaso.FechaAtencion ?? "—")</td></tr>
+                    <tr><th>Diagnóstico</th><td>@(d.DatosCaso.Diagnostico ?? "—")</td></tr>
+                    <tr><th>Procedimiento</th><td>@(d.DatosCaso.Procedimiento ?? "—")</td></tr>
+                </table>
+            }
+            @if (d?.AnalisisClinico != null)
+            {
+                <h2>Análisis clínico</h2>
+                @if (!string.IsNullOrEmpty(d.AnalisisClinico.Pertinencia)) { <p><span class="chip mut">@d.AnalisisClinico.Pertinencia</span></p> }
+                <div class="bloque">@d.AnalisisClinico.Justificacion</div>
+                @if (!string.IsNullOrEmpty(d.AnalisisClinico.Fuente?.Guia)) { <div class="fuente">Fuente: @d.AnalisisClinico.Fuente!.Guia — @d.AnalisisClinico.Fuente.Organizacion @d.AnalisisClinico.Fuente.Anio</div> }
+            }
+            @if (d?.AnalisisContractual != null)
+            {
+                var ac = d.AnalisisContractual;
+                <h2>Análisis contractual</h2>
+                @if (ac.Cobertura != null)
+                {
+                    <p><span class="chip @(ac.Cobertura.Incluido == true ? "ok" : "warn")">@(ac.Cobertura.Incluido == true ? "Cubierto" : "No cubierto")</span>
+                       @ac.Cobertura.Notas</p>
+                    @if (ac.Cobertura.Pagina != null) { <div class="cita">Anexo del plan · pág. @ac.Cobertura.Pagina@(string.IsNullOrEmpty(ac.Cobertura.TextoOrigen) ? "" : " — “" + ac.Cobertura.TextoOrigen + "”")</div> }
+                }
+                @if (ac.Carencias?.Aplica == true)
+                {
+                    <p><span class="chip warn">Carencia</span> @ac.Carencias.Detalle</p>
+                    @if (ac.Carencias.Pagina != null) { <div class="cita">Anexo del plan · pág. @ac.Carencias.Pagina</div> }
+                }
+                @if (ac.Exclusiones?.Aplica == true)
+                {
+                    <p><span class="chip warn">Exclusión</span> @ac.Exclusiones.TextoCitado @(string.IsNullOrEmpty(ac.Exclusiones.Clausula) ? "" : "(" + ac.Exclusiones.Clausula + ")")</p>
+                    @if (ac.Exclusiones.Pagina != null) { <div class="cita">Contrato · pág. @ac.Exclusiones.Pagina@(string.IsNullOrEmpty(ac.Exclusiones.TextoOrigen) ? "" : " — “" + ac.Exclusiones.TextoOrigen + "”")</div> }
+                }
+                @if (ac.Preexistencias != null && !string.IsNullOrEmpty(ac.Preexistencias.Hallazgo))
+                {
+                    <p><span class="chip mut">Preexistencias</span> @ac.Preexistencias.Hallazgo</p>
+                }
+            }
+            @if (d?.AlertasFraude != null && d.AlertasFraude.Any())
+            {
+                <h2>Alertas de fraude (@d.AlertasFraude.Count)</h2>
+                @foreach (var a in d.AlertasFraude)
+                {
+                    <div class="bloque"><strong>@a.Hallazgo</strong>@if (!string.IsNullOrEmpty(a.Documento)) { <text> — @a.Documento</text> }<br />@a.PorQue</div>
+                }
+            }
+            @if (d == null && !string.IsNullOrEmpty(Model.RawText))
+            {
+                <div class="bloque" style="white-space:pre-wrap;">@Model.RawText</div>
+            }
+            @if (d == null && string.IsNullOrEmpty(Model.RawText))
+            {
+                <p class="vacio">Este caso aún no tiene dictamen generado.</p>
+            }
+        }
+
+        @if (Model.IncluyeChat)
+        {
+            <h2>Consulta del caso — preguntas y respuestas</h2>
+            @if (!Model.Chat.Any())
+            {
+                <p class="vacio">No se registraron preguntas en el chat de este caso.</p>
+            }
+            else
+            {
+                foreach (var t in Model.Chat)
+                {
+                    <div class="qa">
+                        <div class="q">P: @t.Pregunta</div>
+                        <div class="a">@t.Respuesta
+                        @if (t.Citas != null && t.Citas.Any())
+                        {
+                            foreach (var c in t.Citas)
+                            {
+                                <div class="cita">@(c.Etiqueta ?? "Fuente") · @c.Fuente@(c.Pagina != null ? " · pág. " + c.Pagina : "")</div>
+                            }
+                        }
+                        </div>
+                    </div>
+                }
+            }
+        }
+
+        <div class="pie">
+            <span>Saludsa · Nexus IA — documento de trabajo del auditor. La resolución final la decide el auditor.</span>
+            <span>@(Model.GeneradoEn is DateTime ge ? app_ocr_ai_models.Services.HoraEcuador.DeUtc(ge).ToString("dd/MM/yyyy HH:mm") : "")</span>
+        </div>
+    </div>
+</body>
+</html>

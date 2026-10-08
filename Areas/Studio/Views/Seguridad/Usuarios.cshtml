@@ -1,0 +1,69 @@
+@model SeguridadUsuariosVm
+@{
+    ViewData["Title"] = "Usuarios";
+    ViewData["SegActiva"] = "usuarios";
+    string Fecha(DateTime? f) => f == null ? "—" : f.Value.AddHours(-5).ToString("dd/MM/yyyy HH:mm");
+}
+@section Styles { <link rel="stylesheet" href="~/css/app/st-seguridad.css" asp-append-version="true" /> }
+
+<div class="st-head">
+    <div class="st-head-main">
+        <div class="st-crumbs">Seguridad</div>
+        <h1 class="st-title"><i class="fa fa-users"></i> Usuarios</h1>
+        <p class="st-sub">Las personas que entran a Nexus con su usuario de red. Se registran buscándolas en el directorio activo: no tienen contraseña de Nexus.</p>
+    </div>
+    <div class="st-actions">
+        <a class="st-btn" asp-action="Nuevo"><i class="fa fa-user-plus"></i> Nuevo usuario</a>
+    </div>
+</div>
+
+<partial name="_SegNav" />
+
+@if (!string.IsNullOrEmpty(Model.Mensaje))
+{
+    <div class="seg-ok"><i class="fa fa-check-circle"></i> @Model.Mensaje</div>
+}
+
+<div class="st-card">
+    <div class="st-card-cuerpo">
+        <form method="get" class="seg-filtro">
+            <input type="text" name="q" value="@Model.Filtro" placeholder="Buscar por usuario, nombre o correo" aria-label="Buscar usuario" />
+            <button type="submit" class="st-btn is-suave is-bajo"><i class="fa fa-search"></i> Buscar</button>
+            @if (!string.IsNullOrWhiteSpace(Model.Filtro))
+            {
+                <a class="st-btn is-suave is-bajo" asp-action="Usuarios"><i class="fa fa-times"></i> Ver todos</a>
+            }
+        </form>
+
+        @if (Model.Cuentas.Count == 0)
+        {
+            <div class="st-empty"><i class="fa fa-user-o"></i>@(string.IsNullOrWhiteSpace(Model.Filtro) ? "Todavía no hay usuarios." : "Nadie coincide con esa búsqueda.")</div>
+        }
+        else
+        {
+            <div class="seg-tabla-wrap">
+                <table class="seg-tabla">
+                    <thead>
+                        <tr><th>Usuario</th><th>Nombre</th><th>Roles</th><th>Estado</th><th>Último ingreso <small>(hora de Ecuador)</small></th><th></th></tr>
+                    </thead>
+                    <tbody>
+                    @foreach (var c in Model.Cuentas)
+                    {
+                        <tr class="@(c.Activa ? null : "is-inactiva")">
+                            <td><strong>@c.Usuario</strong><span class="seg-correo">@c.Correo</span></td>
+                            <td>@(c.Nombre ?? "—")</td>
+                            <td>
+                                @if (c.Roles.Count == 0) { <span class="st-chip is-err">Sin rol: no puede entrar</span> }
+                                @foreach (var r in c.Roles) { <span class="st-chip">@r</span> }
+                            </td>
+                            <td>@if (c.Activa) { <span class="st-chip is-ok">Activo</span> } else { <span class="st-chip is-err">Desactivado</span> }</td>
+                            <td>@Fecha(c.UltimoIngreso)</td>
+                            <td class="seg-acc"><a class="st-btn is-suave is-bajo" asp-action="Editar" asp-route-id="@c.Id"><i class="fa fa-pencil"></i> Editar</a></td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+</div>

@@ -1,0 +1,63 @@
+@model app_ocr_ai_models.Services.Afiliado.FichaAfiliado
+@using app_ocr_ai_models.Services.Afiliado
+@{
+    // Las preexistencias del paciente: el chip resume por tipo («4 hallazgos», «2 declaradas · 1 hallazgo») y
+    // el MISMO chip abre debajo el detalle de cada una (tipo, carencia, desde cuándo se cubre y tope).
+    // ViewData["pref"]  = "aud" (caso) | "axc" (búsqueda): las clases de color de cada pantalla.
+    // ViewData["parte"] = "chip" | "panel" · ViewData["id"] = id del panel, único en la página.
+    // El chip y el panel se abren con wwwroot/js/app/aud-preexistencias.js (aria-controls).
+    var p = ViewData["pref"] as string ?? "aud";
+    var parte = ViewData["parte"] as string ?? "chip";
+    var id = ViewData["id"] as string ?? "audPreex";
+    var lista = Model.Preexistencias;
+    var hoy = DateTime.Today;
+}
+@if (parte == "chip")
+{
+    if (lista is { Count: > 0 })
+    {
+        @* Los códigos, como antes, cada uno con el color de lo que es: rojo no se cubre (hallazgo, no declarada),
+           ámbar aún en carencia, verde ya se cubre. El chip es neutro para que se lean los colores. *@
+        <button type="button" class="aud-preex-chip @(p)-chip-muted"
+                aria-expanded="false" aria-controls="@id" title="@ReglasPreexistencias.Resumen(lista) · clic para ver el detalle">
+            <i class="fa fa-heartbeat"></i> Preexistencias:
+            @foreach (var px in lista)
+            {
+                <span class="aud-preex-cod @(p)-chip-@ReglasPreexistencias.TonoDe(px, hoy)"
+                      title="@px.Codigo @px.Nombre — @ReglasPreexistencias.NombreTipo(px.Tipo): @ReglasPreexistencias.Detalle(px)">@px.Codigo</span>
+            }
+            <i class="fa fa-chevron-down aud-preex-flecha" aria-hidden="true"></i>
+        </button>
+    }
+    else if (Model.PacientePreexistencias.Any())
+    {
+        <span class="@(p)-chip-warn" title="CIE-10"><i class="fa fa-heartbeat"></i> Preexistencias: @string.Join(", ", Model.PacientePreexistencias)</span>
+    }
+    else
+    {
+        <span class="@(p)-chip-ok"><i class="fa fa-check"></i> Sin preexistencias</span>
+    }
+}
+else if (lista is { Count: > 0 })
+{
+    var unaFecha = lista.Select(x => x.Desde).Distinct().Count() == 1 ? lista[0].Desde : null;
+    <div id="@id" class="aud-preex" hidden>
+        <ul class="aud-preex-lista">
+            @foreach (var px in lista)
+            {
+                var tono = ReglasPreexistencias.TonoDe(px, hoy);
+                <li class="aud-preex-fila">
+                    <b class="aud-preex-cod">@px.Codigo</b>
+                    <span class="aud-preex-nom">@(px.Nombre ?? "—")@if (px.Congenita) { <small> · congénita</small> }@if (unaFecha == null && px.Desde != null) { <small> · registrada @ReglasPreexistencias.Fecha(px.Desde)</small> }</span>
+                    <span class="aud-preex-tipo @(p)-chip-@tono">@ReglasPreexistencias.NombreTipo(px.Tipo)</span>
+                    <span class="aud-preex-det@(px.NoSeCubre ? " is-bad" : "")">@ReglasPreexistencias.Detalle(px)</span>
+                </li>
+            }
+        </ul>
+        <p class="aud-preex-nota">
+            @if (unaFecha != null) { <text>Registradas en Armonix el @ReglasPreexistencias.Fecha(unaFecha). </text> }
+            Hallazgo: lo encontró Salud, no lo declaró el afiliado; Armonix no lo liquida.
+            @if (!string.IsNullOrWhiteSpace(Model.PacienteDesde)) { <text>La carencia se cuenta desde la inclusión (@ReglasPreexistencias.Fecha(Model.PacienteDesde)).</text> }
+        </p>
+    </div>
+}

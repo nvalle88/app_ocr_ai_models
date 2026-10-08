@@ -1,0 +1,15 @@
+@{
+    // Las tres partes de Seguridad, como pestañas: se sabe siempre dónde se está.
+    var activa = ViewData["SegActiva"] as string;
+}
+<nav class="seg-nav" aria-label="Seguridad">
+    <a class="seg-nav-op @(activa == "usuarios" ? "is-activa" : null)" asp-area="Studio" asp-controller="Seguridad" asp-action="Usuarios">
+        <i class="fa fa-users" aria-hidden="true"></i> Usuarios
+    </a>
+    <a class="seg-nav-op @(activa == "roles" ? "is-activa" : null)" asp-area="Studio" asp-controller="Seguridad" asp-action="Roles">
+        <i class="fa fa-id-badge" aria-hidden="true"></i> Roles
+    </a>
+    <a class="seg-nav-op @(activa == "bitacora" ? "is-activa" : null)" asp-area="Studio" asp-controller="Seguridad" asp-action="Bitacora">
+        <i class="fa fa-history" aria-hidden="true"></i> Bitácora
+    </a>
+</nav>

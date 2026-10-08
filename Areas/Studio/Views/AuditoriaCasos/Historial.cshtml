@@ -1,0 +1,215 @@
+﻿@model List<CasoAuditoriaReciente>
+@inject app_ocr_ai_models.Services.Seguridad.MenuNexus Menu
+@{
+    ViewData["Title"] = "Historial de auditorías";
+    // La página del HISTORIAL: los casos auditados viven aquí — no roban espacio
+    // en la pantalla de análisis. Filtro en vivo por sobre o paciente.
+}
+
+<div class="axh">
+
+    <div class="axh-head">
+        <div>
+            <div class="axh-crumb">Studio · Auditoría</div>
+            <h1><i class="fa fa-history"></i> Historial de auditorías</h1>
+            <p>Los casos auditados, uno por sobre. Escribe para filtrar por sobre o paciente.</p>
+        </div>
+        <div class="axh-head-acciones">
+            @* Volver a donde venías (inicio o caso); si no hay historial, al inicio. *@
+            <a class="axh-btn-ghost" href="~/" data-st-nav
+               onclick="if (history.length > 1 && document.referrer && document.referrer.indexOf(location.host) >= 0) { history.back(); return false; }">
+                <i class="fa fa-arrow-left"></i> Volver
+            </a>
+            @if (Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.Calidad))
+            {
+                <a class="axh-btn-ghost" asp-area="Studio" asp-controller="Calidad" asp-action="Index">
+                    <i class="fa fa-line-chart"></i> Calidad
+                </a>
+            }
+            <a class="axh-btn-primary" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Index">
+                <i class="fa fa-search"></i> Auditar un sobre
+            </a>
+        </div>
+    </div>
+
+    <div class="axh-filtro">
+        <input type="search" id="axhFiltro" placeholder="Filtrar por sobre o paciente…" autocomplete="off" />
+        <span class="axh-conteo" id="axhConteo">@Model.Count caso(s)</span>
+    </div>
+    @if (Model.Any(c => c.Revision != null))
+    {
+        @* En qué va la revisión humana: lo pendiente de revisar se encuentra de un clic. *@
+        <div class="axh-revfiltro" id="axhRevFiltro" role="group" aria-label="Filtrar por revisión">
+            <button type="button" class="is-activo" data-rev="">Todos</button>
+            <button type="button" data-rev="sinrevisar">Sin revisar (@Model.Count(c => c.Revision?.Estado == app_ocr_ai_models.Services.Calidad.EstadoRevision.SinRevisar))</button>
+            <button type="button" data-rev="faltasup">Falta supervisor (@Model.Count(c => c.Revision?.Estado == app_ocr_ai_models.Services.Calidad.EstadoRevision.FaltaSupervisor))</button>
+            <button type="button" data-rev="discrepa">Con discrepancia (@Model.Count(c => c.Revision?.Discrepan > 0))</button>
+            <button type="button" data-rev="revisado">Revisados (@Model.Count(c => c.Revision?.Estado == app_ocr_ai_models.Services.Calidad.EstadoRevision.Cerrado))</button>
+        </div>
+    }
+
+    @if (!Model.Any())
+    {
+        <div class="axh-vacio"><i class="fa fa-inbox"></i> Aún no hay casos auditados.</div>
+    }
+    else
+    {
+        <div class="axh-lista" id="axhLista">
+            @foreach (var c in Model)
+            {
+                var estRev = c.Revision?.Estado switch
+                {
+                    app_ocr_ai_models.Services.Calidad.EstadoRevision.SinRevisar      => "sinrevisar",
+                    app_ocr_ai_models.Services.Calidad.EstadoRevision.FaltaSupervisor => "faltasup",
+                    app_ocr_ai_models.Services.Calidad.EstadoRevision.Cerrado         => "revisado",
+                    _ => "sindictamen"
+                };
+                <div class="axh-fila" data-st-fila data-filtro="@(((c.NumeroSobre ?? "") + " " + (c.Persona ?? "")).ToLowerInvariant())"
+                     data-rev="@estRev" data-discrepa="@(c.Revision?.Discrepan > 0 ? "1" : "0")">
+                    <a class="axh-main" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Caso" asp-route-caseCode="@c.CaseCode">
+                        <span class="axh-ico"><i class="fa fa-user"></i></span>
+                        @* El nombre va COMPLETO (hasta dos renglones); el sobre y los datos del caso, debajo y en pequeño. *@
+                        <span class="axh-txt">
+                            <span class="axh-pers" title="@(c.Persona ?? "")">@(c.Persona ?? "—")@if (!string.IsNullOrWhiteSpace(c.PacienteRelacion) && c.PacienteRelacion != "Titular") { <span class="axh-rel">@c.PacienteRelacion</span> }</span>
+                            <span class="axh-sobre">
+                                <b>@(c.NumeroSobre ?? "—")</b>
+                                <span>· @c.Documentos doc(s)</span>
+                                <span>· @app_ocr_ai_models.Services.HoraEcuador.DeUtc(c.StartDate).ToString("dd/MM/yyyy HH:mm")</span>
+                                @if (!string.IsNullOrWhiteSpace(c.CargadoPor))
+                                {
+                                    <span title="Quién cargó el caso">· <i class="fa fa-user-o"></i> @c.CargadoPor</span>
+                                }
+                            </span>
+                        </span>
+                        @if (c.DictamenEnCurso) { <span class="axh-est curso" title="Se está generando ahora en el servidor"><i class="fa fa-spinner fa-spin"></i> Dictamen en curso</span> }
+                        else if (c.TieneAuditoria) { <span class="axh-est ok"><i class="fa fa-check"></i> Dictamen</span> }
+                        else { <span class="axh-est pend">Pendiente</span> }
+                        @if (c.Revision != null)
+                        {
+                            <span class="st-chip axh-rev @c.Revision.Tono" title="Revisión humana del dictamen">@c.Revision.Texto@(c.Revision.Discrepan > 0 ? " · discrepa" : "")</span>
+                        }
+                    </a>
+                    @* Exportar a PDF: el documento completo, solo la resolución o solo el chat. *@
+                    <span class="axh-exp" title="Exportar a PDF">
+                        @if (c.Revision != null)
+                        {
+                            @* Revisar después: abre el caso ya en modo revisión, o la lista de revisiones si ya tiene. *@
+                            if (c.Revision.Revisiones == 0)
+                            {
+                                <a class="axh-exp-btn" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Caso" asp-route-caseCode="@c.CaseCode" asp-route-revisar="true" title="Revisar el dictamen"><i class="fa fa-check-square-o"></i> Revisar</a>
+                            }
+                            else
+                            {
+                                <a class="axh-exp-btn" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Revisiones" asp-route-caseCode="@c.CaseCode" title="Ver las revisiones"><i class="fa fa-list"></i> Revisiones (@c.Revision.Revisiones)</a>
+                            }
+                        }
+                        <a class="axh-exp-btn" target="_blank" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Exportar" asp-route-caseCode="@c.CaseCode" asp-route-que="completo"><i class="fa fa-file-pdf-o"></i> Completo</a>
+                        <a class="axh-exp-btn @(c.TieneAuditoria ? "" : "is-off")" target="_blank" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Exportar" asp-route-caseCode="@c.CaseCode" asp-route-que="resolucion"><i class="fa fa-gavel"></i> Resolución</a>
+                        <a class="axh-exp-btn" target="_blank" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Exportar" asp-route-caseCode="@c.CaseCode" asp-route-que="chat"><i class="fa fa-comments-o"></i> Chat</a>
+                    </span>
+                    <a class="axh-abrir" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Caso" asp-route-caseCode="@c.CaseCode" title="Abrir el caso"><i class="fa fa-angle-right"></i></a>
+                </div>
+            }
+        </div>
+    }
+
+</div>
+
+@section Styles {
+    <link rel="stylesheet" href="~/css/app/st-calidad.css" asp-append-version="true" />
+    <style>
+        .axh { max-width: 1180px; margin: 0 auto; padding: 6px 6px 40px; color: #1f2733; }
+        .axh-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 10px 2px 16px; }
+        .axh-crumb { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: #8a93a2; }
+        .axh-head h1 { margin: 4px 0 6px; font-size: 26px; font-weight: 800; color: #002F87; }
+        .axh-head h1 .fa { color: #0057c8; }
+        .axh-head p { margin: 0; font-size: 13.5px; color: #5b6472; }
+        .axh-btn-primary { display: inline-flex; align-items: center; gap: 8px; background: #002F87; color: #fff;
+                           border-radius: 10px; padding: 11px 18px; font-size: 13.5px; font-weight: 700;
+                           text-decoration: none; white-space: nowrap; }
+        .axh-btn-primary:hover { background: #0043b8; color: #fff; text-decoration: none; }
+        .axh-head-acciones { display: flex; gap: 8px; align-items: center; }
+        .axh-btn-ghost { display: inline-flex; align-items: center; gap: 8px; background: #fff; color: #002F87;
+                         border: 1.5px solid #d7dce3; border-radius: 10px; padding: 10px 16px; font-size: 13.5px;
+                         font-weight: 700; text-decoration: none; white-space: nowrap; }
+        .axh-btn-ghost:hover { border-color: #0057c8; background: #eaf0fb; color: #002F87; text-decoration: none; }
+
+        .axh-filtro { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+        .axh-filtro input { flex: 1 1 auto; height: 44px; border: 1.5px solid #d7dce3; border-radius: 10px;
+                            padding: 0 15px; font-size: 14px; color: #1f2733; background: #fff; }
+        .axh-filtro input:focus { outline: none; border-color: #0057c8; box-shadow: 0 0 0 3px rgba(0,87,200,.14); }
+        .axh-conteo { font-size: 12px; color: #8a93a2; white-space: nowrap; }
+
+        .axh-lista { background: #fff; border: 1px solid #e6e9ee; border-radius: 12px;
+                     box-shadow: 0 1px 2px rgba(16,24,40,.04); overflow: hidden; }
+        .axh-fila { display: flex; align-items: center; gap: 12px; padding: 0 18px 0 0;
+                    border-bottom: 1px solid #f1f4f8; transition: background .1s; }
+        .axh-fila:last-child { border-bottom: 0; }
+        .axh-fila:hover { background: #f6f9ff; }
+        .axh-fila.is-oculta { display: none; }
+        .axh-main { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 14px;
+                    padding: 13px 0 13px 18px; text-decoration: none; color: inherit; }
+        .axh-main:hover { text-decoration: none; color: inherit; }
+        /* Exportar a PDF: tres salidas por caso */
+        .axh-exp { flex: 0 0 auto; display: inline-flex; gap: 4px; }
+        .axh-exp-btn { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700;
+                       color: #002F87; background: #eaf0fb; border-radius: 8px; padding: 5px 9px;
+                       text-decoration: none; white-space: nowrap; transition: background .1s; }
+        .axh-exp-btn:hover { background: #d6e2fa; color: #002F87; text-decoration: none; }
+        .axh-exp-btn.is-off { color: #8a93a2; background: #f1f4f8; }
+        .axh-abrir { flex: 0 0 auto; padding: 8px 0 8px 6px; text-decoration: none; }
+        .axh-abrir:hover { text-decoration: none; }
+        .axh-ico { flex: 0 0 38px; width: 38px; height: 38px; border-radius: 50%; background: #eaf0fb; color: #002F87;
+                   display: flex; align-items: center; justify-content: center; font-size: 14px; }
+        .axh-txt { flex: 1 1 auto; min-width: 0; }
+        /* El nombre completo: parte en renglones, nunca se corta con «…». */
+        .axh-pers { display: block; font-size: 14px; font-weight: 700; color: #1f2733; line-height: 1.3;
+                    white-space: normal; overflow-wrap: anywhere; }
+        .axh-rel { background: #eaf0fb; color: #002F87; border-radius: 8px; padding: 0 7px;
+                   font-size: 10px; font-weight: 700; margin-left: 6px; white-space: nowrap; }
+        .axh-sobre { display: flex; flex-wrap: wrap; gap: 0 6px; margin-top: 3px; font-size: 11.5px; color: #8a93a2; }
+        .axh-sobre b { font-weight: 600; color: #5b6472; }
+        .axh-sobre > span { white-space: nowrap; }
+        .axh-meta { flex: 0 0 auto; font-size: 12px; color: #8a93a2; }
+        .axh-est { flex: 0 0 auto; font-size: 10.5px; font-weight: 800; border-radius: 999px; padding: 4px 10px; }
+        .axh-est.ok { background: #e3f4e9; color: #127a3e; }
+        .axh-est.curso { background: color-mix(in srgb, var(--st-blue) 10%, transparent); color: var(--st-blue); }
+        .axh-est.pend { background: #fef3e0; color: #a15c00; }
+        .axh-abrir { color: #c3cede; font-size: 16px; }
+        .axh-vacio { background: #fff; border: 1px dashed #dde3ec; border-radius: 12px; padding: 26px;
+                     color: #8a93a2; font-size: 13.5px; display: flex; align-items: center; gap: 10px; }
+    </style>
+}
+
+@section Scripts {
+    <script>
+        // Filtro en vivo, sin servidor: por sobre o paciente, y por en qué va la revisión.
+        (function () {
+            var inp = document.getElementById('axhFiltro');
+            var filas = document.querySelectorAll('.axh-fila');
+            var conteo = document.getElementById('axhConteo');
+            var botones = document.querySelectorAll('#axhRevFiltro button');
+            var rev = '';
+            if (!inp) return;
+            function aplicar() {
+                var q = inp.value.trim().toLowerCase();
+                var visibles = 0;
+                filas.forEach(function (f) {
+                    var ok = (!q || (f.dataset.filtro || '').indexOf(q) >= 0)
+                          && (!rev || (rev === 'discrepa' ? f.dataset.discrepa === '1' : f.dataset.rev === rev));
+                    f.classList.toggle('is-oculta', !ok);
+                    if (ok) visibles++;
+                });
+                if (conteo) conteo.textContent = visibles + ' caso(s)';
+            }
+            inp.addEventListener('input', aplicar);
+            botones.forEach(function (b) {
+                b.addEventListener('click', function () {
+                    rev = b.getAttribute('data-rev') || '';
+                    botones.forEach(function (x) { x.classList.toggle('is-activo', x === b); });
+                    aplicar();
+                });
+            });
+        })();
+    </script>
+}

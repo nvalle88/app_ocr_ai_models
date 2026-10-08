@@ -1,0 +1,212 @@
+/* ============================================================================
+   REQ-019 — Estilos del visor de documentos (PDF.js) del Área Studio.
+   Acompaña a wwwroot/js/app/st-pdf-viewer.js. Usa los tokens de studio.css.
+   ========================================================================= */
+
+.stpdf { display: block; background: #fff; outline: none; }
+
+/* ── Barra de herramientas ─────────────────────────────────────────────── */
+.stpdf-bar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px;
+    padding: 7px 12px; background: #f1f3f6;
+    border-bottom: 1px solid var(--st-line, #d9dee6);
+}
+
+.stpdf-grp { display: inline-flex; align-items: center; gap: 4px; }
+.stpdf-grp-buscar { flex: 1 1 260px; min-width: 220px; }
+
+.stpdf-btn {
+    background: #fff; border: 1px solid #c4ccd8; border-radius: 3px;
+    color: #33415c; padding: 3px 9px; line-height: 18px; font-size: 12px;
+}
+.stpdf-btn:hover:not([disabled]) { background: #e8f0fe; border-color: var(--st-accent, #1a73e8); color: var(--st-accent, #1a73e8); }
+.stpdf-btn[disabled] { opacity: .35; cursor: default; }
+
+.stpdf-pag {
+    width: 46px; text-align: center; padding: 2px 4px; font-size: 12px;
+    border: 1px solid #c4ccd8; border-radius: 3px; height: 26px;
+}
+.stpdf-total { font-size: 12px; color: var(--st-muted, #6b7688); }
+.stpdf-zoom {
+    min-width: 46px; text-align: center; font-size: 12px; font-weight: 600;
+    color: #33415c;
+}
+
+.stpdf-buscar {
+    flex: 1 1 auto; min-width: 130px; height: 26px; font-size: 12px;
+    padding: 2px 8px; border: 1px solid #c4ccd8; border-radius: 3px;
+}
+.stpdf-hits { font-size: 11.5px; color: var(--st-muted, #6b7688); display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.stpdf-hit {
+    background: #fff8e1; border: 1px solid #e0b34d; color: #7a5200;
+    border-radius: 10px; padding: 1px 8px; font-size: 11px;
+}
+.stpdf-hit:hover { background: #ffe9a8; }
+
+/* ── Cinta de tags de la hoja visible ─────────────────────────────────── */
+.stpdf-tags {
+    display: none; align-items: center; flex-wrap: wrap; gap: 6px;
+    padding: 7px 12px; background: #fbfcfe;
+    border-bottom: 1px solid var(--st-line, #d9dee6);
+}
+.stpdf-tags-lbl {
+    font-size: 11px; text-transform: uppercase; letter-spacing: .4px;
+    color: var(--st-muted, #6b7688); margin-right: 2px;
+}
+
+/* ── Avisos ───────────────────────────────────────────────────────────── */
+.stpdf-aviso { padding: 12px 14px; font-size: 12.5px; color: #33415c; background: #f8f9fb; }
+.stpdf-aviso.is-error { color: #a50e0e; background: #fce8e6; }
+
+/* ── Cuerpo: miniaturas + lienzo ──────────────────────────────────────── */
+.stpdf-body { display: flex; align-items: stretch; height: 640px; }
+
+.stpdf-minis {
+    width: 132px; flex: 0 0 132px; overflow-y: auto; overflow-x: hidden;
+    background: #eef1f5; border-right: 1px solid var(--st-line, #d9dee6);
+    padding: 8px 6px; display: flex; flex-direction: column; gap: 8px;
+}
+.stpdf-mini {
+    position: relative; cursor: pointer; background: #fff;
+    border: 2px solid transparent; border-radius: 3px; padding: 3px;
+    box-shadow: 0 1px 2px rgba(0,0,0,.12); text-align: center;
+}
+.stpdf-mini:hover { border-color: #9fbdf0; }
+.stpdf-mini.is-act { border-color: var(--st-accent, #1a73e8); box-shadow: 0 0 0 2px rgba(26,115,232,.22); }
+.stpdf-mini canvas { display: block; margin: 0 auto; max-width: 100%; }
+.stpdf-mini-num { display: block; font-size: 11px; color: var(--st-muted, #6b7688); padding-top: 2px; }
+.stpdf-mini.is-act .stpdf-mini-num { color: var(--st-accent, #1a73e8); font-weight: 700; }
+/* punto = esta hoja trae tags de la tipificación */
+.stpdf-mini-dot {
+    position: absolute; top: 4px; right: 4px; width: 8px; height: 8px;
+    border-radius: 50%; background: var(--st-ok, #137333);
+    box-shadow: 0 0 0 2px #fff;
+}
+
+.stpdf-scroll {
+    flex: 1 1 auto; overflow-y: auto; overflow-x: auto; background: #525659;
+    padding: 14px; display: block; text-align: center;
+    /* OJO: sin scroll-behavior:smooth — en Chrome anima hasta las asignaciones
+       directas de scrollTop, y el salto a la hoja de la evidencia se quedaba a
+       medio camino (el visor "no redireccionaba"). El suave, solo donde se pide
+       explícito (scrollTo con behavior:'smooth' al hojear). */
+}
+/* Scroll continuo: una hoja debajo de otra, con aire entre ellas. */
+.stpdf-page { position: relative; margin: 0 auto 14px; box-shadow: 0 2px 10px rgba(0,0,0,.45); background: #fff; }
+.stpdf-page:last-child { margin-bottom: 0; }
+.stpdf-page canvas { display: block; width: 100%; height: 100%; }
+.stpdf-img { max-width: 100%; box-shadow: 0 2px 10px rgba(0,0,0,.45); background: #fff; }
+/* Imagen suelta dentro de su "hoja": la hoja (marco) mide lo que ocupa la imagen ya girada; dentro, el
+   «giro» lleva la imagen y las marcas, centrado, y es lo que gira. El tamaño lo pone el visor. */
+.stpdf-page-img { display: block; box-shadow: none; background: transparent; margin: 0 auto; cursor: grab; }
+.stpdf-img-giro { position: absolute; left: 50%; top: 50%; transform-origin: center center;
+                  box-shadow: 0 2px 10px rgba(0,0,0,.45); background: #fff; }
+.stpdf-page-img .stpdf-img { display: block; width: 100%; height: 100%; max-width: none; box-shadow: none; }
+/* Arrastrando la hoja con el clic apretado. */
+.stpdf.is-arrastrando .stpdf-scroll,
+.stpdf.is-arrastrando .stpdf-page-img { cursor: grabbing; user-select: none; }
+
+/* ── Capa de texto de PDF.js (selección/copia) ────────────────────────── */
+/* Reglas mínimas equivalentes a las de pdf_viewer.css: sin esto el texto se
+   dibujaría VISIBLE y encima del lienzo. Debe quedar transparente y alineado. */
+.textLayer {
+    position: absolute; inset: 0; overflow: hidden; opacity: 1;
+    line-height: 1; text-align: initial; forced-color-adjust: none;
+    -webkit-text-size-adjust: none; text-size-adjust: none;
+}
+.textLayer span, .textLayer br {
+    color: transparent; position: absolute; white-space: pre;
+    cursor: text; transform-origin: 0% 0%;
+}
+.textLayer ::selection { background: rgba(26,115,232,.35); }
+.textLayer .endOfContent {
+    display: block; position: absolute; inset: 100% 0 0;
+    z-index: -1; cursor: default; user-select: none;
+}
+
+/* ── Mostrar u ocultar la tira de miniaturas (botón al inicio de la barra) ── */
+.stpdf.is-sin-minis .stpdf-minis { display: none; }
+.stpdf-btn-minis.is-on { background: #e8f0fe; border-color: var(--st-accent, #1a73e8); color: var(--st-accent, #1a73e8); }
+
+/* ── Responsive: en pantallas estrechas se oculta la tira de miniaturas ── */
+@media (max-width: 900px) {
+    .stpdf-minis { display: none; }
+    .stpdf-grp-minis { display: none; }   /* sin tira no hay nada que mostrar u ocultar */
+    .stpdf-body { height: 520px; }
+}
+
+/* -- Evidencia marcada sobre la hoja ------------------------------------ */
+/* Es la "nota" sobre el documento: el trozo exacto de donde salio el dato. */
+.stpdf-marca {
+    position: absolute; pointer-events: none; border-radius: 2px;
+    background: rgba(255, 214, 0, .30);
+    box-shadow: 0 0 0 2px rgba(214, 158, 0, .95), 0 0 14px 4px rgba(255, 214, 0, .45);
+    animation: stpdf-late 1.4s ease-out 2;
+}
+@keyframes stpdf-late {
+    0%   { box-shadow: 0 0 0 2px rgba(214,158,0,.95), 0 0 0 0 rgba(255,214,0,.65); }
+    70%  { box-shadow: 0 0 0 2px rgba(214,158,0,.95), 0 0 0 12px rgba(255,214,0,0); }
+    100% { box-shadow: 0 0 0 2px rgba(214,158,0,.95), 0 0 0 0 rgba(255,214,0,0); }
+}
+.stpdf-aviso-ev {
+    display: none; padding: 6px 12px; font-size: 12px;
+    background: #fff8e1; color: #7a5200; border-bottom: 1px solid #e0b34d;
+}
+
+/* -- Abriendo el documento: capa SOBRE el visor (no bloquea el resto de la pantalla) -------- */
+.stpdf-body { position: relative; }
+.stpdf-cargando { position: absolute; inset: 0; z-index: 6; display: none; align-items: center; justify-content: center;
+                  background: rgba(246, 247, 249, .88); }
+.stpdf-cargando.is-on { display: flex; }
+.stpdf-cargando-box { text-align: center; background: #fff; border: 1px solid #e6e9ee; border-radius: 12px; padding: 18px 22px;
+                      min-width: 240px; max-width: 80%; box-shadow: 0 12px 30px -14px rgba(0, 26, 77, .35); }
+.stpdf-spin { width: 34px; height: 34px; margin: 0 auto 10px; border: 3px solid #e0e7f3; border-top-color: #002F87;
+              border-radius: 50%; animation: stpdf-giro .9s linear infinite; }
+@keyframes stpdf-giro { to { transform: rotate(360deg); } }
+.stpdf-cargando-tit { display: block; font-size: 13px; color: #1f2733; margin-bottom: 9px;
+                      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stpdf-barra { height: 6px; background: #e8eaee; border-radius: 3px; overflow: hidden; }
+.stpdf-barra i { display: block; height: 100%; width: 0; background: #2E6DB4; transition: width .2s; }
+.stpdf-barra.is-indef i { width: 40%; animation: stpdf-indef 1.1s ease-in-out infinite; }
+@keyframes stpdf-indef { 0% { margin-left: -40%; } 100% { margin-left: 100%; } }
+.stpdf-cargando-det { display: block; margin-top: 7px; font-size: 11.5px; color: #5b6472; }
+
+/* -- XML (factura electrónica del SRI): se lee como factura, no como imagen -------------- */
+.stpdf-xml { max-width: 920px; margin: 14px auto; padding: 0 14px; color: #1f2733; font-size: 13px; text-align: left; }
+.stpdf-xml-fact { background: #fff; border: 1px solid var(--st-line, #d9dee6); border-radius: 10px; padding: 14px 16px;
+                  box-shadow: 0 1px 2px rgba(16, 24, 40, .05); }
+.stpdf-xml-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.stpdf-xml-tipo { font-size: 16px; font-weight: 700; color: #002F87; margin-right: auto; }
+.stpdf-xml-estado { font-size: 11px; font-weight: 700; letter-spacing: .03em; border-radius: 12px; padding: 3px 10px; }
+.stpdf-xml-estado.is-ok { background: #e3f4e9; color: #127a3e; }
+.stpdf-xml-estado.is-bad { background: #fce8e6; color: #b4231f; }
+.stpdf-xml-kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 18px; margin-bottom: 12px; }
+.stpdf-xml-kv > div { display: flex; flex-direction: column; min-width: 0; border-radius: 6px; padding: 2px 4px; }
+.stpdf-xml-kv label { font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--st-muted, #6b7688); margin: 0; }
+.stpdf-xml-kv span { overflow-wrap: anywhere; }
+.stpdf-xml-tabla-wrap { overflow-x: auto; margin: 4px 0 12px; }
+.stpdf-xml-tabla { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.stpdf-xml-tabla th { background: #f1f3f6; color: #33415c; font-weight: 600; text-align: left; padding: 6px 8px;
+                      border-bottom: 1px solid var(--st-line, #d9dee6); white-space: nowrap; }
+.stpdf-xml-tabla td { padding: 6px 8px; border-bottom: 1px solid #eef1f5; vertical-align: top; }
+.stpdf-xml-tabla .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stpdf-xml-tabla .cod { color: var(--st-muted, #6b7688); white-space: nowrap; }
+.stpdf-xml-adic { font-size: 11.5px; color: var(--st-muted, #6b7688); }
+.stpdf-xml-totales { margin-left: auto; max-width: 340px; display: flex; flex-direction: column; gap: 2px; }
+.stpdf-xml-totales > div { display: flex; justify-content: space-between; gap: 16px; padding: 3px 6px; border-radius: 6px; }
+.stpdf-xml-totales .num { font-variant-numeric: tabular-nums; }
+.stpdf-xml-totales .is-total { font-weight: 700; font-size: 14px; border-top: 1px solid var(--st-line, #d9dee6); margin-top: 4px; padding-top: 6px; }
+.stpdf-xml-lista { margin-top: 12px; display: flex; flex-direction: column; gap: 2px; }
+.stpdf-xml-lista > div { padding: 2px 6px; border-radius: 6px; }
+.stpdf-xml-sub { font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--st-muted, #6b7688); }
+.stpdf-xml-arbol { margin-top: 12px; background: #fff; border: 1px solid var(--st-line, #d9dee6); border-radius: 10px; padding: 8px 12px; }
+.stpdf-xml-arbol > summary { cursor: pointer; font-weight: 600; color: var(--st-accent, #1a73e8); }
+.stpdf-xml-nodo { margin-left: 14px; }
+.stpdf-xml-nodo > summary { cursor: pointer; color: #33415c; font-family: Consolas, monospace; font-size: 12px; }
+.stpdf-xml-hoja { margin-left: 14px; font-family: Consolas, monospace; font-size: 12px; display: flex; gap: 8px; padding: 1px 4px; border-radius: 4px; }
+.stpdf-xml-n { color: var(--st-muted, #6b7688); flex: 0 0 auto; }
+.stpdf-xml-v { color: #1f2733; overflow-wrap: anywhere; }
+.stpdf-xml-crudo { white-space: pre-wrap; font-size: 12px; background: #fff; border: 1px solid var(--st-line, #d9dee6); border-radius: 8px; padding: 10px; }
+.stpdf-xml-nota { color: #7a5200; }
+/* lo que cita el dictamen, marcado como en una hoja */
+.stpdf-xml .is-cita { background: rgba(255, 214, 0, .30); box-shadow: 0 0 0 2px rgba(214, 158, 0, .95); }

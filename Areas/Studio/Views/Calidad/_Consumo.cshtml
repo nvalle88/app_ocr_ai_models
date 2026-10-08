@@ -1,0 +1,88 @@
+﻿@model app_ocr_ai_models.Services.Calidad.TableroConsumoVM
+@{
+    var ec = System.Globalization.CultureInfo.GetCultureInfo("es-EC");
+    string Usd(decimal v) => "US$ " + v.ToString(v < 10 ? "0.00" : "#,0.00", ec);
+    var maxDia = Model.PorDia.Count == 0 ? 0 : Model.PorDia.Max(d => d.Usd);
+}
+<div class="st-card">
+    <div class="st-card-cab"><i class="fa fa-usd"></i><h2 class="st-card-tit">Consumo de Claude</h2></div>
+    <div class="st-card-cuerpo">
+        @if (Model.Total == 0 && Model.Cortadas == 0)
+        {
+            <p class="st-card-sub">No hay llamadas a Claude en los últimos @Model.Dias días.</p>
+        }
+        else
+        {
+            <div class="cal-kpis">
+                <div class="cal-kpi"><b>@Usd(Model.Total)</b><span>gastado en @Model.Dias días (estimado)</span></div>
+                <div class="cal-kpi"><b>@Usd(Model.CasoPromedio)</b><span>por caso, en promedio</span><small>mitad bajo @Usd(Model.CasoMediana) · 9 de 10 bajo @Usd(Model.CasoP90) · @Model.Casos casos</small></div>
+                <div class="cal-kpi"><b>@Usd(Model.DictamenPromedio)</b><span>por dictamen, en promedio</span><small>mitad bajo @Usd(Model.DictamenMediana) · @Model.Dictamenes dictámenes · @Model.ConsultasPorDictamen consultas cada uno</small></div>
+                <div class="cal-kpi"><b>@Usd(Model.PreguntaMediana)</b><span>por pregunta al copiloto</span><small>@Model.Preguntas preguntas</small></div>
+                <div class="cal-kpi"><b>@Model.PorcentajeCache.ToString("0.#", ec) %</b><span>de la entrada leída de caché</span><small>se cobra a la décima parte</small></div>
+            </div>
+
+            <table class="cal-tabla">
+                <thead><tr><th>Lo que se cobra aunque el auditor no lo vea</th><th class="num">Cuántos</th></tr></thead>
+                <tbody>
+                    <tr>
+                        <td>Generaciones de dictamen que no terminaron (falla, o el servidor se reinició)
+                            @if (Model.CortadasSinRegistro > 0) { <small class="cal-nota"> · @Model.CortadasSinRegistro sin tokens registrados: se cobraron, pero no se sabe cuánto</small> }</td>
+                        <td class="num">@Model.Cortadas@(Model.CortadasUsd > 0 ? " · " + Usd(Model.CortadasUsd) : "")</td>
+                    </tr>
+                    <tr>
+                        <td>Casos con más de un dictamen completo</td>
+                        <td class="num">@Model.CasosRegenerados@(Model.RegeneradosEnSeguida > 0 ? $" · {Model.RegeneradosEnSeguida} en menos de 10 min" : "")</td>
+                    </tr>
+                </tbody>
+            </table>
+
+            <div class="cal-dos" style="margin-top:14px">
+                <div>
+                    <table class="cal-tabla">
+                        <thead><tr><th>Día</th><th class="num">Dictámenes</th><th class="num">Gasto</th></tr></thead>
+                        <tbody>
+                        @foreach (var (dia, usd, n) in Model.PorDia.AsEnumerable().Reverse().Take(14))
+                        {
+                            <tr>
+                                <td>@dia.ToString("ddd dd/MM", ec)</td>
+                                <td class="num">@n</td>
+                                <td class="num"><span class="cal-barra" style="--p:@((maxDia == 0 ? 0 : usd / maxDia * 100).ToString("0", System.Globalization.CultureInfo.InvariantCulture))%"></span> @Usd(usd)</td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+                <div>
+                    <table class="cal-tabla">
+                        <thead><tr><th>Agente</th><th class="num">Llamadas</th><th class="num">Gasto</th></tr></thead>
+                        <tbody>@foreach (var (a, n, usd) in Model.PorAgente) { <tr><td>@a</td><td class="num">@n</td><td class="num">@Usd(usd)</td></tr> }</tbody>
+                    </table>
+                    <table class="cal-tabla" style="margin-top:12px">
+                        <thead><tr><th>Modelo</th><th class="num">Llamadas</th><th class="num">Gasto</th></tr></thead>
+                        <tbody>@foreach (var (m, n, usd) in Model.PorModelo) { <tr><td>@m</td><td class="num">@n</td><td class="num">@Usd(usd)</td></tr> }</tbody>
+                    </table>
+                    @if (Model.MasCaros.Count > 0)
+                    {
+                        <table class="cal-tabla" style="margin-top:12px">
+                            <thead><tr><th>Dictámenes más caros</th><th class="num">Consultas</th><th class="num">Gasto</th></tr></thead>
+                            <tbody>
+                            @foreach (var (caso, cuando, usd, consultas) in Model.MasCaros)
+                            {
+                                <tr>
+                                    <td><a href="@Url.Action("Caso", "AuditoriaCasos", new { area = "Studio", caseCode = caso })">@caso.ToString()[..8]</a>
+                                        <small class="cal-nota"> · @app_ocr_ai_models.Services.HoraEcuador.DeUtc(cuando).ToString("dd/MM HH:mm")</small></td>
+                                    <td class="num">@consultas</td>
+                                    <td class="num">@Usd(usd)</td>
+                                </tr>
+                            }
+                            </tbody>
+                        </table>
+                    }
+                </div>
+            </div>
+            <p class="cal-nota">Estimado con los tokens que registra Nexus, cada llamada al precio de lista de su modelo en Azure (por millón:
+                @foreach (var m in Model.Modelos) { <text>@m.Nombre entrada @Usd(m.Entrada) · salida @Usd(m.Salida) · caché @Usd(m.LecturaCache) / @Usd(m.EscrituraCache); </text> }
+                las llamadas de antes de registrarse el modelo cuentan como Opus). El costo de un caso suma todo lo de Claude en ese caso: dictámenes, copiloto, controles y lo que no terminó.</p>
+        }
+    </div>
+</div>

@@ -1,0 +1,98 @@
+@model List<app_ocr_ai_models.Services.Prestadores.PrestadorVerificado>
+@using app_ocr_ai_models.Services.Prestadores
+@{
+    // Los prestadores que facturaron en el caso, verificados contra el SRI, nuestra base, ARCSA, ACESS y la red del plan.
+    // El chip lleva el nombre de cada uno con su color (rojo alerta, ámbar aviso, verde en orden, gris sin
+    // validar) y el MISMO chip abre debajo el detalle por fuente. Mismo patrón que las preexistencias.
+    // ViewData["parte"] = "chip" | "panel" · ViewData["id"] = id del panel.
+    var parte = ViewData["parte"] as string ?? "chip";
+    var id = ViewData["id"] as string ?? "audPrest";
+    string Corto(PrestadorVerificado p)
+    {
+        var n = string.IsNullOrWhiteSpace(p.Nombre) ? p.Ruc : p.Nombre;
+        return n.Length <= 26 ? n : n[..26].TrimEnd() + "…";
+    }
+    // Al pasar el mouse por un nombre: sus alertas y lo que dijo cada fuente, sin abrir el detalle.
+    string Titulo(PrestadorVerificado p) =>
+        string.Join("\n", p.Alertas.Select(a => (a.Tono == "bad" ? "⚠ " : "• ") + a.Texto)
+            .Concat(p.Fuentes.Select(f => f.Nombre + ": " + f.Resumen))
+            .Concat(new[] { p.Tono == "sin" ? "No se pudo validar en ninguna fuente" : "Clic para ver el detalle" }));
+
+    // El RUC, la factura o la alerta que se lee en un documento del sobre: abre ese documento en Soportes, en su
+    // hoja, con el dato marcado (el mismo .js-verfuente de las citas del dictamen). Si no se ubicó, va como texto.
+    var docBase = ViewData["docBase"] as string;
+    void EnDocumento(app_ocr_ai_models.Services.Documents.CitaDocumento? c, string texto, string que)
+    {
+        if (c == null || docBase == null) { <span>@texto</span> return; }
+        if (c.Evidencia.Replace(" ", "").Length == 49) que = "la clave de acceso";   // el OCR no leyó el número: se marca la clave
+        <button type="button" class="aud-prest-doc js-verfuente" data-url="@(docBase)&fileId=@c.DataFileId&inline=true" data-nombre="@c.Nombre"
+                data-pagina="@c.Pagina" data-evid="@c.Evidencia" data-file-id="@c.DataFileId"
+                title="Abrir @c.Nombre en la hoja @c.Pagina, con @que marcado"><i class="fa fa-search-plus" aria-hidden="true"></i> @texto <small>· hoja @c.Pagina</small></button>
+    }
+}
+@if (parte == "chip")
+{
+    if (Model.Count == 0)
+    {
+        <span class="aud-chip-muted" title="Las facturas del caso no traen un RUC leído"><i class="fa fa-building-o"></i> Prestadores: sin RUC en las facturas</span>
+    }
+    else
+    {
+        <button type="button" class="aud-prest-chip aud-chip-muted" aria-expanded="false" aria-controls="@id" title="Clic para ver qué dijo cada fuente">
+            <i class="fa fa-building-o"></i> Prestadores:
+            @foreach (var p in Model)
+            {
+                <span class="aud-prest-nom aud-chip-@(p.Tono == "sin" ? "muted" : p.Tono)" title="@Titulo(p)">@Corto(p)</span>
+            }
+            <i class="fa fa-chevron-down aud-prest-flecha" aria-hidden="true"></i>
+        </button>
+    }
+}
+else if (Model.Count > 0)
+{
+    <div id="@id" class="aud-prest" hidden>
+        @foreach (var p in Model)
+        {
+            <div class="aud-prest-item">
+                <div class="aud-prest-cab">
+                    <b>@(string.IsNullOrWhiteSpace(p.Nombre) ? "(sin nombre)" : p.Nombre)</b>
+                    <small>· RUC @{ EnDocumento(p.RucEn, p.Ruc, "el RUC"); }@(p.Tipo != null ? " · " + p.Tipo.ToLowerInvariant().Replace('_', ' ') : "")@(p.PersonaNatural ? " · persona natural" : "")</small>
+                </div>
+                @if (p.Facturas.Count > 0)
+                {
+                    <div class="aud-prest-facturas">
+                        <small>@(p.Facturas.Count == 1 ? "Factura" : "Facturas"):</small>
+                        @foreach (var f in p.Facturas)
+                        {
+                            p.FacturasEn.TryGetValue(f, out var dondeF);
+                            EnDocumento(dondeF, f, "el número de factura");
+                        }
+                    </div>
+                }
+                @foreach (var a in p.Alertas)
+                {
+                    var donde = p.DondeVer(a);
+                    <div class="aud-prest-alerta is-@a.Tono"><i class="fa @(a.Tono == "bad" ? "fa-exclamation-triangle" : "fa-exclamation-circle")"></i> @a.Texto <small>(@FuentesPrestador.Nombre(a.Fuente))</small>
+                        @if (donde != null) { EnDocumento(donde, "ver en la factura", "el número de factura"); }
+                    </div>
+                }
+                <ul class="aud-prest-fuentes">
+                    @foreach (var f in p.Fuentes)
+                    {
+                        <li class="aud-prest-fuente is-@f.Tono">
+                            <span class="aud-prest-fuente-nom"><i class="fa @(f.Tono == "ok" ? "fa-check" : f.Tono == "bad" ? "fa-times" : f.Tono == "warn" ? "fa-exclamation-circle" : f.Tono == "sin" ? "fa-question-circle" : "fa-minus")"></i> @(f.Nombre):
+                                @if (f.Url != null) { <a class="aud-prest-url" href="@f.Url" target="_blank" rel="noopener" title="Comprobarlo en la página pública de @f.Nombre (se abre aparte; ahí se escribe el @(f.Fuente == FuentesPrestador.Acess ? "número de cédula " + p.Ruc[..10] : "RUC " + p.Ruc))"><i class="fa fa-external-link"></i></a> }</span>
+                            <span class="aud-prest-fuente-txt">@f.Resumen@if (f.Desactualizada) { <small class="aud-prest-viejo"> · no se pudo actualizar hoy; esto es del @(f.ConsultadoEn?.ToString("dd/MM/yyyy"))</small> }</span>
+                        </li>
+                    }
+                </ul>
+            </div>
+        }
+        <p class="aud-prest-nota">
+            @{ var cuando = Model.Where(p => p.ConsultadoEn != null).Select(p => p.ConsultadoEn).Max(); }
+            @if (cuando != null) { <text>Consultado el @app_ocr_ai_models.Services.HoraEcuador.DeUtc(cuando.Value).ToString("dd/MM/yyyy") a las @app_ocr_ai_models.Services.HoraEcuador.DeUtc(cuando.Value).ToString("HH:mm"). </text> }
+            Se vuelve a consultar solo cuando vence: el SRI a los 7 días, ARCSA a los 30, ACESS a los 90, y nuestra base y la red del plan al día siguiente.
+            <button type="button" class="aud-prest-reconsultar" data-prest-reconsultar>Volver a consultar ahora</button>
+        </p>
+    </div>
+}

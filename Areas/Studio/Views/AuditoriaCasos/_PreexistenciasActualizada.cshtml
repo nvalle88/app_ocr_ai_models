@@ -1,0 +1,4 @@
+@model app_ocr_ai_models.Services.Afiliado.FichaAfiliado
+@* Respuesta de ActualizarFicha: el chip y el detalle nuevos, para cambiarlos en la pantalla del caso sin recargarla. *@
+<div data-preex="chip">@await Html.PartialAsync("_Preexistencias", Model, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["pref"] = "aud", ["parte"] = "chip", ["id"] = "audPreex" })</div>
+<div data-preex="panel">@await Html.PartialAsync("_Preexistencias", Model, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["pref"] = "aud", ["parte"] = "panel", ["id"] = "audPreex" })</div>

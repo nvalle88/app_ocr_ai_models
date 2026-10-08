@@ -1,0 +1,26 @@
+@model app_ocr_ai_models.Services.Calidad.TableroFallasVM
+@{
+    string Pct(int a, int b) => b == 0 ? "—" : (a * 100.0 / b).ToString("0") + " %";
+}
+<div class="st-card">
+    <div class="st-card-cab"><i class="fa fa-plug"></i><h2 class="st-card-tit">Lo que la IA no pudo consultar</h2></div>
+    <div class="st-card-cuerpo">
+        @if (Model.Fallas.Count == 0)
+        {
+            <p class="st-card-sub">Ninguna consulta falló en los @Model.DictamenesConTools dictámenes del periodo.</p>
+        }
+        else
+        {
+            <table class="cal-tabla">
+                <thead><tr><th>No pudo consultar</th><th class="num">Dictámenes</th></tr></thead>
+                <tbody>
+                @foreach (var (h, n) in Model.Fallas)
+                {
+                    <tr><td>@h</td><td class="num">@n de @Model.DictamenesConTools (@Pct(n, Model.DictamenesConTools))</td></tr>
+                }
+                </tbody>
+            </table>
+            <p class="cal-nota">Fallas técnicas (conexión o tiempo agotado). «No hay datos» —por ejemplo, un paciente sin preexistencias— no cuenta.</p>
+        }
+    </div>
+</div>

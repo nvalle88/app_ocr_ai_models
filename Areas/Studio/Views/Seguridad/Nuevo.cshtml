@@ -1,0 +1,132 @@
+@model SeguridadNuevoVm
+@{
+    ViewData["Title"] = "Nuevo usuario";
+    ViewData["SegActiva"] = "usuarios";
+}
+@section Styles { <link rel="stylesheet" href="~/css/app/st-seguridad.css" asp-append-version="true" /> }
+
+<div class="st-head">
+    <div class="st-head-main">
+        <div class="st-crumbs"><a asp-action="Usuarios">Seguridad · Usuarios</a></div>
+        <h1 class="st-title"><i class="fa fa-user-plus"></i> Nuevo usuario</h1>
+        <p class="st-sub">Busque a la persona por su usuario de red. El nombre y el correo salen del directorio activo: no se escribe nada a mano ni se pone contraseña.</p>
+    </div>
+    <div class="st-actions">
+        <a class="st-btn is-suave" asp-action="Usuarios"><i class="fa fa-arrow-left"></i> Volver a usuarios</a>
+    </div>
+</div>
+
+<partial name="_SegNav" />
+
+<form method="post" asp-action="Nuevo" id="segAlta">
+    @Html.AntiForgeryToken()
+    <input type="hidden" name="usuarioRed" id="segUsuarioRed" />
+
+    <div class="st-card">
+        <div class="st-card-cab"><i class="fa fa-search"></i><h2 class="st-card-tit">1 · Buscarla en el directorio activo</h2></div>
+        <div class="st-card-cuerpo">
+            <div class="st-buscador">
+                <input type="text" id="segBuscar" placeholder="Usuario de red, p. ej. jperez" autocomplete="off" autocapitalize="none" aria-label="Usuario de red" />
+                <button type="button" class="st-btn" id="segBtnBuscar"><i class="fa fa-search"></i> Buscar</button>
+            </div>
+            <p class="seg-estado" id="segEstado" role="status" aria-live="polite"></p>
+
+            <div class="seg-persona" id="segPersona" hidden>
+                <div class="seg-persona-av"><i class="fa fa-user"></i></div>
+                <dl>
+                    <dt>Nombre</dt><dd id="segNombre"></dd>
+                    <dt>Usuario</dt><dd id="segUsuario"></dd>
+                    <dt>Correo</dt><dd id="segCorreo"></dd>
+                    <dt>Cargo</dt><dd id="segCargo"></dd>
+                    <dt>Departamento</dt><dd id="segDepto"></dd>
+                </dl>
+            </div>
+            <p class="seg-aviso" id="segYa" hidden>
+                <i class="fa fa-info-circle"></i> Esta persona ya está registrada.
+                <a id="segYaLink" href="#">Ver y cambiar sus roles</a>
+            </p>
+        </div>
+    </div>
+
+    <div class="st-card">
+        <div class="st-card-cab"><i class="fa fa-id-badge"></i><h2 class="st-card-tit">2 · Qué puede hacer</h2></div>
+        <div class="st-card-cuerpo">
+            <p class="st-card-sub">Elija uno o más roles. Sin rol, la persona no puede entrar.</p>
+            <div class="seg-roles">
+                @foreach (var r in Model.Roles)
+                {
+                    <label class="seg-rol">
+                        <input type="checkbox" name="roles" value="@r.Nombre" @(r.Nombre == "Auditor" ? "checked" : null) />
+                        <span>
+                            <strong>@r.Nombre</strong>
+                            <small>@(r.Funcionalidades.Count == 0 ? "Sin funcionalidades todavía" : string.Join(" · ", r.Funcionalidades.Select(f => app_ocr_ai_models.Services.Seguridad.Funcionalidades.Catalogo.FirstOrDefault(x => x.Codigo == f)?.Nombre ?? f)))</small>
+                        </span>
+                    </label>
+                }
+            </div>
+            <div class="seg-pie">
+                <a class="st-btn is-suave" asp-action="Usuarios">Cancelar</a>
+                <button type="submit" class="st-btn" id="segRegistrar" disabled><i class="fa fa-check"></i> Registrar</button>
+            </div>
+        </div>
+    </div>
+</form>
+
+@section Scripts {
+<script>
+    (function () {
+        var input = document.getElementById('segBuscar');
+        var btn = document.getElementById('segBtnBuscar');
+        var estado = document.getElementById('segEstado');
+        var ficha = document.getElementById('segPersona');
+        var ya = document.getElementById('segYa');
+        var registrar = document.getElementById('segRegistrar');
+        var oculto = document.getElementById('segUsuarioRed');
+
+        function limpiar() {
+            ficha.hidden = true; ya.hidden = true; registrar.disabled = true; oculto.value = '';
+        }
+
+        async function buscar() {
+            var u = input.value.trim();
+            limpiar();
+            if (!u) { estado.textContent = 'Escriba el usuario de red.'; input.focus(); return; }
+            btn.disabled = true;
+            estado.textContent = 'Buscando en el directorio de Salud…';
+            try {
+                var r = await fetch('@Url.Action("BuscarEnDirectorio")?usuario=' + encodeURIComponent(u), { credentials: 'same-origin' });
+                var d = r.ok ? await r.json() : { ok: false, mensaje: 'No se pudo buscar. Inténtelo de nuevo.' };
+                if (!d.ok) { estado.textContent = d.mensaje; return; }
+                document.getElementById('segNombre').textContent = d.nombreCompleto || '—';
+                document.getElementById('segUsuario').textContent = d.usuario || '—';
+                document.getElementById('segCorreo').textContent = d.correo || '—';
+                document.getElementById('segCargo').textContent = d.cargo || '—';
+                document.getElementById('segDepto').textContent = d.departamento || '—';
+                ficha.hidden = false;
+                if (d.yaRegistrado) {
+                    estado.textContent = '';
+                    document.getElementById('segYaLink').href = '@Url.Action("Editar")/' + encodeURIComponent(d.idExistente);
+                    ya.hidden = false;
+                } else {
+                    estado.textContent = 'Encontrada. Elija sus roles y pulse Registrar.';
+                    oculto.value = d.usuario;
+                    registrar.disabled = false;
+                }
+            } catch (e) {
+                estado.textContent = 'Se perdió la conexión. Inténtelo de nuevo.';
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        btn.addEventListener('click', buscar);
+        input.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); buscar(); } });
+        input.addEventListener('input', limpiar);
+        document.getElementById('segAlta').addEventListener('submit', function (e) {
+            if (!oculto.value) { e.preventDefault(); estado.textContent = 'Busque a la persona antes de registrarla.'; return; }
+            if (!this.querySelector('input[name="roles"]:checked')) { e.preventDefault(); estado.textContent = 'Elija al menos un rol.'; return; }
+            registrar.disabled = true;
+        });
+    })();
+</script>
+}

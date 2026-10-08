@@ -364,3 +364,10 @@ MigrationBackup/
 FodyWeavers.xsd
 
 *.idea
+
+# Claves de Data Protection: son material criptografico, no fuente.
+App_Data/
+
+# Compilados para desplegar (dotnet publish + zip): no son fuente.
+publish_*/
+publish_*.zip

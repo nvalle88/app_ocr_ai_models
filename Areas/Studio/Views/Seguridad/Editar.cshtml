@@ -1,0 +1,86 @@
+@model SeguridadEditarVm
+@{
+    var c = Model.Cuenta;
+    ViewData["Title"] = c.Nombre ?? c.Usuario;
+    ViewData["SegActiva"] = "usuarios";
+}
+@section Styles { <link rel="stylesheet" href="~/css/app/st-seguridad.css" asp-append-version="true" /> }
+
+<div class="st-head">
+    <div class="st-head-main">
+        <div class="st-crumbs"><a asp-action="Usuarios">Seguridad · Usuarios</a></div>
+        <h1 class="st-title"><i class="fa fa-user"></i> @(c.Nombre ?? c.Usuario)</h1>
+        <p class="st-sub">@c.Usuario · @(c.Correo ?? "sin correo") · Último ingreso: @(c.UltimoIngreso == null ? "nunca" : c.UltimoIngreso.Value.AddHours(-5).ToString("dd/MM/yyyy HH:mm") + " (hora de Ecuador)")</p>
+    </div>
+    <div class="st-actions">
+        @if (c.Activa) { <span class="st-chip is-ok">Activo</span> } else { <span class="st-chip is-err">Desactivado: no puede entrar</span> }
+        <a class="st-btn is-suave" asp-action="Usuarios"><i class="fa fa-arrow-left"></i> Volver a usuarios</a>
+    </div>
+</div>
+
+<partial name="_SegNav" />
+
+@if (!string.IsNullOrEmpty(Model.Mensaje))
+{
+    <div class="seg-ok"><i class="fa fa-check-circle"></i> @Model.Mensaje</div>
+}
+
+<div class="st-card">
+    <div class="st-card-cab"><i class="fa fa-id-badge"></i><h2 class="st-card-tit">Roles</h2></div>
+    <div class="st-card-cuerpo">
+        <form method="post" asp-action="Editar" asp-route-id="@c.Id">
+            @Html.AntiForgeryToken()
+            <div class="seg-roles">
+                @foreach (var r in Model.Roles)
+                {
+                    var tiene = c.Roles.Contains(r.Nombre);
+                    // Nadie se quita a sí mismo el Administrador.
+                    var fijo = Model.EsYo && tiene && r.Nombre == app_ocr_ai_models.Services.Seguridad.AccesoCasos.RolAdministrador;
+                    <label class="seg-rol">
+                        <input type="checkbox" name="roles" value="@r.Nombre" @(tiene ? "checked" : null) @(fijo ? "disabled" : null) />
+                        @if (fijo) { <input type="hidden" name="roles" value="@r.Nombre" /> }
+                        <span>
+                            <strong>@r.Nombre</strong>
+                            <small>@(r.Funcionalidades.Count == 0 ? "Sin funcionalidades todavía" : string.Join(" · ", r.Funcionalidades.Select(f => app_ocr_ai_models.Services.Seguridad.Funcionalidades.Catalogo.FirstOrDefault(x => x.Codigo == f)?.Nombre ?? f)))</small>
+                        </span>
+                    </label>
+                }
+            </div>
+            <div class="seg-pie">
+                <a class="st-btn is-suave" asp-action="Usuarios">Volver</a>
+                <button type="submit" class="st-btn"><i class="fa fa-check"></i> Guardar roles</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="st-card">
+    <div class="st-card-cab"><i class="fa fa-power-off"></i><h2 class="st-card-tit">Acceso</h2></div>
+    <div class="st-card-cuerpo">
+        @if (Model.EsYo)
+        {
+            <p class="st-card-sub">Es su propia cuenta: no se puede desactivar desde aquí.</p>
+        }
+        else if (c.Activa)
+        {
+            <p class="st-card-sub">Desactivarla impide que entre, aunque su usuario de red siga vigente. Si está dentro, sale en menos de un minuto. Sus casos no se pierden.</p>
+            <form method="post" asp-action="Activar" data-confirmar="¿Desactivar la cuenta de @(c.Nombre ?? c.Usuario)? Ya no podrá entrar a Nexus."
+                  onsubmit="return confirm(this.dataset.confirmar);">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="id" value="@c.Id" />
+                <input type="hidden" name="activa" value="false" />
+                <button type="submit" class="st-btn is-suave seg-peligro"><i class="fa fa-ban"></i> Desactivar cuenta</button>
+            </form>
+        }
+        else
+        {
+            <p class="st-card-sub">La cuenta está desactivada. Al activarla, vuelve a entrar con su usuario de red y los roles de arriba.</p>
+            <form method="post" asp-action="Activar">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="id" value="@c.Id" />
+                <input type="hidden" name="activa" value="true" />
+                <button type="submit" class="st-btn"><i class="fa fa-check-circle"></i> Activar cuenta</button>
+            </form>
+        }
+    </div>
+</div>

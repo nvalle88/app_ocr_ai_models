@@ -1,0 +1,222 @@
+@model RevisionesCasoVM
+@using app_ocr_ai_models.Services.Calidad
+@{
+    ViewData["Title"] = "Revisiones — " + (Model.NumeroSobre ?? "caso");
+    var cal = Model.Calidad;
+    string Hora(DateTime utc) => app_ocr_ai_models.Services.HoraEcuador.DeUtc(utc).ToString("dd/MM/yyyy HH:mm");
+    // De la más nueva a la más vieja: la vigente arriba. La vigente puede ser «virtual»
+    // (Id 0): el dictamen de antes de las versiones, que se registra al revisarlo.
+    var versiones = cal.Versiones.Where(v => cal.Vigente == null || v.Id != cal.Vigente.Id).ToList();
+    if (cal.Vigente != null) versiones.Add(cal.Vigente);
+    versiones = versiones.OrderByDescending(v => v.Numero).ToList();
+}
+@section Styles { <link rel="stylesheet" href="~/css/app/st-calidad.css" asp-append-version="true" /> }
+
+<div class="st-head">
+    <div class="st-head-main">
+        <div class="st-crumbs"><a asp-action="Historial">Auditoría de Casos · Historial</a></div>
+        <h1 class="st-title"><i class="fa fa-check-square-o"></i> Revisiones · @(Model.NumeroSobre ?? "caso")</h1>
+        <p class="st-sub">@(Model.Paciente ?? "") Cada persona deja su revisión de cada versión del dictamen y de cada respuesta del copiloto; la puede cambiar después.</p>
+    </div>
+    <div class="st-actions">
+        <a class="st-btn" asp-action="Caso" asp-route-caseCode="@Model.CaseCode" asp-route-revisar="true"><i class="fa fa-check-square-o"></i> Revisar el dictamen</a>
+        <a class="st-btn is-suave" asp-action="Caso" asp-route-caseCode="@Model.CaseCode"><i class="fa fa-arrow-left"></i> Volver al caso</a>
+    </div>
+</div>
+
+@if (TempData["RevisionGuardada"] is string ok)
+{
+    <div class="aud-rev-ok" role="status" style="margin-bottom:14px"><i class="fa fa-check-circle"></i> @ok</div>
+}
+
+@if (cal.Vigente == null)
+{
+    <div class="st-card"><div class="st-card-cuerpo"><div class="st-empty"><i class="fa fa-stethoscope"></i>El caso todavía no tiene dictamen.</div></div></div>
+}
+
+@foreach (var v in versiones)
+{
+    var esVigente = cal.Vigente != null && v.Numero == cal.Vigente.Numero;
+    var revs = cal.Revisiones.Where(r => r.VersionId == v.Id && v.Id > 0).OrderBy(r => r.FechaHora).ToList();
+    var res = ResumenRevision.Calcular(v.Resolucion, v.RiesgoLegal, revs.Select(r => (r.EsSupervisor, r.Veredicto, r.Modificado ?? r.FechaHora)).ToList());
+    var fallas = new List<string>();
+    if (!string.IsNullOrWhiteSpace(v.HerramientasConFalla))
+    {
+        try { fallas = System.Text.Json.JsonSerializer.Deserialize<List<string>>(v.HerramientasConFalla) ?? new(); } catch { }
+    }
+    var motivoIa = "";
+    try
+    {
+        using var j = System.Text.Json.JsonDocument.Parse(v.Json);
+        if (j.RootElement.TryGetProperty("recomendacion", out var rr) && rr.TryGetProperty("motivoPrincipal", out var mp)) { motivoIa = mp.GetString() ?? ""; }
+    }
+    catch { }
+    var citas = cal.Citas.Where(c => c.VersionId == v.Id && v.Id > 0).ToList();
+
+    <div class="st-card rev-version @(esVigente ? null : "is-vieja")">
+        <div class="st-card-cab">
+            <i class="fa fa-file-text-o"></i>
+            <h2 class="st-card-tit">Versión @v.Numero @(esVigente ? "· la vigente" : "· reemplazada")</h2>
+            <span class="st-chip @res.Tono" style="margin-left:auto">@res.Texto</span>
+        </div>
+        <div class="st-card-cuerpo">
+            <p class="rev-ia">
+                Generada @Hora(v.FechaHora) · la IA dijo <strong>@(v.Resolucion ?? "—")</strong>
+                @if (!string.IsNullOrWhiteSpace(v.Confianza)) { <text> · confianza @v.Confianza</text> }
+                @if (!string.IsNullOrWhiteSpace(v.RiesgoLegal)) { <text> · riesgo legal @v.RiesgoLegal</text> }
+                @if (!string.IsNullOrWhiteSpace(motivoIa)) { <br /><span class="rev-muted">@motivoIa</span> }
+            </p>
+            @if (fallas.Count > 0)
+            {
+                <div class="aud-falta" style="margin-bottom:10px"><i class="fa fa-exclamation-triangle"></i> No pudo consultar: @string.Join(", ", fallas.Select(FallasHerramientas.Nombre).Distinct())</div>
+            }
+            @if (revs.Count == 0)
+            {
+                <p class="st-card-sub">Nadie ha revisado esta versión todavía.@(esVigente ? " Se revisa desde el caso, con «Revisar el dictamen»." : "")</p>
+            }
+            <div class="rev-lista">
+                @foreach (var r in revs)
+                {
+                    <div class="rev-item">
+                        <div class="rev-item-cab">
+                            <span class="rev-quien">@(r.Nombre ?? r.Usuario)</span>
+                            @if (r.EsSupervisor) { <span class="st-chip">supervisor</span> }
+                            <span>veredicto <strong>@r.Veredicto</strong></span>
+                            @if (r.Discrepa) { <span class="st-chip is-err">distinto de la IA</span> } else { <span class="st-chip is-ok">igual que la IA</span> }
+                            <span class="rev-cuando">@Hora(r.Modificado ?? r.FechaHora)@(r.Modificado != null ? " (cambiada)" : "")</span>
+                        </div>
+                        <ul class="rev-secs">
+                            @foreach (var s in CatalogoRevision.Secciones)
+                            {
+                                var m = r.Secciones.FirstOrDefault(x => x.Seccion == s.Codigo);
+                                if (m == null) { continue; }
+                                <li class="@(m.Acuerdo ? "is-ok" : "is-no")"><i class="fa @(m.Acuerdo ? "fa-check" : "fa-pencil")"></i> @s.Nombre</li>
+                            }
+                        </ul>
+                        @{ var corr = r.Secciones.Where(x => !x.Acuerdo).ToList(); }
+                        @if (corr.Count > 0)
+                        {
+                            <ul class="rev-corrs">
+                                @foreach (var c in corr)
+                                {
+                                    <li><strong>@CatalogoRevision.NombreSeccion(c.Seccion):</strong> @CatalogoRevision.NombresMotivos(c.Motivos)@(string.IsNullOrWhiteSpace(c.Correccion) ? "" : " — " + c.Correccion)</li>
+                                }
+                            </ul>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(r.Comentario)) { <p class="rev-coment">«@r.Comentario»</p> }
+                        @if (Model.PuedeControl)
+                        {
+                            <div class="rev-control">
+                                @if (Model.EnControl.Contains(r.Id))
+                                {
+                                    <span class="st-chip is-ok"><i class="fa fa-flask"></i> Es caso de control</span>
+                                }
+                                else
+                                {
+                                    <form method="post" asp-controller="Calidad" asp-action="AgregarControl">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="revisionId" value="@r.Id" />
+                                        <input type="hidden" name="caseCode" value="@Model.CaseCode" />
+                                        <input type="hidden" name="numeroSobre" value="@Model.NumeroSobre" />
+                                        <button type="submit" class="st-btn is-suave is-bajo" title="Su veredicto pasa a ser el esperado cuando se pruebe un prompt o un modelo nuevo">
+                                            <i class="fa fa-flask"></i> Usar como caso de control
+                                        </button>
+                                    </form>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+            @if (citas.Count > 0)
+            {
+                <p class="st-card-sub" style="margin-top:12px"><i class="fa fa-flag"></i> Citas marcadas como falsas:</p>
+                <ul class="rev-corrs">
+                    @foreach (var c in citas)
+                    {
+                        @* El rótulo de la cita ya suele traer la página («… · pág. 4»): no se repite. *@
+                        <li>@(c.Etiqueta ?? "cita")@(c.Pagina != null && (c.Etiqueta ?? "").IndexOf("pág", StringComparison.OrdinalIgnoreCase) < 0 ? $" (pág. {c.Pagina})" : "") — marcada por @c.Usuario</li>
+                    }
+                </ul>
+            }
+        </div>
+    </div>
+}
+
+<div class="st-card" id="copiloto">
+    <div class="st-card-cab"><i class="fa fa-comments"></i><h2 class="st-card-tit">Respuestas del «Pregúntale al caso»</h2></div>
+    <div class="st-card-cuerpo">
+        @if (Model.Turnos.Count == 0)
+        {
+            <p class="st-card-sub">Nadie le ha preguntado al copiloto en este caso.</p>
+        }
+        @for (var i = Model.Turnos.Count - 1; i >= 0; i--)
+        {
+            var t = Model.Turnos[i];
+            var revsT = cal.Respuestas.Where(r => r.Turno == i).ToList();
+            var miaT = revsT.FirstOrDefault(r => r.Usuario == Model.Yo);
+            <div class="rev-turno" id="turno-@i">
+                <p class="rev-turno-q"><i class="fa fa-question-circle-o"></i> @t.Pregunta <span class="rev-cuando rev-muted">· @Hora(t.Fecha)</span></p>
+                <p class="rev-turno-r">@t.Respuesta</p>
+                @if (revsT.Count > 0)
+                {
+                    <ul class="rev-secs">
+                        @foreach (var r in revsT)
+                        {
+                            <li class="@(r.Correcta ? "is-ok" : "is-no")" title="@r.Comentario">
+                                <i class="fa @(r.Correcta ? "fa-thumbs-o-up" : "fa-thumbs-o-down")"></i>
+                                @(r.Nombre ?? r.Usuario)@(r.Correcta ? "" : ": " + CatalogoRevision.NombresMotivos(r.Motivos))
+                            </li>
+                        }
+                    </ul>
+                }
+                <div class="rev-turno-form" data-turno="@i">
+                    <span class="rev-muted">@(miaT == null ? "¿Es correcta?" : "Tu revisión: " + (miaT.Correcta ? "correcta" : "con error") + " · cambiarla:")</span>
+                    <button type="button" class="st-btn is-suave is-bajo js-rev-si"><i class="fa fa-thumbs-o-up"></i> Sí</button>
+                    @{ var previosT = miaT?.Correcta == false ? CatalogoRevision.Codigos(miaT.Motivos) : new List<string>(); }
+                    @await Html.PartialAsync("_MotivosMulti", new MotivosMultiVM
+                    {
+                        Opciones = CatalogoRevision.MotivosRespuesta, Marcados = previosT, Clase = "js-rev-motivos",
+                        Placeholder = "Si no es correcta, ¿qué estuvo mal?", Etiqueta = "Si no es correcta, qué estuvo mal"
+                    })
+                    <input type="text" class="js-rev-coment" maxlength="500" placeholder="Lo correcto (opcional)" value="@(miaT?.Comentario)" />
+                    <button type="button" class="st-btn is-suave is-bajo js-rev-no"><i class="fa fa-thumbs-o-down"></i> No es correcta</button>
+                    <span class="js-rev-estado rev-muted" role="status"></span>
+                </div>
+            </div>
+        }
+        @Html.AntiForgeryToken()
+    </div>
+</div>
+
+@section Scripts {
+<script src="~/js/app/st-multiselect.js" asp-append-version="true"></script>
+<script>
+    // Revisar después una respuesta del copiloto: el mismo «¿es correcta?» del caso.
+    (function () {
+        var url = '@Url.Action("RevisarRespuesta", "AuditoriaCasos", new { area = "Studio" })';
+        var caso = '@Model.CaseCode';
+        var token = document.querySelector('input[name=__RequestVerificationToken]');
+        document.querySelectorAll('.rev-turno-form').forEach(function (f) {
+            var estado = f.querySelector('.js-rev-estado');
+            async function enviar(correcta) {
+                var motivos = Array.prototype.map.call(f.querySelectorAll('.js-rev-motivos input:checked'), function (x) { return x.value; });
+                if (!correcta && !motivos.length) { estado.textContent = 'Elige qué estuvo mal.'; var b0 = f.querySelector('.js-rev-motivos .stm-buscar'); if (b0) b0.focus(); return; }
+                estado.textContent = 'Guardando…';
+                try {
+                    var r = await fetch(url, {
+                        method: 'POST', credentials: 'same-origin',
+                        headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': token ? token.value : '' },
+                        body: JSON.stringify({ caseCode: caso, turno: parseInt(f.getAttribute('data-turno'), 10), correcta: correcta,
+                                               motivos: correcta ? null : motivos, comentario: f.querySelector('.js-rev-coment').value })
+                    });
+                    var d = await r.json();
+                    estado.textContent = d.ok ? (correcta ? '✓ Guardada: correcta.' : '✓ Guardada: con error.') : (d.mensaje || 'No se pudo guardar.');
+                } catch (e) { estado.textContent = 'Se perdió la conexión.'; }
+            }
+            f.querySelector('.js-rev-si').addEventListener('click', function () { enviar(true); });
+            f.querySelector('.js-rev-no').addEventListener('click', function () { enviar(false); });
+        });
+    })();
+</script>
+}

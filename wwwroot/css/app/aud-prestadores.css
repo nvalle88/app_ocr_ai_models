@@ -1,0 +1,47 @@
+﻿/* Prestadores del caso verificados (SRI, nuestra base, ARCSA, ACESS): chip con un nombre por prestador, cada
+   uno con el color de lo que se encontró, y el detalle por fuente debajo. Mismo patrón que las preexistencias. */
+.aud-prest-slot { display: contents; }
+.aud-ficha-chips .aud-prest-chip { border: 0; border-radius: 12px; padding: 3px 10px; font: inherit; font-size: 11.5px; font-weight: 600;
+                                   display: inline-flex; align-items: center; gap: 5px; cursor: pointer; flex-wrap: wrap; max-width: 100%; }
+.aud-prest-chip:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }
+.aud-prest-chip .aud-prest-nom { display: inline-block; padding: 0 6px; border-radius: 6px; font-size: 11px; font-weight: 700; line-height: 1.6; }
+.aud-prest-flecha { font-size: 9px; transition: transform .15s; }
+.aud-prest-chip[aria-expanded="true"] .aud-prest-flecha { transform: rotate(180deg); }
+.aud-prest-estado { border-radius: 12px; padding: 3px 10px; font-size: 11.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; }
+.aud-prest-reintentar, .aud-prest-reconsultar { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
+.aud-prest-reintentar:focus-visible, .aud-prest-reconsultar:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }
+
+.aud-prest { grid-column: 1; margin: -4px 0 12px; border: 1px solid var(--st-line); border-radius: 10px; padding: 8px 12px; background: var(--st-bg-soft); }
+.aud-prest[hidden] { display: none; }
+.aud-prest-item + .aud-prest-item { border-top: 1px solid var(--st-line); margin-top: 8px; padding-top: 8px; }
+.aud-prest-cab { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 12.5px; color: var(--st-ink); }
+.aud-prest-cab small { color: var(--st-muted); }
+/* El RUC y las facturas que se leen en un documento del sobre: abren Soportes en esa hoja con el dato marcado. */
+.aud-prest-facturas { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 2px 0 0; font-size: 12px; }
+.aud-prest-facturas > small { color: var(--st-muted); }
+.aud-prest-doc { border: 0; background: none; padding: 0; font: inherit; color: var(--st-accent); cursor: pointer;
+                 text-decoration: underline dotted; text-underline-offset: 2px; white-space: nowrap; }
+.aud-prest-doc:hover { color: var(--st-blue-2); text-decoration-style: solid; }
+.aud-prest-doc:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; border-radius: 3px; }
+.aud-prest-doc .fa { font-size: 10px; }
+.aud-prest-doc small { color: var(--st-muted); font-weight: 400; }
+.aud-prest-alerta .aud-prest-doc { font-weight: 400; margin-left: 4px; }
+.aud-prest-alerta { font-size: 12px; font-weight: 600; margin: 4px 0; }
+.aud-prest-alerta.is-bad { color: var(--st-err); }
+.aud-prest-alerta.is-warn { color: var(--st-warn); }
+.aud-prest-alerta small { font-weight: 400; color: var(--st-muted); }
+.aud-prest-fuentes { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 3px; }
+.aud-prest-fuente { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 2px 10px; font-size: 12px; color: var(--st-ink); align-items: start; }
+.aud-prest-fuente-nom { font-weight: 600; white-space: nowrap; }
+.aud-prest-url { margin-left: 4px; color: var(--st-blue); font-size: 11px; }
+.aud-prest-url:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }
+.aud-prest-fuente.is-ok .aud-prest-fuente-nom { color: var(--st-ok); }
+.aud-prest-fuente.is-bad .aud-prest-fuente-nom { color: var(--st-err); }
+.aud-prest-fuente.is-warn .aud-prest-fuente-nom { color: var(--st-warn); }
+.aud-prest-fuente.is-sin .aud-prest-fuente-nom, .aud-prest-fuente.is-muted .aud-prest-fuente-nom { color: var(--st-muted); }
+.aud-prest-viejo { color: var(--st-warn); }
+.aud-prest-nota { margin: 8px 0 0; font-size: 11.5px; color: var(--st-muted); }
+
+@media (max-width: 768px) {
+    .aud-prest-fuente { grid-template-columns: 1fr; }
+}

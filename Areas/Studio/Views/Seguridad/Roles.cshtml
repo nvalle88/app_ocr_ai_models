@@ -1,0 +1,59 @@
+@model SeguridadRolesVm
+@{
+    ViewData["Title"] = "Roles";
+    ViewData["SegActiva"] = "roles";
+    string NombreDe(string f) => app_ocr_ai_models.Services.Seguridad.Funcionalidades.Catalogo.FirstOrDefault(x => x.Codigo == f)?.Nombre ?? f;
+}
+@section Styles { <link rel="stylesheet" href="~/css/app/st-seguridad.css" asp-append-version="true" /> }
+
+<div class="st-head">
+    <div class="st-head-main">
+        <div class="st-crumbs">Seguridad</div>
+        <h1 class="st-title"><i class="fa fa-id-badge"></i> Roles</h1>
+        <p class="st-sub">Un rol es un conjunto de cosas que se pueden hacer en Nexus. El menú de cada persona enseña solo lo que sus roles permiten.</p>
+    </div>
+</div>
+
+<partial name="_SegNav" />
+
+@if (!string.IsNullOrEmpty(Model.Mensaje))
+{
+    <div class="seg-ok"><i class="fa fa-check-circle"></i> @Model.Mensaje</div>
+}
+
+<div class="st-card">
+    <div class="st-card-cuerpo">
+        <div class="seg-tabla-wrap">
+            <table class="seg-tabla">
+                <thead><tr><th>Rol</th><th>Puede</th><th class="num">Personas</th><th></th></tr></thead>
+                <tbody>
+                @foreach (var r in Model.Roles)
+                {
+                    <tr>
+                        <td><strong>@r.Nombre</strong></td>
+                        <td>
+                            @if (r.Nombre == app_ocr_ai_models.Services.Seguridad.AccesoCasos.RolAdministrador) { <span class="st-chip is-ok">Todo</span> }
+                            else if (r.Funcionalidades.Count == 0) { <span class="seg-muted">Nada todavía</span> }
+                            else { foreach (var f in r.Funcionalidades) { <span class="st-chip">@NombreDe(f)</span> } }
+                        </td>
+                        <td class="num">@r.Usuarios</td>
+                        <td class="seg-acc"><a class="st-btn is-suave is-bajo" asp-action="Rol" asp-route-id="@r.Id"><i class="fa fa-pencil"></i> Editar</a></td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<div class="st-card">
+    <div class="st-card-cab"><i class="fa fa-plus"></i><h2 class="st-card-tit">Nuevo rol</h2></div>
+    <div class="st-card-cuerpo">
+        <form method="post" asp-action="CrearRol" class="st-buscador">
+            @Html.AntiForgeryToken()
+            <input type="text" name="nombre" placeholder="Nombre del rol, p. ej. Auditor de hospitalización" maxlength="60" required aria-label="Nombre del rol" />
+            <button type="submit" class="st-btn"><i class="fa fa-plus"></i> Crear</button>
+        </form>
+        <p class="st-card-sub">Después de crearlo, marque lo que puede hacer.</p>
+    </div>
+</div>

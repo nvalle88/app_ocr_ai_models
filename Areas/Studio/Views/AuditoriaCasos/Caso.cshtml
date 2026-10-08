@@ -1,0 +1,1935 @@
+﻿@model AuditoriaCasoViewModel
+@{
+    ViewData["Title"] = "Auditoría — " + (Model.NumeroSobre ?? "caso");
+    string ResoClass(string? r) => (r ?? "").ToLower() switch {
+        var s when s.Contains("aprob") => "ok",
+        var s when s.Contains("negad") => "bad",
+        var s when s.Contains("parcial") => "warn",
+        var s when s.Contains("escal") => "info",
+        var s when s.Contains("devol") => "warn",
+        _ => "muted" };
+    string RiesgoClass(string? n) => (n ?? "").ToLower() switch { "alto" => "bad", "medio" => "warn", "bajo" => "ok", _ => "muted" };
+    var d = Model.Dictamen;
+    var docBase = Url.Action("DownloadCaseDocument", "Nexus", new { area = "", caseCode = Model.CaseCode });
+    var anexoDocUrl = Model.AnexoDelCaso != null
+        ? Url.Action("Documento", "Anexos", new { area = "Studio", id = Model.AnexoDelCaso.Id, inline = true })
+        : null;
+    // El contrato base (exclusiones/cláusulas) es un PDF DISTINTO del anexo del plan
+    // (coberturas). La procedencia de una exclusión apunta a ESTE, no al anexo.
+    var contratoUrl = (Model.AnexoDelCaso?.ContratoId != null && Model.AnexoDelCaso.TieneContratoPdf)
+        ? Url.Action("Contrato", "Anexos", new { area = "Studio", id = Model.AnexoDelCaso.ContratoId, inline = true })
+        : null;
+    // El visor usa PDF.js solo si el nombre termina en .pdf; si no, lo trata como imagen.
+    var anexoNombre    = (Model.AnexoDelCaso != null ? "Anexo " + Model.AnexoDelCaso.CodigoPlan : "Anexo") + ".pdf";
+    var contratoNombre = "Contrato " + (Model.AnexoDelCaso?.ContratoTipo ?? "base") + ".pdf";
+
+    // Un documento del sobre CITADO por el dictamen: abre en Soportes, en su hoja, con el trozo
+    // marcado (capa de texto del PDF o, si es escaneo, el OCR del servidor).
+    void BotonCita(app_ocr_ai_models.Services.Documents.CitaDocumento c)
+    {
+        <button type="button" class="aud-fuente aud-fuente-doc js-verfuente"
+                data-url="@(docBase)&fileId=@c.DataFileId&inline=true" data-nombre="@c.Nombre"
+                data-pagina="@c.Pagina" data-evid="@c.Evidencia" data-file-id="@c.DataFileId" title="@c.Nombre">
+            <i class="fa fa-search-plus"></i> @c.Etiqueta · pág. @c.Pagina
+        </button>
+    }
+
+    // Una cita contractual (cobertura, carencia, exclusión). Si el servidor la ubicó en la biblioteca,
+    // manda esa fila: su documento, su página y su segmento literal. Si no, lo que dijo el modelo.
+    void BotonContrato(string clave, string que, int? pagina, string? evid, bool enAnexo)
+    {
+        Model.CitasContrato.TryGetValue(clave, out var r);
+        if (r != null) { enAnexo = r.Documento == "anexo"; pagina = r.Pagina; evid = r.Evid ?? evid; }
+        var url = enAnexo ? anexoDocUrl : contratoUrl;
+        if (url == null || (pagina == null && string.IsNullOrEmpty(evid))) return;
+        <button type="button" class="aud-fuente js-verfuente" data-url="@url" data-nombre="@(enAnexo ? anexoNombre : contratoNombre)" data-pagina="@pagina" data-evid="@evid">
+            <i class="fa fa-search-plus"></i> ver @que en el @(enAnexo ? "anexo" : "contrato")@(pagina != null ? $" · pág. {pagina}" : "")
+        </button>
+    }
+
+    // ── Revisión humana (REQ-046w): cada sección del dictamen lleva su «de acuerdo / corregir».
+    //    Los controles van con form="audRevForm" (el formulario está al final del dictamen) y solo
+    //    se ven en modo revisión; fuera de él, se ve lo que la persona ya marcó.
+    var cal = Model.Calidad;
+    var revisable = Model.PuedeRevisar && cal?.Vigente != null && d != null;
+    var mia = revisable ? cal!.De(Model.Yo) : null;
+    var seccionesMostradas = new List<string>();
+    async Task BloqueRevision(string codigo)
+    {
+        if (!revisable) return;
+        seccionesMostradas.Add(codigo);
+        var previa = mia?.Secciones.FirstOrDefault(s => s.Seccion == codigo);
+        var previos = app_ocr_ai_models.Services.Calidad.CatalogoRevision.Codigos(previa?.Motivos);
+        var nombre = app_ocr_ai_models.Services.Calidad.CatalogoRevision.NombreSeccion(codigo);
+        <div class="aud-rev-sec @(previa?.Acuerdo == false ? "is-corrigiendo" : null)" data-sec="@codigo">
+            @if (previa != null)
+            {
+                <div class="aud-rev-marca @(previa.Acuerdo ? "is-ok" : "is-no")">
+                    <i class="fa @(previa.Acuerdo ? "fa-check" : "fa-pencil")"></i>
+                    Tu revisión: @(previa.Acuerdo ? "de acuerdo" : "corregido · " + app_ocr_ai_models.Services.Calidad.CatalogoRevision.NombresMotivos(previa.Motivos))
+                </div>
+            }
+            <div class="aud-rev-ctl">
+                <span class="aud-rev-q">¿De acuerdo con «@nombre»?</span>
+                <label class="aud-rev-op"><input type="radio" form="audRevForm" name="acuerdo_@codigo" value="si" checked="@(previa?.Acuerdo == true)" /> <i class="fa fa-check"></i> De acuerdo</label>
+                <label class="aud-rev-op is-no"><input type="radio" form="audRevForm" name="acuerdo_@codigo" value="no" checked="@(previa?.Acuerdo == false)" /> <i class="fa fa-pencil"></i> Corregir</label>
+            </div>
+            <div class="aud-rev-corr">
+                @* Puede estar mal en varias cosas a la vez: el selector deja elegir todas, buscando por nombre. *@
+                @await Html.PartialAsync("_MotivosMulti", new MotivosMultiVM
+                {
+                    Opciones = app_ocr_ai_models.Services.Calidad.CatalogoRevision.MotivosDe(codigo),
+                    Nombre = "motivo_" + codigo, Form = "audRevForm", Marcados = previos,
+                    Etiqueta = "Qué está mal en " + nombre
+                })
+                <textarea form="audRevForm" name="correccion_@codigo" rows="2" maxlength="2000" placeholder="Lo correcto, en pocas palabras (opcional)">@previa?.Correccion</textarea>
+            </div>
+        </div>
+    }
+}
+
+<div class="aud-top">
+    <div class="aud-top-id">
+        <div class="aud-crumb">Auditoría de Casos · Reembolso</div>
+        <h1 class="aud-sobre"><i class="fa fa-folder-open-o"></i> @Model.NumeroSobre</h1>
+        @if (Model.Dueno != null)
+        {
+            @* Quién audita el caso; quien ve los de todos lo puede pasar a otro auditor. *@
+            <div class="aud-dueno">
+                <i class="fa fa-user-md" aria-hidden="true"></i> Lo audita <strong>@(Model.DuenoNombre ?? Model.Dueno)</strong>
+                @if (Model.PuedeReasignar && Model.Auditores.Count > 1)
+                {
+                    <form asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Reasignar" method="post" class="aud-reasignar">
+                        @Html.AntiForgeryToken()
+                        <input type="hidden" name="caseCode" value="@Model.CaseCode" />
+                        <label for="audReasignar">Pasarlo a</label>
+                        <select name="usuario" id="audReasignar">
+                            @if (Model.Auditores.All(a => a.Usuario != Model.Dueno))
+                            {
+                                <option value="" selected disabled>— elija —</option>
+                            }
+                            @foreach (var a in Model.Auditores)
+                            {
+                                <option value="@a.Usuario" selected="@(a.Usuario == Model.Dueno)">@a.Nombre</option>
+                            }
+                        </select>
+                        <button type="submit" class="aud-btn-ghost aud-btn-mini">Reasignar</button>
+                    </form>
+                }
+            </div>
+        }
+        @* El detalle (paciente, producto, contrato, plan) va en la ficha, sin repetir aquí. *@
+    </div>
+    <div class="aud-top-actions">
+        @* data-generando: el dictamen se está generando en el servidor (la pantalla se engancha a su avance al abrir).
+           data-generado-en: cuándo se generó el vigente (UTC), para pedir confirmación antes de regenerar uno reciente. *@
+        <form asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Generar" method="post" id="audGenForm"
+              data-generando="@(Model.GenerandoAhora ? "true" : null)"
+              data-generado-en="@(Model.Generada && Model.GeneradoEn != null ? Model.GeneradoEn.Value.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'") : null)"
+              data-generado-texto="@(Model.Generada && Model.GeneradoEn != null ? app_ocr_ai_models.Services.HoraEcuador.DeUtc(Model.GeneradoEn.Value).ToString("dd/MM/yyyy 'a las' HH:mm") : null)"
+              data-generado-por="@(Model.GeneradoPor?.Split('|').LastOrDefault())"
+              onsubmit="return iniciarGeneracion(this);">
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="caseCode" value="@Model.CaseCode" />
+            <input type="hidden" name="codigoPlan" value="@(Model.AnexoDelCaso?.CodigoPlan)" />
+            <button type="submit" class="aud-btn-primary" id="audGenBtn" data-texto="@(Model.Generada ? "Regenerar dictamen" : "Generar dictamen")">
+                @if (Model.GenerandoAhora) { <i class="fa fa-spinner fa-spin"></i> <span>Dictamen en curso…</span> }
+                else { <i class="fa fa-magic"></i> <span>@(Model.Generada ? "Regenerar dictamen" : "Generar dictamen")</span> }
+            </button>
+        </form>
+        @* Exporta a PDF la resolución + las preguntas y respuestas del chat (documento imprimible). *@
+        <a class="aud-btn-ghost" target="_blank" title="Exportar a PDF: resolución y chat"
+           asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Exportar" asp-route-caseCode="@Model.CaseCode" asp-route-que="completo">
+            <i class="fa fa-file-pdf-o"></i> Exportar PDF
+        </a>
+        @* Volver A DONDE VENÍAS (inicio, historial o búsqueda); si no hay historial, a la búsqueda. *@
+        <a class="aud-btn-ghost" data-st-nav asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Index"
+           onclick="if (history.length > 1 && document.referrer && document.referrer.indexOf(location.host) >= 0) { history.back(); return false; }"><i class="fa fa-arrow-left"></i> Volver</a>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(Model.Error))
+{
+    <div class="aud-alert"><i class="fa fa-exclamation-triangle"></i> @Model.Error</div>
+}
+@* Avisos de la preparación por streaming (p. ej. un documento que no pasó por OCR):
+   llegan en sessionStorage porque la respuesta SSE ya no puede escribir TempData. *@
+<div class="aud-alert" id="audAvisos" style="display:none"><i class="fa fa-exclamation-triangle"></i> <span></span></div>
+<script>
+    (function () {
+        try {
+            var a = JSON.parse(sessionStorage.getItem('audAvisos') || 'null');
+            sessionStorage.removeItem('audAvisos');
+            if (a && a.length) {
+                var el = document.getElementById('audAvisos');
+                el.querySelector('span').textContent = a.join(' · ');
+                el.style.display = '';
+            }
+        } catch (e) { }
+    })();
+</script>
+
+<div class="aud-ws" id="audWs">
+
+    @* ══════════ IZQUIERDA — VISOR EMBEBIDO (documentos + anexo/contrato) ══════════ *@
+    <section class="aud-panel aud-visor" id="audVisor">
+        @{
+            // La lista de soportes (izquierda): familias para el filtro, en el orden de la leyenda.
+            var familias = new[] { ("factura", "Facturas"), ("clinico", "Clínicos"), ("examen", "Exámenes"), ("receta", "Recetas"), ("otro", "Otros") };
+            string IconoArchivo(string ext) => ext switch
+            {
+                "pdf" => "fa-file-pdf-o",
+                "xml" => "fa-file-code-o",
+                "jpg" or "jpeg" or "png" or "gif" or "bmp" or "webp" or "tif" or "tiff" => "fa-file-image-o",
+                _ => "fa-file-o"
+            };
+            var citados = Model.Soportes.Count(s => s.CitadoEn.Count > 0);
+        }
+        <div class="aud-panel-head">
+            <span class="aud-panel-title"><i class="fa fa-file-pdf-o"></i> Soportes @if (Model.Soportes.Count > 0) { <span class="aud-docs-total">@Model.Soportes.Count</span> }</span>
+            <button type="button" class="aud-docs-toggle" id="audDocsToggle" title="Ocultar la lista de documentos"><i class="fa fa-list-ul"></i></button>
+            <button type="button" class="aud-collapse" id="audCollapse" title="Ocultar Soportes"><i class="fa fa-angle-double-left"></i></button>
+            @* El control de plan (ver/cambiar la vinculación) vive en la ficha del
+               paciente, que es donde el auditor lo mira; aquí solo los documentos. *@
+        </div>
+
+        @* Lista de documentos a la IZQUIERDA y visor a la derecha: para revisar uno por uno sin
+           perder alto de visor. Cada soporte con su nombre original (principio y final), los iconos
+           de lo que trae dentro y, el abierto, sus hojas (reemplazan la tira de miniaturas). *@
+        <div class="aud-docs-ws" id="audDocsWs">
+            <aside class="aud-docs" id="audDocs" aria-label="Documentos del sobre">
+                @if (Model.Soportes.Count > 1)
+                {
+                    <div class="aud-docs-filtros" id="audDocsFiltros" role="group" aria-label="Filtrar por tipo">
+                        <button type="button" class="aud-f is-on" data-familia="">Todos <b>@Model.Soportes.Count</b></button>
+                        @foreach (var (clave, nombre) in familias)
+                        {
+                            var n = Model.Soportes.Count(s => s.Tipos.Any(x => x.Familia == clave));
+                            if (n == 0) { continue; }
+                            <button type="button" class="aud-f" data-familia="@clave"><i class="aud-f-dot fam-bg-@clave"></i>@nombre <b>@n</b></button>
+                        }
+                        @if (citados > 0)
+                        {
+                            <button type="button" class="aud-f" data-familia="citado" title="Los que cita el dictamen"><i class="fa fa-star aud-cit"></i> <b>@citados</b></button>
+                        }
+                    </div>
+                    <input type="search" class="aud-docs-buscar" id="audDocsBuscar" placeholder="Buscar nombre o número de factura" autocomplete="off" />
+                }
+                <div class="aud-docs-lista" id="audDocsLista" tabindex="0">
+                    @foreach (var s in Model.Soportes)
+                    {
+                        var tipos = s.Tipos;
+                        var buscar = s.Nombre + " " + string.Join(" ", tipos.Select(x => x.Nombre)) + " " + string.Join(" ", s.Hojas.Where(h => h.NumeroFactura != null).Select(h => h.NumeroFactura));
+                        var titulo = s.Nombre + (s.CitadoEn.Count > 0 ? "\nLo cita el dictamen: " + string.Join(" · ", s.CitadoEn) : "");
+                        <div class="aud-doc js-ver" role="button" tabindex="-1"
+                             data-url="@(docBase)&fileId=@s.Id&inline=true" data-nombre="@s.Nombre" data-file-id="@s.Id"
+                             data-familias="@string.Join(" ", tipos.Select(x => x.Familia).Distinct())@(s.CitadoEn.Count > 0 ? " citado" : "")"
+                             data-buscar="@buscar" title="@titulo">
+                            <div class="aud-doc-n">
+                                <i class="fa @IconoArchivo(s.Extension) aud-doc-ext"></i>
+                                <span class="aud-doc-nom">@s.NombreCorto</span>
+                                @if (s.CitadoEn.Count > 0) { <i class="fa fa-star aud-cit" aria-label="Lo cita el dictamen"></i> }
+                            </div>
+                            <div class="aud-doc-tipos">
+                                @foreach (var x in tipos.Take(4)) { <i class="fa @x.Icono fam-@x.Familia" title="@x.Nombre"></i> }
+                                @if (tipos.Count > 4) { <span class="aud-doc-mas" title="@string.Join(", ", tipos.Skip(4).Select(x => x.Nombre))">+@(tipos.Count - 4)</span> }
+                                @if (tipos.Count == 1) { <span class="aud-doc-tipo">@tipos[0].Nombre</span> }
+                            </div>
+                            @if (s.Hojas.Count > 1)
+                            {
+                                <div class="aud-doc-hojas">
+                                    @foreach (var h in s.Hojas)
+                                    {
+                                        <button type="button" class="aud-hoja" data-hoja="@h.Numero" title="Ir a la hoja @h.Numero">
+                                            <i class="fa @h.Tipo.Icono fam-@h.Tipo.Familia"></i> Hoja @h.Numero · @h.Tipo.Nombre@(h.NumeroFactura != null ? " " + h.NumeroFactura : "")
+                                        </button>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                    @if (Model.AnexoDelCaso != null)
+                    {
+                        <div class="aud-docs-grp">Del plan</div>
+                        <div class="aud-doc aud-doc-plan js-ver" role="button" tabindex="-1" data-familias="plan" data-buscar="anexo del plan coberturas"
+                             data-url="@anexoDocUrl" data-nombre="Anexo @(Model.AnexoDelCaso.CodigoPlan).pdf" title="Coberturas, topes y carencias del plan">
+                            <div class="aud-doc-n"><i class="fa fa-book fam-clinico"></i><span class="aud-doc-nom">Anexo del plan</span></div>
+                            <div class="aud-doc-tipos"><span class="aud-doc-tipo">coberturas, topes y carencias</span></div>
+                        </div>
+                        @if (Model.AnexoDelCaso.TieneContratoPdf && contratoUrl != null)
+                        {
+                            <div class="aud-doc aud-doc-plan js-ver" role="button" tabindex="-1" data-familias="plan" data-buscar="contrato exclusiones clausulas"
+                                 data-url="@contratoUrl" data-nombre="Contrato @(Model.AnexoDelCaso.ContratoTipo).pdf" title="Exclusiones y cláusulas generales del contrato">
+                                <div class="aud-doc-n"><i class="fa fa-gavel fam-receta"></i><span class="aud-doc-nom">Contrato</span></div>
+                                <div class="aud-doc-tipos"><span class="aud-doc-tipo">exclusiones y cláusulas</span></div>
+                            </div>
+                        }
+                    }
+                    <div class="aud-docs-vacio" id="audDocsVacio" hidden>Ningún documento coincide.</div>
+                    @if (!Model.Documentos.Any())
+                    {
+                        @* Caso sin documentos (M-Files no respondió o aún no los tenía): se vuelven a
+                           traer al MISMO caso, sin crear otro. *@
+                        <form asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Auditar" method="post" class="aud-docs-reintento"
+                              onsubmit="var b=this.querySelector('button'); b.disabled=true; b.innerHTML='<i class=&quot;fa fa-spinner fa-spin&quot;></i> Trayendo documentos…'; return true;">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="numeroSobre" value="@Model.NumeroSobre" />
+                            <input type="hidden" name="numeroContrato" value="@Model.NumeroContrato" />
+                            <input type="hidden" name="codigoProducto" value="@Model.Producto" />
+                            <button type="submit" class="aud-doc"><i class="fa fa-refresh"></i> El sobre no trajo documentos · volver a buscarlos</button>
+                        </form>
+                    }
+                </div>
+            </aside>
+            <div class="aud-docs-asa" id="audDocsAsa" title="Arrastra para cambiar el ancho de la lista · doble clic lo restablece"></div>
+
+            <div class="aud-visor-host" id="visorHost">
+                <div class="aud-visor-empty">
+                    <i class="fa fa-file-pdf-o"></i>
+                    <p>Elige un documento del sobre o el anexo del plan para verlo aquí.</p>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    @* barra divisoria: arrastrar para agrandar/achicar los paneles *@
+    <div class="aud-gutter" id="audGutter" title="Arrastra para redimensionar · doble clic: ancho inicial"><span></span></div>
+
+    @* ══════════ CENTRO — ZENDESK (tickets, notas internas, documentos) ══════════
+       Panel propio, como Soportes: lo que se está completando + el ticket del sobre.
+       Abre con lo guardado y se refresca en segundo plano (ZendeskCaso). Colapsado,
+       queda una franja vertical en su lugar; los adjuntos se abren en el visor de Soportes. *@
+    <section class="aud-panel aud-zdp" id="audZdPanel">
+        <div class="aud-panel-head">
+            <span class="aud-panel-title"><i class="fa fa-ticket"></i> Zendesk</span>
+            <button type="button" class="aud-collapse" id="audZdCollapse" title="Ocultar Zendesk"><i class="fa fa-angle-double-left"></i></button>
+        </div>
+        <div class="aud-zdp-body" id="audZendesk">
+            @await Html.PartialAsync("_VinculoZendesk", new VinculoZendeskVM { CaseCode = Model.CaseCode, Vinculo = Model.Vinculo, Refrescado = false, EnVisor = true })
+        </div>
+    </section>
+
+    @* segunda barra: Zendesk ↔ dictamen (los tres paneles se agrandan o achican) *@
+    <div class="aud-gutter aud-gutter-zd" id="audGutterZd" title="Arrastra para redimensionar · doble clic: ancho inicial"><span></span></div>
+
+    @* ══════════ DERECHA — DICTAMEN ══════════ *@
+    <section class="aud-dict">
+
+        @* ── PACIENTE DEL REEMBOLSO (lo primero que el auditor necesita saber) ── *@
+        @if (Model.Ficha != null && Model.Ficha.PlanResuelto)
+        {
+            var f = Model.Ficha;
+            <div class="aud-ficha">
+                @* ── El PACIENTE: lo dice el sobre o lo elige el auditor entre los BENEFICIARIOS.
+                     Nunca se asume el titular (quien contrata no siempre tiene cobertura). ── *@
+                @if (f.PacientePorIdentificar)
+                {
+                    <div class="aud-ficha-pac is-pendiente">
+                        <div class="aud-ficha-pac-ico"><i class="fa fa-question"></i></div>
+                        <div class="aud-ficha-pac-id">
+                            <label>¿Para quién es el reembolso?</label>
+                            <b>Paciente por identificar</b>
+                            <small>El sobre no lo dice. Elige entre los @f.Beneficiarios.Count beneficiario(s) del contrato:</small>
+                            <select class="aud-select" id="selPacienteFicha"
+                                    onchange="if(this.value)location.replace('@Url.Action("Caso", new { caseCode = Model.CaseCode })&pacienteNumero='+this.value)">
+                                <option value="">— elegir beneficiario —</option>
+                                @foreach (var b in f.Beneficiarios)
+                                {
+                                    <option value="@b.PersonaNumero">@b.Nombre · @(b.EsTitular ? "Titular" : b.Relacion) · @(b.VigenteHoy ? "vigente" : "excluido " + b.FechaExclusion)</option>
+                                }
+                            </select>
+                        </div>
+                    </div>
+                }
+                else
+                {
+                    <div class="aud-ficha-pac @(f.PacienteEsBeneficiario == false ? "is-alerta" : "")">
+                        <div class="aud-ficha-pac-ico"><i class="fa @(f.PacienteEsBeneficiario == false ? "fa-exclamation-triangle" : "fa-user")"></i></div>
+                        <div class="aud-ficha-pac-id">
+                            <label>Paciente del reembolso @(f.PacienteOrigen == "auditor" ? "· elegido por ti" : f.PacienteOrigen == "unico" ? "· único beneficiario" : "")</label>
+                            <b>@(f.PacienteNombre ?? "—")</b>
+                            <small>CI @f.PacienteCedula · @f.PacienteRelacion@if (!f.PacienteEsTitular && !string.IsNullOrWhiteSpace(f.TitularNombre)) { <text> de @f.TitularNombre</text> }</small>
+                            @if (f.Beneficiarios.Count > 1)
+                            {
+                                <select class="aud-select aud-select-mini" title="Cambiar el paciente"
+                                        onchange="if(this.value)location.replace('@Url.Action("Caso", new { caseCode = Model.CaseCode })&pacienteNumero='+this.value)">
+                                    <option value="">¿No es esta persona? Cambiar…</option>
+                                    @if (f.PacienteOrigen == "auditor") { <option value="0">Volver al paciente que dice el sobre</option> }
+                                    @foreach (var b in f.Beneficiarios.Where(b => b.PersonaNumero != f.PacienteNumero))
+                                    {
+                                        <option value="@b.PersonaNumero">@b.Nombre · @(b.EsTitular ? "Titular" : b.Relacion)</option>
+                                    }
+                                </select>
+                            }
+                        </div>
+                    </div>
+                }
+                <div class="aud-ficha-chips">
+                    @if (f.ContratoVigente == true)
+                    { <span class="aud-chip-ok"><i class="fa fa-file-text-o"></i> Contrato vigente</span> }
+                    else
+                    { <span class="aud-chip-bad"><i class="fa fa-ban"></i> Contrato NO vigente · @(f.EstadoContratoNombre ?? f.EstadoContrato)@(f.FechaFin != null ? " · fin " + f.FechaFin : "")</span> }
+                    @if (f.PacienteEsBeneficiario == false)
+                    { <span class="aud-chip-bad"><i class="fa fa-exclamation-triangle"></i> No es beneficiario de este contrato</span> }
+                    else if (f.PacienteVigente == false)
+                    { <span class="aud-chip-bad"><i class="fa fa-user-times"></i> Excluido desde @f.PacienteHasta</span> }
+                    @if (!f.PacientePorIdentificar && f.PacienteEsBeneficiario != false)
+                    {
+                        @await Html.PartialAsync("_CarenciasChips", f, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["pref"] = "aud" })
+                        <div class="aud-preex-slot" data-preex-slot="chip">@await Html.PartialAsync("_Preexistencias", f, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["pref"] = "aud", ["parte"] = "chip", ["id"] = "audPreex" })</div>
+                        @if (!string.IsNullOrWhiteSpace(f.PacienteDesde))
+                        { <span class="aud-chip-muted"><i class="fa fa-calendar-o"></i> Incluido desde @f.PacienteDesde</span> }
+                    }
+                    @* Los prestadores que facturaron: se verifican en segundo plano (SRI, nuestra base, ARCSA, ACESS). *@
+                    <div class="aud-prest-slot" data-prest-slot="chip"></div>
+                    @* lo que dice Zendesk de este sobre: se completa al refrescar *@
+                    <span class="aud-vf-chips" data-vf="chips">@await Html.PartialAsync("_VinculoFicha", Model.Vinculo, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["parte"] = "chips" })</span>
+                </div>
+                @if (!f.PacientePorIdentificar && f.PacienteEsBeneficiario != false)
+                {
+                    <div class="aud-preex-slot" data-preex-slot="panel">@await Html.PartialAsync("_Preexistencias", f, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["pref"] = "aud", ["parte"] = "panel", ["id"] = "audPreex" })</div>
+                    @* Ficha de antes de la v4: el detalle de las preexistencias se arma en segundo plano (no se espera a Armonix). *@
+                    @if (Model.FichaPorActualizar)
+                    { <div hidden data-ficha-actualizar="@Url.Action("ActualizarFicha", new { caseCode = Model.CaseCode })"></div> }
+                }
+                <div class="aud-prest-slot" data-prest-slot="panel"></div>
+                <div hidden data-prestadores-url="@Url.Action("VerificarPrestadores", new { caseCode = Model.CaseCode })"></div>
+                <div class="aud-ficha-grid">
+                    <div><label>Contrato</label><b>@f.NumeroContrato</b><small>@f.Producto · @f.Region · titular @f.TitularNombre</small></div>
+                    <div><label>Plan</label><b>@(f.NombreComercial ?? f.NombrePlan ?? f.CodigoPlanInterno)</b><small>@f.CodigoPlanInterno v@(f.VersionPlan)@(f.PlanRegionCatalogo != null && !string.Equals(f.PlanRegionCatalogo, f.Region, StringComparison.OrdinalIgnoreCase) ? " · catálogo " + f.PlanRegionCatalogo : "")</small></div>
+                    <div><label>Deducible</label><b>@(f.DeducibleMonto is decimal dd ? $"USD {dd:0.00}" : (f.Deducibles.Any() ? f.DeducibleNombre : "—"))</b><small>@(f.DeducibleMonto != null ? f.DeducibleNombre : "")</small></div>
+                    <div class="aud-vf-anterior" data-vf="anterior">@await Html.PartialAsync("_VinculoFicha", Model.Vinculo, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["parte"] = "anterior" })</div>
+                </div>
+
+                @* ── VINCULACIÓN editable y verificable: el auditor manda. Ve qué
+                     anexo/contrato se vinculó, los abre para confirmar, y los cambia
+                     si la resolución automática se equivocó. ── *@
+                <div class="aud-vinc">
+                    <div class="aud-vinc-info">
+                        <label>Documentos del plan vinculados</label>
+                        <div class="aud-vinc-linea">
+                            <b>@(f.AnexoCodigoPlan ?? "— sin anexo —")</b>
+                            @if (f.AnexoManual == true) { <span class="aud-vinc-badge manual"><i class="fa fa-user"></i> elegido por ti</span> }
+                            else if (f.AnexoId != null) { <span class="aud-vinc-badge auto"><i class="fa fa-magic"></i> automático</span> }
+                            else { <span class="aud-vinc-badge nok"><i class="fa fa-exclamation-triangle"></i> no vinculado</span> }
+                        </div>
+                    </div>
+                    <div class="aud-vinc-acciones">
+                        @if (Model.AnexoDelCaso != null && anexoDocUrl != null)
+                        {
+                            <button type="button" class="aud-vinc-btn js-ver" data-url="@anexoDocUrl" data-nombre="@anexoNombre">
+                                <i class="fa fa-book"></i> Ver anexo <small>coberturas</small>
+                            </button>
+                        }
+                        @if (Model.AnexoDelCaso?.TieneContratoPdf == true && contratoUrl != null)
+                        {
+                            <button type="button" class="aud-vinc-btn js-ver" data-url="@contratoUrl" data-nombre="@contratoNombre">
+                                <i class="fa fa-gavel"></i> Ver contrato <small>exclusiones</small>
+                            </button>
+                        }
+                        @if (Model.AnexosOpciones.Any())
+                        {
+                            <div class="aud-vinc-cambiar">
+                                <label for="selPlanFicha"><i class="fa fa-exchange"></i> ¿Plan equivocado? Cámbialo</label>
+                                <select id="selPlanFicha" class="aud-select"
+                                        onchange="location.replace('@Url.Action("Caso", new { caseCode = Model.CaseCode })&anexoId='+this.value)">
+                                    <option value="">— elegir plan del producto @Model.Producto —</option>
+                                    @foreach (var o in Model.AnexosOpciones)
+                                    {
+                                        <option value="@o.Id" selected="@(Model.AnexoDelCaso?.Id == o.Id)">@o.CodigoPlan@(string.IsNullOrWhiteSpace(o.NombrePlan) ? "" : " · " + o.NombrePlan)</option>
+                                    }
+                                </select>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+        }
+
+
+
+        @* La zona del dictamen: el overlay de "Auditando…" cubre SOLO esto — la
+           ficha del paciente queda visible mientras el motor trabaja. *@
+        <div class="aud-dict-body" id="audDictBody" data-abrir-revision="@(Model.AbrirRevision ? "1" : "0")">
+
+        <div class="aud-gen-overlay" id="audGenOverlay" aria-hidden="true">
+            <div class="aud-gen-box">
+                <div class="aud-gen-spin"></div>
+                <h3>Auditando el caso</h3>
+                <ul class="aud-gen-steps">
+                    <li data-step="0"><i class="fa fa-file-text-o"></i> Leyendo los documentos del sobre</li>
+                    <li data-step="1"><i class="fa fa-book"></i> Verificando la cobertura en el anexo del plan</li>
+                    <li data-step="2"><i class="fa fa-gavel"></i> Revisando carencia, preexistencias y exclusiones</li>
+                    <li data-step="3"><i class="fa fa-search"></i> Cruzando historial y posibles alertas de fraude</li>
+                    <li data-step="4"><i class="fa fa-check-circle"></i> Redactando el dictamen</li>
+                </ul>
+                @* Actividad REAL reportada por el servidor (qué está consultando) + tiempo transcurrido *@
+                <p class="aud-gen-act" id="audGenAct"></p>
+                <p class="aud-gen-hint">El análisis toma cerca de un minuto. Puedes cerrar esta pantalla: el dictamen se sigue generando y queda guardado en el caso.</p>
+            </div>
+        </div>
+
+        @if (!Model.Generada)
+        {
+            <div class="aud-panel aud-empty-dict">
+                <i class="fa fa-stethoscope"></i>
+                <h3>Sin dictamen todavía</h3>
+                <p>Elige el plan del caso, revisa los documentos, y pulsa <strong>Generar dictamen</strong> para el análisis de pertinencia, cobertura, preexistencias, carencias, exclusiones y fraude.</p>
+            </div>
+        }
+        else if (d != null)
+        {
+            <div class="aud-genstamp"><i class="fa fa-robot"></i> Generado @(Model.GeneradoEn is DateTime ge ? app_ocr_ai_models.Services.HoraEcuador.DeUtc(ge).ToString("dd/MM/yyyy HH:mm") : "") · <em>recomendación, el auditor decide</em></div>
+
+            @if (revisable)
+            {
+                var res = cal!.Resumen;
+                var nRev = cal.Revisiones.Count + cal.Respuestas.Count;
+                @* La revisión humana: en qué va, la tuya y el acceso a todas. Se puede revisar ahora o después. *@
+                <div class="aud-rev-barra" id="audRevision">
+                    <div class="aud-rev-estado">
+                        <span class="st-chip @res.Tono">@res.Texto</span>
+                        <span class="aud-rev-meta">
+                            Versión @cal.Vigente!.Numero@(cal.Versiones.Count > 1 ? $" de {Math.Max(cal.Versiones.Count, cal.Vigente.Numero)}" : "")
+                            · @(res.Revisiones == 1 ? "1 revisión" : $"{res.Revisiones} revisiones")@(res.Discrepan > 0 ? $" · {res.Discrepan} con otro veredicto" : "")
+                            @if (res.RequiereSupervisor && !res.TieneSupervisor) { <text>· necesita el visto bueno de un supervisor</text> }
+                        </span>
+                    </div>
+                    @if (mia != null)
+                    {
+                        <div class="aud-rev-mia">
+                            <i class="fa fa-user-md"></i> Tu revisión: <strong>@mia.Veredicto</strong>
+                            @(mia.Discrepa ? "(distinto de la IA)" : "(igual que la IA)") ·
+                            @app_ocr_ai_models.Services.HoraEcuador.DeUtc(mia.Modificado ?? mia.FechaHora).ToString("dd/MM/yyyy HH:mm")
+                        </div>
+                    }
+                    <div class="aud-rev-acc">
+                        <button type="button" class="st-btn is-bajo" id="audRevAbrir" aria-pressed="false">
+                            <i class="fa fa-check-square-o"></i> @(mia == null ? "Revisar este dictamen" : "Cambiar mi revisión")
+                        </button>
+                        <a class="st-btn is-suave is-bajo" asp-action="Revisiones" asp-route-caseCode="@Model.CaseCode">
+                            <i class="fa fa-list"></i> Ver revisiones@(nRev > 0 ? $" ({nRev})" : "")
+                        </a>
+                    </div>
+                    @if (TempData["RevisionGuardada"] is string revOk)
+                    {
+                        <div class="aud-rev-ok" role="status"><i class="fa fa-check-circle"></i> @revOk</div>
+                    }
+                </div>
+            }
+            @if (Model.FallasHerramientas.Count > 0)
+            {
+                @* El dictamen concluyó sin estos datos: el auditor tiene que saberlo y verificarlos. *@
+                <div class="aud-falta aud-rev-fallas" role="note">
+                    <i class="fa fa-exclamation-triangle"></i>
+                    Al generar este dictamen no se pudo consultar @string.Join(", ", Model.FallasHerramientas). Verifícalo a mano antes de decidir.
+                </div>
+            }
+
+            @if (d.Recomendacion != null)
+            {
+                <div class="aud-hero aud-@ResoClass(d.Recomendacion.Resolucion)">
+                    <div class="aud-hero-verdict">@d.Recomendacion.Resolucion</div>
+                    <div class="aud-hero-motivo">@d.Recomendacion.MotivoPrincipal</div>
+                    <div class="aud-hero-tags">
+                        <span class="aud-tag">Confianza: <strong>@d.Recomendacion.NivelConfianza</strong></span>
+                        <span class="aud-tag aud-tag-@RiesgoClass(d.Recomendacion.RiesgoLegal?.Nivel)">Riesgo legal: <strong>@(d.Recomendacion.RiesgoLegal?.Nivel ?? "—")</strong></span>
+                    </div>
+                    @if (!string.IsNullOrEmpty(d.Recomendacion.RiesgoLegal?.Razon)) { <div class="aud-hero-riesgo">@d.Recomendacion.RiesgoLegal!.Razon</div> }
+                </div>
+            }
+
+            @if (d.DatosCaso != null)
+            {
+                @* Solo lo del RECLAMO (el paciente/contrato/plan ya están en la ficha, arriba). *@
+                <div class="aud-card">
+                    <h3><i class="fa fa-file-text-o"></i> Lo reclamado</h3>
+                    <div class="aud-kv">
+                        <div><label>Monto solicitado</label><span>@(d.DatosCaso.MontoSolicitado ?? "—")</span></div>
+                        <div><label>Fecha atención</label><span>@(d.DatosCaso.FechaAtencion ?? "—")</span></div>
+                        <div><label>Diagnóstico</label><span>@(d.DatosCaso.Diagnostico ?? "—")</span></div>
+                        <div><label>Procedimiento</label><span>@(d.DatosCaso.Procedimiento ?? "—")</span></div>
+                    </div>
+                    @if (d.DatosCaso.InformacionFaltante.Any())
+                    {
+                        <div class="aud-falta"><i class="fa fa-exclamation-circle"></i> Falta: @string.Join(" · ", d.DatosCaso.InformacionFaltante)</div>
+                    }
+                    @{ await BloqueRevision("datosCaso"); }
+                </div>
+            }
+
+            @if (d.AnalisisClinico != null)
+            {
+                <div class="aud-card">
+                    <h3><i class="fa fa-heartbeat"></i> Análisis clínico</h3>
+                    <p><span class="aud-pill">@d.AnalisisClinico.Pertinencia</span></p>
+                    <p class="aud-body">@d.AnalisisClinico.Justificacion</p>
+                    @if (Model.Citas.TryGetValue("clinico", out var citasClin))
+                    {
+                        <div class="aud-citas"><span class="aud-citas-tit">Consta en:</span> @foreach (var c in citasClin) { BotonCita(c); }</div>
+                    }
+                    @if (d.AnalisisClinico.Fuente != null && !string.IsNullOrEmpty(d.AnalisisClinico.Fuente.Guia))
+                    { <p class="aud-src"><i class="fa fa-book"></i> @d.AnalisisClinico.Fuente.Guia — @d.AnalisisClinico.Fuente.Organizacion @d.AnalisisClinico.Fuente.Anio. @d.AnalisisClinico.Fuente.Resumen</p> }
+                    @{ await BloqueRevision("analisisClinico"); }
+                </div>
+            }
+
+            @if (d.AnalisisContractual != null)
+            {
+                var ac = d.AnalisisContractual;
+                <div class="aud-card">
+                    <h3><i class="fa fa-file-text-o"></i> Análisis contractual</h3>
+                    @if (ac.Cobertura != null)
+                    {
+                        <p>
+                            @if (ac.Cobertura.Incluido == true) { <span class="aud-pill aud-pill-ok">Cubierto</span> }
+                            else if (ac.Cobertura.Incluido == false) { <span class="aud-pill aud-pill-bad">No cubierto</span> }
+                            @if (!string.IsNullOrEmpty(ac.Cobertura.Porcentaje)) { <span class="aud-inline">@ac.Cobertura.Porcentaje</span> }
+                            @if (!string.IsNullOrEmpty(ac.Cobertura.Tope)) { <span class="aud-inline">tope @ac.Cobertura.Tope</span> }
+                            @if (!string.IsNullOrEmpty(ac.Cobertura.Deducible)) { <span class="aud-inline">deducible @ac.Cobertura.Deducible</span> }
+                        </p>
+                        @if (!string.IsNullOrEmpty(ac.Cobertura.Notas)) { <p class="aud-body">@ac.Cobertura.Notas</p> }
+                        BotonContrato("cobertura", "la cobertura", ac.Cobertura.Pagina, ac.Cobertura.TextoOrigen, enAnexo: true);
+                    }
+                    @if (ac.Preexistencias != null && !string.IsNullOrEmpty(ac.Preexistencias.Hallazgo))
+                    { <p><strong>Preexistencias:</strong> @ac.Preexistencias.Hallazgo @if (!string.IsNullOrEmpty(ac.Preexistencias.TipoNexo)) { <em>(@ac.Preexistencias.TipoNexo)</em> }</p> }
+                    @if (ac.Carencias != null && ac.Carencias.Aplica == true)
+                    {
+                        <p><span class="aud-pill aud-pill-warn">Carencia</span> @ac.Carencias.Detalle</p>
+                        BotonContrato("carencia", "la carencia", ac.Carencias.Pagina, ac.Carencias.TextoOrigen, enAnexo: true);
+                    }
+                    @if (ac.Exclusiones != null && ac.Exclusiones.Aplica == true)
+                    {
+                        <p><span class="aud-pill aud-pill-bad">Exclusión</span> @ac.Exclusiones.TextoCitado @if (!string.IsNullOrEmpty(ac.Exclusiones.Clausula)) { <small class="aud-muted">(@ac.Exclusiones.Clausula)</small> }</p>
+                        @* La exclusión está en el anexo del plan (las específicas del producto) o en
+                           el contrato base (las generales): se abre el documento del que salió. *@
+                        BotonContrato("exclusion", "la exclusión", ac.Exclusiones.Pagina, ac.Exclusiones.TextoOrigen, enAnexo: Model.AnexoDelCaso?.ExclusionEnAnexo == true);
+                    }
+                    @{ await BloqueRevision("analisisContractual"); }
+                </div>
+            }
+
+            <div class="aud-card @(d.AlertasFraude.Any() ? "aud-card-alert" : "")">
+                <h3><i class="fa fa-exclamation-triangle"></i> Alertas de fraude @(d.AlertasFraude.Any() ? "(" + d.AlertasFraude.Count + ")" : "")</h3>
+                @if (!d.AlertasFraude.Any()) { <p class="aud-ok"><i class="fa fa-check-circle"></i> Sin alertas identificadas.</p> }
+                else
+                {
+                    for (var ia = 0; ia < d.AlertasFraude.Count; ia++)
+                    {
+                        var a = d.AlertasFraude[ia];
+                        Model.Citas.TryGetValue("fraude:" + ia, out var citasA);
+                        Model.CitasZendesk.TryGetValue("fraude:" + ia, out var zdA);
+                        var c0 = citasA?.FirstOrDefault();
+                        var z0 = zdA?.FirstOrDefault();
+                        var nFuentes = (citasA?.Count ?? 0) + (zdA?.Count ?? 0);
+                        <div class="aud-fraude">
+                            <strong>@a.Hallazgo</strong>
+                            @if (!string.IsNullOrEmpty(a.Documento))
+                            {
+                                @* El documento que cita la alerta: con un clic, a su hoja con el trozo marcado. *@
+                                if (c0 != null)
+                                {
+                                    <button type="button" class="aud-fraude-doc is-link js-verfuente"
+                                            data-url="@(docBase)&fileId=@c0.DataFileId&inline=true" data-nombre="@c0.Nombre"
+                                            data-pagina="@c0.Pagina" data-evid="@c0.Evidencia" data-file-id="@c0.DataFileId"
+                                            title="Ver en Soportes: @c0.Etiqueta, pág. @c0.Pagina"><i class="fa fa-search-plus"></i>@a.Documento</button>
+                                }
+                                else if (z0 != null)
+                                {
+                                    @* la fuente vive en Zendesk: se abre ese ticket en el panel *@
+                                    <button type="button" class="aud-fraude-doc is-link js-abrir-zd" data-zd-ticket="@z0.Ticket"
+                                            title="Ver en Zendesk: @z0.Etiqueta #@z0.Ticket"><i class="fa fa-ticket"></i>@a.Documento</button>
+                                }
+                                else
+                                {
+                                    <div class="aud-fraude-doc"><i class="fa fa-file-text-o"></i>@a.Documento</div>
+                                }
+                            }
+                            @if (nFuentes > 1)
+                            {
+                                <div class="aud-citas">
+                                    @if (citasA != null) { foreach (var c in citasA) { BotonCita(c); } }
+                                    @if (zdA != null)
+                                    {
+                                        foreach (var z in zdA)
+                                        {
+                                            <button type="button" class="aud-fuente aud-fuente-zd js-abrir-zd" data-zd-ticket="@z.Ticket"
+                                                    title="@(z.Dato != null ? "En sus comentarios aparece " + z.Dato : "Nombrado en la alerta")">
+                                                <i class="fa fa-ticket"></i> Zendesk #@z.Ticket · @z.Etiqueta
+                                            </button>
+                                        }
+                                    }
+                                </div>
+                            }
+                            @if (!string.IsNullOrEmpty(a.PorQue)) { <div class="aud-body">@a.PorQue</div> }
+                        </div>
+                    }
+                }
+                @{ await BloqueRevision("alertasFraude"); }
+            </div>
+
+            @if (d.BloqueRedactor != null)
+            {
+                <div class="aud-card aud-card-soft">
+                    <h3><i class="fa fa-pencil"></i> Bloque para redactor</h3>
+                    <p><strong>@d.BloqueRedactor.TipoResolucion</strong> — @d.BloqueRedactor.MotivoPrincipal</p>
+                    @if (d.BloqueRedactor.ElementosClave.Any()) { <ul class="aud-list">@foreach (var e in d.BloqueRedactor.ElementosClave) { <li>@e</li> }</ul> }
+                    @{ await BloqueRevision("bloqueRedactor"); }
+                </div>
+            }
+
+            @if (revisable)
+            {
+                // El veredicto es la sección «Recomendación»: igual al de la IA = de acuerdo.
+                var vIa = app_ocr_ai_models.Services.Calidad.CatalogoRevision.Canonico(d.Recomendacion?.Resolucion);
+                var vMio = mia?.Veredicto ?? vIa;
+                var recPrevia = mia?.Secciones.FirstOrDefault(s => s.Seccion == "recomendacion");
+                if (d.Recomendacion != null) { seccionesMostradas.Add("recomendacion"); }
+                var citasMias = cal!.Citas.Where(c => c.Usuario == Model.Yo && c.VersionId == cal.Vigente!.Id)
+                    .Select(c => new { p = c.Pagina, t = c.Texto, e = c.Etiqueta }).ToList();
+                <form id="audRevForm" class="aud-rev-panel" method="post" asp-action="Revisar"
+                      data-citas="@System.Text.Json.JsonSerializer.Serialize(citasMias)">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="caseCode" value="@Model.CaseCode" />
+                    <input type="hidden" name="generadoEn" id="audRevGenerado" value="@(Model.GeneradoEn?.Ticks ?? 0)" />
+                    <input type="hidden" name="secciones" value="@string.Join(",", seccionesMostradas)" />
+                    <input type="hidden" name="acuerdo_recomendacion" id="audRevAcuerdoRec" value="@(recPrevia?.Acuerdo == false ? "no" : "si")" />
+                    <div class="aud-rev-panel-tit">
+                        <i class="fa fa-user-md"></i> Tu revisión
+                        @if (Model.EsSupervisor) { <small>vale como visto bueno del supervisor</small> }
+                    </div>
+                    <div class="aud-rev-fila">
+                        <label for="audRevVeredicto">Tu veredicto</label>
+                        <select id="audRevVeredicto" name="veredicto" data-ia="@vIa">
+                            @foreach (var v in app_ocr_ai_models.Services.Calidad.CatalogoRevision.Veredictos)
+                            {
+                                <option value="@v" selected="@(v == vMio)">@v@(v == vIa ? " (el de la IA)" : "")</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="aud-rev-corr is-visible" id="audRevRecCorr">
+                        @{ var recPrevios = app_ocr_ai_models.Services.Calidad.CatalogoRevision.Codigos(recPrevia?.Motivos); }
+                        @await Html.PartialAsync("_MotivosMulti", new MotivosMultiVM
+                        {
+                            Opciones = app_ocr_ai_models.Services.Calidad.CatalogoRevision.MotivosDe("recomendacion"),
+                            Nombre = "motivo_recomendacion", Marcados = recPrevios,
+                            Placeholder = "¿Por qué cambias el veredicto? Escribe o elige",
+                            Etiqueta = "Por qué cambias el veredicto"
+                        })
+                        <textarea name="correccion_recomendacion" rows="2" maxlength="2000" placeholder="Lo correcto, en pocas palabras (opcional)">@recPrevia?.Correccion</textarea>
+                    </div>
+                    <textarea name="comentario" rows="2" maxlength="4000" placeholder="Comentario general (opcional)">@mia?.Comentario</textarea>
+                    <p class="aud-rev-ayuda"><i class="fa fa-flag-o"></i> Si una cita no dice lo que el dictamen afirma, márcala con la bandera que aparece junto a ella.</p>
+                    <p class="aud-rev-err" id="audRevErr" role="alert"></p>
+                    <div class="aud-rev-pie">
+                        <button type="button" class="st-btn is-suave is-bajo" id="audRevCancelar">Cancelar</button>
+                        <button type="submit" class="st-btn is-bajo"><i class="fa fa-check"></i> Guardar mi revisión</button>
+                    </div>
+                </form>
+            }
+        }
+        else if (!string.IsNullOrEmpty(Model.RawText))
+        {
+            <div class="aud-card"><h3>Dictamen (texto)</h3><pre class="aud-raw">@Model.RawText</pre></div>
+        }
+
+        </div> @* /aud-dict-body *@
+    </section>
+</div>
+
+@* pestañas que sobresalen a la izquierda para reabrir un panel colapsado (Soportes, Zendesk) *@
+<div class="aud-tabs">
+    <button type="button" class="aud-reopen" id="audReopen" title="Mostrar Soportes">
+        <i class="fa fa-file-pdf-o"></i> Soportes
+    </button>
+    <button type="button" class="aud-reopen aud-reopen-zd" id="audZdReopen" title="Mostrar Zendesk">
+        <i class="fa fa-ticket"></i> Zendesk
+    </button>
+</div>
+
+@* ══ "Pregúntale al caso": el copiloto del auditor. Cada afirmación contractual
+     vuelve con su cita clickeable que abre el PDF en la página exacta. ══ *@
+<button type="button" class="aud-chat-btn" id="audChatBtn">
+    <i class="fa fa-comments"></i> Pregúntale al caso
+</button>
+<div class="aud-chat" id="audChat" aria-hidden="true">
+    <div class="aud-chat-head">
+        <span><i class="fa fa-comments"></i> Pregúntale al caso <small>@Model.NumeroSobre</small></span>
+        <button type="button" id="audChatCerrar" title="Cerrar"><i class="fa fa-times"></i></button>
+    </div>
+    <div class="aud-chat-msgs" id="audChatMsgs">
+        <div class="aud-chat-hola">
+            Pregunta lo que necesites de este caso: cobertura, carencias, exclusiones,
+            el porqué del dictamen… Respondo con las fuentes del contrato y el anexo.
+        </div>
+        <div class="aud-chat-sug" id="audChatSug">
+            <button type="button">¿Por qué se llegó a esta resolución?</button>
+            <button type="button">¿Qué cubre este plan para hospitalización?</button>
+            <button type="button">¿El paciente tiene carencias o preexistencias que apliquen?</button>
+        </div>
+    </div>
+    <form class="aud-chat-input" id="audChatForm">
+        <input type="text" id="audChatTxt" placeholder="Escribe tu pregunta…" autocomplete="off" maxlength="600" />
+        <button type="submit" title="Enviar"><i class="fa fa-paper-plane"></i></button>
+    </form>
+</div>
+
+@section Styles {
+    <link rel="stylesheet" href="~/css/app/st-pdf-viewer.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/auditoria-zendesk.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/st-calidad.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/aud-preexistencias.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/aud-prestadores.css" asp-append-version="true" />
+    <style>
+        /* ── Auditoría de Casos — workspace ── */
+        .aud-top { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap; padding:4px 2px 14px; border-bottom:1px solid #e6e9ee; margin-bottom:16px; }
+        .aud-crumb { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:#8a93a2; }
+        .aud-dueno { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin-top:4px; font-size:12.5px; color:#4a5568; }
+        .aud-dueno > .fa { color:#002F87; }
+        .aud-reasignar { display:inline-flex; align-items:center; gap:6px; margin:0; }
+        .aud-reasignar label { margin:0; font-weight:400; color:#8a93a2; }
+        .aud-reasignar select { height:28px; border:1px solid #dde3ec; border-radius:6px; font-size:12.5px; padding:0 6px; }
+        .aud-btn-mini { padding:3px 10px !important; font-size:12px !important; }
+        .aud-sobre { margin:2px 0 6px; font-size:24px; color:#002F87; font-weight:700; }
+        .aud-sobre .fa { color:#0057c8; }
+        .aud-meta { color:#5b6472; font-size:13px; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+        .aud-meta strong { color:#2c3440; }
+        .aud-dot { width:4px; height:4px; border-radius:50%; background:#c7cdd6; display:inline-block; }
+        .aud-top-actions { display:flex; gap:8px; align-items:center; }
+        .aud-btn-primary { background:#002F87; color:#fff; border:0; border-radius:8px; padding:11px 20px; font-size:14px; font-weight:600; cursor:pointer; }
+        .aud-btn-primary:hover { background:#0043b8; }
+        .aud-btn-ghost { background:#fff; color:#5b6472; border:1px solid #d7dce3; border-radius:8px; padding:10px 16px; font-size:13px; text-decoration:none; }
+        .aud-alert { background:#fff6e6; border:1px solid #f2d492; color:#8a5a00; padding:10px 14px; border-radius:8px; margin-bottom:14px; }
+
+        /* Un SOLO scroll: el workspace se ajusta a la ventana y cada panel scrollea por dentro. */
+        .aud-ws { display:flex; gap:0; align-items:stretch; height:calc(100vh - 120px); }
+        .aud-visor { flex:0 0 auto; width:56%; min-width:320px; display:flex; flex-direction:column; height:100%; }
+        .aud-dict { flex:1 1 auto; min-width:0; height:100%; overflow:auto; padding:0 4px 0 14px; }
+        /* barra divisoria arrastrable */
+        .aud-gutter { flex:0 0 16px; cursor:col-resize; display:flex; align-items:center; justify-content:center; }
+        .aud-gutter span { width:4px; height:48px; border-radius:3px; background:#d0d6df; transition:background .15s; }
+        .aud-gutter:hover span, .aud-gutter.is-dragging span { background:#0057c8; height:80px; }
+        .aud-gutter.is-dragging { cursor:col-resize; }
+        body.aud-resizing { cursor:col-resize; user-select:none; }
+        /* botón colapsar */
+        .aud-collapse { background:#f1f4f8; border:1px solid #dce1e8; border-radius:6px; width:30px; height:28px; cursor:pointer; color:#5b6472; }
+        .aud-collapse:hover { background:#e5ebf3; color:#002F87; }
+        /* estado colapsado */
+        /* Soportes colapsado: se va SU barra; la de Zendesk ↔ dictamen sigue (se puede redimensionar) */
+        .aud-ws.is-collapsed .aud-visor, .aud-ws.is-collapsed #audGutter { display:none; }
+        /* Panel Zendesk: el mismo aspecto que Soportes (panel blanco); lo distingue su icono, no un
+           bloque de color. Colapsado desaparece y queda su pestaña a la izquierda, igual que Soportes. */
+        .aud-zdp { flex:0 0 360px; width:360px; min-width:0; display:flex; flex-direction:column; height:100%; overflow:hidden; }
+        .aud-zdp .aud-panel-title .fa { color:var(--zd-ambar-texto); }
+        .aud-zdp-body { flex:1 1 auto; overflow-y:auto; padding:10px 10px 14px; }
+        .aud-zdp-body .aud-zd { border:0; box-shadow:none; padding:0; margin:0; background:transparent; }
+        .aud-ws.zd-collapsed .aud-zdp, .aud-ws.zd-collapsed .aud-gutter-zd { display:none; }
+        /* documento del sobre citado por el dictamen: clic = a su hoja, con el trozo marcado */
+        .aud-fraude-doc.is-link { display:flex; align-items:flex-start; gap:6px; width:100%; background:none; border:0; padding:0; text-align:left;
+                                  cursor:pointer; color:#33507d; font-style:italic; }
+        .aud-fraude-doc.is-link .fa { color:#0057c8; margin-top:2px; }
+        .aud-fraude-doc.is-link:hover { color:#002F87; text-decoration:underline; }
+        .aud-citas { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:4px 0 6px; }
+        .aud-citas .aud-fuente { margin:0; }
+        .aud-citas-tit { font-size:11px; font-weight:700; color:#8a93a2; text-transform:uppercase; letter-spacing:.04em; }
+        .aud-fuente-zd .fa { color:var(--zd-ambar-texto); }
+        .aud-ws.is-collapsed .aud-dict { padding-left:0; }
+        /* pestaña lateral que sobresale para reabrir */
+        .aud-tabs { position:fixed; left:0; top:150px; z-index:50; display:flex; flex-direction:column; gap:8px; }
+        .aud-reopen { display:none; background:#002F87; color:#fff; border:0; border-radius:0 10px 10px 0; padding:14px 9px; writing-mode:vertical-rl; font-size:12.5px; font-weight:700; letter-spacing:.03em; cursor:pointer; box-shadow:2px 2px 8px rgba(0,0,0,.18); }
+        .aud-reopen:hover { background:#0043b8; padding-left:14px; }
+        .aud-reopen.is-visible { display:inline-block; }
+        .aud-reopen .fa { margin-bottom:8px; }
+        .aud-reopen-zd .fa { color:#FFD166; }  /* bloque_flujo.acento: el ticket de Zendesk */
+
+        .aud-panel { background:#fff; border:1px solid #e6e9ee; border-radius:10px; box-shadow:0 1px 2px rgba(16,24,40,.04); }
+        .aud-panel-head { display:flex; justify-content:flex-end; align-items:center; gap:10px; padding:10px 14px; border-bottom:1px solid #eef1f5; }
+        .aud-panel-title { font-weight:700; color:#2c3440; font-size:14px; flex:1; }
+        .aud-panel-title .fa { color:#d33; margin-right:4px; }
+        .aud-select { border:1px solid #d7dce3; border-radius:8px; padding:6px 10px; font-size:13px; max-width:200px; color:#2c3440; background:#fff; }
+        .aud-nomatch { font-size:12px; color:#8a5a00; background:#fff6e6; border:1px solid #f2d492; border-radius:8px; padding:5px 10px; }
+        .aud-nomatch .fa { margin-right:4px; }
+
+        /* ── Lista de soportes (izquierda) + visor (derecha) ──
+           Colores de familia = estilo-saludsa/assets/tokens.json (serie_categorica, sin el rojo:
+           en Saludsa el rojo es "negativo" y una receta en rojo leería como alerta). */
+        .aud-docs-ws { --fam-factura:#002F87; --fam-clinico:#2E6DB4; --fam-examen:#1A7F37; --fam-receta:#936B00; --fam-receta-bg:#E0A200;
+                       --fam-otro:#5B6672; --sal-ambar:#E0A200; --sal-azul-tinte:#EAF1FB; --sal-linea:#E8EAEE;
+                       display:flex; flex:1 1 auto; min-height:0; }
+        .aud-docs-total { font-weight:400; color:#5b6472; font-size:12px; margin-left:2px; }
+        .aud-docs-toggle { background:#f1f4f8; border:1px solid #dce1e8; border-radius:6px; width:30px; height:28px; cursor:pointer; color:#5b6472; }
+        .aud-docs-toggle:hover, .aud-docs-toggle.is-on { background:#e5ebf3; color:#002F87; }
+        .aud-docs { flex:0 0 auto; width:var(--aud-docs-w, 230px); min-width:150px; max-width:420px; display:flex; flex-direction:column;
+                    border-right:1px solid var(--sal-linea); background:#fff; border-radius:0 0 0 10px; }
+        .aud-docs-ws.is-sin-lista .aud-docs, .aud-docs-ws.is-sin-lista .aud-docs-asa { display:none; }
+        .aud-docs-filtros { display:flex; flex-wrap:wrap; gap:4px; padding:8px 8px 4px; }
+        .aud-f { border:1px solid var(--sal-linea); background:#fff; border-radius:12px; padding:1px 8px; font-size:11.5px; color:#5b6472; cursor:pointer; display:inline-flex; align-items:center; gap:4px; }
+        .aud-f b { font-weight:600; color:#1F2A33; }
+        .aud-f:hover { border-color:#c3cede; }
+        .aud-f.is-on { border-color:#002F87; color:#002F87; background:var(--sal-azul-tinte); }
+        .aud-f.is-on b { color:#002F87; }
+        .aud-f-dot { width:8px; height:8px; border-radius:50%; display:inline-block; }
+        .aud-docs-buscar { margin:4px 8px 6px; border:1px solid var(--sal-linea); border-radius:8px; padding:5px 8px; font-size:12px; color:#1F2A33; min-width:0; }
+        .aud-docs-buscar:focus { outline:none; border-color:#2E6DB4; box-shadow:0 0 0 2px var(--sal-azul-tinte); }
+        .aud-docs-lista { flex:1 1 auto; overflow-y:auto; padding:2px 6px 10px; outline:none; }
+        .aud-doc { display:block; width:100%; text-align:left; border:1px solid transparent; border-radius:8px; padding:5px 7px; margin-bottom:2px;
+                   cursor:pointer; background:none; font-size:12px; color:#1F2A33; }
+        .aud-doc:hover { background:#f4f6f9; }
+        .aud-doc.is-active { background:var(--sal-azul-tinte); border-color:#002F87; }
+        .aud-doc.is-oculto { display:none; }
+        .aud-doc-n { display:flex; align-items:center; gap:6px; min-width:0; }
+        .aud-doc-ext { color:#5b6472; flex:0 0 auto; }
+        .aud-doc-ext.fa-file-pdf-o { color:#d33; }
+        .aud-doc-nom { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; flex:1 1 auto; min-width:0; }
+        .aud-doc.is-active .aud-doc-nom { color:#002F87; font-weight:600; }
+        .aud-cit { color:var(--sal-ambar); flex:0 0 auto; }
+        .aud-doc-tipos { display:flex; align-items:center; gap:7px; margin:3px 0 0 20px; font-size:12.5px; min-width:0; }
+        .aud-doc-tipo { font-size:11px; color:#5b6472; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+        .aud-doc-mas { font-size:11px; color:#5b6472; }
+        .aud-doc-hojas { display:none; margin:5px 0 1px 14px; border-left:2px solid #D0DEF4; padding-left:6px; }
+        .aud-doc.is-active .aud-doc-hojas { display:block; }
+        .aud-hoja { display:flex; align-items:center; gap:6px; width:100%; text-align:left; background:none; border:0; border-radius:6px; padding:3px 6px;
+                    font-size:11.5px; color:#5b6472; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .aud-hoja:hover { background:#fff; color:#002F87; }
+        .aud-hoja.is-on { background:#fff; color:#002F87; font-weight:600; }
+        .aud-hoja .fa { width:14px; text-align:center; flex:0 0 auto; }
+        .aud-docs-grp { font-size:11px; color:#5b6472; text-transform:uppercase; letter-spacing:.05em; padding:10px 7px 4px; margin-top:6px; border-top:1px solid var(--sal-linea); }
+        .aud-docs-vacio { font-size:12px; color:#5b6472; padding:10px 7px; }
+        .aud-docs-reintento .aud-doc { color:#002F87; }
+        .fam-factura { color:var(--fam-factura); } .fam-clinico { color:var(--fam-clinico); } .fam-examen { color:var(--fam-examen); }
+        .fam-receta { color:var(--fam-receta); } .fam-otro { color:var(--fam-otro); }
+        .fam-bg-factura { background:var(--fam-factura); } .fam-bg-clinico { background:var(--fam-clinico); } .fam-bg-examen { background:var(--fam-examen); }
+        .fam-bg-receta { background:var(--fam-receta-bg); } .fam-bg-otro { background:var(--fam-otro); }
+        /* borde para cambiar el ancho de la lista */
+        .aud-docs-asa { flex:0 0 6px; cursor:col-resize; background:transparent; position:relative; }
+        .aud-docs-asa::after { content:""; position:absolute; top:50%; left:1px; width:4px; height:40px; margin-top:-20px; border-radius:3px; background:#d0d6df; transition:background .15s; }
+        .aud-docs-asa:hover::after, .aud-docs-asa.is-dragging::after { background:#0057c8; height:64px; margin-top:-32px; }
+
+        /* Overlay de progreso al generar el dictamen */
+        /* El overlay vive DENTRO de la zona del dictamen: la ficha del paciente
+           sigue visible mientras el motor trabaja. */
+        .aud-dict-body { position:relative; min-height:280px; }
+        .aud-gen-overlay { position:absolute; inset:0; background:rgba(255,255,255,.94); z-index:40; display:none; align-items:flex-start; justify-content:center; border-radius:10px; padding-top:34px; }
+        .aud-gen-overlay.is-on { display:flex; }
+        .aud-gen-box { text-align:center; max-width:340px; padding:20px; }
+        .aud-gen-box h3 { color:#002F87; font-size:18px; margin:14px 0 16px; }
+        .aud-gen-spin { width:44px; height:44px; margin:0 auto; border:4px solid #e0e7f3; border-top-color:#002F87; border-radius:50%; animation:aud-spin 0.9s linear infinite; }
+        @@keyframes aud-spin { to { transform:rotate(360deg); } }
+        .aud-gen-steps { list-style:none; margin:0; padding:0; text-align:left; }
+        .aud-gen-steps li { font-size:13px; color:#98a1af; padding:6px 0 6px 26px; position:relative; transition:.2s; }
+        .aud-gen-steps li .fa { position:absolute; left:0; top:7px; }
+        .aud-gen-steps li.is-done { color:#127a3e; }
+        .aud-gen-steps li.is-done .fa:before { content:"\f00c"; } /* check */
+        .aud-gen-steps li.is-now { color:#002F87; font-weight:700; }
+        .aud-gen-steps li.is-now:after { content:""; position:absolute; right:0; top:9px; width:8px; height:8px; border-radius:50%; background:#0057c8; animation:aud-pulse 1s ease-in-out infinite; }
+        @@keyframes aud-pulse { 0%,100%{opacity:.3;} 50%{opacity:1;} }
+        .aud-gen-hint { color:#98a1af; font-size:12px; margin-top:16px; }
+        .aud-dict { position:relative; }
+
+        /* ── "Pregúntale al caso": dock del copiloto ── */
+        .aud-chat-btn { position:fixed; right:20px; bottom:20px; z-index:920; display:inline-flex; align-items:center; gap:8px;
+                        background:#002F87; color:#fff; border:0; border-radius:999px; padding:12px 20px;
+                        font-size:13.5px; font-weight:700; cursor:pointer; box-shadow:0 12px 28px -10px rgba(0,26,77,.55); }
+        .aud-chat-btn:hover { background:#0043b8; }
+        .aud-chat-btn.is-oculto { display:none; }
+        .aud-chat { position:fixed; right:20px; bottom:20px; z-index:930; width:400px; max-width:calc(100vw - 40px);
+                    height:540px; max-height:calc(100vh - 80px); background:#fff; border:1px solid #dde3ec; border-radius:16px;
+                    box-shadow:0 28px 60px -18px rgba(0,26,77,.45); display:none; flex-direction:column; overflow:hidden; }
+        /* El template trae [aria-hidden="true"]{pointer-events:none}: abierto, el panel DEBE recibir clics. */
+        .aud-chat.is-abierto { display:flex; pointer-events:auto; }
+        .aud-gen-act { font-size:12px; color:#33507d; margin:12px 0 2px; min-height:16px; }
+
+        /* Atención en Zendesk: estilos en ~/css/app/auditoria-zendesk.css (compartidos con la búsqueda). */
+        /* Paciente por identificar (ámbar) / no beneficiario (rojo) + selectores de paciente */
+        .aud-ficha-pac.is-pendiente .aud-ficha-pac-ico { background:#fef3e0; color:#a15c00; }
+        .aud-ficha-pac.is-alerta .aud-ficha-pac-ico { background:#fbe6e5; color:#b4231f; }
+        .aud-ficha-pac .aud-select { display:block; margin-top:6px; width:100%; }
+        .aud-select-mini { font-size:11.5px; padding:3px 8px; color:#5b6472; }
+        .aud-chat-head { display:flex; align-items:center; justify-content:space-between; padding:12px 16px;
+                         background:linear-gradient(120deg,#001a4d,#002F87); color:#fff; }
+        .aud-chat-head span { font-size:14px; font-weight:700; }
+        .aud-chat-head small { font-weight:400; color:#9fc0ff; margin-left:6px; }
+        .aud-chat-head button { background:none; border:0; color:#9fc0ff; font-size:15px; cursor:pointer; }
+        .aud-chat-head button:hover { color:#fff; }
+        .aud-chat-msgs { flex:1 1 auto; overflow-y:auto; padding:14px; background:#f6f8fb; }
+        .aud-chat-hola { font-size:12.5px; color:#5b6472; background:#fff; border:1px solid #e6e9ee;
+                         border-radius:12px; padding:11px 13px; margin-bottom:10px; line-height:1.5; }
+        .aud-chat-sug { display:flex; flex-direction:column; gap:6px; }
+        .aud-chat-sug button { text-align:left; background:#fff; border:1px solid #d7dce3; border-radius:10px;
+                               padding:8px 12px; font-size:12.5px; color:#33507d; cursor:pointer; }
+        .aud-chat-sug button:hover { border-color:#0057c8; background:#eaf0fb; }
+        .aud-msg { max-width:88%; margin-bottom:10px; border-radius:12px; padding:9px 12px; font-size:13px; line-height:1.55; }
+        .aud-msg.de-auditor { margin-left:auto; background:#002F87; color:#fff; border-bottom-right-radius:4px; }
+        .aud-msg.de-copiloto { margin-right:auto; background:#fff; border:1px solid #e6e9ee; color:#1f2733; border-bottom-left-radius:4px; white-space:pre-line; }
+        .aud-msg .aud-fuente { margin-top:8px; }
+        .aud-msg-citas { display:flex; flex-direction:column; gap:4px; margin-top:8px; }
+        .aud-chat-escribiendo { display:inline-flex; gap:4px; padding:10px 12px; }
+        .aud-chat-escribiendo i { width:7px; height:7px; border-radius:50%; background:#9fb4d8; animation:aud-dot 1s ease-in-out infinite; }
+        .aud-chat-escribiendo i:nth-child(2){ animation-delay:.15s; } .aud-chat-escribiendo i:nth-child(3){ animation-delay:.3s; }
+        @@keyframes aud-dot { 0%,100%{ opacity:.35; transform:translateY(0);} 50%{ opacity:1; transform:translateY(-3px);} }
+        .aud-chat-input { display:flex; gap:8px; padding:10px 12px; border-top:1px solid #eef1f5; background:#fff; }
+        .aud-chat-input input { flex:1 1 auto; min-width:0; height:40px; border:1.5px solid #d7dce3; border-radius:10px;
+                                padding:0 12px; font-size:13px; }
+        .aud-chat-input input:focus { outline:none; border-color:#0057c8; box-shadow:0 0 0 3px rgba(0,87,200,.12); }
+        .aud-chat-input button { flex:0 0 44px; height:40px; border:0; border-radius:10px; background:#002F87; color:#fff;
+                                 font-size:14px; cursor:pointer; }
+        .aud-chat-input button:disabled { opacity:.5; }
+
+        .aud-visor.aud-panel { display:flex; flex-direction:column; }
+        .aud-visor-host { flex:1 1 auto; min-height:0; min-width:0; background:#f6f7f9; border-radius:0 0 10px 0; overflow:hidden; }
+        /* El visor llena su host y scrollea POR DENTRO (un solo scroll, no dos). */
+        #visorHost.stpdf { display:flex; flex-direction:column; height:100%; }
+        #visorHost .stpdf-body { height:auto !important; flex:1 1 auto; min-height:0; }
+        #visorHost .stpdf-scroll { min-height:0; }
+        .aud-visor-empty { height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; color:#aab2be; text-align:center; padding:24px; }
+        .aud-visor-empty .fa { font-size:44px; margin-bottom:12px; opacity:.5; }
+
+        .aud-genstamp { color:#8a93a2; font-size:12px; margin-bottom:10px; }
+        .aud-genstamp .fa { color:#0057c8; }
+
+        /* Ficha del paciente */
+        .aud-plan-cod { background:#eef2f8; color:#33507d; border-radius:6px; padding:0 6px; font-size:11px; font-weight:600; }
+        .aud-rel { background:#e7eefb; color:#0043b8; border-radius:10px; padding:1px 8px; font-size:11px; font-weight:600; margin-left:6px; }
+        /* Ficha en DOS columnas: paciente + chips + contrato/plan a la izquierda; los documentos
+           vinculados a la derecha, en el espacio que antes quedaba en blanco junto al paciente. */
+        .aud-ficha { background:#fff; border:1px solid #e6e9ee; border-left:4px solid #002F87; border-radius:10px; padding:14px 16px; margin-bottom:14px; box-shadow:0 1px 2px rgba(16,24,40,.04);
+                     display:grid; grid-template-columns:minmax(0,1fr) minmax(280px,38%); gap:0 18px; align-items:start; }
+        .aud-ficha-pac { grid-column:1; display:flex; align-items:center; gap:12px; margin-bottom:12px; }
+        .aud-ficha-pac-ico { width:40px; height:40px; border-radius:50%; background:#002F87; color:#fff; display:flex; align-items:center; justify-content:center; font-size:18px; flex:0 0 40px; }
+        .aud-ficha-pac-id { display:flex; flex-direction:column; min-width:0; }
+        .aud-ficha-pac-id label { font-size:10px; text-transform:uppercase; letter-spacing:.05em; color:#98a1af; }
+        .aud-ficha-pac-id b { font-size:17px; color:#1f2733; line-height:1.15; }
+        .aud-ficha-pac-id small { font-size:12px; color:#8a93a2; }
+        .aud-ficha-chips { grid-column:1; display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
+        .aud-ficha-chips span { border-radius:12px; padding:3px 10px; font-size:11.5px; font-weight:600; display:inline-flex; align-items:center; gap:5px; }
+        .aud-chip-ok { background:#e3f4e9; color:#127a3e; }
+        .aud-chip-bad { background:#fbe6e5; color:#b4231f; }
+        .aud-chip-warn { background:#fef3e0; color:#a15c00; }
+        .aud-chip-muted { background:#eef2f8; color:#5b6472; }
+        .aud-ficha-grid { grid-column:1; display:grid; grid-template-columns:repeat(2,1fr); gap:10px 16px; padding-top:10px; border-top:1px solid #f1f4f8; }
+        @@media (min-width:1100px){ .aud-ficha-grid{ grid-template-columns:repeat(4,1fr); } }
+        .aud-ficha-grid > div { display:flex; flex-direction:column; }
+        .aud-ficha-grid label { font-size:10px; text-transform:uppercase; letter-spacing:.04em; color:#98a1af; }
+        .aud-ficha-grid b { font-size:14px; color:#1f2733; line-height:1.2; }
+        .aud-ficha-grid small { font-size:11px; color:#8a93a2; }
+
+        /* Vinculación de documentos: control del auditor (ver / cambiar) */
+        .aud-vinc { grid-column:2; grid-row:1 / span 3; align-self:stretch; margin:0; padding:0 0 0 16px; border-left:1px solid #f1f4f8; }
+        .aud-vinc-info label, .aud-vinc-cambiar label { font-size:10px; text-transform:uppercase; letter-spacing:.04em; color:#98a1af; display:block; margin-bottom:3px; }
+        .aud-vinc-linea { display:flex; align-items:center; gap:8px; }
+        .aud-vinc-linea b { font-size:14.5px; color:#1f2733; }
+        .aud-vinc-badge { font-size:10.5px; font-weight:700; border-radius:10px; padding:2px 8px; display:inline-flex; align-items:center; gap:4px; }
+        .aud-vinc-badge.auto { background:#eef2f8; color:#33507d; }
+        .aud-vinc-badge.manual { background:#e3f4e9; color:#127a3e; }
+        .aud-vinc-badge.nok { background:#fbe6e5; color:#b4231f; }
+        .aud-vinc-acciones { display:flex; flex-direction:column; align-items:stretch; gap:8px; margin-top:10px; }
+        .aud-vinc-btn { display:inline-flex; align-items:center; gap:6px; border:1px solid #d7dce3; border-radius:9px;
+                        background:#fff; color:#33507d; padding:8px 12px; font-size:12.5px; font-weight:600; cursor:pointer; }
+        .aud-vinc-btn small { color:#98a1af; font-weight:400; }
+        .aud-vinc-btn:hover { border-color:#0057c8; background:#eaf0fb; color:#002F87; }
+        .aud-vinc-cambiar { margin:4px 0 0; }
+        .aud-vinc-cambiar .aud-select { height:36px; border:1px solid #d7dce3; border-radius:9px; padding:0 10px; font-size:12.5px; color:#33507d; background:#fff; width:100%; }
+        /* El corte depende del ancho del PANEL del dictamen (no de la ventana): si queda
+           angosto, la ficha vuelve a una columna y los documentos bajan. */
+        .aud-dict { container-type: inline-size; }
+        @@container (max-width: 640px) {
+            .aud-ficha { grid-template-columns:1fr; }
+            .aud-vinc { grid-column:1; grid-row:auto; border-left:0; border-top:1px solid #f1f4f8; padding:12px 0 0; margin-top:12px; }
+        }
+        .aud-vinc-cambiar label { color:#a15c00; font-weight:600; text-transform:none; letter-spacing:0; font-size:11.5px; }
+        .aud-empty-dict { text-align:center; padding:44px 26px; color:#7b8494; }
+        .aud-empty-dict .fa { font-size:40px; color:#c3cede; }
+        .aud-empty-dict h3 { color:#2c3440; margin:12px 0 6px; }
+
+        /* Hero recomendación */
+        .aud-hero { border-radius:10px; padding:16px 18px; margin-bottom:14px; color:#fff; }
+        .aud-hero-verdict { font-size:22px; font-weight:800; letter-spacing:.02em; }
+        .aud-hero-motivo { font-size:14px; margin-top:6px; opacity:.96; }
+        .aud-hero-tags { margin-top:10px; display:flex; gap:8px; flex-wrap:wrap; }
+        .aud-hero .aud-tag { background:rgba(255,255,255,.22); border-radius:14px; padding:3px 10px; font-size:12px; }
+        .aud-hero .aud-tag-bad { background:rgba(0,0,0,.22); }
+        .aud-hero-riesgo { font-size:12px; margin-top:8px; opacity:.9; }
+        .aud-ok    { background:#127a3e; }
+        .aud-bad   { background:#b4231f; }
+        .aud-warn  { background:#b7791f; }
+        .aud-info  { background:#0057c8; }
+        /* texto tenue: era background:#5b6472 (fondo gris oscuro + letra oscura = ilegible) */
+        .aud-muted { color:#5b6472; }
+        .aud-fraude-doc { font-size:12.5px; color:#5b6472; margin:3px 0 2px; font-style:italic; }
+        .aud-fraude-doc .fa { font-style:normal; margin-right:4px; color:#b4231f; }
+
+        /* Cards de sección */
+        .aud-card { background:#fff; border:1px solid #e6e9ee; border-radius:10px; padding:14px 16px; margin-bottom:12px; box-shadow:0 1px 2px rgba(16,24,40,.04); }
+        .aud-card h3 { margin:0 0 10px; font-size:14px; font-weight:700; color:#002F87; }
+        .aud-card h3 .fa { margin-right:6px; color:#0057c8; }
+        .aud-card-alert { border-color:#f0b4b1; background:#fff7f6; }
+        .aud-card-soft { background:#f9fafc; }
+        .aud-body { color:#3b4453; font-size:13.5px; line-height:1.5; }
+        .aud-src { color:#7b8494; font-size:12px; margin-top:8px; }
+        .aud-kv { display:grid; grid-template-columns:1fr 1fr; gap:8px 18px; }
+        .aud-kv > div { display:flex; flex-direction:column; }
+        .aud-kv label { font-size:10.5px; text-transform:uppercase; letter-spacing:.05em; color:#98a1af; }
+        .aud-kv span { color:#2c3440; font-size:13.5px; }
+        .aud-falta { margin-top:10px; background:#fff6e6; border:1px solid #f2d492; color:#8a5a00; padding:8px 12px; border-radius:8px; font-size:12.5px; }
+        .aud-pill { display:inline-block; background:#eef2f8; color:#33507d; border-radius:14px; padding:3px 11px; font-size:12px; font-weight:600; }
+        .aud-pill-ok  { background:#e3f4e9; color:#127a3e; }
+        .aud-pill-bad { background:#fbe6e5; color:#b4231f; }
+        .aud-pill-warn{ background:#fbf0da; color:#8a5a00; }
+        .aud-inline { color:#5b6472; font-size:13px; margin-left:8px; }
+        .aud-fuente { display:inline-flex; align-items:center; gap:6px; margin:6px 0 2px; background:#eef4ff; border:1px solid #cfe0ff; color:#0043b8; border-radius:16px; padding:4px 12px; font-size:12px; font-weight:600; cursor:pointer; }
+        .aud-fuente:hover { background:#dbe9ff; border-color:#a9c9ff; }
+        .aud-fraude { border-left:3px solid #b4231f; background:#fff7f6; padding:8px 12px; border-radius:0 6px 6px 0; margin-bottom:8px; }
+        .aud-ok .fa, .aud-ok { }
+        .aud-list { margin:6px 0 0 18px; color:#3b4453; font-size:13px; }
+        .aud-raw { white-space:pre-wrap; font-size:12px; }
+
+        @@media (max-width: 1100px) { .aud-ws{ flex-direction:column; height:auto !important; } .aud-dict{ height:auto; overflow:visible; padding-left:0; } .aud-visor{ width:100% !important; } .aud-gutter, .aud-gutter-zd{ display:none !important; } .aud-dict{ max-height:none; padding-left:0; } .aud-visor-host{ height:70vh; } .aud-docs-ws{ flex-direction:column; } .aud-docs{ width:100% !important; max-width:none; max-height:220px; border-right:0; border-bottom:1px solid #E8EAEE; border-radius:0; } .aud-docs-asa{ display:none; } .aud-zdp{ width:100% !important; flex-basis:auto !important; height:auto; max-height:60vh; margin:12px 0; } }
+    </style>
+}
+
+@section Scripts {
+    <script src="~/js/app/st-multiselect.js" asp-append-version="true"></script>
+    <script src="~/lib/pdfjs/pdf.min.js"></script>
+    <script src="~/js/app/st-pdf-viewer.js" asp-append-version="true"></script>
+    <script src="~/js/app/aud-preexistencias.js" asp-append-version="true"></script>
+    <script src="~/js/app/aud-prestadores.js" asp-append-version="true"></script>
+    <script>
+        (function () {
+            var visor = null;
+            function ensureVisor() {
+                var host = document.getElementById('visorHost');
+                if (!visor) { host.innerHTML = ''; visor = StPdfViewer.create(host, { sinMiniaturas: true, alCambiarHoja: marcarHoja }); }
+                return visor;
+            }
+            function expandir() {
+                var ws = document.getElementById('audWs');
+                // Solo si Soportes estaba oculto: el "resize" re-maqueta el visor, y con el panel
+                // ya abierto ese re-maquetado llegaba justo después de marcar la cita y la sacaba de la vista.
+                var estabaOculto = !!(ws && ws.classList.contains('is-collapsed'));
+                if (ws) ws.classList.remove('is-collapsed');
+                var ro = document.getElementById('audReopen'); if (ro) ro.classList.remove('is-visible');
+                try { localStorage.setItem('audVisorCollapsed', '0'); } catch (e) {}
+                if (estabaOculto) setTimeout(function () { try { window.dispatchEvent(new Event('resize')); } catch (e) {} }, 60);
+            }
+            // Hoja escaneada (sin capa de texto): el OCR del servidor ubica el trozo citado.
+            var UBICAR = '@Html.Raw(Url.Action("UbicarEnDocumento", "AuditoriaCasos", new { area = "Studio", caseCode = Model.CaseCode }))';
+            var turno = 0;
+            function marcarChip(url) {
+                document.querySelectorAll('.aud-doc.is-active, .aud-zd-adj-btn.is-active').forEach(function (x) { x.classList.remove('is-active'); });
+                document.querySelectorAll('.aud-docs .js-ver, .aud-zd-adj-btn').forEach(function (c) {
+                    if (c.getAttribute('data-url') === url) c.classList.add('is-active');
+                });
+                var act = document.querySelector('.aud-docs .aud-doc.is-active');
+                if (act && act.scrollIntoView) { try { act.scrollIntoView({ block: 'nearest' }); } catch (e) { act.scrollIntoView(false); } }
+            }
+            // La hoja que se está viendo, marcada bajo el documento abierto. Si el PDF trae más hojas
+            // de las que leyó el OCR, se agregan (sin tipo) para poder ir a cualquiera.
+            function marcarHoja(n, total, url) {
+                var d = document.querySelector('.aud-docs .aud-doc.is-active');
+                if (!d || d.getAttribute('data-url') !== url) return;
+                var cont = d.querySelector('.aud-doc-hojas');
+                var ya = cont ? cont.querySelectorAll('.aud-hoja').length : 0;
+                if (total > 1 && total > ya) {
+                    if (!cont) { cont = document.createElement('div'); cont.className = 'aud-doc-hojas'; d.appendChild(cont); }
+                    for (var k = Math.max(ya, 0) + 1; k <= total; k++) {
+                        if (cont.querySelector('.aud-hoja[data-hoja="' + k + '"]')) continue;
+                        var b = document.createElement('button');
+                        b.type = 'button'; b.className = 'aud-hoja'; b.setAttribute('data-hoja', k); b.title = 'Ir a la hoja ' + k;
+                        b.innerHTML = '<i class="fa fa-file-o fam-otro"></i> Hoja ' + k;
+                        cont.appendChild(b);
+                    }
+                }
+                if (cont) cont.querySelectorAll('.aud-hoja').forEach(function (h) {
+                    h.classList.toggle('is-on', parseInt(h.getAttribute('data-hoja'), 10) === n);
+                });
+            }
+            function abrirEn(url, nombre, pagina, evid, fileId) {
+                var v = ensureVisor(), mio = ++turno;
+                marcarChip(url);
+                var prom;
+                if (!pagina && evid) {
+                    prom = StPdfViewer.paginaDe(url, evid)
+                        .then(function (p) { pagina = p || 1; return v.abrir({ url: url, nombre: nombre, pagina: pagina, evidencia: evid }); })
+                        .catch(function () { return v.abrir({ url: url, nombre: nombre, evidencia: evid }); });
+                } else {
+                    prom = v.abrir({ url: url, nombre: nombre, pagina: pagina || undefined, evidencia: evid || undefined });
+                }
+                if (!evid || !fileId) return prom;
+                return Promise.resolve(prom).then(function (marcado) {
+                    if (marcado || mio !== turno) return;          // la capa de texto del PDF ya lo marcó
+                    var hoja = pagina || 1;
+                    v.avisoEvidencia('Ubicando el trozo citado en la hoja escaneada…');
+                    return fetch(UBICAR + '&fileId=' + encodeURIComponent(fileId) + '&pagina=' + hoja + '&texto=' + encodeURIComponent(evid),
+                                 { headers: { 'Accept': 'application/json' } })
+                        .then(function (r) { return r.ok ? r.json() : null; })
+                        .then(function (r) {
+                            if (mio !== turno) return;
+                            if (r && r.ok && r.cajas && r.cajas.length) return v.marcarCajas(r.pagina || hoja, r.cajas);
+                            v.avisoEvidencia('No se pudo marcar el trozo en esta hoja: la cita está en la pág. ' + hoja + '.');
+                        })
+                        .catch(function () { if (mio === turno) v.avisoEvidencia('No se pudo marcar el trozo: la cita está en la pág. ' + hoja + '.'); });
+                });
+            }
+            document.addEventListener('click', function (ev) {
+                var h = ev.target.closest ? ev.target.closest('.aud-hoja') : null;
+                if (h) {
+                    ev.preventDefault();
+                    var d = h.closest('.aud-doc'), n = parseInt(h.getAttribute('data-hoja'), 10) || 1;
+                    if (visor && d.classList.contains('is-active') && visor.url === d.getAttribute('data-url')) visor.irAPagina(n);
+                    else abrirEn(d.getAttribute('data-url'), d.getAttribute('data-nombre') || 'Documento', n);
+                    return;
+                }
+                var b = ev.target.closest ? ev.target.closest('.js-ver') : null;
+                if (b) {
+                    ev.preventDefault();
+                    if (visor && b.classList.contains('aud-doc') && b.classList.contains('is-active') && visor.url === b.getAttribute('data-url')) return;
+                    abrirEn(b.getAttribute('data-url'), b.getAttribute('data-nombre') || 'Documento');
+                    return;
+                }
+                var f = ev.target.closest ? ev.target.closest('.js-verfuente') : null;
+                if (f) {
+                    ev.preventDefault();
+                    expandir(); // el clic viene del dictamen o de Zendesk; abre Soportes si estaba oculto
+                    var pag = parseInt(f.getAttribute('data-pagina'), 10);
+                    setTimeout(function () {
+                        abrirEn(f.getAttribute('data-url'), f.getAttribute('data-nombre') || 'Anexo',
+                                isNaN(pag) ? null : pag, f.getAttribute('data-evid') || null, f.getAttribute('data-file-id'));
+                    }, 80);
+                }
+            });
+            // Precarga en segundo plano (de a uno, prioridad baja): los documentos de Soportes y el
+            // anexo/contrato se van bajando APENAS abre la pantalla (el primero ya se está abriendo; la
+            // precarga se pausa sola mientras el auditor abre uno, para no competir con su clic).
+            document.addEventListener('DOMContentLoaded', function () {
+                setTimeout(function () {
+                    if (!window.StPdfViewer || !StPdfViewer.precargar) return;
+                    StPdfViewer.precargar([].map.call(document.querySelectorAll('.aud-docs .js-ver'), function (b) {
+                        return { url: b.getAttribute('data-url'), nombre: b.getAttribute('data-nombre') };
+                    }));
+                }, 200);
+            });
+            // Pre-calienta, de a una y en segundo plano, las hojas que cita el dictamen: la primera
+            // ubicación por OCR tarda ~9 s (bajar el documento + leer la hoja); luego sale de caché.
+            window.addEventListener('load', function () {
+                var vistas = {}, cola = [];
+                document.querySelectorAll('.js-verfuente[data-file-id][data-evid]').forEach(function (b) {
+                    var k = b.getAttribute('data-file-id') + ':' + (b.getAttribute('data-pagina') || 1);
+                    if (vistas[k] || cola.length >= 8) return; vistas[k] = 1;
+                    cola.push(UBICAR + '&fileId=' + encodeURIComponent(b.getAttribute('data-file-id')) + '&pagina=' + (b.getAttribute('data-pagina') || 1)
+                              + '&texto=' + encodeURIComponent(b.getAttribute('data-evid')));
+                });
+                (function siguiente() {
+                    var u = cola.shift(); if (!u) return;
+                    fetch(u, { headers: { 'Accept': 'application/json' } }).catch(function () {}).then(siguiente);
+                })();
+            });
+            // ── Lista de documentos: filtro por tipo, búsqueda, teclado, ancho y ocultarla ──
+            document.addEventListener('DOMContentLoaded', function () {
+                var ws = document.getElementById('audDocsWs'), lista = document.getElementById('audDocsLista');
+                if (!ws || !lista) return;
+                function norm(s) { return (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
+                var docs = [].slice.call(lista.querySelectorAll('.aud-doc.js-ver'));
+                docs.forEach(function (d) {
+                    d._buscar = norm((d.getAttribute('data-buscar') || '') + ' ' + (d.getAttribute('data-nombre') || ''));
+                    d._fam = ' ' + (d.getAttribute('data-familias') || '') + ' ';
+                });
+                var filtro = '', q = '';
+                function aplicar() {
+                    var vis = 0;
+                    docs.forEach(function (d) {
+                        var ok = (!filtro || d._fam.indexOf(' ' + filtro + ' ') >= 0) && (!q || d._buscar.indexOf(q) >= 0);
+                        d.classList.toggle('is-oculto', !ok);
+                        if (ok) vis++;
+                    });
+                    var grp = lista.querySelector('.aud-docs-grp');
+                    if (grp) grp.hidden = !docs.some(function (d) { return d.classList.contains('aud-doc-plan') && !d.classList.contains('is-oculto'); });
+                    var vacio = document.getElementById('audDocsVacio');
+                    if (vacio) vacio.hidden = vis > 0;
+                }
+                var filtros = document.getElementById('audDocsFiltros');
+                if (filtros) filtros.addEventListener('click', function (ev) {
+                    var b = ev.target.closest('.aud-f'); if (!b) return;
+                    filtros.querySelectorAll('.aud-f').forEach(function (x) { x.classList.toggle('is-on', x === b); });
+                    filtro = b.getAttribute('data-familia') || '';
+                    aplicar();
+                });
+                var buscar = document.getElementById('audDocsBuscar');
+                if (buscar) buscar.addEventListener('input', function () { q = norm(buscar.value).trim(); aplicar(); });
+
+                // ↑ ↓ con la lista enfocada: documento anterior / siguiente (entre los visibles)
+                lista.addEventListener('keydown', function (ev) {
+                    if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
+                    var vis = docs.filter(function (d) { return !d.classList.contains('is-oculto'); });
+                    if (!vis.length) return;
+                    ev.preventDefault();
+                    var i = vis.indexOf(lista.querySelector('.aud-doc.is-active'));
+                    var j = ev.key === 'ArrowDown' ? Math.min(vis.length - 1, i + 1) : Math.max(0, i - 1);
+                    if (i < 0) j = 0;
+                    if (j !== i) vis[j].click();
+                });
+
+                function reajustarVisor() { setTimeout(function () { try { window.dispatchEvent(new Event('resize')); } catch (e) {} }, 60); }
+
+                // Ocultar / mostrar la lista (se recuerda en este navegador)
+                var tog = document.getElementById('audDocsToggle');
+                function pintarToggle() {
+                    var oculta = ws.classList.contains('is-sin-lista');
+                    if (!tog) return;
+                    tog.classList.toggle('is-on', !oculta);
+                    tog.title = oculta ? 'Mostrar la lista de documentos' : 'Ocultar la lista de documentos';
+                }
+                try { if (localStorage.getItem('audDocsOculta') === '1') ws.classList.add('is-sin-lista'); } catch (e) {}
+                pintarToggle();
+                if (tog) tog.addEventListener('click', function () {
+                    ws.classList.toggle('is-sin-lista');
+                    try { localStorage.setItem('audDocsOculta', ws.classList.contains('is-sin-lista') ? '1' : '0'); } catch (e) {}
+                    pintarToggle();
+                    reajustarVisor();
+                });
+
+                // Ancho de la lista: arrastrar el borde; doble clic lo restablece (se recuerda)
+                var panel = document.getElementById('audDocs'), asa = document.getElementById('audDocsAsa');
+                try { var w = parseInt(localStorage.getItem('audDocsAncho'), 10); if (w >= 150 && w <= 420) panel.style.setProperty('--aud-docs-w', w + 'px'); } catch (e) {}
+                if (asa && panel) {
+                    asa.addEventListener('pointerdown', function (ev) {
+                        ev.preventDefault();
+                        var x0 = ev.clientX, w0 = panel.getBoundingClientRect().width;
+                        asa.classList.add('is-dragging'); document.body.classList.add('aud-resizing');
+                        try { asa.setPointerCapture(ev.pointerId); } catch (e) {}
+                        function mover(e) { panel.style.setProperty('--aud-docs-w', Math.max(150, Math.min(420, w0 + e.clientX - x0)) + 'px'); }
+                        function soltar() {
+                            asa.removeEventListener('pointermove', mover); asa.removeEventListener('pointerup', soltar); asa.removeEventListener('pointercancel', soltar);
+                            asa.classList.remove('is-dragging'); document.body.classList.remove('aud-resizing');
+                            try { localStorage.setItem('audDocsAncho', Math.round(panel.getBoundingClientRect().width)); } catch (e) {}
+                            reajustarVisor();
+                        }
+                        asa.addEventListener('pointermove', mover); asa.addEventListener('pointerup', soltar); asa.addEventListener('pointercancel', soltar);
+                    });
+                    asa.addEventListener('dblclick', function () {
+                        panel.style.removeProperty('--aud-docs-w');
+                        try { localStorage.removeItem('audDocsAncho'); } catch (e) {}
+                        reajustarVisor();
+                    });
+                }
+            });
+            // Auto-abre el primer documento (sin forzar expandir: respeta si está colapsado).
+            document.addEventListener('DOMContentLoaded', function () {
+                var first = document.querySelector('.aud-docs .aud-doc.js-ver:not(.aud-doc-plan)') || document.querySelector('.aud-docs .aud-doc.js-ver');
+                if (first) abrirEn(first.getAttribute('data-url'), first.getAttribute('data-nombre') || '');
+            });
+        })();
+
+        // ── Atención en Zendesk: la pantalla abre con lo guardado y aquí se refresca en
+        //    segundo plano (broker + Zendesk por servicio), sin demorar la apertura. ──
+        (function () {
+            var cont = document.getElementById('audZendesk');
+            if (!cont || !window.fetch) return;
+            var cuando = document.getElementById('audZdCuando');
+            if (cuando) cuando.textContent = (cuando.textContent ? cuando.textContent + ' · ' : '') + 'actualizando…';
+            fetch('@Url.Action("ZendeskCaso", "AuditoriaCasos", new { area = "Studio", caseCode = Model.CaseCode })', { headers: { 'Accept': 'text/html' } })
+                .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+                .then(function (html) {
+                    cont.innerHTML = html;
+                    // La FICHA dice lo que dice el refresco: si completa a otro reembolso y los chips de
+                    // tickets relacionados / documentos pedidos (el partial los trae en plantillas).
+                    var raiz = cont.querySelector('.aud-zd');
+                    [['anterior', 'template.aud-zd-tpl-anterior'], ['chips', 'template.aud-zd-tpl-chips']].forEach(function (p) {
+                        var tpl = cont.querySelector(p[1]), dest = document.querySelector('.aud-ficha [data-vf="' + p[0] + '"]');
+                        if (tpl && dest) dest.innerHTML = tpl.innerHTML.trim();
+                    });
+                    // los documentos de Zendesk también se precargan (primero los del ticket del sobre)
+                    if (window.StPdfViewer && StPdfViewer.precargar)
+                        StPdfViewer.precargar([].map.call(cont.querySelectorAll('.aud-zd-adj-btn.js-verfuente'), function (b) {
+                            return { url: b.getAttribute('data-url'), nombre: b.getAttribute('data-nombre') };
+                        }));
+                    // Con algo que leer en Zendesk, el panel se abre (salvo preferencia guardada).
+                    if (!raiz || raiz.getAttribute('data-aviso') !== '1') return;
+                    if (window.audZdAbrir) window.audZdAbrir();
+                })
+                .catch(function () {
+                    var c = document.getElementById('audZdCuando');
+                    if (c) c.textContent = c.textContent.replace(' · actualizando…', '').replace('actualizando…', '') + ' · no se pudo actualizar';
+                });
+        })();
+
+        // ── Panel Zendesk: colapsable (queda su pestaña a la izquierda, como Soportes), preferencia
+        //    recordada. Sin preferencia guardada: abierto SOLO si hay algo que leer ahí (completa a
+        //    otro, tickets relacionados, documentos pedidos); si no, arranca colapsado. ──
+        (function () {
+            var ws = document.getElementById('audWs'), panel = document.getElementById('audZdPanel');
+            if (!ws || !panel) return;
+            var KEY = 'audZdCollapsed', KEY_W = 'audZdW', aviso = @((Model.Vinculo?.TieneAviso == true) ? "true" : "false");
+            function fit() { try { window.dispatchEvent(new Event('resize')); } catch (e) {} }
+            var visor = document.getElementById('audVisor'), dict = document.querySelector('.aud-dict');
+            // Reparte el ancho: con Zendesk abierto (y sin ancho elegido) Soportes cede espacio;
+            // y el dictamen nunca queda por debajo de 380 px.
+            function repartir() {
+                if (!visor || window.innerWidth <= 1100) return;
+                var elegido = null; try { elegido = localStorage.getItem('audVisorW'); } catch (e) {}
+                if (!elegido) visor.style.width = ws.classList.contains('zd-collapsed') ? '' : '40%';
+                var falta = 380 - (dict ? dict.getBoundingClientRect().width : 380);
+                if (falta > 0 && !ws.classList.contains('is-collapsed'))
+                    visor.style.width = Math.max(300, visor.getBoundingClientRect().width - falta) + 'px';
+            }
+            var tab = document.getElementById('audZdReopen');
+            function set(c, guardar) {
+                ws.classList.toggle('zd-collapsed', c);
+                if (tab) tab.classList.toggle('is-visible', c);
+                if (guardar) { try { localStorage.setItem(KEY, c ? '1' : '0'); } catch (e) {} }
+                repartir();
+                setTimeout(fit, 80);
+            }
+            // ancho elegido por el auditor (barra Zendesk ↔ dictamen)
+            function ancho(px) { panel.style.flexBasis = px + 'px'; panel.style.width = px + 'px'; }
+            try { var wz = parseInt(localStorage.getItem(KEY_W), 10); if (wz > 0) ancho(wz); } catch (e) {}
+            var pref = null; try { pref = localStorage.getItem(KEY); } catch (e) {}
+            set(pref === null ? !aviso : pref === '1', false);
+            var tRep; window.addEventListener('resize', function () { clearTimeout(tRep); tRep = setTimeout(repartir, 200); });
+            // el refresco de Zendesk trae algo que leer: se abre, salvo que el auditor haya elegido otra cosa
+            window.audZdAbrir = function () { var p = null; try { p = localStorage.getItem(KEY); } catch (e) {} if (p === null) set(false, false); };
+            document.getElementById('audZdCollapse').addEventListener('click', function () { set(true, true); });
+            document.getElementById('audZdReopen').addEventListener('click', function () { set(false, true); });
+            // "Ver en Zendesk" (avisos de la ficha): abre el panel y lleva al ticket que corresponde.
+            document.addEventListener('click', function (e) {
+                var b = e.target.closest ? e.target.closest('.js-abrir-zd') : null;
+                if (!b) return;
+                set(false, true);
+                // destino: la tarjeta pedida (p. ej. los documentos que se pidieron) o, si no, el ticket
+                var t = b.getAttribute('data-zd-ticket'), d = b.getAttribute('data-zd-destino');
+                var sec = (d && document.getElementById(d)) || (t ? document.getElementById('zd-t-' + t) : null);
+                if (!sec) return;
+                if (sec.tagName === 'DETAILS') sec.open = true;
+                document.querySelectorAll('.is-foco').forEach(function (x) { x.classList.remove('is-foco'); });
+                sec.classList.add('is-foco');
+                setTimeout(function () { sec.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, 120);
+                setTimeout(function () { sec.classList.remove('is-foco'); }, 2600);
+            });
+
+            // Barra Zendesk ↔ dictamen: arrastrar cambia el ancho de Zendesk (el dictamen toma el resto).
+            var g = document.getElementById('audGutterZd');
+            if (!g) return;
+            var arrastrando = false;
+            g.addEventListener('mousedown', function (e) {
+                arrastrando = true; g.classList.add('is-dragging'); document.body.classList.add('aud-resizing'); e.preventDefault();
+            });
+            document.addEventListener('mousemove', function (e) {
+                if (!arrastrando) return;
+                var izq = panel.getBoundingClientRect().left, total = ws.getBoundingClientRect().right;
+                var px = e.clientX - izq, max = total - izq - 380;   // el dictamen no baja de 380 px
+                if (px < 260) px = 260; if (px > max) px = max;
+                ancho(px);
+            });
+            document.addEventListener('mouseup', function () {
+                if (!arrastrando) return;
+                arrastrando = false; g.classList.remove('is-dragging'); document.body.classList.remove('aud-resizing');
+                try { localStorage.setItem(KEY_W, parseInt(panel.style.width, 10)); } catch (e) {}
+                fit();
+            });
+            // doble clic: vuelve al ancho inicial
+            g.addEventListener('dblclick', function () {
+                panel.style.flexBasis = ''; panel.style.width = '';
+                try { localStorage.removeItem(KEY_W); } catch (e) {}
+                fit();
+            });
+        })();
+
+        // ── Panel de fuentes: colapsable + redimensionable ──
+        (function () {
+            var ws = document.getElementById('audWs');
+            var visor = document.getElementById('audVisor');
+            var gutter = document.getElementById('audGutter');
+            var collapse = document.getElementById('audCollapse');
+            var reopen = document.getElementById('audReopen');
+            if (!ws || !visor) return;
+            var KEY_W = 'audVisorW', KEY_C = 'audVisorCollapsed';
+
+            function fit() { try { window.dispatchEvent(new Event('resize')); } catch (e) {} }
+            function setCollapsed(c) {
+                ws.classList.toggle('is-collapsed', c);
+                if (reopen) reopen.classList.toggle('is-visible', c);
+                try { localStorage.setItem(KEY_C, c ? '1' : '0'); } catch (e) {}
+                setTimeout(fit, 80);
+            }
+            try { var w = localStorage.getItem(KEY_W); if (w) visor.style.width = w; } catch (e) {}
+            try { if (localStorage.getItem(KEY_C) === '1') setCollapsed(true); } catch (e) {}
+
+            if (collapse) collapse.addEventListener('click', function () { setCollapsed(true); });
+            if (reopen) reopen.addEventListener('click', function () { setCollapsed(false); });
+
+            if (gutter) {
+                var dragging = false;
+                gutter.addEventListener('mousedown', function (e) {
+                    dragging = true; gutter.classList.add('is-dragging');
+                    document.body.classList.add('aud-resizing'); e.preventDefault();
+                });
+                document.addEventListener('mousemove', function (e) {
+                    if (!dragging) return;
+                    var rect = ws.getBoundingClientRect();
+                    var zdp = document.getElementById('audZdPanel');
+                    // Soportes no puede comerse a Zendesk ni dejar el dictamen en menos de 380 px
+                    var px = e.clientX - rect.left, min = 300, max = rect.width - 380 - 32 - (zdp ? zdp.getBoundingClientRect().width : 0);
+                    if (px < min) px = min; if (px > max) px = max;
+                    visor.style.width = px + 'px';
+                });
+                document.addEventListener('mouseup', function () {
+                    if (!dragging) return;
+                    dragging = false; gutter.classList.remove('is-dragging');
+                    document.body.classList.remove('aud-resizing');
+                    try { localStorage.setItem(KEY_W, visor.style.width); } catch (e) {}
+                    fit();
+                });
+                // doble clic: vuelve al ancho inicial
+                gutter.addEventListener('dblclick', function () {
+                    visor.style.width = '';
+                    try { localStorage.removeItem(KEY_W); } catch (e) {}
+                    fit();
+                });
+            }
+        })();
+
+        // ── UN SOLO SCROLL: el calc() de .aud-ws no puede conocer el chrome exacto
+        // del template (ribbon, paddings, footer), así que al cargar se mide el
+        // sobrante REAL del body y se le resta al workspace. Exacto en cualquier
+        // resolución; en pantallas angostas (layout apilado) no aplica.
+        (function () {
+            var ws = document.getElementById('audWs');
+            if (!ws) return;
+            var ajustando = false;
+            function fit() {
+                if (ajustando || window.innerWidth <= 1100) return;
+                ajustando = true;
+                ws.style.height = '';                       // volver al calc() base
+                var sobra = document.documentElement.scrollHeight - window.innerHeight;
+                if (sobra > 0) ws.style.height = (ws.offsetHeight - sobra - 2) + 'px';
+                ajustando = false;
+            }
+            window.addEventListener('load', function () {
+                fit();
+                // El visor y la ficha se arman DESPUÉS del load y agregan alto:
+                // se re-mide un par de veces hasta que la página asienta.
+                setTimeout(fit, 700);
+                setTimeout(fit, 2000);
+            });
+            var t; window.addEventListener('resize', function(){ clearTimeout(t); t=setTimeout(fit, 150); });
+            document.addEventListener('DOMContentLoaded', fit);
+        })();
+
+        // ── Revisión humana del dictamen (REQ-046w) ──────────────────────────
+        // «Revisar este dictamen» enciende el modo revisión: cada sección muestra su
+        // «de acuerdo / corregir», las citas su bandera, y abajo el veredicto y Guardar.
+        (function () {
+            var cuerpo = document.getElementById('audDictBody');
+            var abrir = document.getElementById('audRevAbrir');
+            var form = document.getElementById('audRevForm');
+            if (!cuerpo || !abrir || !form) return;
+            var barra = document.getElementById('audRevision');
+            var urlCita = '@Url.Action("MarcarCita", "AuditoriaCasos", new { area = "Studio" })';
+            var caso = '@Model.CaseCode';
+            var generado = document.getElementById('audRevGenerado').value;
+            var token = form.querySelector('input[name=__RequestVerificationToken]').value;
+
+            function norm(s) { return (s || '').replace(/\s+/g, ' ').trim(); }
+            function firmaDe(b) { return (b.getAttribute('data-pagina') || '') + '|' + norm(b.getAttribute('data-evid')).slice(0, 1000) + '|' + norm(b.textContent).slice(0, 300); }
+            var marcadas = {};
+            try {
+                JSON.parse(form.getAttribute('data-citas') || '[]').forEach(function (c) {
+                    marcadas[(c.p == null ? '' : c.p) + '|' + norm(c.t) + '|' + norm(c.e)] = true;
+                });
+            } catch (e) { /* sin marcas previas */ }
+
+            // Una bandera junto a cada cita del dictamen: «esta cita no dice eso».
+            function banderas() {
+                cuerpo.querySelectorAll('.js-verfuente').forEach(function (b) {
+                    if (b.nextElementSibling && b.nextElementSibling.classList.contains('aud-cita-mal')) return;
+                    var f = document.createElement('button');
+                    f.type = 'button';
+                    f.className = 'aud-cita-mal';
+                    f.innerHTML = '<i class="fa fa-flag"></i>';
+                    function pintar(on) {
+                        f.classList.toggle('is-on', on);
+                        b.classList.toggle('is-cita-mal', on);
+                        f.title = on ? 'Marcada: esta cita no dice eso (clic para quitar la marca)' : 'Marcar: esta cita no dice eso';
+                        f.setAttribute('aria-pressed', on ? 'true' : 'false');
+                    }
+                    pintar(!!marcadas[firmaDe(b)]);
+                    f.addEventListener('click', async function () {
+                        var mal = !f.classList.contains('is-on');
+                        f.disabled = true;
+                        try {
+                            var r = await fetch(urlCita, {
+                                method: 'POST', credentials: 'same-origin',
+                                headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': token },
+                                body: JSON.stringify({
+                                    caseCode: caso, generadoEn: Number(generado), mal: mal,
+                                    pagina: parseInt(b.getAttribute('data-pagina'), 10) || null,
+                                    texto: norm(b.getAttribute('data-evid')).slice(0, 1000),
+                                    etiqueta: norm(b.textContent).slice(0, 300)
+                                })
+                            });
+                            var d = await r.json();
+                            if (d.ok) { pintar(d.marcada); marcadas[firmaDe(b)] = d.marcada; }
+                            else document.getElementById('audRevErr').textContent = d.mensaje || 'No se pudo marcar la cita.';
+                        } catch (e) {
+                            document.getElementById('audRevErr').textContent = 'Se perdió la conexión al marcar la cita.';
+                        } finally { f.disabled = false; }
+                    });
+                    b.insertAdjacentElement('afterend', f);
+                });
+            }
+
+            function modo(on) {
+                cuerpo.classList.toggle('is-revisando', on);
+                abrir.setAttribute('aria-pressed', on ? 'true' : 'false');
+                if (on) banderas();
+            }
+            abrir.addEventListener('click', function () {
+                var on = !cuerpo.classList.contains('is-revisando');
+                modo(on);
+                if (on && barra) barra.scrollIntoView({ block: 'start', behavior: 'smooth' });
+            });
+            document.getElementById('audRevCancelar').addEventListener('click', function () { modo(false); });
+
+            // «Corregir» abre el motivo y lo correcto de esa sección.
+            document.addEventListener('change', function (e) {
+                var r = e.target;
+                // Al marcar un motivo, esa sección ya no está en falta.
+                if (r.type === 'checkbox' && (r.name || '').indexOf('motivo_') === 0) {
+                    var conMotivo = cuerpo.querySelector('.aud-rev-sec[data-sec="' + r.name.slice(7) + '"]');
+                    if (conMotivo) conMotivo.classList.remove('is-falta');
+                    return;
+                }
+                if (r.type !== 'radio' || (r.name || '').indexOf('acuerdo_') !== 0) return;
+                var sec = cuerpo.querySelector('.aud-rev-sec[data-sec="' + r.name.slice(8) + '"]');
+                if (sec) { sec.classList.toggle('is-corrigiendo', r.value === 'no'); sec.classList.remove('is-falta'); }
+            });
+
+            // El veredicto es la sección «Recomendación»: igual al de la IA = de acuerdo.
+            var sel = document.getElementById('audRevVeredicto');
+            var acuerdoRec = document.getElementById('audRevAcuerdoRec');
+            var recCorr = document.getElementById('audRevRecCorr');
+            function rec() {
+                var igual = sel.value === sel.getAttribute('data-ia');
+                acuerdoRec.value = igual ? 'si' : 'no';
+                recCorr.classList.toggle('is-visible', !igual);
+            }
+            sel.addEventListener('change', rec);
+            rec();
+
+            // Antes de guardar: cada sección marcada, y cada corrección con su motivo.
+            form.addEventListener('submit', function (e) {
+                var err = document.getElementById('audRevErr');
+                err.textContent = '';
+                var faltan = [];
+                cuerpo.querySelectorAll('.aud-rev-sec').forEach(function (s) {
+                    var cod = s.getAttribute('data-sec');
+                    var marcado = document.querySelector('input[name="acuerdo_' + cod + '"]:checked');
+                    var hayMotivo = document.querySelector('input[name="motivo_' + cod + '"]:checked');
+                    var falta = !marcado || (marcado.value === 'no' && !hayMotivo);
+                    s.classList.toggle('is-falta', falta);
+                    if (falta) faltan.push(s);
+                });
+                var faltaRec = acuerdoRec.value === 'no' && !form.querySelector('input[name="motivo_recomendacion"]:checked');
+                if (faltan.length || faltaRec) {
+                    e.preventDefault();
+                    err.textContent = faltan.length
+                        ? 'Marca cada sección: «De acuerdo» o «Corregir» (y, si corriges, qué está mal). Faltan ' + faltan.length + '.'
+                        : 'Di por qué cambias el veredicto de la IA.';
+                    (faltan[0] || recCorr).scrollIntoView({ block: 'center', behavior: 'smooth' });
+                }
+            });
+
+            // Desde el historial («Revisar») la pantalla llega ya en modo revisión.
+            if (cuerpo.getAttribute('data-abrir-revision') === '1') {
+                modo(true);
+                if (barra) setTimeout(function () { barra.scrollIntoView({ block: 'start' }); }, 300);
+            }
+        })();
+
+        // ── "Pregúntale al caso": el copiloto del auditor ──────────────────────
+        (function () {
+            var CFG = {
+                url: '@Url.Action("Preguntar", "AuditoriaCasos", new { area = "Studio" })',
+                caseCode: '@Model.CaseCode',
+                anexoUrl: '@anexoDocUrl', anexoNombre: '@anexoNombre',
+                contratoUrl: '@(contratoUrl ?? "")', contratoNombre: '@contratoNombre',
+                revUrl: '@Url.Action("RevisarRespuesta", "AuditoriaCasos", new { area = "Studio" })',
+                motivos: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(app_ocr_ai_models.Services.Calidad.CatalogoRevision.MotivosRespuesta.Select(m => new { c = m.Codigo, n = m.Nombre, g = app_ocr_ai_models.Services.Calidad.CatalogoRevision.GrupoDe(m.Codigo), b = app_ocr_ai_models.Services.Calidad.CatalogoRevision.PalabrasDe(m.Codigo) })))
+            };
+            var btn = document.getElementById('audChatBtn'), panel = document.getElementById('audChat');
+            var msgs = document.getElementById('audChatMsgs'), form = document.getElementById('audChatForm');
+            var txt = document.getElementById('audChatTxt'), cerrar = document.getElementById('audChatCerrar');
+            var sug = document.getElementById('audChatSug');
+            if (!btn || !panel) return;
+            var historial = [], ocupado = false;
+
+            btn.addEventListener('click', function () {
+                panel.classList.add('is-abierto'); panel.setAttribute('aria-hidden', 'false');
+                btn.classList.add('is-oculto'); txt.focus();
+            });
+            cerrar.addEventListener('click', function () {
+                panel.classList.remove('is-abierto'); panel.setAttribute('aria-hidden', 'true');
+                btn.classList.remove('is-oculto');
+            });
+            if (sug) sug.addEventListener('click', function (e) {
+                var b = e.target.closest('button'); if (!b) return;
+                txt.value = b.textContent.trim(); form.dispatchEvent(new Event('submit', { cancelable: true }));
+            });
+
+            // Al llegar la respuesta, la PREGUNTA va arriba y la respuesta empieza justo
+            // debajo: bajar del todo dejaba al auditor en la última línea de una respuesta
+            // larga. Si cabe entera, se ve completa. Medido con rectángulos relativos al
+            // hilo (offsetTop se cuenta contra el ancestro posicionado).
+            function irALaPregunta() {
+                var mias = msgs.querySelectorAll('.de-auditor');
+                var ultima = mias.length ? mias[mias.length - 1] : null;
+                if (!ultima) { msgs.scrollTop = msgs.scrollHeight; return; }
+                var destino = msgs.scrollTop + ultima.getBoundingClientRect().top - msgs.getBoundingClientRect().top - 8;
+                msgs.scrollTop = Math.min(destino, msgs.scrollHeight - msgs.clientHeight);
+            }
+            function burbuja(rol, texto) {
+                var d = document.createElement('div');
+                d.className = 'aud-msg ' + (rol === 'auditor' ? 'de-auditor' : 'de-copiloto');
+                d.textContent = texto;
+                msgs.appendChild(d);
+                // La pregunta recién escrita se ve abajo, donde se escribió; la respuesta, desde su inicio.
+                if (rol === 'auditor') msgs.scrollTop = msgs.scrollHeight; else irALaPregunta();
+                return d;
+            }
+            function citas(burb, lista) {
+                if (!lista || !lista.length) return;
+                var cont = document.createElement('div'); cont.className = 'aud-msg-citas';
+                lista.forEach(function (c) {
+                    if (!c) return;
+                    var esContrato = (c.fuente || '').toLowerCase() === 'contrato';
+                    var url = esContrato ? CFG.contratoUrl : CFG.anexoUrl;
+                    if (!url) return;
+                    var b = document.createElement('button');
+                    b.type = 'button'; b.className = 'aud-fuente js-verfuente';
+                    b.setAttribute('data-url', url);
+                    b.setAttribute('data-nombre', esContrato ? CFG.contratoNombre : CFG.anexoNombre);
+                    if (c.pagina) b.setAttribute('data-pagina', c.pagina);
+                    if (c.textoOrigen) b.setAttribute('data-evid', c.textoOrigen);
+                    b.innerHTML = '<i class="fa fa-search-plus"></i> ' +
+                        (c.etiqueta || 'ver la fuente') +
+                        ' · ' + (esContrato ? 'contrato' : 'anexo') + (c.pagina ? ' · pág. ' + c.pagina : '');
+                    cont.appendChild(b);
+                });
+                // Las citas llegan después de la respuesta: bajar aquí deshacía irALaPregunta.
+                if (cont.children.length) { burb.appendChild(cont); irALaPregunta(); }
+            }
+
+            // «¿Es correcta?» debajo de cada respuesta: se revisa en el momento (o después, en
+            // Revisiones). Un «no» pide qué está mal; cada persona deja la suya.
+            function revisionRespuesta(burb, turno) {
+                var box = document.createElement('div');
+                box.className = 'aud-msg-rev';
+                // Puede estar mal en varias cosas: el mismo selector de las secciones (agrupado y con buscador).
+                var grupos = {};
+                CFG.motivos.forEach(function (m) { (grupos[m.g] = grupos[m.g] || []).push(m); });
+                var opciones = Object.keys(grupos).map(function (g) {
+                    return '<div class="st-multi-grupo" data-grupo="' + g + '"><span class="st-multi-grupo-tit">' + g + '</span>' +
+                        grupos[g].map(function (m) {
+                            return '<label class="aud-rev-mot"><input type="checkbox" value="' + m.c + '" data-buscar="' + m.b + '" /> ' + m.n + '</label>';
+                        }).join('') + '</div>';
+                }).join('');
+                box.innerHTML =
+                    '<div class="aud-msg-rev-q"><span>¿Es correcta?</span>' +
+                    '<button type="button" data-v="1" title="Sí, es correcta"><i class="fa fa-thumbs-o-up"></i> Sí</button>' +
+                    '<button type="button" data-v="0" title="No, tiene un error"><i class="fa fa-thumbs-o-down"></i> No</button></div>' +
+                    '<div class="aud-msg-rev-no" hidden>' +
+                    '<div class="st-multi" data-placeholder="¿Qué estuvo mal? Escribe o elige" role="group" aria-label="Qué estuvo mal">' + opciones + '</div>' +
+                    '<input type="text" class="aud-msg-rev-coment" maxlength="500" placeholder="Lo correcto (opcional)" aria-label="Lo correcto" />' +
+                    '<button type="button" class="aud-msg-rev-env">Enviar</button></div>' +
+                    '<div class="aud-msg-rev-ok" hidden></div>';
+                var q = box.querySelector('.aud-msg-rev-q'), no = box.querySelector('.aud-msg-rev-no'), ok = box.querySelector('.aud-msg-rev-ok');
+                async function enviar(correcta, motivos, comentario) {
+                    var tokenEl = document.querySelector('input[name=__RequestVerificationToken]');
+                    try {
+                        var r = await fetch(CFG.revUrl, {
+                            method: 'POST', credentials: 'same-origin',
+                            headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': tokenEl ? tokenEl.value : '' },
+                            body: JSON.stringify({ caseCode: CFG.caseCode, turno: turno, correcta: correcta, motivos: motivos, comentario: comentario })
+                        });
+                        var d = await r.json();
+                        if (!d.ok) { ok.textContent = d.mensaje || 'No se pudo guardar.'; ok.hidden = false; return; }
+                        q.hidden = true; no.hidden = true;
+                        ok.innerHTML = '<i class="fa fa-check"></i> ' + (correcta ? 'Marcada como correcta.' : 'Marcada con error. Gracias.') +
+                                       ' <button type="button" class="aud-msg-rev-cambiar">Cambiar</button>';
+                        ok.hidden = false;
+                        ok.querySelector('button').addEventListener('click', function () { ok.hidden = true; q.hidden = false; });
+                    } catch (e) { ok.textContent = 'Se perdió la conexión.'; ok.hidden = false; }
+                }
+                q.addEventListener('click', function (e) {
+                    var b = e.target.closest('button'); if (!b) return;
+                    if (b.getAttribute('data-v') === '1') enviar(true, null, null);
+                    else { no.hidden = false; var b0 = no.querySelector('.stm-buscar'); if (b0) b0.focus(); }
+                });
+                box.querySelector('.aud-msg-rev-env').addEventListener('click', function () {
+                    var ms = Array.prototype.map.call(no.querySelectorAll('input[type=checkbox]:checked'), function (x) { return x.value; });
+                    if (!ms.length) { var b1 = no.querySelector('.stm-buscar'); if (b1) b1.focus(); return; }
+                    enviar(false, ms, no.querySelector('.aud-msg-rev-coment').value);
+                });
+                burb.appendChild(box);
+                if (window.StMulti) StMulti.mejorar(box);
+            }
+
+            form.addEventListener('submit', function (e) {
+                e.preventDefault();
+                var q = (txt.value || '').trim();
+                if (!q || ocupado) return;
+                if (sug) sug.remove();
+                burbuja('auditor', q);
+                historial.push({ rol: 'auditor', texto: q });
+                txt.value = ''; ocupado = true;
+                form.querySelector('button').disabled = true;
+
+                var esc = document.createElement('div');
+                esc.className = 'aud-msg de-copiloto aud-chat-escribiendo';
+                esc.innerHTML = '<i></i><i></i><i></i>';
+                msgs.appendChild(esc); msgs.scrollTop = msgs.scrollHeight;
+
+                var tokenEl = document.querySelector('input[name=__RequestVerificationToken]');
+                fetch(CFG.url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json',
+                               'RequestVerificationToken': tokenEl ? tokenEl.value : '' },
+                    body: JSON.stringify({ caseCode: CFG.caseCode, pregunta: q, historial: historial.slice(-8) })
+                })
+                .then(function (r) { return r.json(); })
+                .then(function (r) {
+                    esc.remove();
+                    var b = burbuja('copiloto', r.respuesta || 'No obtuve respuesta. Intenta de nuevo.');
+                    if (r.ok) { historial.push({ rol: 'asistente', texto: r.respuesta || '' }); citas(b, r.citas); }
+                    if (r.ok && r.turno != null) revisionRespuesta(b, r.turno);
+                })
+                .catch(function () { esc.remove(); burbuja('copiloto', 'No se pudo consultar. Revisa la conexión e intenta de nuevo.'); })
+                .finally(function () { ocupado = false; form.querySelector('button').disabled = false; txt.focus({ preventScroll: true }); });
+            });
+        })();
+
+        // ── Progreso al generar el dictamen (overlay con pasos) ──
+        // ── Progreso REAL al generar: el servidor emite por SSE cada paso (OCR, cada
+        //    consulta del modelo a las tools del anexo/contrato, redacción) y aquí se
+        //    enciende. Sin temporizadores que finjan avance: si no pasa nada, se ve el
+        //    tiempo sin novedades. Si el navegador no soporta streams, va el POST clásico.
+        // seguir = solo engancharse a la generación que ya corre en el servidor (al abrir la pantalla o al
+        // reconectar): nunca arranca otra. La generación vive en el servidor; cerrar la pantalla no la corta.
+        // Antes de regenerar, una alerta: regenerar es otro análisis completo (tiene costo) y reemplaza el que se ve.
+        function confirmarRegenerar(form) {
+            var cuando = form.getAttribute('data-generado-texto') || '', quien = form.getAttribute('data-generado-por') || '';
+            var min = Math.round((Date.now() - Date.parse(form.getAttribute('data-generado-en'))) / 60000);
+            var reciente = min >= 0 && min < 60;
+            var hace = min < 1 ? 'menos de un minuto' : min + (min === 1 ? ' minuto' : ' minutos');
+            var esc = function (t) { var d = document.createElement('div'); d.textContent = t; return d.innerHTML; };
+            var html = '<p style="margin:0 0 10px;line-height:1.5">Este caso ya tiene un dictamen'
+                + (cuando ? ', generado el <b>' + esc(cuando) + '</b>' : '') + (quien ? ' por <b>' + esc(quien) + '</b>' : '') + '.</p>'
+                + (reciente ? '<p class="aud-regen-reciente" style="margin:0 0 10px;font-weight:700">Se generó hace ' + hace + '.</p>' : '')
+                + '<p style="margin:0;line-height:1.5">Regenerarlo hace un análisis completo nuevo con la IA, que tiene costo, y reemplaza el dictamen que ves. '
+                + 'El actual no se pierde: queda guardado como versión anterior.</p>';
+            if (!window.Swal || typeof Swal.fire !== 'function')
+                return Promise.resolve(confirm('¿Regenerar el dictamen?\n\nEste caso ya tiene un dictamen' + (cuando ? ', generado el ' + cuando : '')
+                    + (reciente ? ' (hace ' + hace + ')' : '') + '. Regenerarlo hace un análisis completo nuevo con la IA, que tiene costo.'));
+            var azul = getComputedStyle(document.documentElement).getPropertyValue('--st-blue').trim();
+            var gris = getComputedStyle(document.documentElement).getPropertyValue('--st-muted').trim();
+            return Swal.fire({
+                title: '¿Regenerar el dictamen?', html: html, icon: reciente ? 'warning' : 'question',
+                showCancelButton: true, confirmButtonText: 'Sí, regenerar', cancelButtonText: 'Cancelar',
+                reverseButtons: true, focusCancel: true, confirmButtonColor: azul || undefined, cancelButtonColor: gris || undefined,
+                customClass: { popup: 'st-confirm' }
+            }).then(function (r) { return !!(r && r.isConfirmed); });
+        }
+        // El botón dice que hay un dictamen en curso mientras se genera (y vuelve a su texto si falla).
+        function botonEnCurso(si) {
+            var b = document.getElementById('audGenBtn'); if (!b) return;
+            b.disabled = si;
+            b.innerHTML = si ? '<i class="fa fa-spinner fa-spin"></i> <span>Dictamen en curso…</span>'
+                             : '<i class="fa fa-magic"></i> <span></span>';
+            if (!si) b.querySelector('span').textContent = b.getAttribute('data-texto') || 'Generar dictamen';
+        }
+        function iniciarGeneracion(form, seguir, confirmado) {
+            var ov = document.getElementById('audGenOverlay');
+            if (!ov) return true;
+            if (!window.fetch || !window.ReadableStream || !window.TextDecoder || !window.FormData) return true;
+            if (!seguir && !confirmado && form.getAttribute('data-generado-en')) {
+                confirmarRegenerar(form).then(function (si) { if (si) iniciarGeneracion(form, false, true); });
+                return false;
+            }
+            var intentos = 0;
+            botonEnCurso(true);
+            ov.classList.add('is-on');
+            var lis = ov.querySelectorAll('.aud-gen-steps li');
+            var act = document.getElementById('audGenAct');
+            var t0 = Date.now(), tAct = Date.now(), ultimo = '', nivel = 0;
+            function marca(n) {
+                nivel = Math.max(nivel, n);
+                lis.forEach(function (li, k) {
+                    li.classList.toggle('is-done', k < nivel);
+                    li.classList.toggle('is-now', k === nivel);
+                });
+            }
+            function pinta() {
+                if (!act) return;
+                var s = Math.round((Date.now() - t0) / 1000), q = Math.round((Date.now() - tAct) / 1000);
+                act.textContent = (ultimo || 'Conectando con el motor…') + ' · ' + s + ' s'
+                    + (q >= 10 ? ' · sin novedades desde hace ' + q + ' s (el modelo sigue trabajando)' : '');
+            }
+            function actividad(txt) { if (txt) { ultimo = txt; tAct = Date.now(); } pinta(); }
+            function fallo(msg) {
+                clearInterval(window._genTick); ov.classList.remove('is-on'); botonEnCurso(false);
+                var cuerpo = document.getElementById('audDictBody');
+                var al = document.createElement('div'); al.className = 'aud-alert';
+                al.innerHTML = '<i class="fa fa-exclamation-triangle"></i> No se pudo generar el dictamen: ' + msg;
+                if (cuerpo) cuerpo.insertBefore(al, cuerpo.firstChild);
+                window.scrollTo(0, 0);
+            }
+            marca(0); actividad(seguir ? 'Retomando el avance del dictamen' : 'Conectando con el motor');
+            clearInterval(window._genTick);
+            window._genTick = setInterval(pinta, 1000);
+
+            // Si la conexión se corta antes del final, la generación sigue en el servidor: se vuelve a enganchar.
+            function conectar(soloSeguir) {
+                var datos = new FormData(form);
+                if (soloSeguir) datos.append('seguir', 'true');
+                var final = false;
+                function reintentar(motivo) {
+                    if (final) return;
+                    if (++intentos > 20) { fallo('se perdió la conexión con el servidor (' + motivo + '). El dictamen se sigue generando: recarga la pantalla en un momento.'); return; }
+                    actividad('Reconectando con el servidor…');
+                    setTimeout(function () { conectar(true); }, 3000);
+                }
+                fetch('@Url.Action("GenerarStream", "AuditoriaCasos", new { area = "Studio" })',
+                      { method: 'POST', body: datos, headers: { 'Accept': 'text/event-stream' } })
+            .then(function (res) {
+                if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+                var reader = res.body.getReader(), dec = new TextDecoder(), buf = '';
+                function evento(raw) {
+                    var ev = 'message', data = '';
+                    raw.split('\n').forEach(function (l) {
+                        if (l.indexOf('event:') === 0) ev = l.slice(6).trim();
+                        else if (l.indexOf('data:') === 0) data += l.slice(5).trim();
+                    });
+                    var d = {}; try { d = JSON.parse(data || '{}'); } catch (e) { }
+                    if (ev === 'paso') { if (typeof d.paso === 'number' && d.paso >= 0) marca(d.paso); actividad(d.texto || ''); }
+                    else if (ev === 'latido') { pinta(); }
+                    else if (ev === 'done') { final = true; marca(lis.length); actividad('Dictamen listo'); clearInterval(window._genTick); location.replace(d.url || location.href.split('#')[0]); }
+                    else if (ev === 'error') { final = true; fallo(d.mensaje || 'error'); }
+                }
+                return reader.read().then(function leer(r) {
+                    if (r.done) { reintentar('la conexión se cerró'); return; }
+                    buf += dec.decode(r.value, { stream: true });
+                    var i; while ((i = buf.indexOf('\n\n')) >= 0) { evento(buf.slice(0, i)); buf = buf.slice(i + 2); }
+                    return reader.read().then(leer);
+                });
+            })
+            .catch(function (e) { if (/^HTTP 4/.test(e.message)) { final = true; fallo(e.message); } else reintentar(e.message); });
+            }
+            conectar(!!seguir);
+            return false; // el formulario no se envía: la generación va por el stream
+        }
+        // Al abrir el caso mientras su dictamen se genera (lo pidió otro, o se cerró la pantalla): se ve el mismo avance.
+        document.addEventListener('DOMContentLoaded', function () {
+            var f = document.getElementById('audGenForm');
+            if (f && f.getAttribute('data-generando') === 'true') iniciarGeneracion(f, true);
+        });
+    </script>
+}

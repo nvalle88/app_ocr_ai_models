@@ -1,0 +1,303 @@
+@model AnexosIndexViewModel
+@{
+    ViewData["Title"] = "Biblioteca de anexos";
+}
+
+<div class="anx-top">
+    <div>
+        <div class="anx-crumb">Auditoría · Biblioteca</div>
+        <h1 class="anx-title"><i class="fa fa-book"></i> Biblioteca de anexos</h1>
+        <p class="anx-sub">Sube el contrato base o el anexo de un plan. El sistema lo lee con OCR, lo <strong>estructura con IA</strong> (coberturas, topes, deducibles, carencias, exclusiones y cláusulas) guardando <strong>de qué página del PDF salió cada dato</strong>, y queda disponible para el auditor.</p>
+    </div>
+    <div class="anx-stats">
+        <div class="anx-stat"><span>@Model.Anexos.Count</span><label>anexos</label></div>
+        <div class="anx-stat"><span>@Model.Contratos.Count</span><label>contratos</label></div>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(Model.Mensaje))
+{
+    <div class="anx-alert anx-ok"><i class="fa fa-check-circle"></i> @Model.Mensaje</div>
+}
+@if (!string.IsNullOrEmpty(Model.Error))
+{
+    <div class="anx-alert anx-bad"><i class="fa fa-exclamation-triangle"></i> @Model.Error</div>
+}
+
+<div class="anx-ws">
+    @* ── IZQUIERDA: cargar ── *@
+    <div class="anx-left">
+        <div class="anx-card">
+            <div class="anx-card-head"><i class="fa fa-cloud-upload"></i> Cargar contrato / anexo</div>
+            <div class="anx-card-body">
+                <form asp-area="Studio" asp-controller="Anexos" asp-action="Cargar" method="post"
+                      enctype="multipart/form-data"
+                      onsubmit="mostrarLoadingPanel('content', 'Leyendo y estructurando el anexo con IA…');">
+                    @Html.AntiForgeryToken()
+
+                    <label class="anx-drop" id="anxDrop">
+                        <i class="fa fa-file-pdf-o"></i>
+                        <span id="anxDropText">Arrastra o elige el PDF / imagen</span>
+                        <input type="file" name="archivo" id="anxFile" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff" required hidden />
+                    </label>
+
+                    <div class="anx-field">
+                        <label>Tipo de contrato base</label>
+                        <select name="tipo" class="anx-input">
+                            <option value="Individual">Individual</option>
+                            <option value="Tradicional">Tradicional</option>
+                            <option value="OptimusPlus">Optimus Plus</option>
+                            <option value="Oncologico">Oncológico</option>
+                            <option value="Corporativo">Corporativo</option>
+                        </select>
+                        <small>Se usa si el documento no lo indica.</small>
+                    </div>
+
+                    <div class="anx-field">
+                        <label>Código de plan <span class="anx-opt">(opcional)</span></label>
+                        <input type="text" name="codigoPlan" class="anx-input" placeholder="p. ej. Elite 5, Ideal 4D, N7-D-C…" />
+                        <small>Es la llave que enlaza el sobre del cliente con este anexo. Si el documento lo trae, se detecta solo.</small>
+                    </div>
+
+                    <button type="submit" class="anx-btn"><i class="fa fa-magic"></i> Procesar con OCR + IA</button>
+                    <p class="anx-note"><i class="fa fa-clock-o"></i> Tarda ~1-2 min: OCR por página → estructura con IA → guardado con procedencia.</p>
+                </form>
+            </div>
+        </div>
+
+        @* ── Importar los anexos oficiales de Armonix ── *@
+        <div class="anx-card">
+            <div class="anx-card-head"><i class="fa fa-cloud-download"></i> Importar desde Armonix</div>
+            <div class="anx-card-body">
+                <p class="anx-note" style="margin-top:0">
+                    Trae los anexos <strong>oficiales</strong> de las versiones de plan con más contratos activos
+                    (Individual y Oncológico), con su código interno y su versión (p. ej. <em>STAR15-70 v32</em>),
+                    y los contratos base. <strong>Lo que ya está en la biblioteca no se toca.</strong>
+                </p>
+                <form asp-area="Studio" asp-controller="Anexos" asp-action="ImportarArmonix" method="post" class="anx-imp-form">
+                    @Html.AntiForgeryToken()
+                    <label class="anx-field" style="margin:0">
+                        <span>Versiones de plan</span>
+                        <input type="number" name="cuantos" value="28" min="1" max="500" class="anx-input" style="width:90px" />
+                    </label>
+                    <button type="submit" class="anx-btn" id="anxImpBtn"><i class="fa fa-download"></i> Importar</button>
+                </form>
+                <div id="anxImp" hidden>
+                    <form asp-area="Studio" asp-controller="Anexos" asp-action="DetenerImportacion" method="post" id="anxImpParar" hidden>
+                        @Html.AntiForgeryToken()
+                        <button type="submit" class="anx-ico anx-ico-bad" title="Detener la importación"><i class="fa fa-stop"></i> Detener</button>
+                    </form>
+                    <div class="anx-imp-cab" id="anxImpCab"></div>
+                    <table class="anx-table anx-imp-tabla"><tbody id="anxImpFilas"></tbody></table>
+                    <ul class="anx-imp-contratos" id="anxImpContratos"></ul>
+                </div>
+            </div>
+        </div>
+
+        @if (Model.UltimasIngestas.Any())
+        {
+            <div class="anx-card">
+                <div class="anx-card-head"><i class="fa fa-history"></i> Últimas cargas</div>
+                <div class="anx-card-body no-pad">
+                    <table class="anx-table">
+                        <tbody>
+                        @foreach (var i in Model.UltimasIngestas)
+                        {
+                            <tr>
+                                <td class="anx-ellipsis" title="@i.Archivo"><i class="fa fa-file-o"></i> @i.Archivo</td>
+                                <td class="text-right">
+                                    @if (i.Estado == "GUARDADO") { <span class="anx-pill anx-pill-ok">guardado</span> }
+                                    else if (i.Estado == "ERROR") { <span class="anx-pill anx-pill-bad" title="@i.Mensaje">error</span> }
+                                    else { <span class="anx-pill">@i.Estado.ToLower()</span> }
+                                    <span class="anx-time">@i.CreatedDate.ToLocalTime().ToString("dd/MM HH:mm")</span>
+                                </td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        }
+    </div>
+
+    @* ── DERECHA: lo estructurado ── *@
+    <div class="anx-right">
+        <div class="anx-card">
+            <div class="anx-card-head"><i class="fa fa-list-ul"></i> Anexos estructurados <span class="anx-count">@Model.Anexos.Count</span></div>
+            <div class="anx-card-body no-pad">
+                @if (!Model.Anexos.Any())
+                {
+                    <div class="anx-empty"><i class="fa fa-inbox"></i><p>Aún no hay anexos. Carga el primero con el formulario de la izquierda.</p></div>
+                }
+                else
+                {
+                    <table class="anx-table anx-table-hover">
+                        <thead><tr><th>Plan</th><th>Producto</th><th class="text-center">Cob.</th><th class="text-center">Car.</th><th class="text-center">Excl.</th><th></th></tr></thead>
+                        <tbody>
+                        @foreach (var a in Model.Anexos)
+                        {
+                            <tr>
+                                <td>
+                                    <a class="anx-plan" asp-area="Studio" asp-controller="Anexos" asp-action="Detalle" asp-route-id="@a.Id">@a.CodigoPlan</a>
+                                    @if (a.DeArmonix) { <span class="anx-pill anx-pill-armonix" title="Anexo oficial importado desde Armonix">Armonix</span> }
+                                    @if (!string.IsNullOrEmpty(a.NombrePlan)) { <div class="anx-muted">@a.NombrePlan</div> }
+                                </td>
+                                <td>@if (!string.IsNullOrEmpty(a.CodigoProducto)) { <span class="anx-pill anx-pill-prod">@a.CodigoProducto</span> } else { <span class="anx-muted">—</span> }</td>
+                                <td class="text-center"><span class="anx-num">@a.Coberturas</span></td>
+                                <td class="text-center"><span class="anx-num">@a.Carencias</span></td>
+                                <td class="text-center"><span class="anx-num">@a.Exclusiones</span></td>
+                                <td class="text-right">
+                                    <a class="anx-ico" asp-area="Studio" asp-controller="Anexos" asp-action="Detalle" asp-route-id="@a.Id" title="Ver condiciones"><i class="fa fa-eye"></i></a>
+                                    <form asp-area="Studio" asp-controller="Anexos" asp-action="Eliminar" asp-route-id="@a.Id" method="post" style="display:inline;" onsubmit="return confirm('¿Eliminar el anexo @a.CodigoPlan?');">
+                                        @Html.AntiForgeryToken()
+                                        <button type="submit" class="anx-ico anx-ico-bad" title="Eliminar"><i class="fa fa-trash"></i></button>
+                                    </form>
+                                </td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                }
+            </div>
+        </div>
+
+        @if (Model.Contratos.Any())
+        {
+            <div class="anx-card">
+                <div class="anx-card-head"><i class="fa fa-gavel"></i> Contratos base <span class="anx-count">@Model.Contratos.Count</span></div>
+                <div class="anx-card-body no-pad">
+                    <table class="anx-table">
+                        <thead><tr><th>Tipo</th><th>Nombre</th><th>ACESS</th><th>Versión</th></tr></thead>
+                        <tbody>
+                        @foreach (var c in Model.Contratos)
+                        {
+                            <tr>
+                                <td><span class="anx-pill anx-pill-prod">@c.Tipo</span></td>
+                                <td class="anx-ellipsis" title="@c.Nombre">@c.Nombre</td>
+                                <td>@(c.CodigoAcess ?? "—")</td>
+                                <td>@(c.Version ?? "—")</td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@section Styles {
+    <style>
+        .anx-top { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap; padding:4px 2px 14px; border-bottom:1px solid #e6e9ee; margin-bottom:16px; }
+        .anx-crumb { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:#8a93a2; }
+        .anx-title { margin:2px 0 6px; font-size:24px; color:#002F87; font-weight:700; }
+        .anx-title .fa { color:#0057c8; }
+        .anx-sub { color:#5b6472; font-size:13px; max-width:720px; margin:0; }
+        .anx-stats { display:flex; gap:10px; }
+        .anx-stat { background:#fff; border:1px solid #e6e9ee; border-radius:10px; padding:8px 16px; text-align:center; min-width:74px; }
+        .anx-stat span { display:block; font-size:22px; font-weight:800; color:#002F87; line-height:1; }
+        .anx-stat label { font-size:10.5px; text-transform:uppercase; letter-spacing:.05em; color:#98a1af; margin:0; }
+        .anx-alert { padding:10px 14px; border-radius:8px; margin-bottom:14px; font-size:13.5px; }
+        .anx-ok { background:#e3f4e9; border:1px solid #b7dfc5; color:#127a3e; }
+        .anx-bad { background:#fbe6e5; border:1px solid #f0b4b1; color:#b4231f; }
+
+        .anx-ws { display:flex; gap:16px; align-items:flex-start; }
+        .anx-left { flex:0 0 36%; max-width:36%; }
+        .anx-right { flex:1 1 auto; min-width:0; }
+        @@media (max-width:1000px){ .anx-ws{flex-direction:column;} .anx-left,.anx-right{flex:1 1 100%;max-width:100%;} }
+
+        .anx-card { background:#fff; border:1px solid #e6e9ee; border-radius:10px; box-shadow:0 1px 2px rgba(16,24,40,.04); margin-bottom:14px; }
+        .anx-card-head { padding:12px 16px; border-bottom:1px solid #eef1f5; font-weight:700; color:#002F87; font-size:14px; }
+        .anx-card-head .fa { color:#0057c8; margin-right:6px; }
+        .anx-count { background:#eef2f8; color:#33507d; border-radius:12px; padding:1px 9px; font-size:12px; margin-left:6px; }
+        .anx-card-body { padding:16px; }
+        .anx-card-body.no-pad { padding:0; }
+
+        .anx-drop { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; border:2px dashed #cfd6e0; border-radius:10px; padding:26px 16px; cursor:pointer; color:#7b8494; text-align:center; transition:.15s; }
+        .anx-drop:hover, .anx-drop.has-file { border-color:#0057c8; background:#f5f9ff; color:#0043b8; }
+        .anx-drop .fa { font-size:30px; }
+        .anx-field { margin-top:14px; }
+        .anx-field label { display:block; font-size:12px; font-weight:600; color:#3b4453; margin-bottom:4px; }
+        .anx-opt { color:#98a1af; font-weight:400; }
+        .anx-input { width:100%; border:1px solid #d7dce3; border-radius:8px; padding:9px 11px; font-size:13.5px; color:#2c3440; background:#fff; }
+        .anx-field small { display:block; color:#98a1af; font-size:11.5px; margin-top:4px; }
+        .anx-btn { width:100%; margin-top:16px; background:#002F87; color:#fff; border:0; border-radius:8px; padding:11px; font-size:14px; font-weight:600; cursor:pointer; }
+        .anx-btn:hover { background:#0043b8; }
+        .anx-note { color:#98a1af; font-size:11.5px; margin:10px 0 0; text-align:center; }
+
+        .anx-table { width:100%; border-collapse:collapse; }
+        .anx-table th { text-align:left; font-size:10.5px; text-transform:uppercase; letter-spacing:.04em; color:#98a1af; padding:9px 14px; border-bottom:1px solid #eef1f5; font-weight:600; }
+        .anx-table td { padding:10px 14px; border-bottom:1px solid #f1f4f8; font-size:13.5px; color:#3b4453; vertical-align:middle; }
+        .anx-table tr:last-child td { border-bottom:0; }
+        .anx-table-hover tbody tr:hover { background:#f8fafc; }
+        .anx-plan { font-weight:700; color:#002F87; text-decoration:none; }
+        .anx-plan:hover { text-decoration:underline; }
+        .anx-muted { color:#98a1af; font-size:12px; }
+        .anx-num { display:inline-block; min-width:26px; background:#eef2f8; color:#33507d; border-radius:10px; padding:2px 8px; font-size:12px; font-weight:700; }
+        .anx-pill { display:inline-block; background:#eef2f8; color:#33507d; border-radius:12px; padding:2px 10px; font-size:11.5px; font-weight:600; }
+        .anx-pill-prod { background:#e7eefb; color:#0043b8; }
+        .anx-pill-ok { background:#e3f4e9; color:#127a3e; }
+        .anx-pill-bad { background:#fbe6e5; color:#b4231f; }
+        .anx-time { color:#98a1af; font-size:11px; margin-left:8px; }
+        .anx-ellipsis { max-width:230px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .anx-ico { display:inline-block; width:28px; height:26px; line-height:24px; text-align:center; border:1px solid #dce1e8; border-radius:6px; color:#5b6472; background:#fff; }
+        .anx-ico:hover { background:#eef4ff; color:#0043b8; }
+        .anx-ico-bad:hover { background:#fbe6e5; color:#b4231f; border-color:#f0b4b1; }
+        .anx-empty { text-align:center; padding:40px 20px; color:#aab2be; }
+        .anx-pill-armonix { background:#eaf0fb; color:#002F87; margin-left:6px; }
+        .anx-imp-form { display:flex; align-items:flex-end; gap:10px; margin:10px 0 4px; }
+        .anx-imp-cab { font-size:12px; color:#5b6672; margin:10px 0 6px; }
+        .anx-imp-tabla td { font-size:12px; padding:6px 10px; vertical-align:top; }
+        .anx-imp-tabla .est { white-space:nowrap; font-weight:600; }
+        .anx-imp-tabla .est.ok { color:#1a7f37; } .anx-imp-tabla .est.bad { color:#b42318; } .anx-imp-tabla .est.salta { color:#7b8698; }
+        .anx-imp-contratos { list-style:none; padding:0; margin:8px 0 0; font-size:11.5px; color:#5b6672; }
+        .anx-empty .fa { font-size:34px; opacity:.5; }
+    </style>
+}
+
+@section Scripts {
+    <script>
+        // El avance de la importación desde Armonix: se pregunta mientras corre.
+        (function () {
+            var caja = document.getElementById('anxImp');
+            if (!caja) return;
+            var URL = '@Url.Action("ImportacionArmonix", "Anexos", new { area = "Studio" })';
+            function esc(s) { var d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
+            function clase(e) { return e === 'Guardado' ? 'ok' : (e === 'Error' || e === 'Sin documento') ? 'bad' : (e === 'Ya estaba' || e === 'Detenido') ? 'salta' : ''; }
+            async function mirar() {
+                var d = null;
+                try { var r = await fetch(URL, { credentials: 'same-origin' }); d = r.ok ? await r.json() : null; } catch (e) { }
+                if (!d || !d.items || !d.items.length) return d && d.corriendo;
+                caja.hidden = false;
+                var hechos = d.items.filter(function (i) { return ['Guardado', 'Ya estaba', 'Sin documento', 'Error', 'Detenido'].indexOf(i.estado) >= 0; }).length;
+                document.getElementById('anxImpCab').textContent = (d.corriendo ? 'Importando… ' : 'Terminado: ')
+                    + hechos + ' de ' + d.items.length + (d.error ? ' · ' + d.error : '');
+                document.getElementById('anxImpFilas').innerHTML = d.items.map(function (i) {
+                    return '<tr><td><strong>' + esc(i.clave) + '</strong><div class="anx-muted">' + esc(i.nombre || '') + ' · '
+                         + i.contratos.toLocaleString('es-EC') + ' contratos</div></td>'
+                         + '<td class="est ' + clase(i.estado) + '">' + esc(i.estado) + (i.segundos ? ' · ' + i.segundos + ' s' : '') + '</td>'
+                         + '<td class="anx-muted">' + esc(i.mensaje || '') + '</td></tr>';
+                }).join('');
+                document.getElementById('anxImpContratos').innerHTML = (d.contratos || []).map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('');
+                var btn = document.getElementById('anxImpBtn'); if (btn) btn.disabled = !!d.corriendo;
+                var parar = document.getElementById('anxImpParar'); if (parar) parar.hidden = !d.corriendo;
+                return d.corriendo;
+            }
+            (async function bucle() {
+                var sigue = await mirar();
+                if (sigue) setTimeout(bucle, 3000);
+            })();
+        })();
+    </script>
+    <script>
+        (function () {
+            var inp = document.getElementById('anxFile'), drop = document.getElementById('anxDrop'), txt = document.getElementById('anxDropText');
+            if (!inp) return;
+            inp.addEventListener('change', function () {
+                if (inp.files && inp.files.length) { txt.textContent = inp.files[0].name; drop.classList.add('has-file'); }
+            });
+            ['dragover','dragenter'].forEach(function(e){ drop.addEventListener(e, function(ev){ ev.preventDefault(); drop.classList.add('has-file'); }); });
+            drop.addEventListener('drop', function(ev){ ev.preventDefault(); if (ev.dataTransfer.files.length){ inp.files = ev.dataTransfer.files; txt.textContent = inp.files[0].name; drop.classList.add('has-file'); } });
+        })();
+    </script>
+}

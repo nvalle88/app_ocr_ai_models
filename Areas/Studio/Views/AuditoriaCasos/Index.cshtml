@@ -1,0 +1,571 @@
+﻿@model AuditoriaCasosViewModel
+@{
+    ViewData["Title"] = "Auditoría de Casos";
+
+    // El RESULTADO de buscar no es una fila que redirige: es la ficha del
+    // paciente ya resuelta (plan, deducible, carencia, preexistencias, anexo) con
+    // UNA acción clara — abrir el caso si ya existe, o auditar si es nuevo.
+}
+
+@* La búsqueda y el visor lado a lado: al abrir un documento de Zendesk, la página se corre a la
+   izquierda y el visor queda a su derecha (fijo al hacer scroll), sin taparla. *@
+<div class="axc-split" id="axcSplit">
+<div class="axc">
+
+    <div class="axc-head">
+        <div>
+            <div class="axc-crumb">Studio · Auditoría</div>
+            <h1><i class="fa fa-stethoscope"></i> Auditoría de Casos</h1>
+            <p>Busca el sobre; la ficha del paciente sale aquí mismo, resuelta de la base.</p>
+        </div>
+        <a class="axc-btn-ghost" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Historial">
+            <i class="fa fa-history"></i> Historial
+        </a>
+    </div>
+
+    @* ── Buscador ─────────────────────────────────────────────────────────── *@
+    <div class="axc-card axc-buscar-card">
+        @* El «Buscando…» lo pone st-clic.js (data-st-texto) y lo quita al volver con «atrás»;
+           el onsubmit que había deshabilitaba el botón y lo dejaba así al regresar. *@
+        <form class="axc-buscar" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Buscar" method="get">
+            <input name="criterio" value="@Model.Criterio" type="text" autocomplete="off"
+                   placeholder="Número de sobre o cédula del afiliado" autofocus required />
+            <button type="submit" data-st-texto="Buscando…"><i class="fa fa-search"></i> Buscar</button>
+        </form>
+        <div class="axc-hint">Ej.: <code>NA-2612551</code> (sobre) · <code>1701234567</code> (cédula)</div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(Model.Error))
+    {
+        <div class="axc-alert"><i class="fa fa-exclamation-triangle"></i> @Model.Error</div>
+    }
+
+    @* ── Resultado: LA FICHA, no una fila ─────────────────────────────────── *@
+    @if (Model.Buscado)
+    {
+        @if (!Model.ResultadosRicos.Any())
+        {
+            <div class="axc-vacio">
+                <i class="fa fa-folder-open-o"></i>
+                No se encontraron sobres para <strong>&nbsp;@Model.Criterio&nbsp;</strong> en Armonix.
+            </div>
+        }
+        else
+        {
+            foreach (var r in Model.ResultadosRicos)
+            {
+                var s = r.Sobre; var f = r.Ficha;
+                <div class="axc-res">
+                    <div class="axc-res-top">
+                        <span class="axc-res-sobre"><i class="fa fa-folder-open-o"></i> @s.NumeroSobre</span>
+                        <span class="axc-res-meta">@s.CodigoProducto · @s.CodigoRegion · Contrato <strong>@s.NumeroContrato</strong></span>
+                        @if (!string.IsNullOrWhiteSpace(s.EstadoSobre)) { <span class="axc-chip-muted">@s.EstadoSobre</span> }
+                        <span class="axc-res-espacio"></span>
+                        @if (r.DictamenEnCurso) { <span class="axc-chip-curso" title="Se está generando ahora en el servidor"><i class="fa fa-spinner fa-spin"></i> Dictamen en curso</span> }
+                        else if (r.TieneDictamen) { <span class="axc-chip-ok"><i class="fa fa-check"></i> Dictamen listo</span> }
+                        else if (r.CaseCode != null) { <span class="axc-chip-warn">Caso en curso</span> }
+                    </div>
+
+                    @if (r.Vinculo?.CoordinacionDesde != null)
+                    {
+                        <div class="axc-completa"><i class="fa fa-code-fork"></i> <span>Coordinación de beneficios creada desde <b>@r.Vinculo.CoordinacionDesde</b></span></div>
+                    }
+
+                    <div class="axc-res-body">
+                        @if (f != null && f.PlanResuelto)
+                        {
+                            <div class="axc-pac">
+                                <span class="axc-pac-ico"><i class="fa @(f.PacientePorIdentificar ? "fa-question" : f.PacienteEsBeneficiario == false ? "fa-exclamation-triangle" : "fa-user")"></i></span>
+                                <span class="axc-pac-id">
+                                    @if (f.PacientePorIdentificar)
+                                    {
+                                        <label>Paciente del reembolso</label>
+                                        <b>Por identificar</b>
+                                        <small>El sobre no lo dice; se elige al abrir el caso entre @f.Beneficiarios.Count beneficiario(s): @string.Join(", ", f.Beneficiarios.Select(b => b.Nombre))</small>
+                                    }
+                                    else
+                                    {
+                                        <label>Paciente del reembolso</label>
+                                        <b>@(f.PacienteNombre ?? "—")</b>
+                                        <small>CI @f.PacienteCedula · @f.PacienteRelacion@if (!f.PacienteEsTitular && !string.IsNullOrWhiteSpace(f.TitularNombre)) { <text> de @f.TitularNombre</text> }</small>
+                                    }
+                                </span>
+                            </div>
+                            <div class="axc-chips">
+                                @if (f.ContratoVigente == true) { <span class="axc-chip-ok"><i class="fa fa-file-text-o"></i> Contrato vigente</span> }
+                                else { <span class="axc-chip-bad"><i class="fa fa-ban"></i> Contrato NO vigente · @(f.EstadoContratoNombre ?? f.EstadoContrato)@(f.FechaFin != null ? " · fin " + f.FechaFin : "")</span> }
+                                @if (f.PacienteEsBeneficiario == false) { <span class="axc-chip-bad"><i class="fa fa-exclamation-triangle"></i> No es beneficiario</span> }
+                                else if (f.PacienteVigente == false) { <span class="axc-chip-bad"><i class="fa fa-user-times"></i> Excluido desde @f.PacienteHasta</span> }
+                                @if (!f.PacientePorIdentificar && f.PacienteEsBeneficiario != false)
+                                {
+                                    @await Html.PartialAsync("_CarenciasChips", f, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["pref"] = "axc" })
+                                    @await Html.PartialAsync("_Preexistencias", f, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["pref"] = "axc", ["parte"] = "chip", ["id"] = "preex-" + (r.Sobre?.NumeroSobre ?? "x") })
+                                    @if (!string.IsNullOrWhiteSpace(f.PacienteDesde)) { <span class="axc-chip-muted"><i class="fa fa-calendar-o"></i> Incluido desde @f.PacienteDesde</span> }
+                                }
+                                @* lo que dice Zendesk (tickets relacionados, documentos pedidos): llega después *@
+                                <span class="aud-vf-chips" data-vf="chips"></span>
+                            </div>
+                            @if (!f.PacientePorIdentificar && f.PacienteEsBeneficiario != false)
+                            {
+                                @await Html.PartialAsync("_Preexistencias", f, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["pref"] = "axc", ["parte"] = "panel", ["id"] = "preex-" + (r.Sobre?.NumeroSobre ?? "x") })
+                            }
+                            <div class="axc-grid">
+                                <div><label>Plan</label><b>@(f.NombreComercial ?? f.NombrePlan ?? f.CodigoPlanInterno)</b><small>@f.CodigoPlanInterno v@(f.VersionPlan)@(f.PlanRegionCatalogo != null && !string.Equals(f.PlanRegionCatalogo, f.Region, StringComparison.OrdinalIgnoreCase) ? " · catálogo " + f.PlanRegionCatalogo : "")</small></div>
+                                <div><label>Deducible</label><b>@(f.DeducibleMonto is decimal dd ? $"USD {dd:0.00}" : (f.Deducibles.Any() ? f.DeducibleNombre : "—"))</b><small>@(f.DeducibleMonto != null ? f.DeducibleNombre : "")</small></div>
+                                <div><label>Anexo del plan</label><b>@(f.AnexoCodigoPlan ?? "—")</b><small>@(f.AnexoId != null ? "vinculado" : "no cargado")</small></div>
+                                @* ¿completa a otro reembolso? (broker, al instante) — la ficha lo dice siempre *@
+                                <div class="aud-vf-anterior" data-vf="anterior">@await Html.PartialAsync("_VinculoFicha", r.Vinculo, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["parte"] = "anterior" })</div>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="axc-pac">
+                                <span class="axc-pac-ico"><i class="fa fa-user"></i></span>
+                                <span class="axc-pac-id">
+                                    <label>Titular del contrato</label>
+                                    <b>@s.NombreTitular</b>
+                                    <small>La ficha del paciente se resolverá al abrir el caso.</small>
+                                </span>
+                            </div>
+                        }
+
+                        <div class="axc-res-cta">
+                            @if (r.AuditadoPor != null)
+                            {
+                                <span class="axc-chip-warn" title="Cada auditor ve sus casos; un supervisor ve todos">
+                                    <i class="fa fa-user"></i> Lo está auditando @r.AuditadoPor
+                                </span>
+                            }
+                            else if (r.CaseCode != null && !r.SinDocumentos)
+                            {
+                                <a class="axc-btn-primary" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Caso" asp-route-caseCode="@r.CaseCode">
+                                    <i class="fa fa-arrow-right"></i> Abrir el caso
+                                </a>
+                            }
+                            else
+                            {
+                                <form asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Auditar" method="post"
+                                      onsubmit="return axcAuditar(this);">
+                                    @Html.AntiForgeryToken()
+                                    <input type="hidden" name="numeroSobre" value="@s.NumeroSobre" />
+                                    <input type="hidden" name="numeroContrato" value="@s.NumeroContrato" />
+                                    <input type="hidden" name="codigoProducto" value="@s.CodigoProducto" />
+                                    <input type="hidden" name="codigoRegion" value="@s.CodigoRegion" />
+                                    <input type="hidden" name="nombreTitular" value="@s.NombreTitular" />
+                                    <button type="submit" class="axc-btn-primary">
+                                        @if (r.SinDocumentos) { <i class="fa fa-refresh"></i> <text>Traer los documentos del sobre</text> }
+                                        else { <i class="fa fa-stethoscope"></i> <text>Auditar este sobre</text> }
+                                    </button>
+                                </form>
+                            }
+                        </div>
+                    </div>
+
+                    @* ── Zendesk DEBAJO de la ficha: se pide en paralelo al cargar la pantalla (la ficha
+                         no lo espera), con su propio "cargando" y reintento si falla. ── *@
+                    @if (r.Vinculo?.Ticket != null || r.Vinculo?.TicketAnterior != null)
+                    {
+                        <div class="axc-zd-cont" data-sobre="@s.NumeroSobre">
+                            <div class="aud-zd-cargando"><i class="fa fa-spinner fa-spin"></i> Cargando la atención en Zendesk…</div>
+                        </div>
+                    }
+                    else if (r.Vinculo != null)
+                    {
+                        <div class="axc-zd-cont"><div class="aud-zd-sub"><i class="fa fa-ticket"></i> Este sobre todavía no tiene ticket en Zendesk.</div></div>
+                    }
+                </div>
+            }
+        }
+    }
+
+    @* El historial NO vive aquí: la pantalla de análisis no gasta espacio en
+       cosas secundarias. Tiene su propia página: /Studio/AuditoriaCasos/Historial. *@
+
+    @* Overlay de progreso al auditar un sobre nuevo *@
+    <div class="axc-gen" id="axcGen" aria-hidden="true">
+        <div class="axc-gen-box">
+            <div class="axc-gen-spin"></div>
+            <h3>Preparando el caso</h3>
+            @* Cada paso lo enciende el SERVIDOR cuando ocurre (SSE), con su detalle real.
+               Documentos y ficha corren a la vez: pueden estar dos pasos en curso. *@
+            <ul class="axc-gen-steps">
+                <li data-step="0"><i class="fa fa-download"></i> Buscando el sobre en M-Files<small class="axc-gen-sub"></small></li>
+                <li data-step="1"><i class="fa fa-file-text-o"></i> Leyendo los documentos (OCR)<small class="axc-gen-sub"></small></li>
+                <li data-step="2"><i class="fa fa-id-card-o"></i> Resolviendo la ficha del paciente<small class="axc-gen-sub"></small></li>
+                <li data-step="3"><i class="fa fa-link"></i> Vinculando el contrato y el anexo del plan<small class="axc-gen-sub"></small></li>
+                <li data-step="4"><i class="fa fa-ticket"></i> Consultando el sobre anterior y Zendesk<small class="axc-gen-sub"></small></li>
+            </ul>
+            <p class="axc-gen-act" id="axcGenAct"></p>
+            <p class="axc-gen-hint">Esto toma un momento. No cierres esta pantalla.</p>
+        </div>
+    </div>
+
+</div>
+
+@* Visor LATERAL: los documentos de Zendesk se abren aquí, junto a la búsqueda (no en otra pestaña
+   ni encima). Se agranda/achica por su borde izquierdo. *@
+<aside class="axc-visor" id="axcVisor" aria-hidden="true">
+    <div class="axc-visor-borde" id="axcVisorBorde" title="Arrastra para agrandar o achicar"></div>
+    <div class="axc-visor-head">
+        <span class="axc-visor-tit"><i class="fa fa-file-pdf-o"></i> <span id="axcVisorTit">Documento</span></span>
+        <a class="axc-visor-ico" id="axcVisorNueva" href="#" target="_blank" rel="noopener" title="Abrir en otra pestaña"><i class="fa fa-external-link"></i></a>
+        <button type="button" class="axc-visor-ico" id="axcVisorCerrar" title="Cerrar (Esc)"><i class="fa fa-times"></i></button>
+    </div>
+    <div class="axc-visor-host" id="axcVisorHost"></div>
+</aside>
+</div>
+
+@section Styles {
+    <link rel="stylesheet" href="~/css/app/st-pdf-viewer.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/auditoria-zendesk.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/aud-preexistencias.css" asp-append-version="true" />
+    <style>
+
+        /* búsqueda + visor lado a lado: abierto el visor, la página se corre a la izquierda y el visor
+           queda a su derecha, pegado arriba al hacer scroll (sticky). Ancho arrastrable (--axc-vw). */
+        .axc-split { display:flex; align-items:flex-start; gap:14px; }
+        .axc-split > .axc { flex:1 1 auto; min-width:0; }
+        .axc-split.con-visor > .axc { max-width:none; margin:0; }
+        .axc-visor { display:none; position:sticky; top:8px; flex:0 0 var(--axc-vw, 46%); width:var(--axc-vw, 46%); min-width:380px; max-width:70%;
+                     height:calc(100vh - 16px); background:#fff; border:1px solid #e6e9ee; border-radius:10px;
+                     box-shadow:0 1px 2px rgba(16,24,40,.04); flex-direction:column; overflow:hidden; }
+        /* el template trae [aria-hidden=true]{pointer-events:none}: abierto DEBE recibir clics */
+        .axc-split.con-visor .axc-visor { display:flex; pointer-events:auto; }
+        .axc-visor-borde { position:absolute; left:0; top:0; bottom:0; width:8px; cursor:col-resize; z-index:2; }
+        .axc-visor-borde:hover, .axc-visor-borde.is-dragging { background:linear-gradient(90deg, transparent 3px, #0057c8 3px, #0057c8 6px, transparent 6px); }
+        .axc-visor-head { display:flex; align-items:center; gap:8px; padding:10px 14px; background:#fff; border-bottom:1px solid #e6e9ee; }
+        .axc-visor-tit { flex:1 1 auto; min-width:0; font-size:13px; font-weight:700; color:var(--zd-tinta); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .axc-visor-tit .fa { color:#d33; }
+        .axc-visor-ico { flex:0 0 auto; width:32px; height:30px; display:inline-flex; align-items:center; justify-content:center; border-radius:8px;
+                         border:1px solid #dce1e8; background:#f1f4f8; color:#5b6472; cursor:pointer; text-decoration:none; }
+        .axc-visor-ico:hover { background:#e5ebf3; color:#002F87; text-decoration:none; }
+        .axc-visor-host { flex:1 1 auto; min-height:0; background:#f6f7f9; }
+        #axcVisorHost.stpdf { display:flex; flex-direction:column; height:100%; }
+        #axcVisorHost .stpdf-body { height:auto !important; flex:1 1 auto; min-height:0; }
+        #axcVisorHost .stpdf-scroll { min-height:0; }
+        body.axc-resizing { cursor:col-resize; user-select:none; }
+        /* pantalla angosta: no caben lado a lado → el visor ocupa la pantalla */
+        @@media (max-width: 900px) { .axc-split.con-visor .axc-visor { position:fixed; inset:0; width:100% !important; min-width:0; max-width:none; height:100%; border-radius:0; z-index:1040; } .axc-visor-borde { display:none; } }
+        .axc { max-width: 1100px; min-width: 0; margin: 0 auto; padding: 6px 6px 40px; color: #1f2733; }
+
+        .axc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 10px 2px 16px; }
+        .axc-btn-ghost { display: inline-flex; align-items: center; gap: 7px; border: 1px solid #d7dce3; border-radius: 10px;
+                         background: #fff; color: #33507d; padding: 9px 16px; font-size: 13px; font-weight: 600;
+                         text-decoration: none; white-space: nowrap; }
+        .axc-btn-ghost:hover { border-color: #0057c8; color: #002F87; background: #eaf0fb; text-decoration: none; }
+        .axc-crumb { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: #8a93a2; }
+        .axc-head h1 { margin: 4px 0 6px; font-size: 26px; font-weight: 800; color: #002F87; }
+        .axc-head h1 .fa { color: #0057c8; }
+        .axc-head p { margin: 0; font-size: 13.5px; color: #5b6472; }
+
+        .axc-card { background: #fff; border: 1px solid #e6e9ee; border-radius: 12px;
+                    box-shadow: 0 1px 2px rgba(16,24,40,.04); }
+        .axc-buscar-card { padding: 18px 20px; margin-bottom: 16px; }
+        .axc-buscar { display: flex; gap: 10px; }
+        .axc-buscar input { flex: 1 1 auto; min-width: 0; height: 48px; font-size: 15px;
+                            border: 1.5px solid #d7dce3; border-radius: 10px; padding: 0 16px; color: #1f2733; }
+        .axc-buscar input:focus { outline: none; border-color: #0057c8; box-shadow: 0 0 0 3px rgba(0,87,200,.14); }
+        .axc-buscar button { flex: 0 0 auto; height: 48px; padding: 0 24px; border: 0; border-radius: 10px;
+                             background: #002F87; color: #fff; font-size: 14.5px; font-weight: 700; cursor: pointer; }
+        .axc-buscar button:hover { background: #0043b8; }
+        .axc-hint { margin-top: 8px; font-size: 12px; color: #98a1af; }
+        .axc-hint code { background: #eef2f8; color: #33507d; border-radius: 5px; padding: 1px 7px; }
+
+        .axc-alert { background: #fbe6e5; border: 1px solid #f0b4b1; color: #b4231f;
+                     border-radius: 10px; padding: 11px 15px; margin-bottom: 14px; font-size: 13.5px; }
+
+        /* ── Resultado: la ficha ── */
+        .axc-res { background: #fff; border: 1px solid #e6e9ee; border-left: 4px solid #002F87;
+                   border-radius: 12px; box-shadow: 0 6px 22px -14px rgba(0,47,135,.35);
+                   margin-bottom: 16px; overflow: hidden; }
+        .axc-res-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+                       padding: 11px 18px; background: #f7f9fc; border-bottom: 1px solid #eef1f5; }
+        .axc-res-sobre { font-weight: 800; color: #002F87; font-size: 15px; }
+        .axc-res-sobre .fa { color: #0057c8; margin-right: 4px; }
+        .axc-res-meta { font-size: 12.5px; color: #5b6472; }
+        .axc-res-espacio { flex: 1 1 auto; }
+        .axc-res-body { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 26px; padding: 16px 18px; }
+
+        .axc-pac { display: flex; align-items: center; gap: 12px; min-width: 260px; }
+        .axc-pac-ico { width: 42px; height: 42px; border-radius: 50%; background: #002F87; color: #fff;
+                       display: flex; align-items: center; justify-content: center; font-size: 17px; flex: 0 0 42px; }
+        .axc-pac-id { display: flex; flex-direction: column; min-width: 0; }
+        .axc-pac-id label { font-size: 10px; text-transform: uppercase; letter-spacing: .05em; color: #98a1af; margin: 0; }
+        .axc-pac-id b { font-size: 16px; color: #1f2733; line-height: 1.15; }
+        .axc-pac-id small { font-size: 12px; color: #8a93a2; }
+
+        .axc-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+        .axc-chips span, .axc-chip-ok, .axc-chip-bad, .axc-chip-warn, .axc-chip-muted {
+            border-radius: 12px; padding: 3px 10px; font-size: 11.5px; font-weight: 600;
+            display: inline-flex; align-items: center; gap: 5px; }
+        .axc-chip-ok   { background: #e3f4e9; color: #127a3e; }
+        .axc-chip-curso { background: color-mix(in srgb, var(--st-blue) 10%, transparent); color: var(--st-blue); }
+        .axc-chip-bad  { background: #fbe6e5; color: #b4231f; }
+        .axc-chip-warn { background: #fef3e0; color: #a15c00; }
+        .axc-chip-muted{ background: #eef2f8; color: #5b6472; }
+
+        .axc-grid { display: flex; gap: 26px; flex-wrap: wrap; }
+        .axc-grid > div { display: flex; flex-direction: column; }
+        .axc-grid label { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: #98a1af; margin: 0; }
+        .axc-grid b { font-size: 14px; color: #1f2733; }
+        .axc-grid small { font-size: 11px; color: #8a93a2; }
+
+        .axc-res-cta { margin-left: auto; }
+        .axc-btn-primary { display: inline-flex; align-items: center; gap: 8px; background: #002F87; color: #fff;
+                           border: 0; border-radius: 10px; padding: 12px 22px; font-size: 14px; font-weight: 700;
+                           cursor: pointer; text-decoration: none; }
+        .axc-btn-primary:hover { background: #0043b8; color: #fff; text-decoration: none; }
+
+        .axc-vacio { background: #fff; border: 1px dashed #dde3ec; border-radius: 12px; padding: 22px;
+                     color: #8a93a2; font-size: 13.5px; margin-bottom: 16px;
+                     display: flex; align-items: center; gap: 10px; }
+        .axc-vacio .fa { font-size: 18px; opacity: .6; }
+
+        .axc-grupo-tit { margin: 22px 0 10px; }
+        .axc-grupo-tit h2 { font-size: 15px; font-weight: 800; color: #1f2733; margin: 0; }
+        .axc-grupo-tit .fa { color: #0057c8; margin-right: 4px; }
+
+        .axc-casos { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; }
+        .axc-caso { display: flex; align-items: center; gap: 13px; background: #fff; border: 1px solid #e6e9ee;
+                    border-radius: 12px; padding: 13px 15px; text-decoration: none; color: inherit;
+                    transition: border-color .12s, box-shadow .12s, transform .12s; }
+        .axc-caso:hover { border-color: #0057c8; box-shadow: 0 8px 22px -12px rgba(0,47,135,.35);
+                          transform: translateY(-1px); text-decoration: none; color: inherit; }
+        .axc-caso-ico { flex: 0 0 40px; width: 40px; height: 40px; border-radius: 50%;
+                        background: #eaf0fb; color: #002F87; display: flex; align-items: center;
+                        justify-content: center; font-size: 15px; }
+        .axc-caso-txt { min-width: 0; flex: 1 1 auto; }
+        .axc-caso-sobre { display: block; font-size: 11.5px; color: #8a93a2; }
+        .axc-caso-pers { display: block; font-size: 14px; font-weight: 700; color: #1f2733;
+                         white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .axc-caso-rel { background: #eaf0fb; color: #002F87; border-radius: 8px; padding: 0 7px;
+                        font-size: 10px; font-weight: 700; margin-left: 6px; }
+        .axc-caso-meta { display: block; font-size: 11px; color: #98a1af; margin-top: 2px; }
+        .axc-est { flex: 0 0 auto; font-size: 10.5px; font-weight: 800; border-radius: 999px; padding: 4px 10px; }
+        .axc-est.ok { background: #e3f4e9; color: #127a3e; }
+        .axc-est.pend { background: #fef3e0; color: #a15c00; }
+
+        /* Overlay con pasos al auditar */
+        .axc-gen { position: fixed; inset: 0; background: rgba(10, 24, 58, .55); backdrop-filter: blur(2px);
+                   z-index: 1050; display: none; align-items: center; justify-content: center; }
+        .axc-gen.is-on { display: flex; }
+        .axc-gen-box { background: #fff; border-radius: 16px; padding: 28px 30px; max-width: 380px;
+                       text-align: center; box-shadow: 0 24px 60px -20px rgba(0,0,0,.5); }
+        .axc-gen-box h3 { color: #002F87; font-size: 18px; margin: 14px 0 16px; }
+        .axc-gen-spin { width: 44px; height: 44px; margin: 0 auto; border: 4px solid #e0e7f3;
+                        border-top-color: #002F87; border-radius: 50%; animation: axc-spin .9s linear infinite; }
+        @@keyframes axc-spin { to { transform: rotate(360deg); } }
+        .axc-gen-steps { list-style: none; margin: 0; padding: 0; text-align: left; }
+        .axc-gen-steps li { font-size: 13px; color: #98a1af; padding: 6px 0 6px 26px; position: relative; transition: .2s; }
+        .axc-gen-steps li .fa { position: absolute; left: 0; top: 8px; }
+        .axc-gen-steps li.is-done { color: #127a3e; }
+        .axc-gen-steps li.is-done .fa:before { content: "\f00c"; }
+        .axc-gen-steps li.is-now { color: #002F87; font-weight: 700; }
+        /* Aviso: el sobre completa a uno anterior (ámbar) / llegó sin sus documentos (rojo) */
+        .axc-completa { display: flex; align-items: center; gap: 10px; margin: 0 18px 0; padding: 9px 14px; border-radius: 10px;
+                        background: #fef3e0; color: #7a4a00; font-size: 12.5px; border: 1px solid #f6dcae; }
+        .axc-completa .fa { font-size: 14px; }
+        .axc-completa span { flex: 1 1 auto; }
+        .axc-completa em { color: #b4231f; font-style: normal; font-weight: 700; }
+        .axc-completa small { color: #8a6d3b; }
+        .axc-completa a { font-weight: 700; color: #002F87; white-space: nowrap; text-decoration: none; }
+        .axc-completa.is-alerta { background: #fbe6e5; border-color: #f3c2bf; color: #7a1d1a; }
+        .axc-gen-sub { display: block; font-size: 11.5px; font-weight: 400; color: #5b6472; margin-top: 2px; }
+        .axc-gen-steps li.is-done .axc-gen-sub { color: #3c7a52; }
+        .axc-gen-sub:empty { display: none; }
+        .axc-gen-act { font-size: 11.5px; color: #8a93a2; margin: 10px 0 0; min-height: 15px; }
+        .axc-gen-steps li.is-now:after { content: ""; position: absolute; right: 0; top: 10px; width: 8px; height: 8px;
+                                         border-radius: 50%; background: #0057c8; animation: axc-pulse 1s ease-in-out infinite; }
+        @@keyframes axc-pulse { 0%,100%{opacity:.3;} 50%{opacity:1;} }
+        .axc-gen-hint { color: #98a1af; font-size: 12px; margin-top: 14px; }
+
+        @@media (max-width: 760px) {
+            .axc-res-body { flex-direction: column; align-items: flex-start; }
+            .axc-res-cta { margin-left: 0; }
+        }
+    </style>
+}
+
+@section Scripts {
+    <script src="~/js/app/aud-preexistencias.js" asp-append-version="true"></script>
+    <script src="~/lib/pdfjs/pdf.min.js"></script>
+    <script src="~/js/app/st-pdf-viewer.js" asp-append-version="true"></script>
+    <script>
+        // ── Zendesk: una petición POR SOBRE, todas a la vez (en paralelo), apenas carga la
+        //    búsqueda. La ficha no la espera; si falla o tarda de más, se puede reintentar. ──
+        (function () {
+            if (!window.fetch) return;
+            var URL_ZD = '@Url.Action("VinculoBusqueda", "AuditoriaCasos", new { area = "Studio" })';
+            function estado(cont, html) { cont.innerHTML = html; }
+            function cargar(cont) {
+                var card = cont.closest('.axc-res');
+                estado(cont, '<div class="aud-zd-cargando"><i class="fa fa-spinner fa-spin"></i> Cargando la atención en Zendesk…</div>');
+                var ctl = window.AbortController ? new AbortController() : null;
+                var corte = ctl ? setTimeout(function () { ctl.abort(); }, 60000) : null;
+                fetch(URL_ZD + '?numeroSobre=' + encodeURIComponent(cont.getAttribute('data-sobre')),
+                      { headers: { 'Accept': 'text/html' }, signal: ctl ? ctl.signal : undefined })
+                    .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+                    .then(function (html) {
+                        estado(cont, html);
+                        // Lo que dice Zendesk sube a la FICHA de la tarjeta: si completa a otro reembolso y los
+                        // chips de tickets relacionados / documentos pedidos.
+                        [['anterior', 'template.aud-zd-tpl-anterior'], ['chips', 'template.aud-zd-tpl-chips']].forEach(function (p) {
+                            var tpl = cont.querySelector(p[1]), dest = card ? card.querySelector('[data-vf="' + p[0] + '"]') : null;
+                            if (tpl && dest) dest.innerHTML = tpl.innerHTML.trim();
+                        });
+                        // sus documentos se van bajando en segundo plano para abrirlos sin espera
+                        if (window.StPdfViewer && StPdfViewer.precargar)
+                            StPdfViewer.precargar([].map.call(cont.querySelectorAll('.aud-zd-adj-btn.js-verfuente'), function (b) {
+                                return { url: b.getAttribute('data-url'), nombre: b.getAttribute('data-nombre') };
+                            }));
+                    })
+                    .catch(function (e) {
+                        var txt = e && e.name === 'AbortError' ? 'Zendesk está tardando más de lo normal.' : 'No se pudo consultar Zendesk en este momento.';
+                        estado(cont, '<div class="aud-zd-cargando is-error"><i class="fa fa-exclamation-triangle"></i> ' + txt +
+                                     ' <button type="button" class="aud-aviso-btn js-zd-reintentar"><i class="fa fa-refresh"></i> Reintentar</button></div>');
+                    })
+                    .finally(function () { if (corte) clearTimeout(corte); });
+            }
+            // Una búsqueda por cédula puede traer muchos sobres: los 3 primeros se cargan solos y el
+            // resto a pedido (cada sobre son varias llamadas a la API de Zendesk).
+            document.querySelectorAll('.axc-zd-cont[data-sobre]').forEach(function (c, i) {
+                if (i < 3) cargar(c);
+                else estado(c, '<div class="aud-zd-cargando"><i class="fa fa-ticket"></i> <button type="button" class="aud-aviso-btn js-zd-reintentar">Ver la atención en Zendesk</button></div>');
+            });
+
+            document.addEventListener('click', function (e) {
+                var re = e.target.closest ? e.target.closest('.js-zd-reintentar') : null;
+                if (re) { cargar(re.closest('.axc-zd-cont')); return; }
+                // "Ver en Zendesk" de un aviso: baja al bloque de esa tarjeta y abre el ticket.
+                var z = e.target.closest ? e.target.closest('.js-abrir-zd') : null;
+                if (!z) return;
+                var card = z.closest('.axc-res'), t = z.getAttribute('data-zd-ticket'), dd = z.getAttribute('data-zd-destino');
+                // destino: la tarjeta pedida (los documentos que se pidieron) o, si no, el ticket
+                var sec = card ? ((dd && card.querySelector('#' + CSS.escape(dd))) || (t ? card.querySelector('#zd-t-' + t) : null)) : null;
+                var destino = sec || (card ? card.querySelector('.axc-zd-cont') : null);
+                if (!destino) return;
+                if (sec) {
+                    if (sec.tagName === 'DETAILS') sec.open = true;
+                    sec.classList.add('is-foco'); setTimeout(function () { sec.classList.remove('is-foco'); }, 2600);
+                }
+                destino.scrollIntoView({ block: 'start', behavior: 'smooth' });
+            });
+        })();
+
+        // ── Visor lateral: los documentos de Zendesk se ven JUNTO a la búsqueda (la página se corre a
+        //    la izquierda; el visor queda a la derecha, pegado arriba al hacer scroll) ──
+        (function () {
+            var split = document.getElementById('axcSplit'), panel = document.getElementById('axcVisor');
+            if (!split || !panel || !window.StPdfViewer) return;
+            var visor = null, KEY_W = 'axcVisorW';
+            function ancho(px) { split.style.setProperty('--axc-vw', px + 'px'); }
+            try { var w = parseInt(localStorage.getItem(KEY_W), 10); if (w > 0) ancho(w); } catch (e) {}
+            function refit() { try { window.dispatchEvent(new Event('resize')); } catch (e) {} }
+            function cerrar() {
+                split.classList.remove('con-visor'); panel.setAttribute('aria-hidden', 'true');
+                document.querySelectorAll('.aud-zd-adj-btn.is-active').forEach(function (x) { x.classList.remove('is-active'); });
+            }
+            document.addEventListener('click', function (e) {
+                var f = e.target.closest ? e.target.closest('.js-verfuente') : null;
+                if (!f) return;
+                e.preventDefault();
+                var abierto = split.classList.contains('con-visor');
+                split.classList.add('con-visor'); panel.setAttribute('aria-hidden', 'false');
+                document.getElementById('axcVisorTit').textContent = f.getAttribute('data-nombre') || 'Documento';
+                document.getElementById('axcVisorNueva').href = f.getAttribute('data-url');
+                document.querySelectorAll('.aud-zd-adj-btn.is-active').forEach(function (x) { x.classList.remove('is-active'); });
+                f.classList.add('is-active');
+                if (!visor) { var host = document.getElementById('axcVisorHost'); host.innerHTML = ''; visor = StPdfViewer.create(host, {}); }
+                // recién abierto el panel: se espera a que tome su ancho antes de maquetar el PDF
+                setTimeout(function () { visor.abrir({ url: f.getAttribute('data-url'), nombre: f.getAttribute('data-nombre') || 'documento.pdf' }); }, abierto ? 0 : 80);
+            });
+            document.getElementById('axcVisorCerrar').addEventListener('click', cerrar);
+            document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && split.classList.contains('con-visor')) cerrar(); });
+
+            // borde izquierdo: arrastrar para agrandar/achicar; doble clic: ancho inicial
+            var borde = document.getElementById('axcVisorBorde'), arr = false;
+            borde.addEventListener('mousedown', function (e) { arr = true; borde.classList.add('is-dragging'); document.body.classList.add('axc-resizing'); e.preventDefault(); });
+            document.addEventListener('mousemove', function (e) {
+                if (!arr) return;
+                var der = split.getBoundingClientRect().right;
+                var px = Math.max(380, Math.min(der - e.clientX, split.getBoundingClientRect().width - 420));  // la búsqueda no baja de 420 px
+                ancho(px);
+            });
+            document.addEventListener('mouseup', function () {
+                if (!arr) return;
+                arr = false; borde.classList.remove('is-dragging'); document.body.classList.remove('axc-resizing');
+                try { localStorage.setItem(KEY_W, parseInt(getComputedStyle(panel).width, 10)); } catch (e) {}
+                refit();
+            });
+            borde.addEventListener('dblclick', function () {
+                split.style.removeProperty('--axc-vw'); try { localStorage.removeItem(KEY_W); } catch (e) {}
+                refit();
+            });
+        })();
+    </script>
+    <script>
+        // ── Preparar el caso con progreso REAL: el servidor (AuditarStream) informa cada paso
+        //    por SSE con su detalle (cuántos documentos, cuál se leyó, quién es el paciente,
+        //    qué anexo se vinculó). Documentos y ficha van en paralelo, así que cada paso
+        //    lleva su propio estado. Sin streams en el navegador: POST clásico.
+        function axcAuditar(form) {
+            var ov = document.getElementById('axcGen');
+            var b = form.querySelector('button[type=submit]');
+            if (!ov || !window.fetch || !window.ReadableStream || !window.TextDecoder || !window.FormData) {
+                if (b) b.disabled = true;
+                return true;
+            }
+            if (b) b.disabled = true;
+            ov.classList.add('is-on');
+            var act = document.getElementById('axcGenAct');
+            var t0 = Date.now();
+            function paso(n, estado, texto) {
+                var li = ov.querySelector('.axc-gen-steps li[data-step="' + n + '"]');
+                if (!li) return;
+                li.classList.toggle('is-now', estado === 'now');
+                li.classList.toggle('is-done', estado === 'done');
+                var sub = li.querySelector('.axc-gen-sub');
+                if (sub && texto) sub.textContent = texto;
+            }
+            function reloj() { if (act) act.textContent = Math.round((Date.now() - t0) / 1000) + ' s'; }
+            window._axcTick = setInterval(reloj, 1000); reloj();
+            function fallo(msg) {
+                clearInterval(window._axcTick);
+                ov.classList.remove('is-on');
+                if (b) b.disabled = false;
+                alert('No se pudo preparar el caso: ' + msg);
+            }
+
+            fetch('@Url.Action("AuditarStream", "AuditoriaCasos", new { area = "Studio" })',
+                  { method: 'POST', body: new FormData(form), headers: { 'Accept': 'text/event-stream' } })
+            .then(function (res) {
+                if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+                var reader = res.body.getReader(), dec = new TextDecoder(), buf = '';
+                function evento(raw) {
+                    var ev = 'message', data = '';
+                    raw.split('\n').forEach(function (l) {
+                        if (l.indexOf('event:') === 0) ev = l.slice(6).trim();
+                        else if (l.indexOf('data:') === 0) data += l.slice(5).trim();
+                    });
+                    var d = {}; try { d = JSON.parse(data || '{}'); } catch (e) { }
+                    if (ev === 'paso') paso(d.paso, d.estado, d.texto);
+                    else if (ev === 'done') {
+                        clearInterval(window._axcTick);
+                        // Avisos (p. ej. un documento sin OCR) se muestran en el caso.
+                        try { if (d.avisos && d.avisos.length) sessionStorage.setItem('audAvisos', JSON.stringify(d.avisos)); } catch (e) { }
+                        location.assign(d.url);
+                    }
+                    else if (ev === 'error') fallo(d.mensaje || 'error');
+                }
+                return reader.read().then(function leer(r) {
+                    if (r.done) return;
+                    buf += dec.decode(r.value, { stream: true });
+                    var i; while ((i = buf.indexOf('\n\n')) >= 0) { evento(buf.slice(0, i)); buf = buf.slice(i + 2); }
+                    return reader.read().then(leer);
+                });
+            })
+            .catch(function (e) { fallo(e.message); });
+            return false;
+        }
+    </script>
+}

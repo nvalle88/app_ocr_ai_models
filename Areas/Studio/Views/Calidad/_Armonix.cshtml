@@ -1,0 +1,44 @@
+@model app_ocr_ai_models.Services.Calidad.TableroArmonixVM
+@{
+    string Pct(int a, int b) => b == 0 ? "—" : (a * 100.0 / b).ToString("0") + " %";
+    string Usd(decimal? v) => v == null ? "—" : v.Value.ToString("N2", System.Globalization.CultureInfo.GetCultureInfo("es-EC"));
+    var comparables = Model.Contraste.Where(c => c.Coincide != null).ToList();
+}
+<div class="st-card">
+    <div class="st-card-cab">
+        <i class="fa fa-balance-scale"></i><h2 class="st-card-tit">Frente a Armonix: cómo se liquidó cada sobre</h2>
+        @if (comparables.Count > 0)
+        {
+            <span class="st-chip" style="margin-left:auto">Coinciden @comparables.Count(c => c.Coincide == true) de @comparables.Count comparables (@Pct(comparables.Count(c => c.Coincide == true), comparables.Count))</span>
+        }
+    </div>
+    <div class="st-card-cuerpo cal-scroll">
+        @if (Model.ErrorArmonix != null) { <div class="aud-falta" style="margin-bottom:10px"><i class="fa fa-exclamation-triangle"></i> @Model.ErrorArmonix</div> }
+        @if (Model.Contraste.Count == 0)
+        {
+            <p class="st-card-sub">Sin dictámenes con número de sobre en el periodo.</p>
+        }
+        else
+        {
+            <table class="cal-tabla">
+                <thead><tr><th>Sobre</th><th>La IA dijo</th><th>Veredicto que manda</th><th>En Armonix</th><th class="num">Presentado</th><th class="num">Reconocido</th><th class="num">Pagado</th><th></th></tr></thead>
+                <tbody>
+                @foreach (var c in Model.Contraste.OrderBy(c => c.Coincide == false ? 0 : c.Coincide == null ? 2 : 1))
+                {
+                    <tr class="@(c.Coincide == false ? "is-no" : c.Coincide == true ? "is-ok" : null)">
+                        <td><a asp-controller="AuditoriaCasos" asp-action="Caso" asp-route-caseCode="@c.CaseCode">@c.Sobre</a></td>
+                        <td>@(c.VeredictoIa ?? "—")</td>
+                        <td>@(c.VeredictoFinal ?? "—")@(c.VeredictoFinal != c.VeredictoIa && c.VeredictoFinal != null ? " (revisor)" : "")</td>
+                        <td>@c.Armonix</td>
+                        <td class="num">@Usd(c.Presentado)</td>
+                        <td class="num">@Usd(c.Reconocido)</td>
+                        <td class="num">@Usd(c.Pagado)</td>
+                        <td>@(c.Coincide == true ? "✓" : c.Coincide == false ? "✗" : "")</td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+            <p class="cal-nota">«Aprobado» = se pagó todo lo presentado; «Pago parcial» = se pagó una parte (copago, deducible o algo no cubierto); «Negado» = no se pagó nada; «Sin liquidar» = el sobre aún no tiene reclamo (en trámite o devuelto). Si todavía no se paga, cuenta lo reconocido. Devolver y escalar no se comparan: Armonix no tiene su par.</p>
+        }
+    </div>
+</div>

@@ -3,6 +3,8 @@
     var rolesDisponibles = ViewBag.RolesDisponibles as List<Microsoft.AspNetCore.Identity.IdentityRole> ?? new();
     var rolesUsuario = ViewBag.RolesUsuario as IList<string> ?? new List<string>();
     bool esEdicion = ViewData["accion"]?.ToString() == "Edit";
+    // Con el ingreso de Salud encendido, el alta sale del directorio activo: sin contraseña.
+    bool conDirectorio = ViewBag.ConDirectorio as bool? ?? false;
 }
 
 @section Migas {
@@ -33,6 +35,24 @@
                 <fieldset>
                     <div asp-validation-summary="All" class="alert alert-danger" style="display:@(ViewData.ModelState.IsValid ? "none" : "block")"></div>
 
+                    @if (conDirectorio)
+                    {
+                        <legend><i class="fa fa-address-book-o"></i> Persona del directorio de Salud</legend>
+                        <section class="col col-sm-6">
+                            <label class="label">Usuario de red <span class="text-danger">*</span></label>
+                            <div style="display:flex; gap:8px;">
+                                <label class="input" style="flex:1;">
+                                    <i class="icon-append fa fa-user"></i>
+                                    <input type="text" id="adUsuario" value="@Model.UserName" placeholder="p. ej. nvalle" autocomplete="off" autocapitalize="none">
+                                </label>
+                                <button type="button" class="btn btn-default" id="adBuscar"><i class="fa fa-search"></i> Buscar en el directorio</button>
+                            </div>
+                            <input type="hidden" name="usuarioRed" id="adUsuarioRed">
+                            <div id="adResultado" class="note" style="margin-top:8px;">Escriba el usuario de red y búsquelo: el nombre y el correo salen del directorio. Entrará con su contraseña de red.</div>
+                        </section>
+                    }
+                    else
+                    {
                     <legend><i class="fa fa-envelope"></i> Credenciales</legend>
                     <section class="col col-sm-6">
                         <label class="label">Email <span class="text-danger">*</span></label>
@@ -62,6 +82,7 @@
                             </label>
                         </span>
                     </section>
+                    }
 
                     @if (rolesDisponibles.Count > 0)
                     {
@@ -83,7 +104,7 @@
                     }
                 </fieldset>
                 <footer>
-                    <button type="submit" class="btn btn-primary">
+                    <button type="submit" class="btn btn-primary" id="btnGuardar" @(conDirectorio ? "disabled" : "")>
                         <i class="fa fa-save"></i> Guardar
                     </button>
                     <a asp-action="Index" onclick="cargando()" class="btn btn-default">
@@ -97,7 +118,49 @@
 
 @section Scripts {
     <script>
-        document.getElementById('togglePwd').addEventListener('click', function () {
+        (function () {
+            var buscar = document.getElementById('adBuscar');
+            if (!buscar) return;
+            var entrada = document.getElementById('adUsuario'), oculto = document.getElementById('adUsuarioRed');
+            var res = document.getElementById('adResultado'), guardar = document.getElementById('btnGuardar');
+            function fila(etq, valor) {
+                var d = document.createElement('div');
+                var b = document.createElement('b'); b.textContent = etq + ': ';
+                d.appendChild(b); d.appendChild(document.createTextNode(valor || '—'));
+                return d;
+            }
+            function buscarAhora() {
+                var u = entrada.value.trim();
+                oculto.value = ''; guardar.disabled = true;
+                if (!u) { res.textContent = 'Escriba el usuario de red.'; return; }
+                buscar.disabled = true; res.textContent = 'Buscando en el directorio…';
+                fetch('@Url.Action("BuscarEnDirectorio")?usuario=' + encodeURIComponent(u), { headers: { 'Accept': 'application/json' } })
+                    .then(function (r) { return r.json(); })
+                    .then(function (p) {
+                        res.innerHTML = '';
+                        if (!p.ok) { res.textContent = p.mensaje || 'No se encontró.'; return; }
+                        res.appendChild(fila('Nombre', p.nombreCompleto));
+                        res.appendChild(fila('Usuario', p.usuario));
+                        res.appendChild(fila('Correo', p.correo));
+                        res.appendChild(fila('Cargo', [p.cargo, p.departamento].filter(Boolean).join(' · ')));
+                        if (p.yaRegistrado) {
+                            var a = document.createElement('a');
+                            a.href = '@Url.Action("Manage")?id=' + encodeURIComponent(p.idExistente);
+                            a.textContent = 'Ya está registrado en Nexus: editar sus roles';
+                            res.appendChild(a);
+                            return;
+                        }
+                        oculto.value = p.usuario; guardar.disabled = false;
+                    })
+                    .catch(function () { res.textContent = 'El directorio no respondió. Inténtelo de nuevo.'; })
+                    .then(function () { buscar.disabled = false; });
+            }
+            buscar.addEventListener('click', buscarAhora);
+            entrada.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); buscarAhora(); } });
+            entrada.addEventListener('input', function () { oculto.value = ''; guardar.disabled = true; });
+        })();
+        var pwdToggle = document.getElementById('togglePwd');
+        if (pwdToggle) pwdToggle.addEventListener('click', function () {
             var input = document.getElementById('pwdInput');
             if (input.type === 'password') {
                 input.type = 'text';

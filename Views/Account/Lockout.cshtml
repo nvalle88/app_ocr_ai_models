@@ -1,8 +1,16 @@
-﻿@{
-    ViewData["Title"] = "Locked out";
+@{
+    ViewData["Title"] = "Cuenta bloqueada";
 }
+<style>
+    .nx-bloqueo { max-width: 520px; margin: 64px auto; padding: 0 16px; text-align: center; }
+    .nx-bloqueo > .fa { font-size: 42px; opacity: .55; }
+    .nx-bloqueo h1 { margin: 14px 0 8px; font-size: 24px; font-weight: 700; }
+    .nx-bloqueo p { margin: 0 0 22px; font-size: 14.5px; line-height: 1.55; opacity: .85; }
+</style>
 
-<header>
-    <h2 class="text-danger">@ViewData["Title"]</h2>
-    <p class="text-danger">This account has been locked out, please try again later.</p>
-</header>
+<div class="nx-bloqueo">
+    <i class="fa fa-clock-o txt-color-blueDark" aria-hidden="true"></i>
+    <h1 class="txt-color-blueDark">Cuenta bloqueada por unos minutos</h1>
+    <p>Hubo demasiados intentos de ingreso con una contraseña equivocada. Espere unos minutos e inténtelo de nuevo.</p>
+    <a class="btn btn-primary" asp-controller="Account" asp-action="Login"><i class="fa fa-sign-in"></i> Volver al ingreso</a>
+</div>

@@ -1,4 +1,4 @@
-#region Using
+﻿#region Using
 
 using System.Security.Claims;
 using app_ocr_ai_models.Extensions;
@@ -28,8 +28,18 @@ namespace app_ocr_ai_models.Controllers
         [TempData]
         public string ErrorMessage { get; set; }
 
-        public AccountController(UserManager<IdentityUser> userManager, SignInManager<IdentityUser> signInManager, IEmailSender emailSender, ILogger<AccountController> logger)
+        private readonly app_ocr_ai_models.Services.Seguridad.ILoginSaludsaService? _loginSaludsa;
+        private readonly Microsoft.Extensions.Configuration.IConfiguration? _config;
+        private readonly app_ocr_ai_models.Services.Seguridad.IntentosIngreso? _intentos;
+        private readonly app_ocr_ai_models.Services.Seguridad.BitacoraSeguridadService? _bitacora;
+
+        public AccountController(UserManager<IdentityUser> userManager, SignInManager<IdentityUser> signInManager, IEmailSender emailSender, ILogger<AccountController> logger,
+                                 app_ocr_ai_models.Services.Seguridad.ILoginSaludsaService? loginSaludsa = null,
+                                 Microsoft.Extensions.Configuration.IConfiguration? config = null,
+                                 app_ocr_ai_models.Services.Seguridad.IntentosIngreso? intentos = null,
+                                 app_ocr_ai_models.Services.Seguridad.BitacoraSeguridadService? bitacora = null)
         {
+            _loginSaludsa = loginSaludsa; _config = config; _intentos = intentos; _bitacora = bitacora;
             _userManager = userManager;
             _signInManager = signInManager;
             _emailSender = emailSender;
@@ -44,6 +54,7 @@ namespace app_ocr_ai_models.Controllers
             await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
 
             ViewData["ReturnUrl"] = returnUrl;
+            ViewBag.LoginSaludsa = _loginSaludsa?.Habilitado == true;
             return View();
         }
 
@@ -53,6 +64,17 @@ namespace app_ocr_ai_models.Controllers
         public async Task<IActionResult> Login(LoginViewModel model, string returnUrl = null)
         {
             ViewData["ReturnUrl"] = returnUrl;
+            ViewBag.LoginSaludsa = _loginSaludsa?.Habilitado == true;
+            // Apagado el ingreso de Salud, se sigue entrando con un correo, como siempre.
+            if (_loginSaludsa?.Habilitado != true && !new System.ComponentModel.DataAnnotations.EmailAddressAttribute().IsValid(model?.Email))
+                ModelState.AddModelError(nameof(LoginViewModel.Email), "The Email field is not a valid e-mail address.");
+
+            // Con el ingreso de Salud encendido, el usuario de red (o su correo de Salud)
+            // se valida contra Armonix, como en Genia. Una cuenta con otro dominio sigue
+            // entrando con su contraseña de Nexus: es la de emergencia si el AD no contesta.
+            if (ModelState.IsValid && _loginSaludsa?.Habilitado == true && EsUsuarioDeSalud(model.Email))
+                return await LoginSaludsaAsync(model, returnUrl);
+
             if (ModelState.IsValid)
             {
                 // This doesn't count login failures towards account lockout
@@ -83,6 +105,104 @@ namespace app_ocr_ai_models.Controllers
 
             // If we got this far, something failed, redisplay form
             return View(model);
+        }
+
+        private static bool EsUsuarioDeSalud(string? usuario)
+        {
+            var u = (usuario ?? string.Empty).Trim();
+            return !u.Contains('@') || u.EndsWith("@saludsa.com.ec", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Entrar con el usuario de red. La cuenta de Nexus la registra antes el administrador,
+        /// buscando a la persona en el directorio (Seguridad › Usuarios) y dándole un rol. Los de
+        /// Autenticacion:Saludsa:Administradores se crean al entrar como Administrador de
+        /// arranque, para que alguien pueda registrar a los demás.
+        ///
+        /// Primero se mira lo que Nexus ya sabe (que la cuenta exista, esté activa y tenga rol):
+        /// a quien no tiene acceso no se le manda la contraseña a ninguna parte ni se le gastan
+        /// intentos de su cuenta de red. A la pantalla le llega siempre el mismo mensaje, para no
+        /// decir qué cuentas existen; el motivo real queda en la bitácora.
+        /// </summary>
+        private async Task<IActionResult> LoginSaludsaAsync(LoginViewModel model, string? returnUrl)
+        {
+            const string Rechazo = "Usuario o contraseña incorrectos, o su usuario no tiene acceso a Nexus.";
+            const string Entidad = "Usuario";
+            var usuario = app_ocr_ai_models.Services.Seguridad.LoginSaludsaService.Normalizar(model.Email);
+            var ip = app_ocr_ai_models.Services.Seguridad.IntentosIngreso.IpDe(HttpContext);
+
+            async Task<IActionResult> Rechazar(string motivo, bool cuenta = true)
+            {
+                if (cuenta) _intentos?.Fallo(usuario, ip);
+                if (_bitacora != null)
+                    await _bitacora.RegistrarAsync(app_ocr_ai_models.Services.Seguridad.AccionSeguridad.IngresoRechazado,
+                                                   Entidad, usuario, new { motivo }, usuario);
+                ModelState.AddModelError(string.Empty, Rechazo);
+                return View(model);
+            }
+
+            if (_intentos?.Bloqueado(usuario, ip) == true)
+            {
+                if (_bitacora != null)
+                    await _bitacora.RegistrarAsync(app_ocr_ai_models.Services.Seguridad.AccionSeguridad.IngresoEnEspera, Entidad, usuario, null, usuario);
+                ModelState.AddModelError(string.Empty, "Demasiados intentos fallidos. Espere 15 minutos e inténtelo de nuevo.");
+                return View(model);
+            }
+
+            var arranque = (_config?["Autenticacion:Saludsa:Administradores"] ?? string.Empty)
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(app_ocr_ai_models.Services.Seguridad.LoginSaludsaService.Normalizar);
+            var esArranque = arranque.Contains(usuario, StringComparer.OrdinalIgnoreCase);
+
+            var correo = $"{usuario}@saludsa.com.ec";
+            var user = await _userManager.FindByNameAsync(usuario) ?? await _userManager.FindByEmailAsync(correo);
+            if (user == null && !esArranque) return await Rechazar("no está registrado en Nexus");
+            if (user != null && await _userManager.IsLockedOutAsync(user)) return await Rechazar("su cuenta de Nexus está desactivada");
+            if (user != null && !esArranque && (await _userManager.GetRolesAsync(user)).Count == 0) return await Rechazar("no tiene rol en Nexus");
+
+            app_ocr_ai_models.Services.Seguridad.ValidacionSaludsa v;
+            try { v = await _loginSaludsa!.ValidarAsync(usuario, model.Password, HttpContext.RequestAborted); }
+            catch (InvalidOperationException ex)
+            {
+                // El servicio no contestó: no es culpa de la persona y no cuenta como intento.
+                ModelState.AddModelError(string.Empty, ex.Message);
+                return View(model);
+            }
+            if (!v.Valida) return await Rechazar(v.Motivo ?? "credenciales rechazadas");
+            var persona = v.Persona!;
+
+            if (user == null)
+            {
+                // Solo el administrador de arranque se crea al entrar: alguien tiene que poder registrar a los demás.
+                user = new IdentityUser { UserName = usuario, Email = correo, EmailConfirmed = true };
+                var creado = await _userManager.CreateAsync(user);
+                if (!creado.Succeeded) return await Rechazar("no se pudo crear la cuenta de arranque", cuenta: false);
+                if (_bitacora != null)
+                    await _bitacora.RegistrarAsync(app_ocr_ai_models.Services.Seguridad.AccionSeguridad.AltaUsuario, Entidad, usuario,
+                                                   new { origen = "administrador de arranque" }, usuario);
+            }
+
+            // El nombre completo de Salud, para enseñarlo en pantalla y en la bitácora.
+            var claims = await _userManager.GetClaimsAsync(user);
+            var viejo = claims.FirstOrDefault(c => c.Type == app_ocr_ai_models.Services.Seguridad.SeguridadNexus.ClaimNombre);
+            var traeNombre = !string.Equals(persona.NombreCompleto, persona.Usuario, StringComparison.OrdinalIgnoreCase);
+            if (traeNombre && viejo?.Value != persona.NombreCompleto)
+            {
+                if (viejo != null) await _userManager.RemoveClaimAsync(user, viejo);
+                await _userManager.AddClaimAsync(user, new Claim(app_ocr_ai_models.Services.Seguridad.SeguridadNexus.ClaimNombre, persona.NombreCompleto));
+            }
+
+            if (esArranque
+                && !await _userManager.IsInRoleAsync(user, app_ocr_ai_models.Services.Seguridad.AccesoCasos.RolAdministrador))
+                await _userManager.AddToRoleAsync(user, app_ocr_ai_models.Services.Seguridad.AccesoCasos.RolAdministrador);
+
+            _intentos?.Exito(usuario);
+            await _signInManager.SignInAsync(user, isPersistent: false);
+            _logger.LogInformation("Ingreso con usuario de Salud: {Usuario}.", usuario);
+            if (_bitacora != null)
+                await _bitacora.RegistrarAsync(app_ocr_ai_models.Services.Seguridad.AccionSeguridad.Ingreso, Entidad, usuario, null, usuario);
+            this.TempData["Mensaje"] = $"{Mensaje.MessaggeOK}| Bienvenido {(traeNombre ? persona.NombreCompleto : viejo?.Value ?? persona.Usuario)}";
+            return RedirectToLocal(returnUrl);
         }
 
         [HttpGet]
@@ -199,50 +319,15 @@ namespace app_ocr_ai_models.Controllers
             return View();
         }
 
+        // Nexus no tiene autorregistro: las cuentas las crea el Administrador en Usuarios.
         [HttpGet]
         [AllowAnonymous]
-        public IActionResult Register(string returnUrl = null)
-        {
-            ViewData["ReturnUrl"] = returnUrl;
-            return View();
-        }
+        public IActionResult Register(string returnUrl = null) => NotFound();
 
         [HttpPost]
         [AllowAnonymous]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> Register(RegisterViewModel model, string returnUrl = null)
-        {
-            ViewData["ReturnUrl"] = returnUrl;
-
-            if (!ModelState.IsValid)
-                return View(model);
-
-            var user = new IdentityUser
-            {
-                UserName = model.Email,
-                Email = model.Email
-            };
-
-            var result = await _userManager.CreateAsync(user, model.Password);
-
-            if (result.Succeeded)
-            {
-                _logger.LogInformation("User created a new account with password.");
-
-                var code = await _userManager.GenerateEmailConfirmationTokenAsync(user);
-                var callbackUrl = Url.EmailConfirmationLink(user.Id, code, Request.Scheme);
-                await _emailSender.SendEmailConfirmationAsync(model.Email, callbackUrl);
-
-                await _signInManager.SignInAsync(user, isPersistent: false);
-                _logger.LogInformation("User created a new account with password.");
-                return RedirectToLocal(returnUrl);
-            }
-
-            AddErrors(result);
-
-            // If we got this far, something failed, redisplay form
-            return View(model);
-        }
+        public IActionResult Register(RegisterViewModel model, string returnUrl = null) => NotFound();
 
         [HttpGet]
         public async Task<IActionResult> Logout()

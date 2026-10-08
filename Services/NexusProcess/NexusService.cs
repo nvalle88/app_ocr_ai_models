@@ -829,8 +829,34 @@ public class NexusService : INexusService
 
         await EnsureInitializedAsync();
 
-        var ocrTasks = files.Select(f =>
-            ProcessFileAsync(f, _ocrSetting!, _blobCfg!, _docClient!, timeoutMilliseconds: 90000));
+        // En paralelo, pero con tope.
+        //
+        // Antes era un Task.WhenAll sobre TODOS los ficheros a la vez. Con una
+        // tanda de 20 fotos de movil son 20 llamadas simultaneas a Document
+        // Intelligence -que responde 429 y ahi no hay reintento- y los 20
+        // ficheros vivos en memoria a la vez: llegan ya en base64 desde el
+        // controlador, o sea ~1,37 veces su tamaño, unos 130 MB para 20x5 MB.
+        //
+        // Cuatro a la vez conserva casi toda la ganancia -el cuello es la espera
+        // del servicio, no la CPU- y acota el pico. El SemaphoreSlim se libera
+        // en finally para que un fichero que reviente no deje el hueco cerrado y
+        // cuelgue a los que esperan.
+        const int aLaVez = 4;
+        using var turno = new SemaphoreSlim(aLaVez, aLaVez);
+
+        var ocrTasks = files.Select(async f =>
+        {
+            await turno.WaitAsync();
+            try
+            {
+                return await ProcessFileAsync(f, _ocrSetting!, _blobCfg!, _docClient!,
+                                              timeoutMilliseconds: 90000);
+            }
+            finally
+            {
+                turno.Release();
+            }
+        });
 
         var ocrResults = await Task.WhenAll(ocrTasks);
         var now = DateTime.UtcNow;
@@ -875,10 +901,16 @@ public class NexusService : INexusService
                 return (Url: blobUrl, Text: directText, OriginalName: originalName);
             }
 
+            // Al OCR van los BYTES, no la URL del blob. Con la URL, Document Intelligence tiene que
+            // descargar el archivo y eso solo funciona si el contenedor es público: el de web-nexus
+            // lo es, el de web-nexus-aud (`nexus-aud`) no —y no debe serlo: son documentos médicos—,
+            // así que en esa app toda subida desde el portal del afiliado fallaba. Es la misma
+            // corrección que ya tenía OcrIngestService.
+            var bytes = await BytesDelArchivoAsync(file, blobUrl, blobCfg, cts.Token);
             var operation = await clientOcr.AnalyzeDocumentAsync(
                 WaitUntil.Completed,
                 ocrSetting.ModelId,
-                new Uri(blobUrl),
+                BinaryData.FromBytes(bytes),
                 cancellationToken: cts.Token);
 
             await SaveArtifactBestEffortAsync(
@@ -892,6 +924,25 @@ public class NexusService : INexusService
         {
             throw new TimeoutException($"El procesamiento del archivo superó el tiempo límite de {timeoutMilliseconds} ms.");
         }
+    }
+
+    /// <summary>
+    /// Los bytes del archivo para el OCR: los que vinieron en el pedido (Base64) o, si llegó por
+    /// URL, los del blob recién subido, leído con las credenciales del contenedor (que es privado).
+    /// </summary>
+    private static async Task<byte[]> BytesDelArchivoAsync(OcrFile file, string blobUrl, AzureBlobConf blobCfg, CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(file.Content))
+        {
+            try { return Convert.FromBase64String(file.Content); }
+            catch (FormatException) { throw new NegocioException("Content no es Base64 válido."); }
+        }
+        var blobName = new BlobUriBuilder(new Uri(blobUrl)).BlobName;
+        var blob = new BlobServiceClient(blobCfg.ConnectionString)
+            .GetBlobContainerClient(blobCfg.ContainerName)
+            .GetBlobClient(blobName);
+        var descarga = await blob.DownloadContentAsync(ct);
+        return descarga.Value.Content.ToArray();
     }
 
     private async Task<(string Url, string Text, string OriginalName)> ProcessFileAsync(

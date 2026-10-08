@@ -1,0 +1,196 @@
+@*
+    REQ-019 — Layout del Área Studio (Nexus IA).
+    -------------------------------------------------------------------
+    Antes: este archivo era un layout completo (<html>/<head>/<body>) con
+    un <style> ad-hoc, por lo que Studio perdía el "chrome" de Nexus
+    (header con logo, skin, menú) y se veía como otra aplicación pegada.
+
+    Ahora: es un WRAPPER delgado sobre el layout base de Nexus. Así el
+    Área hereda el header/logo Saludsa, el skin smart-style-4 y los
+    scripts globales, y se ve como el resto del producto.
+
+    - Carga studio.css (el sistema de diseño propio del Área) en TODAS
+      las vistas del Área, más lo que cada vista defina en @@section Styles.
+    - Muestra de forma centralizada TempData["Error"] (errores de flujo
+      que llegan por RedirectToAction).
+    - Reenvía @@section Scripts de la vista hija al layout base
+      (necesario para el chat SSE y el "adjuntar documentos" del Caso).
+*@
+@inject app_ocr_ai_models.Services.Seguridad.MenuNexus Menu
+@{
+    Layout = "~/Views/Shared/_Layout.cshtml";
+}
+
+@* Alerta compartida del Área: errores de flujo propagados por TempData. *@
+@if (TempData["Error"] != null)
+{
+    <div class="alert alert-danger studio-alert">
+        <i class="fa fa-exclamation-triangle"></i>&nbsp; @TempData["Error"]
+    </div>
+}
+
+@*
+    REQ-020 — Los dos roles del Studio, en todas las pantallas del Area.
+
+    El auditor de Saludsa revisa lo que llega; el afiliado presenta lo suyo. Es
+    la misma maquinaria contada en dos idiomas y desde aqui se pasa de una a
+    otra. Vive en el layout y no en cada vista porque, repetido en ocho sitios,
+    dentro de un mes habria pantallas sin el — que es exactamente lo que paso
+    cuando solo estaba en la bandeja.
+
+    Dentro de los iframes del caso no se pinta: saldria repetido en cada pestana.
+*@
+@{
+    var _rolEmbed = (ViewData["Embed"] as bool?) == true;
+    var _rolCtrl  = ViewContext.RouteData.Values["controller"]?.ToString() ?? "";
+
+    // La Auditoría de Casos es el trabajo principal; los demás módulos viven en
+    // "Más módulos" para no competir con ella (pedido del 28-sep: los otros van
+    // en otro menú).
+    var _rolActivo = string.Equals(_rolCtrl, "AuditoriaCasos", StringComparison.OrdinalIgnoreCase) ? "casos"
+                   : string.Equals(_rolCtrl, "Anexos", StringComparison.OrdinalIgnoreCase)         ? "anexos"
+                   : string.Equals(_rolCtrl, "Cliente", StringComparison.OrdinalIgnoreCase)        ? "cli"
+                   : string.Equals(_rolCtrl, "ChatCliente", StringComparison.OrdinalIgnoreCase)    ? "chat"
+                   // Seguridad no es un módulo de la barra: ninguno queda marcado.
+                   : string.Equals(_rolCtrl, "Seguridad", StringComparison.OrdinalIgnoreCase)      ? "seg"
+                   : string.Equals(_rolCtrl, "Calidad", StringComparison.OrdinalIgnoreCase)        ? "cal"
+                   : "aud";
+    var _enMas = _rolActivo is "aud" or "cli" or "chat" or "cal";
+
+    // Lo que el rol de cada uno permite (apagado el ingreso de Salud, todo).
+    var _veCasos  = Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.AuditoriaCasos);
+    var _veAnexos = Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.BibliotecaVer, app_ocr_ai_models.Services.Seguridad.Funcionalidades.BibliotecaAdmin);
+    var _veSobres = Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.Sobres);
+    var _vePortal = Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.PortalAfiliado);
+    var _veChat   = Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.ConsultaAfiliado);
+    var _veCalidad = Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.Calidad);
+    var _veMas    = _veSobres || _vePortal || _veChat || _veCalidad;
+}
+@if (!_rolEmbed)
+{
+    <div class="st-rol">
+        @* ── Principal: la Auditoría de Casos y su biblioteca ── *@
+        @if (!_veCasos) { }
+        else if (_rolActivo == "casos")
+        { <span class="st-rol-op is-activa"><i class="fa fa-stethoscope"></i> Auditoría de Casos</span> }
+        else
+        { <a class="st-rol-op" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Index"><i class="fa fa-stethoscope"></i> Auditoría de Casos</a> }
+
+        @if (!_veAnexos) { }
+        else if (_rolActivo == "anexos")
+        { <span class="st-rol-op is-activa"><i class="fa fa-book"></i> Biblioteca de anexos</span> }
+        else
+        { <a class="st-rol-op" asp-area="Studio" asp-controller="Anexos" asp-action="Index"><i class="fa fa-book"></i> Biblioteca de anexos</a> }
+
+        @* ── Secundario: los demás módulos, en su propio menú. Si el activo está
+             aquí dentro, el botón muestra su nombre (sin desplegar el menú). ── *@
+        @{
+            var _masLabel = _rolActivo == "aud" ? "Bandeja de sobres"
+                          : _rolActivo == "cli" ? "Portal del afiliado"
+                          : _rolActivo == "chat" ? "Consulta del afiliado"
+                          : _rolActivo == "cal" ? "Calidad de dictámenes"
+                          : "Más módulos";
+            var _masIcono = _rolActivo == "aud" ? "fa-inbox"
+                          : _rolActivo == "cli" ? "fa-user"
+                          : _rolActivo == "chat" ? "fa-comments"
+                          : _rolActivo == "cal" ? "fa-line-chart"
+                          : "fa-th-large";
+        }
+        @if (_veMas)
+        {
+        <details class="st-mas">
+            <summary class="st-rol-op @(_enMas ? "is-activa" : null)">
+                <i class="fa @_masIcono"></i> @_masLabel <i class="fa fa-angle-down st-mas-caret"></i>
+            </summary>
+            <div class="st-mas-menu">
+                @if (!_veSobres) { }
+                else if (_rolActivo == "aud")
+                { <span class="st-mas-op is-activa"><i class="fa fa-inbox"></i> Bandeja de sobres</span> }
+                else
+                { <a class="st-mas-op" asp-area="Studio" asp-controller="Sobres" asp-action="Index"><i class="fa fa-inbox"></i> Bandeja de sobres</a> }
+
+                @if (!_vePortal) { }
+                else if (_rolActivo == "cli")
+                { <span class="st-mas-op is-activa"><i class="fa fa-user"></i> Portal del afiliado</span> }
+                else
+                { <a class="st-mas-op" asp-area="Studio" asp-controller="Cliente" asp-action="Index"><i class="fa fa-user"></i> Portal del afiliado</a> }
+
+                @if (!_veChat) { }
+                else if (_rolActivo == "chat")
+                { <span class="st-mas-op is-activa"><i class="fa fa-comments"></i> Consulta del afiliado</span> }
+                else
+                { <a class="st-mas-op" asp-area="Studio" asp-controller="ChatCliente" asp-action="Index"><i class="fa fa-comments"></i> Consulta del afiliado</a> }
+
+                @if (!_veCalidad) { }
+                else if (_rolActivo == "cal")
+                { <span class="st-mas-op is-activa"><i class="fa fa-line-chart"></i> Calidad de dictámenes</span> }
+                else
+                { <a class="st-mas-op" asp-area="Studio" asp-controller="Calidad" asp-action="Index"><i class="fa fa-line-chart"></i> Calidad de dictámenes</a> }
+            </div>
+        </details>
+        }
+    </div>
+
+    <style>
+        /* "Más módulos": desplegable sin JS (details/summary), mismo lenguaje de pills. */
+        .st-mas { position: relative; display: inline-block; }
+        .st-mas > summary { list-style: none; cursor: pointer; user-select: none; }
+        .st-mas > summary::-webkit-details-marker { display: none; }
+        .st-mas-caret { margin-left: 4px; opacity: .7; transition: transform .15s; }
+        .st-mas[open] .st-mas-caret { transform: rotate(180deg); }
+        .st-mas-menu {
+            position: absolute; z-index: 60; top: calc(100% + 6px); left: 0; min-width: 230px;
+            background: #fff; border: 1px solid #dde3ec; border-radius: 10px;
+            box-shadow: 0 14px 34px -12px rgba(0,26,77,.35); padding: 6px;
+        }
+        .st-mas-op {
+            display: flex; align-items: center; gap: 9px; border-radius: 7px;
+            padding: 8px 11px; font-size: 12.5px; color: #1f2733; text-decoration: none;
+        }
+        .st-mas-op .fa { width: 15px; text-align: center; color: #0057c8; }
+        .st-mas-op:hover { background: #eaf0fb; color: #002F87; text-decoration: none; }
+        .st-mas-op.is-activa { background: #eaf0fb; color: #002F87; font-weight: 700; }
+    </style>
+    <script>
+        // El desplegable se cierra al hacer clic fuera (details no lo hace solo).
+        (function () {
+            document.addEventListener('click', function (e) {
+                document.querySelectorAll('details.st-mas[open]').forEach(function (d) {
+                    if (!d.contains(e.target)) d.removeAttribute('open');
+                });
+            });
+        })();
+    </script>
+}
+
+@RenderBody()
+
+@* studio.css siempre, + reenvío de la sección Styles que defina la vista. *@
+@section Styles {
+    <link rel="stylesheet" href="~/css/app/studio.css" asp-append-version="true" />
+    @* st-portal.css trae el conmutador de rol y las pantallas del afiliado. *@
+    <link rel="stylesheet" href="~/css/app/st-portal.css" asp-append-version="true" />
+    @* El overlay de progreso: sirve a las dos caras, auditor y cliente. *@
+    <link rel="stylesheet" href="~/css/app/st-progreso.css" asp-append-version="true" />
+    @await RenderSectionAsync("Styles", required: false)
+}
+
+@* Reenvía la sección Scripts de la vista hija (Chat SSE, Caso adjuntar/visor). *@
+@section Scripts {
+    @await RenderSectionAsync("Scripts", required: false)
+
+    <script>
+        // ── REQ-019: apagar el overlay de carga DEL PADRE ──────────────────
+        // Las pestañas del workspace viven en un iframe y muestran el spinner
+        // sobre la página padre (window.parent.mostrarLoadingPanel). Al terminar
+        // el POST el iframe se recarga, pero el padre NO: sin esto el "Cargando…"
+        // se queda pegado para siempre. Se apaga cuando la vista embebida termina.
+        (function () {
+            try {
+                if (window.parent && window.parent !== window && window.parent.jQuery) {
+                    window.parent.jQuery('#content').waitMe('hide');
+                }
+            } catch (e) { /* distinto origen: no hay nada que apagar */ }
+        })();
+    </script>
+}

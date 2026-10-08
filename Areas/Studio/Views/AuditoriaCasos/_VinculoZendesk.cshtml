@@ -1,0 +1,184 @@
+@using app_ocr_ai_models.Services
+@using app_ocr_ai_models.Services.Sobres
+@model VinculoZendeskVM
+@{
+    // Atención en Zendesk del sobre, en el orden en que el auditor la lee:
+    //   1) ESTE REEMBOLSO: su ticket (y si se pidieron documentos, qué y qué llegó).
+    //   2) El reembolso que COMPLETA (broker), con por qué se devolvió.
+    //   3) TICKETS RELACIONADOS: los que su atención nombra, cada uno con qué ES y por qué se relaciona.
+    // Las NOTAS INTERNAS se muestran (lo ve el auditor, no el afiliado) y se distinguen de lo público.
+    var v = Model.Vinculo;
+    string Fecha(string? iso) => HoraEcuador.Texto(iso);
+
+    void Ticket(string titulo, TicketZendesk? t, bool abierto, string? porQue = null)
+    {
+        if (t == null) return;
+        <details class="aud-zd-ticket" id="zd-t-@t.Id" open="@abierto">
+            <summary>
+                <span class="aud-zd-ticket-tit"><b>@titulo</b> <span class="aud-zd-num">#@t.Id</span>
+                    @if (!string.IsNullOrWhiteSpace(t.Asunto)) { <small class="aud-zd-asunto">@t.Asunto</small> }
+                    @if (!string.IsNullOrWhiteSpace(porQue)) { <small class="aud-zd-porque"><i class="fa fa-quote-left"></i> @porQue</small> }
+                </span>
+                @if (t.Error == null)
+                {
+                    <span class="aud-zd-estado est-@(t.Estado ?? "x")">@(t.EstadoSignifica ?? t.Estado)</span>
+                }
+            </summary>
+            @if (t.Error != null)
+            {
+                <div class="aud-zd-err"><i class="fa fa-exclamation-triangle"></i> @t.Error</div>
+            }
+            else
+            {
+                <div class="aud-zd-sub">Último movimiento @Fecha(t.Actualizado) · @t.Comentarios.Count comentario(s) recientes</div>
+                @if (!t.Comentarios.Any())
+                {
+                    <div class="aud-zd-sub">El ticket no tiene comentarios.</div>
+                }
+                else
+                {
+                    @* Más reciente primero: el motivo de una devolución suele ser lo último que se escribió. *@
+                    <ul class="aud-zd-coms">
+                        @foreach (var c in Enumerable.Reverse(t.Comentarios))
+                        {
+                            <li class="aud-zd-com @(c.Publico ? "is-pub" : "is-int")">
+                                <div class="aud-zd-com-head">
+                                    @if (c.Publico) { <span class="aud-zd-tipo"><i class="fa fa-globe"></i> Público</span> }
+                                    else { <span class="aud-zd-tipo"><i class="fa fa-lock"></i> Nota interna</span> }
+                                    <span class="aud-zd-autor">@(c.Autor ?? "—")@(c.DelAfiliado ? " (afiliado)" : "")</span>
+                                    <span class="aud-zd-fecha">@Fecha(c.Cuando)</span>
+                                </div>
+                                <div class="aud-zd-txt">@c.Texto</div>
+                                @if (c.Adjuntos > 0) { <div class="aud-zd-com-adj"><i class="fa fa-paperclip"></i> @c.Adjuntos documento(s) adjunto(s)</div> }
+                            </li>
+                        }
+                    </ul>
+                }
+            }
+            @if (t.Adjuntos.Any() && v != null)
+            {
+                @* Documentos del ticket: se abren A PEDIDO, pasando por Nexus (token del lado servidor),
+                   en el visor de la misma pantalla. Lo que no es PDF ni imagen se descarga. *@
+                <div class="aud-zd-adj">
+                    <div class="aud-zd-adj-tit"><i class="fa fa-paperclip"></i> Documentos en este ticket (@t.Adjuntos.Count)</div>
+                    @foreach (var a in t.Adjuntos)
+                    {
+                        var url = Url.Action("AdjuntoZendesk", "AuditoriaCasos", new { area = "Studio", numeroSobre = v.NumeroSobre, ticket = t.Id, adjunto = a.Id });
+                        var nombre = a.Nombre ?? $"adjunto-{a.Id}";
+                        var visible = (a.Tipo ?? "").StartsWith("image/") || nombre.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
+                        // el visor decide PDF o imagen por la extensión: a una imagen sin extensión se le pone una
+                        var nombreVisor = visible && !System.IO.Path.HasExtension(nombre) ? nombre + ".jpg" : nombre;
+                        var kb = a.Tamano > 0 ? (a.Tamano >= 1024 * 1024 ? $"{a.Tamano / 1048576.0:0.0} MB" : $"{Math.Max(1, a.Tamano / 1024)} KB") : "";
+                        if (visible)
+                        {
+                            <button type="button" class="aud-zd-adj-btn js-verfuente js-zd-adj" data-url="@url" data-nombre="@nombreVisor" data-tamano="@a.Tamano" title="@nombre · @Fecha(a.Cuando)"><i class="fa @(nombre.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? "fa-file-pdf-o" : "fa-file-image-o")"></i><span>@nombre</span><small>@kb</small></button>
+                        }
+                        else
+                        {
+                            <a class="aud-zd-adj-btn" href="@url" target="_blank" rel="noopener" title="Descargar · @Fecha(a.Cuando)"><i class="fa fa-download"></i><span>@nombre</span><small>@kb</small></a>
+                        }
+                    }
+                </div>
+            }
+            @if (!string.IsNullOrEmpty(t.Url))
+            {
+                <a class="aud-zd-link" href="@t.Url" target="_blank" rel="noopener"><i class="fa fa-external-link"></i> Abrir en Zendesk</a>
+            }
+        </details>
+    }
+}
+<div class="aud-zd @(Model.SinBanner ? "is-busqueda" : "")" data-refrescado="@(Model.Refrescado ? "1" : "0")"
+     data-completa="@(v?.CompletaAnterior == true ? "1" : "0")" data-aviso="@(v?.TieneAviso == true ? "1" : "0")">
+    <div class="aud-zd-head">
+        @if (!Model.EnVisor) { <span class="aud-zd-head-tit"><i class="fa fa-ticket"></i> Atención en Zendesk</span> }
+        else { <span></span> }
+        <small class="aud-zd-cuando" id="@(Model.EnVisor ? "audZdCuando" : null)">@(v?.ConsultadoEn is DateTime cu ? "consultado " + HoraEcuador.DeUtc(cu).ToString("dd/MM HH:mm") : "")</small>
+    </div>
+
+    @if (v == null)
+    {
+        <div class="aud-zd-sub">@(Model.Refrescado ? "El sobre no aparece en el broker." : "Consultando el broker y Zendesk…")</div>
+    }
+    else
+    {
+        @* Lo que la FICHA dice del vínculo: la pantalla lo copia de aquí al refrescar. *@
+        <template class="aud-zd-tpl-anterior">@await Html.PartialAsync("_VinculoFicha", v, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["parte"] = "anterior" })</template>
+        <template class="aud-zd-tpl-chips">@await Html.PartialAsync("_VinculoFicha", v, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["parte"] = "chips" })</template>
+
+        @* ── 1) ESTE REEMBOLSO ── *@
+        <section class="aud-zd-sec">
+            <h4 class="aud-zd-sec-tit">Este reembolso</h4>
+            @if (v.PidioDocumentos is { } pd)
+            {
+                <div class="aud-zd-pedido @(pd.RespuestaCuando == null ? "is-pend" : "")" id="zd-pedido-@v.NumeroSobre">
+                    <div class="aud-zd-pedido-tit"><i class="fa fa-file-text-o"></i> Se pidieron documentos · @Fecha(pd.Cuando) · @(pd.Autor ?? "—")</div>
+                    @if (pd.Items.Any())
+                    {
+                        <ul>@foreach (var it in pd.Items) { <li>@it</li> }</ul>
+                    }
+                    else { <div class="aud-zd-sub">@pd.Frase</div> }
+                    <div class="aud-zd-pedido-resp">
+                        @if (pd.RespuestaCuando != null)
+                        {
+                            <b>@(pd.RespuestaDelAfiliado ? "Respondió el afiliado" : "Respuesta")</b> <span>· @Fecha(pd.RespuestaCuando) · @pd.RespuestaAutor</span>
+                            <div>«@pd.RespuestaFrase»</div>
+                        }
+                        else { <b>Sin respuesta todavía:</b> <span>el expediente puede estar incompleto.</span> }
+                    </div>
+                </div>
+            }
+            @if (v.CoordinacionDesde != null)
+            {
+                <div class="aud-zd-sub"><i class="fa fa-code-fork"></i> Sobre de coordinación de beneficios creado desde @v.CoordinacionDesde.</div>
+            }
+            @if (v.Ticket == null)
+            {
+                <div class="aud-zd-sub">Este sobre todavía no tiene ticket en Zendesk.</div>
+            }
+            @{ Ticket("Ticket del sobre", v.ZendeskActual, !v.CompletaAnterior); }
+        </section>
+
+        @* ── 2) EL REEMBOLSO QUE COMPLETA (broker) ── *@
+        @if (v.CompletaAnterior)
+        {
+            <section class="aud-zd-sec">
+                <h4 class="aud-zd-sec-tit">Reembolso que completa · @(v.SobreAnterior ?? "anterior")</h4>
+                <div class="aud-zd-completa @(v.DocumentosAnteriorRecuperados ? "" : "is-alerta")">
+                    <div class="aud-zd-completa-txt">
+                        <span>@(v.TicketAnterior is long ta ? $"Ticket #{ta}" : "")@(v.AnteriorRecibido is DateTime ar ? " · recibido " + ar.ToString("dd/MM/yyyy") : "")</span>
+                        @if (!v.DocumentosAnteriorRecuperados)
+                        {
+                            <div class="aud-zd-warn">Llegó SIN los documentos del sobre anterior: el expediente está incompleto.</div>
+                        }
+                        else
+                        {
+                            <div class="aud-zd-sub">Los documentos del anterior vienen incluidos: lo repetido entre ambos es el mismo expediente, no fraude.</div>
+                        }
+                        @if (v.AnteriorCompletaA != null)
+                        {
+                            <div class="aud-zd-sub">A su vez, @v.SobreAnterior completaba al @v.AnteriorCompletaA.</div>
+                        }
+                    </div>
+                    @if (v.CasoAnterior is Guid ca)
+                    {
+                        <a class="aud-zd-btn" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Caso" asp-route-caseCode="@ca">Abrir su caso</a>
+                    }
+                </div>
+                @{ Ticket("Por qué se devolvió", v.ZendeskAnterior, true); }
+            </section>
+        }
+
+        @* ── 3) TICKETS RELACIONADOS: los que la atención de este sobre nombra ── *@
+        @if (v.ZendeskMencionados.Any())
+        {
+            <section class="aud-zd-sec">
+                <h4 class="aud-zd-sec-tit">Tickets relacionados <small>los nombra la atención de este sobre</small></h4>
+                @foreach (var t in v.ZendeskMencionados.OrderBy(t => DateTimeOffset.TryParse(t.Creado, out var c) ? c : DateTimeOffset.MaxValue))
+                {
+                    var m = v.Mencionados.FirstOrDefault(x => x.Ticket == t.Id);
+                    Ticket($"{t.Tipo}{(string.IsNullOrWhiteSpace(t.Creado) ? "" : " · " + HoraEcuador.Texto(t.Creado, "dd/MM/yyyy"))}", t, false, m == null ? null : $"{m.Frase} — {m.Autor}, {Fecha(m.Cuando)}{(m.Publico ? "" : " · nota interna")}");
+                }
+            </section>
+        }
+    }
+</div>

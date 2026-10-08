@@ -1,0 +1,63 @@
+﻿@model app_ocr_ai_models.Services.Calidad.CorridaControl
+@using app_ocr_ai_models.Services.Calidad
+@{
+    ViewData["Title"] = "Prueba de casos de control";
+    string Hora(DateTime utc) => app_ocr_ai_models.Services.HoraEcuador.DeUtc(utc).ToString("dd/MM/yyyy HH:mm");
+    var enCurso = Model.Estado is EstadosCorrida.EnCola or EstadosCorrida.Corriendo;
+    var hechos = Model.Casos.Count(c => c.Segundos != null);
+}
+@section Styles { <link rel="stylesheet" href="~/css/app/st-calidad.css" asp-append-version="true" /> }
+
+<div class="st-head">
+    <div class="st-head-main">
+        <div class="st-crumbs"><a asp-action="Control">Casos de control</a></div>
+        <h1 class="st-title"><i class="fa fa-flask"></i> Prueba del @Hora(Model.FechaHora)</h1>
+        <p class="st-sub">
+            @Model.Usuario · prompt @(Model.PromptCandidato == null ? "vigente" : "candidato") (huella @Model.PromptHuella)@(Model.ModeloCandidato == null ? "" : " · modelo " + Model.ModeloCandidato)@(string.IsNullOrWhiteSpace(Model.Nota) ? "" : " · " + Model.Nota)
+        </p>
+    </div>
+    <div class="st-actions">
+        <a class="st-btn is-suave" asp-action="Control"><i class="fa fa-arrow-left"></i> Volver</a>
+    </div>
+</div>
+
+<div class="cal-kpis">
+    <div class="cal-kpi"><b>@Model.Coinciden de @Model.Total</b><span>aciertan el veredicto esperado</span></div>
+    <div class="cal-kpi"><b>@hechos de @Model.Total</b><span>casos probados</span><small>@Model.Estado@(enCurso ? " · se actualiza solo" : "")</small></div>
+</div>
+
+<div class="st-card">
+    <div class="st-card-cuerpo cal-scroll">
+        <table class="cal-tabla">
+            <thead><tr><th>Sobre</th><th>Esperado</th><th>Obtenido</th><th></th><th class="num">Segundos</th><th>Detalle</th></tr></thead>
+            <tbody>
+            @foreach (var c in Model.Casos.OrderBy(c => c.Id))
+            {
+                var hecho = c.Segundos != null;
+                <tr class="@(hecho && !c.Coincide ? "is-no" : hecho ? "is-ok" : null)">
+                    <td><a asp-controller="AuditoriaCasos" asp-action="Revisiones" asp-route-caseCode="@c.CaseCode">@(c.NumeroSobre ?? "caso")</a></td>
+                    <td>@c.VeredictoEsperado</td>
+                    <td>@(c.VeredictoObtenido ?? (hecho ? "—" : "pendiente"))</td>
+                    <td><span class="cal-marca @(c.Coincide ? null : "is-no")">@(hecho ? (c.Coincide ? "✓" : "✗") : "")</span></td>
+                    <td class="num">@c.Segundos</td>
+                    <td>
+                        @if (c.Error != null) { <span class="cal-marca is-no">@c.Error</span> }
+                        @if (!string.IsNullOrWhiteSpace(c.Json))
+                        {
+                            <details><summary class="rev-muted" style="cursor:pointer">ver el dictamen obtenido</summary><pre class="cal-json">@c.Json</pre></details>
+                        }
+                    </td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@section Scripts {
+    @if (enCurso)
+    {
+        @* Mientras corre, se refresca sola: cada caso tarda cerca de un minuto y medio. *@
+        <script>setTimeout(function () { location.reload(); }, 8000);</script>
+    }
+}

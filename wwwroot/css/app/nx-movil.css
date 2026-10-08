@@ -1,0 +1,114 @@
+/* ============================================================
+   Nexus en el teléfono.
+
+   TODO va dentro de @media (max-width: 768px): en computador y en tablet no cambia
+   nada. Se carga al final del <head> del layout base, y los selectores llevan
+   «html body» delante para ganarle a los <style> que cada vista pone en su cuerpo.
+
+   La causa de casi todo: #main y #content son columnas flex (site.css). Un bloque
+   con «margin: 0 auto» dentro de ellas toma el ancho de su contenido más largo
+   (hasta su max-width), así que una fila que no se parte empujaba la página entera
+   a 1000 px. Aquí cada bloque se limita al ancho de la pantalla y lo que de verdad
+   es ancho —las tablas— se desplaza dentro de su propio marco.
+   ============================================================ */
+@media (max-width: 768px) {
+
+    /* ── Contenedor: nada más ancho que la pantalla ── */
+    html body #content { padding-left: 10px !important; padding-right: 10px !important; }
+    html body #content > * { max-width: 100% !important; min-width: 0 !important; box-sizing: border-box; }
+    html body img, html body video, html body iframe { max-width: 100%; }
+
+    /* ── La barra de arriba: logo, menú deslizable y salir ── */
+    html body #header { gap: 6px; padding-right: 6px; overflow: hidden; }
+    html body #header #logo img { max-height: 26px; width: auto; }
+    html body .nx-nav { flex: 1 1 auto; min-width: 0; margin-left: 4px !important; overflow-x: auto;
+                        scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+    html body .nx-nav::-webkit-scrollbar { display: none; }
+    html body .nx-nav-link { padding: 8px 10px; flex: 0 0 auto; }
+    html body .nx-nav-link span { display: none; }
+    html body .nx-quien { display: none !important; }
+    html body #header > .pull-right { margin-left: 0 !important; flex: 0 0 auto; gap: 0 !important; }
+
+    /* ── Barra de Studio (Auditoría de Casos · Biblioteca · Más módulos) ── */
+    /* Se parte en dos líneas en vez de desplazarse: un marco con desplazamiento
+       recortaba el menú «Más módulos», que se abre hacia abajo. */
+    html body .st-rol { position: relative; width: auto !important; max-width: 100%; flex-wrap: wrap; border-radius: 16px; }
+    html body .st-rol-op { flex: 0 0 auto; white-space: nowrap; }
+    /* El menú se abre a lo ancho de la barra: anclado al botón se salía por la derecha. */
+    html body .st-mas { position: static; }
+    html body .st-mas-menu { left: 0 !important; right: 0; min-width: 0 !important; }
+
+    /* ── Tablas anchas: se desplazan dentro de su marco, no la página ── */
+    html body #content table.table,
+    html body #content table.anx-table,
+    html body #content table.st-tabla-reso,
+    html body #content table.nexus-cases-table,
+    html body #content table.seg-tabla { display: block; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    html body .dataTables_wrapper { max-width: 100%; overflow-x: auto; }
+
+    /* ── Cabeceras de página de Studio: título y acciones apilados ── */
+    html body .st-head { align-items: flex-start; }
+    html body .st-head .st-actions { width: 100%; }
+    html body .st-title { font-size: 19px; }
+    html body .st-btn { height: 42px; padding: 0 14px; }
+
+    /* ── Portada ──
+       La rejilla del hero alinea a la izquierda sin estirar: la columna tomaba el ancho
+       natural del buscador (el input más el botón, ~380 px) y el hero la recortaba. */
+    html body .nx { padding: 6px 0 30px; }
+    html body .nx-hero { padding: 22px 16px 20px; border-radius: 14px; }
+    html body .nx-hero-grid { align-items: stretch; }
+    html body .nx-hero h1 { font-size: 25px; }
+    html body .nx-hero p.nx-lede { font-size: 14px; margin-bottom: 18px; }
+    html body .nx-buscar { flex-wrap: wrap; }
+    html body .nx-buscar input { flex: 1 1 100%; width: 100%; height: 48px; }
+    html body .nx-buscar button { flex: 1 1 100%; height: 46px; }
+    html body .nx-cifras { gap: 10px; margin-bottom: 20px; }
+    html body .nx-cifra { padding: 12px 14px; }
+    html body .nx-cifra .val { font-size: 22px; }
+    html body .nx-casos { grid-template-columns: minmax(0, 1fr); }
+
+    /* ── Historial de auditorías ──
+       Cada fila era una sola línea: nombre, documentos, fecha, estado y las tres
+       exportaciones. Aquí el nombre va arriba a lo ancho y el resto debajo. */
+    html body .axh { padding: 4px 0 30px; }
+    html body .axh-head { flex-direction: column; gap: 12px; padding-bottom: 12px; }
+    html body .axh-head h1 { font-size: 22px; }
+    html body .axh-head-acciones { width: 100%; }
+    html body .axh-head-acciones > a { flex: 1 1 0; justify-content: center; }
+    html body .axh-fila { flex-wrap: wrap; gap: 0; padding: 0 12px 12px 0; }
+    html body .axh-main { flex: 1 1 100%; flex-wrap: wrap; gap: 4px 10px; padding: 12px 0 8px 12px; }
+    html body .axh-txt { flex: 1 1 calc(100% - 48px); }
+    html body .axh-txt + .axh-meta { margin-left: 48px; }
+    html body .axh-meta { font-size: 11.5px; }
+    html body .axh-exp { margin-left: 60px; flex-wrap: wrap; }
+    html body .axh-abrir { display: none; }
+
+    /* ── El caso ── */
+    html body .aud-top-id { min-width: 0; max-width: 100%; }
+    /* «Pasarlo a [auditor] Reasignar»: el combo toma lo que sobra y el botón no se sale. */
+    html body .aud-reasignar { display: flex; flex-wrap: wrap; width: 100%; }
+    html body .aud-reasignar select { flex: 1 1 0; min-width: 0; }
+    /* El visor con alto propio, para que se desplace por dentro. Con «height:100%» de
+       un padre sin alto crecía con el PDF entero (1.800 px), y tocar una cita no lo
+       llevaba a la página: se quedaba en la 1. */
+    html body #visorHost.stpdf { height: 74vh; height: 74dvh; }
+
+    /* ── Configuración unificada ──
+       El menú oscuro de 210 px a la izquierda dejaba la tabla en 140 px. En el teléfono
+       va arriba, como una tira de pestañas que se desliza, y la página crece hacia abajo. */
+    html body .cfg-page-header { flex-wrap: wrap; gap: 8px; }
+    html body .cfg-shell { flex-direction: column; height: auto; min-height: 0; }
+    html body .cfg-nav { flex: 0 0 auto; width: auto; display: flex; overflow-x: auto; overflow-y: hidden;
+                         padding: 4px; border-radius: 8px 8px 0 0; scrollbar-width: none; }
+    html body .cfg-nav::-webkit-scrollbar { display: none; }
+    html body .cfg-nav-brand, html body .cfg-nav-label { display: none; }
+    html body .cfg-nav-group { display: flex; margin: 0; }
+    html body .cfg-nav-link { flex: 0 0 auto; white-space: nowrap; padding: 9px 12px;
+                              border-left: 0; border-bottom: 3px solid transparent; }
+    html body .cfg-nav-link.active { border-bottom-color: currentColor; }
+    html body .cfg-content { border-radius: 0 0 8px 8px; overflow: visible; }
+    html body .cfg-panel, html body .cfg-panel-body { overflow: visible; }
+    html body .cfg-panel-topbar { padding: 12px 14px; gap: 8px; }
+    html body .cfg-panel-body { padding: 12px 10px; }
+}

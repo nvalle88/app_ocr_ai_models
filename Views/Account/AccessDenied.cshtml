@@ -1,8 +1,25 @@
-﻿@{
-    ViewData["Title"] = "Access denied";
+@{
+    ViewData["Title"] = "Sin acceso";
 }
+@* Llega aquí quien entró a una pantalla que su rol no incluye (FiltroPermisos). Tiene que poder
+   salir: volver a donde estaba o ir al inicio, que está abierto para cualquiera que haya entrado. *@
+<style>
+    .nx-sinacceso { max-width: 520px; margin: 64px auto; padding: 0 16px; text-align: center; }
+    .nx-sinacceso > .fa { font-size: 42px; opacity: .55; }
+    .nx-sinacceso h1 { margin: 14px 0 8px; font-size: 24px; font-weight: 700; }
+    .nx-sinacceso p { margin: 0 0 22px; font-size: 14.5px; line-height: 1.55; opacity: .85; }
+    .nx-sinacceso-acc { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+</style>
 
-<header>
-    <h2 class="text-danger">ViewData["Title"]</h2>
-    <p class="text-danger">You do not have access to this resource.</p>
-</header>
+<div class="nx-sinacceso">
+    <i class="fa fa-lock txt-color-blueDark" aria-hidden="true"></i>
+    <h1 class="txt-color-blueDark">No tiene acceso a esta pantalla</h1>
+    <p>Su rol en Nexus no incluye esta parte. Si la necesita para su trabajo, pídasela al administrador de Nexus.</p>
+    <div class="nx-sinacceso-acc">
+        <a class="btn btn-default" href="~/" data-st-nav
+           onclick="if (history.length > 1 && document.referrer && document.referrer.indexOf(location.host) >= 0) { history.back(); return false; }">
+            <i class="fa fa-arrow-left"></i> Volver
+        </a>
+        <a class="btn btn-primary" href="~/"><i class="fa fa-home"></i> Ir al inicio</a>
+    </div>
+</div>

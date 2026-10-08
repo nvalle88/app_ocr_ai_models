@@ -1,0 +1,168 @@
+/* ============================================================================
+   REQ-020 — El overlay de progreso.
+
+   Tiene que leerse en un móvil a pleno sol y con prisa, así que: fondo opaco de
+   verdad (no un velo tímido), tipografía grande, y las etapas como una lista
+   marcable. Sin barra de porcentaje — ver el comentario de st-progreso.js.
+   ========================================================================= */
+
+.st-prog {
+    position: fixed; inset: 0; z-index: 10500;
+    display: none; align-items: center; justify-content: center;
+    padding: 20px;
+    background: rgba(16, 24, 40, .62);
+    backdrop-filter: blur(2px);
+}
+.st-prog.is-visible { display: flex; }
+
+body.st-prog-bloqueado { overflow: hidden; }
+
+.st-prog-caja {
+    width: 100%; max-width: 460px;
+    background: #fff; border-radius: 12px;
+    padding: 26px 28px;
+    box-shadow: 0 18px 50px rgba(10, 20, 40, .3);
+    animation: stProgEntra .16s ease-out;
+}
+@keyframes stProgEntra {
+    from { opacity: 0; transform: translateY(8px) scale(.985); }
+    to   { opacity: 1; transform: none; }
+}
+
+/* ── Cabecera: el anillo + el título ─────────────────────────────────── */
+.st-prog-cab { display: flex; align-items: flex-start; gap: 15px; }
+
+.st-prog-anillo {
+    flex: 0 0 auto; width: 30px; height: 30px; margin-top: 2px;
+    border: 3px solid #dbe3ef;
+    border-top-color: #002F87;
+    border-radius: 50%;
+    animation: stProgGira .85s linear infinite;
+}
+@keyframes stProgGira { to { transform: rotate(360deg); } }
+
+.st-prog-tit {
+    font-size: 17.5px; font-weight: 700; color: #002F87; line-height: 1.3;
+}
+.st-prog-detalle {
+    font-size: 13px; color: #6b7684; margin-top: 3px; line-height: 1.45;
+    word-break: break-word;
+}
+
+/* ── Las etapas ─────────────────────────────────────────────────────── */
+.st-prog-etapas {
+    list-style: none; margin: 18px 0 0; padding: 0;
+    max-height: 260px; overflow-y: auto;
+}
+.st-prog-etapas li {
+    display: flex; align-items: flex-start; gap: 10px;
+    padding: 6px 0; font-size: 13.5px; line-height: 1.45;
+    color: #6b7684;
+    transition: color .15s;
+}
+.st-prog-etapas li .fa { flex: 0 0 auto; width: 15px; margin-top: 2px; text-align: center; }
+
+.st-prog-etapas li.is-pendiente { opacity: .5; }
+.st-prog-etapas li.is-actual    { color: #1f2733; font-weight: 600; }
+.st-prog-etapas li.is-actual .fa { color: #002F87; }
+.st-prog-etapas li.is-hecha     { color: #2c6e49; }
+.st-prog-etapas li.is-hecha .fa { color: #2c6e49; }
+.st-prog-etapas li.is-error     { color: #a4262c; font-weight: 600; }
+.st-prog-etapas li.is-error .fa { color: #a4262c; }
+
+/* ── Pie: la nota y el reloj real ───────────────────────────────────── */
+.st-prog-pie {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+    margin-top: 16px; padding-top: 12px; border-top: 1px solid #eef1f5;
+}
+.st-prog-nota { font-size: 12px; color: #8a95a3; line-height: 1.45; }
+.st-prog-reloj {
+    font-size: 12.5px; font-weight: 700; color: #6b7684;
+    font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+
+/* ── Error: el overlay se queda para que se pueda leer ──────────────── */
+.st-prog.is-error .st-prog-anillo {
+    animation: none; border-color: #f0c4c4; border-top-color: #a4262c;
+}
+.st-prog.is-error .st-prog-tit { color: #a4262c; }
+
+.st-prog-cerrar {
+    margin-top: 16px; width: 100%;
+    padding: 10px 16px; border: 1px solid #dde3ec; border-radius: 7px;
+    background: #fff; font-size: 14px; font-weight: 700; color: #1f2733;
+    cursor: pointer;
+}
+.st-prog-cerrar:hover { border-color: #002F87; color: #002F87; }
+
+@media (max-width: 480px) {
+    .st-prog-caja { padding: 20px 18px; }
+    .st-prog-tit { font-size: 16px; }
+}
+
+/* ── Las comprobaciones del agente, en vivo ────────────────────────────────
+   Van debajo de las etapas gruesas y en su propio bloque: la etapa dice por
+   dónde va el proceso, esto dice qué se verificó y qué salió. Son dos cosas
+   distintas y mezclarlas hacía ilegibles las dos.
+
+   La lista tiene alto máximo y hace scroll: en un caso con muchos documentos
+   pueden salir veinte líneas, y el overlay no puede crecer hasta empujar el
+   pie fuera de la pantalla. */
+.st-prog-checks-cab {
+    margin: 14px 0 6px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .5px;
+    text-transform: uppercase;
+    color: #8792a2;
+}
+
+.st-prog-checks {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 190px;
+    overflow-y: auto;
+    border-top: 1px solid #e8ecf3;
+}
+
+.st-prog-checks li {
+    display: flex;
+    align-items: baseline;
+    gap: 9px;
+    padding: 7px 2px;
+    font-size: 13px;
+    line-height: 1.4;
+    border-bottom: 1px solid #f2f5f9;
+    animation: st-check-entra .22s ease-out;
+}
+.st-prog-checks li:last-child { border-bottom: 0; }
+
+.st-prog-checks li i { flex: 0 0 auto; font-size: 11px; width: 13px; text-align: center; }
+
+.st-check-que { flex: 1 1 auto; color: #3d4757; min-width: 0; }
+.st-check-res { flex: 0 0 auto; font-weight: 600; }
+.st-check-t   { flex: 0 0 auto; font-size: 11px; color: #a3adbb; font-variant-numeric: tabular-nums; }
+
+.st-prog-checks li.is-ok i,       .st-prog-checks li.is-ok .st-check-res       { color: #1a7f4b; }
+.st-prog-checks li.is-atencion i, .st-prog-checks li.is-atencion .st-check-res { color: #8a6100; }
+.st-prog-checks li.is-fallo i,    .st-prog-checks li.is-fallo .st-check-res    { color: #b42318; }
+.st-prog-checks li.is-neutro i,   .st-prog-checks li.is-neutro .st-check-res   { color: #7b8698; }
+
+@keyframes st-check-entra {
+    from { opacity: 0; transform: translateY(-3px); }
+    to   { opacity: 1; transform: none; }
+}
+
+/* En móvil el resultado se va a su propia línea antes que truncarse: leer
+   "Su plan cubre el…" cortado es peor que dos líneas. */
+@media (max-width: 520px) {
+    .st-prog-checks li { flex-wrap: wrap; }
+    .st-check-que { flex: 1 1 100%; }
+    .st-check-res { margin-left: 22px; }
+}
+
+/* Quien prefiere no ver animaciones, no las ve. */
+@media (prefers-reduced-motion: reduce) {
+    .st-prog-checks li { animation: none; }
+}

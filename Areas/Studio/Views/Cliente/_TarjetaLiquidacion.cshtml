@@ -1,0 +1,117 @@
+@model app_ocr_ai_models.Areas.Studio.Models.LiquidacionClienteVm
+@{
+    // La liquidación como la cuenta el chat del cliente (y la carta de Salud): lo que
+    // recibe, la barra con lo que pasó con cada dólar, la resta y los motivos. Aquí la
+    // arma el código con las cifras reales (o, en la estimación, solo con las seguras).
+    string Din(decimal? v) => v.HasValue ? "$ " + v.Value.ToString("N2") : "—";
+    string V(decimal? v) => v.HasValue ? Din(v) : "lo calcula la liquidación";
+    string Fecha(string? f) => DateTime.TryParse(f, out var d) ? d.ToString("d 'de' MMMM 'de' yyyy", System.Globalization.CultureInfo.GetCultureInfo("es-EC")) : (f ?? "");
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
+    var conCabecera = ViewData["SinCabecera"] as bool? != true;
+    var pct = Model.PorcentajeCopago is decimal p && p > 0 ? $" ({p:0.#} %)" : "";
+}
+
+<div class="st-liq @(Model.EsEstimacion ? "is-estimacion" : "is-real")">
+    @if (Model.EsEstimacion)
+    {
+        <h4 class="st-liq-tit"><i class="fa fa-calculator" aria-hidden="true"></i> Cómo queda su reembolso</h4>
+    }
+    else if (conCabecera && Model.Recibe is decimal rec)
+    {
+        <div class="st-liq-recibe">
+            <span class="lbl">Recibe</span>
+            <span class="val">@Din(rec)</span>
+            <span class="det">@(Model.FechaPago != null ? "Se acreditó el " + Fecha(Model.FechaPago) : Model.Estado)</span>
+        </div>
+    }
+
+    @if (Model.Tramos.Count > 0)
+    {
+        <div class="st-liq-barra" role="img"
+             aria-label="@string.Join(", ", Model.Tramos.Select(t => t.Rotulo + " " + Din(t.Monto)))">
+            @foreach (var t in Model.Tramos)
+            {
+                <span class="@t.Clase@(t.Porcentaje < 9 ? " is-angosto" : "")" style="flex-grow:@t.Monto.ToString(inv)"
+                      title="@t.Rotulo: @Din(t.Monto)">@t.Monto.ToString("N2")</span>
+            }
+        </div>
+        <div class="st-liq-leyenda">
+            @foreach (var t in Model.Tramos)
+            {
+                <span class="@t.Clase">@t.Rotulo <strong>@Din(t.Monto)</strong></span>
+            }
+        </div>
+    }
+
+    @* La cuenta, escrita como una resta: cada línea con lo que significa. *@
+    <div class="st-liq-resta">
+        <div><span class="rot">Valor presentado</span><span class="det">Total facturado por su atención.</span><span class="val">@Din(Model.Presentado)</span></div>
+        <div><span class="rot">(−) Valor no cubierto</span><span class="det">Valores fuera de cobertura. Vea el motivo abajo.</span><span class="val">@V(Model.NoCubierto)</span></div>
+        <div><span class="rot">(−) Deducible</span><span class="det">Lo que se aplica a su deducible del año.</span><span class="val">@V(Model.Deducible)</span></div>
+        <div><span class="rot">(−) Su copago@(pct)</span><span class="det">Porcentaje del valor cubierto que asume usted.</span><span class="val">@V(Model.Copago)</span></div>
+        @if (!Model.EsEstimacion || Model.CopagoServicio.HasValue)
+        {
+            <div><span class="rot">(−) Copago de servicio</span><span class="det">Valor por la gestión de su reembolso.</span><span class="val">@V(Model.CopagoServicio)</span></div>
+        }
+        <div class="is-total">
+            <span class="rot">@(Model.EsEstimacion ? "Le devolvemos" : "Total a recibir")</span>
+            <span class="val">@(Model.Recibe.HasValue && (Model.EsEstimacion || Model.Cuadra) ? Din(Model.Recibe) : "lo calcula la liquidación")</span>
+        </div>
+    </div>
+    @if (!Model.EsEstimacion && !Model.Cuadra)
+    {
+        <p class="st-liq-nota">Las cifras de esta liquidación no cuadran entre sí: un analista de Salud S.A. la revisará.</p>
+    }
+    @if (Model.EsEstimacion && !Model.Recibe.HasValue)
+    {
+        <p class="st-liq-nota">Lo que falta lo calcula la liquidación de Salud S.A.: el valor máximo que su plan reconoce por cada servicio y el copago se aplican ahí.</p>
+    }
+
+    @* Una tabla por factura, con lo que pasó con cada línea (solo en la liquidación real). *@
+    @if (!Model.EsEstimacion && Model.Lineas.Count > 0)
+    {
+        foreach (var f in Model.Lineas.GroupBy(l => l.Factura ?? ""))
+        {
+            <div class="st-tabla-wrap">
+                <table class="st-tabla-reso st-liq-tabla">
+                    <caption>Factura @(string.IsNullOrWhiteSpace(f.Key) ? "sin número" : f.Key)</caption>
+                    <thead><tr><th>Concepto</th><th class="num">Presentado</th><th class="num">Cubierto</th><th class="num">No cubierto</th><th class="num">Copago</th><th class="num">Reembolsado</th></tr></thead>
+                    <tbody>
+                    @foreach (var l in f)
+                    {
+                        <tr><td>@(l.Concepto ?? "Gasto")</td><td class="num">@Din(l.Presentado)</td><td class="num">@Din(l.Cubierto)</td>
+                            <td class="num">@Din(l.NoCubierto)</td><td class="num">@Din(l.Copago)</td><td class="num">@Din(l.Reembolsado)</td></tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        }
+    }
+
+    @if (Model.Motivos.Count > 0)
+    {
+        <div class="st-liq-motivos">
+            <h4>Por qué hay valores no cubiertos</h4>
+            <ul>@foreach (var m in Model.Motivos) { <li>@m</li> }</ul>
+            @if (!Model.EsEstimacion && Model.Motivos.Any(m => m.Contains("no quedó registrado", StringComparison.OrdinalIgnoreCase)))
+            {
+                <p>Si no quedó registrado el motivo, puede pedir que lo revisen en el 6020920.</p>
+            }
+        </div>
+    }
+
+    @if (Model.SujetoDeduccionSri is decimal sri && sri > 0)
+    {
+        <p class="st-liq-sri"><i class="fa fa-file-text-o" aria-hidden="true"></i> Valor que puede deducir ante el SRI: <strong>@Din(sri)</strong> (lo que asumió usted).</p>
+    }
+
+    <details class="st-liq-glosario">
+        <summary>¿Qué significa cada término?</summary>
+        <dl>
+            <dt>Deducible</dt><dd>Monto de los gastos cubiertos que debe asumir cada año antes de que Salud S.A. empiece a cubrir sus gastos.</dd>
+            <dt>Copago</dt><dd>Parte del gasto cubierto que le corresponde pagar, según las condiciones de su plan.</dd>
+            <dt>Valor no cubierto</dt><dd>Parte del gasto presentado que supera el valor máximo que su plan reconoce por ese servicio, o que no tiene cobertura según su contrato.</dd>
+            <dt>Copago de servicio</dt><dd>Cobro por gestionar su solicitud de reembolso.</dd>
+        </dl>
+    </details>
+</div>

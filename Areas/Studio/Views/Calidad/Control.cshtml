@@ -1,0 +1,110 @@
+﻿@model app_ocr_ai_models.Areas.Studio.Controllers.ControlCalidadVM
+@using app_ocr_ai_models.Services.Calidad
+@{
+    ViewData["Title"] = "Casos de control";
+    string Hora(DateTime utc) => app_ocr_ai_models.Services.HoraEcuador.DeUtc(utc).ToString("dd/MM/yyyy HH:mm");
+}
+@section Styles { <link rel="stylesheet" href="~/css/app/st-calidad.css" asp-append-version="true" /> }
+
+<div class="st-head">
+    <div class="st-head-main">
+        <div class="st-crumbs"><a asp-action="Index">Calidad de los dictámenes</a></div>
+        <h1 class="st-title"><i class="fa fa-flask"></i> Casos de control</h1>
+        <p class="st-sub">Dictámenes cuyo veredicto correcto ya fijó una persona. Antes de cambiar el prompt o el modelo del auditor, se prueban aquí: si el cambio acierta menos, no se publica.</p>
+    </div>
+    <div class="st-actions">
+        <a class="st-btn is-suave" asp-action="Index"><i class="fa fa-arrow-left"></i> Volver al tablero</a>
+    </div>
+</div>
+
+<div class="st-card">
+    <div class="st-card-cab"><i class="fa fa-list"></i><h2 class="st-card-tit">Los casos (@Model.Casos.Count)</h2></div>
+    <div class="st-card-cuerpo cal-scroll">
+        @if (Model.Casos.Count == 0)
+        {
+            <p class="st-card-sub">Todavía no hay. Se agregan desde las revisiones de un caso: «Usar como caso de control» en la revisión cuyo veredicto es el correcto.</p>
+        }
+        else
+        {
+            <table class="cal-tabla">
+                <thead><tr><th>Sobre</th><th>Veredicto esperado</th><th>Por qué (lo que corrigió el revisor)</th><th>Lo agregó</th><th></th></tr></thead>
+                <tbody>
+                @foreach (var c in Model.Casos)
+                {
+                    <tr>
+                        <td><a asp-controller="AuditoriaCasos" asp-action="Revisiones" asp-route-caseCode="@c.CaseCode">@(c.NumeroSobre ?? "caso")</a></td>
+                        <td><strong>@c.VeredictoEsperado</strong></td>
+                        <td>@(c.Notas ?? "—")</td>
+                        <td class="rev-muted">@c.AgregadoPor · @Hora(c.FechaHora)</td>
+                        <td>
+                            <form method="post" asp-action="QuitarControl" onsubmit="return confirm('¿Quitar este caso del conjunto de control?');">
+                                @Html.AntiForgeryToken()
+                                <input type="hidden" name="id" value="@c.Id" />
+                                <button type="submit" class="st-btn is-suave is-bajo" title="Quitar del conjunto"><i class="fa fa-times"></i></button>
+                            </form>
+                        </td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        }
+    </div>
+</div>
+
+<div class="st-card">
+    <div class="st-card-cab"><i class="fa fa-play"></i><h2 class="st-card-tit">Probar el auditor</h2></div>
+    <div class="st-card-cuerpo">
+        <form method="post" asp-action="Probar" onsubmit="this.querySelector('button[type=submit]').disabled = true;">
+            @Html.AntiForgeryToken()
+            <p class="st-card-sub">
+                Cada caso se repite con la misma entrada que recibió la IA cuando generó el dictamen revisado; cambia solo el prompt (o el modelo, si se cambió su configuración).
+                Las consultas a la base son las de hoy. Cada caso tarda cerca de un minuto y medio y consume el modelo como un dictamen normal; no cambia nada del caso.
+            </p>
+            <label for="calPrompt" style="display:block;font-weight:600;margin:10px 0 6px">Prompt a probar <span class="rev-muted">(vacío = el prompt vigente, huella @(Model.HuellaVigente ?? "—"))</span></label>
+            <textarea id="calPrompt" name="promptCandidato" class="cal-prompt" placeholder="Pegue aquí el prompt nuevo del auditor para probarlo antes de publicarlo. Vacío: se prueba el vigente."></textarea>
+            <details style="margin:6px 0 10px"><summary class="rev-muted" style="cursor:pointer">Ver el prompt vigente</summary><pre class="cal-json">@Model.PromptVigente</pre></details>
+            <label for="calModelo" style="display:block;font-weight:600;margin:0 0 6px">Modelo a probar
+                <span class="rev-muted">(hoy el auditor usa @app_tramites.Services.Ai.ModelosClaude.Nombre(Model.Modelos, Model.ModeloVigente))</span></label>
+            <select id="calModelo" name="modelo" style="width:100%;padding:7px 10px;border:1px solid var(--st-line);border-radius:8px;margin-bottom:10px"
+                    @(Model.PuedeOtroModelo ? null : "disabled") title="@(Model.PuedeOtroModelo ? null : "Falta correr el script Req046z en la base")">
+                @foreach (var m in Model.Modelos)
+                {
+                    <option value="@m.Id" selected="@(m.Id == Model.ModeloVigente)">@m.Nombre@(m.Id == Model.ModeloVigente ? " (el que usa hoy)" : "") · US$ @m.Entrada.ToString("0.##") entrada / @m.Salida.ToString("0.##") salida por millón</option>
+                }
+            </select>
+            @if (!Model.PuedeOtroModelo) { <p class="rev-muted" style="margin:-4px 0 10px">Para probar otro modelo falta correr el script Req046z en la base.</p> }
+            <label for="calNota" style="display:block;font-weight:600;margin:0 0 6px">Nota <span class="rev-muted">(qué cambia, para reconocer la prueba después)</span></label>
+            <input id="calNota" name="nota" type="text" maxlength="500" style="width:100%;padding:7px 10px;border:1px solid var(--st-line);border-radius:8px" />
+            <div style="display:flex;justify-content:flex-end;margin-top:12px">
+                <button type="submit" class="st-btn" @(Model.Casos.Count == 0 ? "disabled" : null)><i class="fa fa-play"></i> Probar los @Model.Casos.Count casos</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="st-card">
+    <div class="st-card-cab"><i class="fa fa-history"></i><h2 class="st-card-tit">Pruebas hechas</h2></div>
+    <div class="st-card-cuerpo cal-scroll">
+        @if (Model.Corridas.Count == 0) { <p class="st-card-sub">Ninguna todavía.</p> }
+        else
+        {
+            <table class="cal-tabla">
+                <thead><tr><th>Cuándo</th><th>Quién</th><th>Prompt</th><th>Modelo</th><th>Nota</th><th class="num">Aciertos</th><th>Estado</th></tr></thead>
+                <tbody>
+                @foreach (var c in Model.Corridas)
+                {
+                    <tr>
+                        <td><a asp-action="Corrida" asp-route-id="@c.Id">@Hora(c.FechaHora)</a></td>
+                        <td>@c.Usuario</td>
+                        <td>@(c.PromptCandidato == null ? "vigente" : "candidato") <span class="rev-muted">@c.PromptHuella</span></td>
+                        <td>@(c.ModeloCandidato == null ? "el del auditor" : app_tramites.Services.Ai.ModelosClaude.Nombre(Model.Modelos, c.ModeloCandidato))</td>
+                        <td>@(c.Nota ?? "")</td>
+                        <td class="num">@c.Coinciden de @c.Total</td>
+                        <td>@c.Estado</td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        }
+    </div>
+</div>

@@ -1,0 +1,70 @@
+@model SeguridadBitacoraVm
+@{
+    ViewData["Title"] = "Bitácora de seguridad";
+    ViewData["SegActiva"] = "bitacora";
+    string Detalle(string? json)
+    {
+        // El detalle se guarda como JSON; aquí se lee en una línea, sin llaves ni comillas.
+        if (string.IsNullOrWhiteSpace(json)) return "";
+        try
+        {
+            using var d = System.Text.Json.JsonDocument.Parse(json);
+            if (d.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object) return json;
+            return string.Join(" · ", d.RootElement.EnumerateObject().Select(p =>
+                p.Name + ": " + (p.Value.ValueKind == System.Text.Json.JsonValueKind.Array
+                    ? string.Join(", ", p.Value.EnumerateArray().Select(x => x.ToString()))
+                    : p.Value.ToString())));
+        }
+        catch (System.Text.Json.JsonException) { return json; }
+    }
+}
+@section Styles { <link rel="stylesheet" href="~/css/app/st-seguridad.css" asp-append-version="true" /> }
+
+<div class="st-head">
+    <div class="st-head-main">
+        <div class="st-crumbs">Seguridad</div>
+        <h1 class="st-title"><i class="fa fa-history"></i> Bitácora</h1>
+        <p class="st-sub">Quién entró, a quién se rechazó y quién cambió usuarios, roles o dueños de casos. Las últimas 300 entradas; nunca guarda contraseñas.</p>
+    </div>
+</div>
+
+<partial name="_SegNav" />
+
+<div class="st-card">
+    <div class="st-card-cuerpo">
+        <form method="get" class="seg-filtro">
+            <input type="text" name="q" value="@Model.Filtro" placeholder="Filtrar por usuario, rol, caso o acción" aria-label="Filtrar la bitácora" />
+            <button type="submit" class="st-btn is-suave is-bajo"><i class="fa fa-filter"></i> Filtrar</button>
+            @if (!string.IsNullOrWhiteSpace(Model.Filtro))
+            {
+                <a class="st-btn is-suave is-bajo" asp-action="Bitacora"><i class="fa fa-times"></i> Ver todo</a>
+            }
+        </form>
+
+        @if (Model.Filas.Count == 0)
+        {
+            <div class="st-empty"><i class="fa fa-history"></i>@(string.IsNullOrWhiteSpace(Model.Filtro) ? "Todavía no hay nada registrado." : "Nada coincide con ese filtro.")</div>
+        }
+        else
+        {
+            <div class="seg-tabla-wrap">
+                <table class="seg-tabla">
+                    <thead><tr><th>Cuándo <small>(hora de Ecuador)</small></th><th>Quién</th><th>Qué</th><th>A qué</th><th>Detalle</th><th>Desde</th></tr></thead>
+                    <tbody>
+                    @foreach (var f in Model.Filas)
+                    {
+                        <tr>
+                            <td class="seg-fecha">@f.FechaHora.AddHours(-5).ToString("dd/MM/yyyy HH:mm:ss")</td>
+                            <td>@f.Usuario</td>
+                            <td><span class="st-chip @SeguridadBitacoraVm.Tono(f.Accion)">@SeguridadBitacoraVm.Accion(f.Accion)</span></td>
+                            <td>@(f.Clave ?? "—")</td>
+                            <td class="seg-detalle">@Detalle(f.Detalle)</td>
+                            <td class="seg-muted">@(f.DireccionIp ?? "—")</td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+</div>

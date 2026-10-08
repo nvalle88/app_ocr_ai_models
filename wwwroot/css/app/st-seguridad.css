@@ -1,0 +1,83 @@
+/* ============================================================
+   Seguridad (usuarios, roles, bitácora). Sobre studio.css: usa sus
+   tokens (--st-*) y sus piezas (st-head, st-card, st-btn, st-chip);
+   aquí solo lo propio: pestañas, tablas, la ficha de la persona y
+   la matriz de funcionalidades.
+   ============================================================ */
+
+.seg-nav { display: flex; gap: 4px; margin: -4px 0 16px; border-bottom: 1px solid var(--st-line); }
+.seg-nav-op {
+    display: inline-flex; align-items: center; gap: 7px; padding: 9px 14px; margin-bottom: -1px;
+    font-size: 13.5px; font-weight: 600; color: var(--st-muted); text-decoration: none;
+    border-bottom: 2px solid transparent;
+}
+.seg-nav-op:hover { color: var(--st-blue); text-decoration: none; }
+.seg-nav-op.is-activa { color: var(--st-blue); border-bottom-color: var(--st-blue); }
+
+.seg-ok {
+    display: flex; align-items: center; gap: 8px; margin: 0 0 14px; padding: 10px 14px;
+    border: 1px solid var(--st-line); border-left: 4px solid var(--st-ok); border-radius: 8px;
+    background: var(--st-bg-soft); color: var(--st-ink); font-size: 13.5px;
+}
+.seg-ok .fa { color: var(--st-ok); }
+
+.seg-filtro { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.seg-filtro input[type=text] {
+    flex: 1 1 260px; max-width: 420px; height: 38px; padding: 0 12px;
+    border: 1px solid var(--st-line); border-radius: 8px; font-size: 13.5px; color: var(--st-ink);
+}
+.seg-filtro input[type=text]:focus { outline: none; border-color: var(--st-blue); }
+
+.seg-tabla-wrap { overflow-x: auto; }
+.seg-tabla { width: 100%; border-collapse: collapse; font-size: 13.5px; color: var(--st-ink); }
+.seg-tabla th {
+    text-align: left; font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em;
+    color: var(--st-muted); padding: 8px 10px; border-bottom: 2px solid var(--st-line); white-space: nowrap;
+}
+.seg-tabla th small { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.seg-tabla td { padding: 10px; border-bottom: 1px solid var(--st-line); vertical-align: top; }
+.seg-tabla td .st-chip { margin: 0 4px 4px 0; }
+.seg-tabla .num { text-align: right; font-variant-numeric: tabular-nums; }
+.seg-tabla tr.is-inactiva td { color: var(--st-muted); }
+.seg-correo { display: block; font-size: 12px; color: var(--st-muted); }
+.seg-acc { text-align: right; white-space: nowrap; }
+.seg-fecha { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.seg-detalle { font-size: 12.5px; max-width: 420px; }
+.seg-muted { color: var(--st-muted); }
+
+.seg-estado { min-height: 20px; margin: 10px 0 0; font-size: 13px; color: var(--st-muted); }
+.seg-persona {
+    display: flex; gap: 16px; align-items: flex-start; margin-top: 12px; padding: 14px 16px;
+    border: 1px solid var(--st-line); border-radius: 10px; background: var(--st-bg-soft); max-width: 720px;
+}
+.seg-persona-av {
+    flex: 0 0 44px; height: 44px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    background: var(--st-blue); color: #fff; font-size: 18px;
+}
+.seg-persona dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0; font-size: 13.5px; }
+.seg-persona dt { color: var(--st-muted); font-weight: 600; }
+.seg-persona dd { margin: 0; color: var(--st-ink); }
+.seg-aviso { margin: 10px 0 0; font-size: 13.5px; color: var(--st-ink); }
+.seg-aviso .fa { color: var(--st-accent); }
+
+.seg-roles, .seg-matriz { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+.seg-rol, .seg-func {
+    display: flex; gap: 10px; align-items: flex-start; padding: 11px 13px; margin: 0;
+    border: 1px solid var(--st-line); border-radius: 9px; cursor: pointer; font-weight: 400;
+}
+.seg-rol:hover, .seg-func:hover { border-color: var(--st-blue); }
+.seg-rol input, .seg-func input { margin-top: 3px; flex: 0 0 auto; }
+.seg-rol strong, .seg-func strong { display: block; font-size: 13.5px; color: var(--st-blue); }
+.seg-rol small, .seg-func small { display: block; font-size: 12px; color: var(--st-muted); line-height: 1.45; margin-top: 2px; }
+.seg-rol:has(input:checked), .seg-func:has(input:checked) { border-color: var(--st-blue); background: var(--st-bg-soft); }
+.seg-func:has(input:disabled) { cursor: default; }
+
+.seg-pie { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+.seg-peligro { color: var(--st-err); }
+.seg-peligro:hover { border-color: var(--st-err); color: var(--st-err); }
+.seg-eliminar { display: flex; justify-content: flex-end; }
+
+@media (max-width: 640px) {
+    .seg-persona { flex-direction: column; }
+    .seg-acc { text-align: left; }
+}

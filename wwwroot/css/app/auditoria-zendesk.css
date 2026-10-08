@@ -1,0 +1,132 @@
+/* REQ-046n/o — Atención en Zendesk + vínculo del sobre (búsqueda y caso de Auditoría).
+   Colores = tokens de marca (estilo-saludsa/assets/tokens.json). Criterio: fondos BLANCOS como
+   Soportes; el color va en acentos finos y rótulos, no en bloques (el ámbar a pantalla completa
+   se veía chillón). PÚBLICO = azul, NOTA INTERNA = ámbar suave, cada uno con icono y rótulo. */
+:root {
+    --zd-ambar: #E0A200;          /* color.ambar */
+    --zd-ambar-texto: #936B00;    /* color.ambar_texto */
+    --zd-ambar-fondo: #FFF6E5;    /* relleno.advertencia */
+    --zd-azul: #002F87;           /* color.azul */
+    --zd-azul-medio: #2E6DB4;     /* color.azul_medio */
+    --zd-azul-fondo: #EAF1FB;     /* relleno.tarjeta */
+    --zd-tinta: #1F2A33;          /* color.tinta */
+    --zd-gris: #5B6672;           /* color.gris */
+    --zd-gris-suave: #E8EAEE;     /* color.gris_suave */
+    --zd-gris-claro: #AAAEB4;     /* color.gris_claro */
+    --zd-neutro: #F7F7F7;         /* relleno.neutro */
+    --zd-verde: #1A7F37;          /* color.verde */
+    --zd-verde-fondo: #EAF5EB;    /* relleno.positivo */
+    --zd-rojo: #D42118;           /* color.rojo_texto */
+    --zd-rojo-fondo: #FDECEA;     /* relleno.negativo */
+}
+
+.aud-zd { background:#fff; border:1px solid var(--zd-gris-suave); border-radius:10px; padding:12px 14px; margin-bottom:14px; }
+.aud-zd-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px; }
+.aud-zd-head-tit { font-size:12px; font-weight:800; text-transform:uppercase; letter-spacing:.05em; color:var(--zd-tinta); }
+.aud-zd-head-tit .fa { color:var(--zd-ambar-texto); margin-right:4px; }
+.aud-zd-cuando { font-size:11px; color:var(--zd-gris-claro); }
+.aud-zd-sub { font-size:12px; color:var(--zd-gris); margin:4px 0; }
+.aud-zd-err { font-size:12px; color:var(--zd-rojo); margin:6px 0; }
+
+/* ── Secciones en el orden de lectura: este reembolso · el que completa · relacionados ── */
+.aud-zd-sec { margin:0 0 12px; }
+.aud-zd-sec + .aud-zd-sec { border-top:1px solid var(--zd-gris-suave); padding-top:10px; }
+.aud-zd-sec-tit { margin:0 0 8px; font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:.05em; color:var(--zd-gris); }
+.aud-zd-sec-tit small { text-transform:none; letter-spacing:0; font-weight:400; color:var(--zd-gris-claro); margin-left:6px; }
+
+/* documentos pedidos en este ticket y lo que llegó */
+.aud-zd-pedido { border:1px solid var(--zd-gris-suave); border-left:3px solid var(--zd-ambar); border-radius:8px; padding:8px 10px; margin-bottom:8px; font-size:12px; color:var(--zd-tinta); }
+.aud-zd-pedido.is-pend { border-left-color:var(--zd-rojo); }
+.aud-zd-pedido-tit { font-weight:700; margin-bottom:4px; }
+.aud-zd-pedido-tit .fa { color:var(--zd-ambar-texto); margin-right:4px; }
+.aud-zd-pedido ul { margin:0 0 6px 16px; padding:0; }
+.aud-zd-pedido li { margin:2px 0; }
+.aud-zd-pedido-resp { color:var(--zd-gris); border-top:1px dashed var(--zd-gris-suave); padding-top:5px; overflow-wrap:anywhere; }
+.aud-zd-pedido-resp b { color:var(--zd-tinta); }
+
+.aud-zd-completa { display:flex; align-items:flex-start; gap:10px; border:1px solid var(--zd-gris-suave); border-left:3px solid var(--zd-ambar);
+                   border-radius:8px; padding:8px 10px; margin-bottom:8px; font-size:12.5px; color:var(--zd-tinta); }
+.aud-zd-completa-txt { flex:1 1 auto; }
+.aud-zd-completa.is-alerta { border-left-color:var(--zd-rojo); background:var(--zd-rojo-fondo); }
+.aud-zd-warn { font-weight:700; color:var(--zd-rojo); margin-top:3px; }
+.aud-zd-btn { white-space:nowrap; font-size:12px; font-weight:700; color:var(--zd-azul); background:#fff; border:1px solid #d7dce3;
+              border-radius:8px; padding:5px 10px; text-decoration:none; }
+.aud-zd-btn:hover { border-color:var(--zd-azul-medio); background:var(--zd-azul-fondo); text-decoration:none; }
+
+/* ── Un ticket: qué es · número · estado; por qué se relaciona visible aun cerrado ── */
+.aud-zd-ticket { border:1px solid var(--zd-gris-suave); border-radius:10px; margin:0 0 8px; background:#fff; overflow:hidden; }
+.aud-zd-ticket > summary { list-style:none; cursor:pointer; display:flex; align-items:flex-start; justify-content:space-between; gap:8px;
+                           padding:8px 12px; background:var(--zd-neutro); font-size:12.5px; color:var(--zd-tinta); }
+.aud-zd-ticket > summary::-webkit-details-marker { display:none; }
+.aud-zd-ticket > summary::before { content:"\f105"; font-family:FontAwesome; color:var(--zd-gris-claro); margin:1px 2px 0 0; transition:transform .15s; }
+.aud-zd-ticket[open] > summary::before { transform:rotate(90deg); }
+.aud-zd-ticket[open] > summary { border-bottom:1px solid var(--zd-gris-suave); }
+.aud-zd-ticket-tit { flex:1 1 auto; min-width:0; }
+.aud-zd-num { color:var(--zd-gris); font-weight:700; }
+.aud-zd-asunto { display:block; color:var(--zd-gris); font-size:11.5px; margin-top:1px; overflow-wrap:anywhere; }
+.aud-zd-porque { display:block; color:var(--zd-tinta); font-size:11.5px; margin-top:4px; padding:4px 8px; background:#fff;
+                 border-left:2px solid var(--zd-ambar); border-radius:0 6px 6px 0; overflow-wrap:anywhere; }
+.aud-zd-porque .fa { color:var(--zd-gris-claro); margin-right:3px; }
+.aud-zd-ticket > :not(summary) { margin-left:12px; margin-right:12px; }
+.aud-zd-ticket > .aud-zd-sub:first-of-type { margin-top:8px; }
+.aud-zd-ticket.is-foco, .aud-zd-pedido.is-foco { box-shadow:0 0 0 2px var(--zd-azul-medio); }
+.aud-zd-estado { flex:0 0 auto; font-size:10.5px; font-weight:800; border-radius:999px; padding:2px 8px; background:var(--zd-gris-suave); color:var(--zd-gris); }
+.aud-zd-estado.est-pending, .aud-zd-estado.est-hold { background:var(--zd-ambar-fondo); color:var(--zd-ambar-texto); }
+.aud-zd-estado.est-solved, .aud-zd-estado.est-closed { background:var(--zd-verde-fondo); color:var(--zd-verde); }
+.aud-zd-estado.est-open, .aud-zd-estado.est-new { background:var(--zd-azul-fondo); color:var(--zd-azul); }
+
+/* ── Comentarios: PÚBLICO (lo vio el afiliado) vs NOTA INTERNA (solo Saludsa) ── */
+.aud-zd-coms { list-style:none; margin:8px 12px 6px; padding:0; }
+.aud-zd-com { border:1px solid var(--zd-gris-suave); border-left-width:3px; border-radius:8px; padding:7px 10px 8px; margin-bottom:8px; background:#fff; }
+.aud-zd-com.is-pub { border-left-color:var(--zd-azul-medio); }
+.aud-zd-com.is-int { border-left-color:var(--zd-ambar); background:var(--zd-ambar-fondo); }
+.aud-zd-com-head { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; margin-bottom:4px; }
+.aud-zd-tipo { font-size:10px; font-weight:800; text-transform:uppercase; letter-spacing:.04em; border-radius:999px; padding:2px 8px; }
+.aud-zd-com.is-pub .aud-zd-tipo { background:var(--zd-azul-fondo); color:var(--zd-azul); }
+.aud-zd-com.is-int .aud-zd-tipo { background:#fff; color:var(--zd-ambar-texto); box-shadow:inset 0 0 0 1px var(--zd-ambar); }
+.aud-zd-autor { font-size:11.5px; font-weight:700; color:var(--zd-tinta); }
+.aud-zd-fecha { font-size:11px; color:var(--zd-gris); margin-left:auto; }
+.aud-zd-txt { font-size:12.5px; line-height:1.45; color:var(--zd-tinta); white-space:pre-line; overflow-wrap:anywhere; }
+.aud-zd-com-adj { font-size:11px; color:var(--zd-gris); margin-top:4px; }
+.aud-zd-link { display:inline-block; font-size:11.5px; font-weight:700; color:var(--zd-azul-medio); text-decoration:none; margin:2px 12px 10px; }
+
+/* ── Documentos del ticket: se abren a pedido, en el visor de la misma pantalla ── */
+.aud-zd-adj { display:flex; flex-direction:column; gap:4px; margin:6px 12px 8px; }
+.aud-zd-adj-tit { font-size:11px; font-weight:800; color:var(--zd-gris); text-transform:uppercase; letter-spacing:.04em; margin-bottom:2px; }
+/* grid con columna minmax(0,1fr): un nombre largo se corta con "…" en vez de ensanchar la página */
+.aud-zd-adj-btn { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:7px; width:100%; text-align:left; font-size:12px; color:var(--zd-tinta);
+                  background:#fff; border:1px solid var(--zd-gris-suave); border-radius:8px; padding:5px 9px; cursor:pointer; text-decoration:none; }
+.aud-zd-adj-btn .fa { color:#d33; }
+.aud-zd-adj-btn span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.aud-zd-adj-btn small { color:var(--zd-gris-claro); }
+.aud-zd-adj-btn:hover { background:var(--zd-neutro); border-color:#c3cede; color:var(--zd-tinta); text-decoration:none; }
+.aud-zd-adj-btn.is-active { background:var(--zd-azul-fondo); border-color:var(--zd-azul-medio); }
+.aud-zd-adj-btn.is-cargando small::after { content:" · abriendo…"; color:var(--zd-azul-medio); }
+
+/* ── En la FICHA: "Reembolso anterior" (siempre dicho) + chips de lo que dice Zendesk ── */
+.aud-vf-anterior b.aud-vf-si { color:var(--zd-ambar-texto); }
+.aud-vf-anterior b.aud-vf-no { color:var(--zd-tinta); font-weight:600; }
+.aud-vf-anterior b.aud-vf-nd { color:var(--zd-gris); font-weight:600; }
+.aud-vf-anterior em { color:var(--zd-rojo); font-style:normal; font-weight:700; }
+.aud-vf-link { background:none; border:0; padding:0; font-size:11px; font-weight:700; color:var(--zd-azul-medio); cursor:pointer; text-align:left; }
+.aud-vf-link:hover { text-decoration:underline; }
+/* el contenedor de los chips NO es una caja: sin esto la regla ".aud-ficha-chips span" (padding,
+   inline-flex) lo volvía una caja y los chips se pisaban */
+.aud-ficha-chips .aud-vf-chips, .axc-chips .aud-vf-chips, .aud-vf-chips { display:contents; padding:0; border-radius:0; background:none; }
+.aud-chip-rel { display:inline-flex; align-items:center; gap:5px; border-radius:12px; padding:3px 10px; font-size:11.5px; font-weight:600; white-space:nowrap;
+                background:#fff; color:var(--zd-tinta); border:1px solid var(--zd-gris-suave); cursor:pointer; }
+.aud-chip-rel .fa { color:var(--zd-ambar-texto); }
+.aud-chip-rel:hover { border-color:var(--zd-azul-medio); color:var(--zd-azul); }
+.aud-chip-rel.is-sobre { border-color:var(--zd-azul-medio); }
+.aud-chip-rel.is-sobre .fa { color:var(--zd-azul-medio); }
+
+/* ── Búsqueda: el bloque de Zendesk va DEBAJO de la ficha, con su propio estado de carga ── */
+.axc-zd-cont { border-top:1px solid #eef1f5; padding:12px 18px 14px; background:#fff; }
+.axc-zd-cont .aud-zd { margin:0; border:0; padding:0; background:transparent; }
+.aud-zd-cargando { display:flex; align-items:center; gap:10px; font-size:12.5px; color:var(--zd-gris); }
+.aud-zd-cargando .fa { color:var(--zd-azul-medio); }
+.aud-zd-cargando.is-error { color:var(--zd-rojo); }
+.aud-zd-cargando.is-error .fa { color:var(--zd-rojo); }
+.aud-aviso-btn { flex:0 0 auto; white-space:nowrap; font-size:12px; font-weight:700; color:var(--zd-azul); background:#fff;
+                 border:1px solid #d7dce3; border-radius:8px; padding:4px 10px; cursor:pointer; text-decoration:none; }
+.aud-aviso-btn:hover { border-color:var(--zd-azul-medio); background:var(--zd-azul-fondo); text-decoration:none; }

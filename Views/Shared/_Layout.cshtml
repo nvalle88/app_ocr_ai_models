@@ -70,11 +70,21 @@
             padding-left: 0 !important;
         }
     </style>
+    @* Que se note el clic, en toda la aplicación: el botón se hunde y lo que navega muestra que carga. *@
+    <link rel="stylesheet" href="~/css/app/st-clic.css" asp-append-version="true" />
     @RenderSection("Styles", required: false)
+    @* Teléfonos: solo reglas para pantallas angostas; en computador no cambia nada. Va al final para mandar sobre lo anterior. *@
+    <link rel="stylesheet" href="~/css/app/nx-movil.css" asp-append-version="true" />
 
 </head>
 <body class="smart-style-4">
-    @{ await Html.RenderPartialAsync("_Header"); }
+    @* Dentro de los iframes de las pestañas del caso (embed=true) el header NO
+       se pinta: la pagina contenedora ya lo tiene, y repetirlo dejaba DOS barras
+       de Saludsa, una dentro de la otra. *@
+    @if ((ViewData["Embed"] as bool?) != true)
+    {
+        await Html.RenderPartialAsync("_Header");
+    }
     <div id="main" role="main">
         @{
             var _ctrl = ViewContext.RouteData.Values["controller"]?.ToString() ?? "";
@@ -110,6 +120,7 @@
     <span class="hide" id="span_mensaje">@TempData["Mensaje"]</span>
     <span class="hide" id="span_mensaje_timer">@TempData["MensajeTimer"]</span>
     @RenderSection("Scripts", required: false)
+    <script src="~/js/app/st-clic.js" asp-append-version="true"></script>
     <script src="~/js/sweetalert2.all.min.js"></script>
     <script src="~/js/global.js"></script>
 </body>

@@ -1,0 +1,49 @@
+/* Que se note el clic (ver st-clic.js). Colores de estilo-saludsa/assets/tokens.json. */
+:root {
+    --stc-azul: #002F87;          /* color.azul */
+    --stc-azul-medio: #2E6DB4;    /* color.azul_medio */
+    --stc-azul-fondo: #EAF1FB;    /* relleno.tarjeta */
+}
+
+/* 1. Al apretar, el botón se hunde. Inmediato: no espera a nada. */
+button:not([disabled]),
+input[type=submit]:not([disabled]),
+a[class*="btn"],
+[role="button"],
+[data-st-fila] {
+    transition: transform .08s ease, filter .08s ease, background-color .12s ease;
+}
+button:not([disabled]):active,
+input[type=submit]:not([disabled]):active,
+a[class*="btn"]:active,
+[role="button"]:active {
+    transform: translateY(1px) scale(.98);
+    filter: brightness(.93);
+}
+[data-st-fila]:active { background-color: var(--stc-azul-fondo) !important; }
+
+/* 2. Mientras va a la otra página. */
+.st-yendo { cursor: progress !important; }
+a.st-yendo, button.st-yendo { pointer-events: none; opacity: .8; }
+[data-st-fila].st-yendo {
+    background-color: var(--stc-azul-fondo) !important;
+    box-shadow: inset 3px 0 0 var(--stc-azul);
+}
+
+/* La barra fina de arriba: dice "está cargando" sin tapar nada. */
+#st-barra-nav {
+    position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 3000;
+    overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .15s ease;
+}
+#st-barra-nav.is-on { opacity: 1; }
+#st-barra-nav i {
+    position: absolute; top: 0; bottom: 0; left: -40%; width: 40%;
+    background: linear-gradient(90deg, transparent, var(--stc-azul-medio), var(--stc-azul), transparent);
+    animation: stc-avance 1.1s ease-in-out infinite;
+}
+@keyframes stc-avance { from { left: -40%; } to { left: 100%; } }
+
+@media (prefers-reduced-motion: reduce) {
+    button:not([disabled]):active, a[class*="btn"]:active, [role="button"]:active { transform: none; }
+    #st-barra-nav i { animation-duration: 2.4s; }
+}

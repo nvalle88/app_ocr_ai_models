@@ -1,0 +1,44 @@
+@model app_ocr_ai_models.Services.Afiliado.FichaAfiliado
+@{
+    // Carencia SEPARADA: ambulatoria y hospitalaria, cada una con sus días (plan, versión del
+    // contrato) y la FECHA en que se cumple, para compararla con la de la atención. Más las
+    // carencias PROPIAS del contrato (Cl23CarenciasContrato) que prevalecen en sus coberturas.
+    // ViewData["pref"] = "axc" (búsqueda) | "aud" (caso): cada pantalla tiene sus clases de chip.
+    var p = ViewData["pref"] as string ?? "aud";
+    string F(string? iso) => DateTime.TryParse(iso, out var d) ? d.ToString("dd/MM/yyyy") : "?";
+
+    void Chip(string tipo, int? dias, bool? cumplida, string? hasta)
+    {
+        if (dias == null) return;
+        if (dias <= 0)
+        {
+            <span class="@(p)-chip-ok" title="El plan no tiene carencia @tipo.ToLowerInvariant()"><i class="fa fa-check"></i> @tipo: sin carencia</span>
+        }
+        else if (cumplida == true)
+        {
+            <span class="@(p)-chip-ok" title="@dias días desde la inclusión del paciente"><i class="fa fa-check"></i> @tipo: cumplida desde @F(hasta) <small>(@dias d)</small></span>
+        }
+        else if (cumplida == false)
+        {
+            <span class="@(p)-chip-bad" title="@dias días desde la inclusión del paciente"><i class="fa fa-hourglass-half"></i> @tipo: en carencia hasta @F(hasta) <small>(@dias d)</small></span>
+        }
+    }
+}
+@{
+    Chip("Ambulatoria", Model.DiasCarenciaAmbulatorio, Model.CarenciaAmbCumplida, Model.CarenciaAmbHasta);
+    Chip("Hospitalaria", Model.DiasCarenciaHospitalario, Model.CarenciaHospCumplida, Model.CarenciaHospHasta);
+}
+@if (Model.CarenciasContrato.Any())
+{
+    var cc = Model.CarenciasContrato;
+    var resumen = string.Join(" · ", new[]
+    {
+        cc.Max(c => c.DiasAmb)  > 1 ? $"amb hasta {cc.Max(c => c.DiasAmb)} d"  : null,
+        cc.Max(c => c.DiasHos)  > 1 ? $"hosp hasta {cc.Max(c => c.DiasHos)} d" : null,
+        cc.Max(c => c.DiasPree) > 0 ? $"preexistencias {cc.Max(c => c.DiasPree)} d" : null,
+        cc.All(c => c.DiasAmb <= 1 && c.DiasHos <= 1 && c.DiasPree == 0) ? "carencia eliminada" : null
+    }.Where(x => x != null));
+    var detalle = string.Join("\n", cc.Take(25).Select(c =>
+        $"Cobertura {c.Cobertura}: amb {c.DiasAmb} d · hosp {c.DiasHos} d · preexist. {c.DiasPree} d (desde {F(c.Desde)})"));
+    <span class="@(p)-chip-warn" title="@detalle"><i class="fa fa-exclamation-circle"></i> Carencias propias del contrato (@cc.Count cobertura@(cc.Count == 1 ? "" : "s")): @resumen</span>
+}

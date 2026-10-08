@@ -38,15 +38,26 @@ public partial class OCRDbContext : DbContext
 
     public virtual DbSet<Note> Note { get; set; }
 
-    //public virtual DbSet<ProcessStep> ProcessStep { get; set; }
+    public virtual DbSet<ProcessStep> ProcessStep { get; set; }
 
-    //public virtual DbSet<StepExecution> StepExecution { get; set; }
+    public virtual DbSet<StepExecution> StepExecution { get; set; }
 
     public virtual DbSet<Usage> Usage { get; set; }
 
-    //public virtual DbSet<FinalResponseConfig> FinalResponseConfig { get; set; }
+    public virtual DbSet<FinalResponseConfig> FinalResponseConfig { get; set; }
 
     public virtual DbSet<FinalResponseResult> FinalResponseResult { get; set; }
+
+    // REQ-019 T1: entidades nuevas del motor Claude
+    public virtual DbSet<OPAITool> OPAITool { get; set; }
+
+    public virtual DbSet<OPAIModelTool> OPAIModelTool { get; set; }
+
+    public virtual DbSet<OPAISkill> OPAISkill { get; set; }
+
+    public virtual DbSet<OPAIModelSkill> OPAIModelSkill { get; set; }
+
+    public virtual DbSet<ToolInvocation> ToolInvocation { get; set; }
 
     public virtual DbSet<AgentProcess> AgentProcesses { get; set; }
     public virtual DbSet<Policys> Policies { get; set; }
@@ -54,6 +65,39 @@ public partial class OCRDbContext : DbContext
     public virtual DbSet<PolicyUser> PolicyUsers { get; set; }
     public virtual DbSet<RolProcess> RolProcesses { get; set; }
     public DbSet<Catalog> Catalog { get; set; }
+
+    // REQ-019 T3: configuración multi-cuenta Zendesk
+    public virtual DbSet<ZendeskConf> ZendeskConf { get; set; }
+
+    // REQ-019 / clasificación de documentos de reembolso
+    public virtual DbSet<DataFilePage> DataFilePage { get; set; }
+
+    public virtual DbSet<DocumentoClasificacion> DocumentoClasificacion { get; set; }
+
+    // REQ-019m — tipificación profunda
+    public virtual DbSet<DocumentoProcedimiento> DocumentoProcedimiento { get; set; }
+    public virtual DbSet<ClasificacionSobre> ClasificacionSobre { get; set; }
+
+    /// <summary>REQ-020: la sesión del afiliado en el portal del cliente.</summary>
+    public virtual DbSet<SolicitudCliente> SolicitudCliente { get; set; }
+    public virtual DbSet<CatalogoCodigoLiquidacion> CatalogoCodigoLiquidacion { get; set; }
+    public virtual DbSet<CatalogoBeneficioCorrelacion> CatalogoBeneficioCorrelacion { get; set; }
+
+    public virtual DbSet<DocumentoItem> DocumentoItem { get; set; }
+
+    public virtual DbSet<DocumentoTag> DocumentoTag { get; set; }
+
+    public virtual DbSet<DocumentoDiagnostico> DocumentoDiagnostico { get; set; }
+
+    // REQ-046 — Biblioteca de anexos estructurada (Auditoría de Casos)
+    public virtual DbSet<AnexoContrato> AnexoContrato { get; set; }
+    public virtual DbSet<Anexo> Anexo { get; set; }
+    public virtual DbSet<AnexoCobertura> AnexoCobertura { get; set; }
+    public virtual DbSet<AnexoCarencia> AnexoCarencia { get; set; }
+    public virtual DbSet<AnexoExclusion> AnexoExclusion { get; set; }
+    public virtual DbSet<AnexoClausula> AnexoClausula { get; set; }
+    public virtual DbSet<AnexoIngesta> AnexoIngesta { get; set; }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<Agent>(entity =>
@@ -87,6 +131,37 @@ public partial class OCRDbContext : DbContext
                 .HasForeignKey(d => d.ConfigCode)
                 .OnDelete(DeleteBehavior.ClientSetNull)
                 .HasConstraintName("FK_OPAIModel_Configuration");
+
+            // REQ-019 T1: columnas Claude AI
+            entity.Property(e => e.ModelId).HasMaxLength(100).IsUnicode(false);
+            entity.Property(e => e.SystemPrompt).IsUnicode(true);
+            entity.Property(e => e.ThinkingMode).HasMaxLength(20).IsUnicode(false);
+            entity.Property(e => e.Effort).HasMaxLength(10).IsUnicode(false);
+            entity.Property(e => e.Temperature).HasColumnType("decimal(4,2)");
+            entity.Property(e => e.ToolChoice)
+                .HasMaxLength(20)
+                .IsUnicode(false)
+                .HasDefaultValue("auto");
+
+            entity.HasMany(e => e.OPAIModelTool).WithOne(e => e.ModelCodeNavigation)
+                .HasForeignKey(e => e.ModelCode)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("FK_OPAIModelTool_Agent");
+
+            entity.HasMany(e => e.OPAIModelSkill).WithOne(e => e.ModelCodeNavigation)
+                .HasForeignKey(e => e.ModelCode)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("FK_OPAIModelSkill_Agent");
+
+            entity.HasMany(e => e.ProcessStep).WithOne(e => e.ModelCodeNavigation)
+                .HasForeignKey(e => e.ModelCode)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("FK_ProcessStep_Agent");
+
+            entity.HasMany(e => e.StepExecution).WithOne(e => e.ModelCodeNavigation)
+                .HasForeignKey(e => e.ModelCode)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("FK_StepExecution_Agent");
         });
 
         modelBuilder.Entity<AzureBlobConf>(entity =>
@@ -139,6 +214,11 @@ public partial class OCRDbContext : DbContext
                 .HasForeignKey(d => d.CaseCode)
                 .OnDelete(DeleteBehavior.ClientSetNull)
                 .HasConstraintName("FK_DataFile_ProcessCase");
+
+            // REQ-019 T1/T19: Files API de Claude
+            entity.Property(e => e.ClaudeFileId)
+                .HasMaxLength(100)
+                .IsUnicode(false);
         });
 
         modelBuilder.Entity<OCRPlatform>(entity =>
@@ -230,6 +310,15 @@ public partial class OCRDbContext : DbContext
             entity.Property(e => e.Notes)
                 .HasMaxLength(1500)
                 .IsUnicode(false);
+
+            // REQ-019 T1: proveedor y referencia a secreto
+            entity.Property(e => e.Provider)
+                .HasMaxLength(30)
+                .IsUnicode(false)
+                .HasDefaultValue("AzureOpenAI");
+            entity.Property(e => e.SecretRef)
+                .HasMaxLength(250)
+                .IsUnicode(false);
         });
 
         modelBuilder.Entity<OPAIModelPrompt>(entity =>
@@ -285,6 +374,21 @@ public partial class OCRDbContext : DbContext
             entity.Property(e => e.Name)
                 .HasMaxLength(200)
                 .IsUnicode(false);
+
+            // REQ-019 T1: versionado y clonado
+            entity.Property(e => e.ClonedFromCode).HasMaxLength(30).IsUnicode(false);
+            entity.Property(e => e.VersionNumber).HasDefaultValue(1);
+            entity.Property(e => e.IsActive).HasDefaultValue(true);
+
+            entity.HasOne(e => e.ClonedFrom).WithMany(e => e.ClonedProcesses)
+                .HasForeignKey(e => e.ClonedFromCode)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("FK_Process_ClonedFrom");
+
+            entity.HasMany(e => e.ProcessStep).WithOne(e => e.ProcessCodeNavigation)
+                .HasForeignKey(e => e.ProcessCode)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("FK_ProcessStep_Process");
         });
 
 
@@ -348,7 +452,8 @@ public partial class OCRDbContext : DbContext
                     .HasConstraintName("FK_Notes_ProcessCase");
         });
 
-        /*modelBuilder.Entity<ProcessStep>(entity =>
+        // REQ-019 T1: reactivado — el motor nuevo necesita ProcessStep
+        modelBuilder.Entity<ProcessStep>(entity =>
         {
             entity.HasKey(e => new { e.ProcessCode, e.StepOrder }).HasName("PK__ProcessS__6E33D9169CD4811E");
 
@@ -361,19 +466,11 @@ public partial class OCRDbContext : DbContext
             entity.Property(e => e.StepName)
                 .HasMaxLength(200)
                 .IsUnicode(false);
+            // SourceType se almacena como int (enum)
+        });
 
-            entity.HasOne(d => d.ModelCodeNavigation).WithMany(p => p.ProcessStep)
-                .HasForeignKey(d => d.ModelCode)
-                .OnDelete(DeleteBehavior.ClientSetNull)
-                .HasConstraintName("FK_ProcessStep_Agent");
-
-            entity.HasOne(d => d.ProcessCodeNavigation).WithMany(p => p.ProcessStep)
-                .HasForeignKey(d => d.ProcessCode)
-                .OnDelete(DeleteBehavior.ClientSetNull)
-                .HasConstraintName("FK_ProcessStep_Process");
-        });*/
-
-        /*modelBuilder.Entity<StepExecution>(entity =>
+        // REQ-019 T1: reactivado — StepExecution registra la ejecución de cada paso
+        modelBuilder.Entity<StepExecution>(entity =>
         {
             entity.HasKey(e => e.ExecutionId).HasName("PK__StepExec__473088C52A0DECD5");
 
@@ -391,12 +488,7 @@ public partial class OCRDbContext : DbContext
                 .HasMaxLength(50)
                 .IsUnicode(false)
                 .HasDefaultValue("Pending");
-
-            entity.HasOne(d => d.ModelCodeNavigation).WithMany(p => p.StepExecution)
-                .HasForeignKey(d => d.ModelCode)
-                .OnDelete(DeleteBehavior.ClientSetNull)
-                .HasConstraintName("FK_StepExecution_Agent");
-        });*/
+        });
 
         modelBuilder.Entity<Usage>(entity =>
         {
@@ -404,13 +496,21 @@ public partial class OCRDbContext : DbContext
                 .HasDefaultValueSql("(getdate())")
                 .HasColumnType("datetime");
 
-            /*entity.HasOne(d => d.Execution).WithMany(p => p.Usage)
+            // REQ-019 T1: FK al motor nuevo (nullable — régimen doble D1/D5)
+            entity.HasOne(d => d.Execution).WithMany(p => p.Usage)
                 .HasForeignKey(d => d.ExecutionId)
                 .OnDelete(DeleteBehavior.ClientSetNull)
-                .HasConstraintName("FK_Usage_StepExecution");*/
+                .HasConstraintName("FK_Usage_StepExecution");
+
+            // FK legacy a FinalResponseResult se mantiene vía DataAnnotations en Usage.cs
+
+            // Req046z: el modelo de cada llamada, si la base ya tiene la columna.
+            if (EsquemaOpcional.ModeloEnUsage) entity.Property(e => e.Modelo).HasMaxLength(100).IsUnicode(false);
+            else entity.Ignore(e => e.Modelo);
         });
 
-        /*modelBuilder.Entity<FinalResponseConfig>(entity =>
+        // REQ-019 T1: reactivado — FinalResponseConfig controla el paso de síntesis final
+        modelBuilder.Entity<FinalResponseConfig>(entity =>
         {
             entity.ToTable("FinalResponseConfig");
             entity.HasKey(e => e.ConfigCode);
@@ -437,13 +537,12 @@ public partial class OCRDbContext : DbContext
                   .HasDefaultValue(true);
             entity.Property(e => e.IsEnabled)
                   .HasDefaultValue(true);
-            // MetadataJson mapping
             entity.Property(e => e.MetadataJson)
                   .HasColumnType("NVARCHAR(MAX)")
                   .IsRequired(false);
             entity.HasIndex(e => e.ProcessCode);
             entity.HasIndex(e => e.AgentCode);
-        });*/
+        });
 
         // FinalResponseResult
         modelBuilder.Entity<FinalResponseResult>(entity =>
@@ -613,6 +712,463 @@ public partial class OCRDbContext : DbContext
         modelBuilder.Entity<AspNetRole>(entity =>
         {
             entity.ToTable("AspNetRoles"); // Mapea a la tabla AspNetRoles
+        });
+
+        // REQ-019 T1: nuevas entidades del motor Claude ----------------------------------------
+
+        modelBuilder.Entity<OPAITool>(entity =>
+        {
+            entity.HasKey(e => e.Code).HasName("PK_OPAITool");
+            entity.Property(e => e.Code).HasMaxLength(50).IsUnicode(false);
+            entity.Property(e => e.Name).HasMaxLength(250).IsUnicode(false);
+            entity.Property(e => e.Description).HasMaxLength(500); // nvarchar(500)
+            entity.Property(e => e.BindingType).HasMaxLength(20).IsUnicode(false);
+            entity.Property(e => e.Strict).HasDefaultValue(true);
+            entity.Property(e => e.IsActive).HasDefaultValue(true);
+            entity.Property(e => e.VersionNumber).HasDefaultValue(1);
+            entity.Property(e => e.CreatedDate)
+                .HasDefaultValueSql("(sysutcdatetime())")
+                .HasColumnType("datetime");
+            entity.HasIndex(e => e.IsActive, "IX_OPAITool_IsActive");
+        });
+
+        modelBuilder.Entity<OPAIModelTool>(entity =>
+        {
+            entity.HasKey(e => new { e.ModelCode, e.ToolCode });
+            entity.Property(e => e.ModelCode).HasMaxLength(50).IsUnicode(false);
+            entity.Property(e => e.ToolCode).HasMaxLength(50).IsUnicode(false);
+            // SortOrder en C# → columna [Order] en SQL (palabra reservada en T-SQL)
+            entity.Property(e => e.SortOrder).HasColumnName("Order").HasDefaultValue(0);
+            entity.Property(e => e.IsEnabled).HasDefaultValue(true);
+
+            entity.HasOne(e => e.ToolCodeNavigation).WithMany(e => e.OPAIModelTool)
+                .HasForeignKey(e => e.ToolCode)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("FK_OPAIModelTool_Tool");
+
+            entity.HasIndex(e => e.ToolCode, "IX_OPAIModelTool_ToolCode");
+        });
+
+        modelBuilder.Entity<OPAISkill>(entity =>
+        {
+            entity.HasKey(e => e.Code).HasName("PK_OPAISkill");
+            entity.Property(e => e.Code).HasMaxLength(50).IsUnicode(false);
+            entity.Property(e => e.SkillType).HasMaxLength(20).IsUnicode(false);
+            entity.Property(e => e.SkillId).HasMaxLength(100).IsUnicode(false);
+            entity.Property(e => e.SkillVersion).HasMaxLength(20).IsUnicode(false);
+            entity.Property(e => e.Name).HasMaxLength(250).IsUnicode(false);
+            entity.Property(e => e.Description).HasMaxLength(500); // nvarchar(500)
+            entity.Property(e => e.IsActive).HasDefaultValue(true);
+            entity.Property(e => e.VersionNumber).HasDefaultValue(1);
+            entity.Property(e => e.CreatedDate)
+                .HasDefaultValueSql("(sysutcdatetime())")
+                .HasColumnType("datetime");
+        });
+
+        modelBuilder.Entity<OPAIModelSkill>(entity =>
+        {
+            entity.HasKey(e => new { e.ModelCode, e.SkillCode });
+            entity.Property(e => e.ModelCode).HasMaxLength(50).IsUnicode(false);
+            entity.Property(e => e.SkillCode).HasMaxLength(50).IsUnicode(false);
+            // SortOrder en C# → columna [Order] en SQL (palabra reservada en T-SQL)
+            entity.Property(e => e.SortOrder).HasColumnName("Order").HasDefaultValue(0);
+            entity.Property(e => e.IsEnabled).HasDefaultValue(true);
+
+            entity.HasOne(e => e.SkillCodeNavigation).WithMany(e => e.OPAIModelSkill)
+                .HasForeignKey(e => e.SkillCode)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("FK_OPAIModelSkill_Skill");
+
+            entity.HasIndex(e => e.SkillCode, "IX_OPAIModelSkill_SkillCode");
+        });
+
+        modelBuilder.Entity<ToolInvocation>(entity =>
+        {
+            entity.HasKey(e => e.InvocationId).HasName("PK_ToolInvocation");
+            entity.Property(e => e.InvocationId).UseIdentityColumn();
+            entity.Property(e => e.ToolCode).HasMaxLength(50).IsUnicode(false);
+            entity.Property(e => e.IsError).HasDefaultValue(false);
+            entity.Property(e => e.StartDate)
+                .HasDefaultValueSql("(sysutcdatetime())")
+                .HasColumnType("datetime");
+            entity.Property(e => e.EndDate).HasColumnType("datetime");
+
+            entity.HasOne(e => e.Execution).WithMany(p => p.ToolInvocation)
+                .HasForeignKey(e => e.ExecutionId)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("FK_ToolInvocation_Execution");
+
+            entity.HasIndex(e => e.ExecutionId, "IX_ToolInvocation_ExecutionId");
+        });
+
+        // REQ-019 T3: configuración multi-cuenta Zendesk
+        modelBuilder.Entity<ZendeskConf>(entity =>
+        {
+            entity.HasKey(e => e.Code).HasName("PK_ZendeskConf");
+
+            entity.Property(e => e.Code)
+                .HasMaxLength(50)
+                .IsUnicode(false);
+            entity.Property(e => e.Cuenta)
+                .HasMaxLength(30)
+                .IsUnicode(false)
+                .IsRequired();
+            entity.Property(e => e.Subdomain)
+                .HasMaxLength(100)
+                .IsUnicode(false)
+                .IsRequired();
+            entity.Property(e => e.SecretRef)
+                .HasMaxLength(250)
+                .IsUnicode(false);
+            entity.Property(e => e.IsActive)
+                .HasDefaultValue(true);
+
+            entity.HasIndex(e => e.IsActive, "IX_ZendeskConf_IsActive");
+        });
+
+        // REQ-019 / clasificación de documentos de reembolso -----------------------------------
+        // Los nombres de entidad coinciden con los de tabla, así que no hace falta ToTable().
+
+        modelBuilder.Entity<DataFilePage>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("PK_DataFilePage");
+
+            entity.HasIndex(e => new { e.DataFileId, e.PageNumber }, "UQ_DataFilePage_File_Page")
+                .IsUnique();
+
+            entity.Property(e => e.Text).IsUnicode(false);   // varchar(max), igual que DataFile.Text
+            entity.Property(e => e.Unit).HasMaxLength(20).IsUnicode(false);
+            entity.Property(e => e.Width).HasColumnType("real");
+            entity.Property(e => e.Height).HasColumnType("real");
+            entity.Property(e => e.Angle).HasColumnType("real");
+            entity.Property(e => e.CreatedDate)
+                .HasDefaultValueSql("(sysutcdatetime())")
+                .HasColumnType("datetime");
+
+            entity.HasOne(d => d.DataFileNavigation).WithMany(p => p.DataFilePage)
+                .HasForeignKey(d => d.DataFileId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_DataFilePage_DataFile");
+        });
+
+        modelBuilder.Entity<DocumentoClasificacion>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("PK_DocumentoClasificacion");
+
+            // Índice FILTRADO: una sola clasificación vigente por archivo
+            entity.HasIndex(e => e.DataFileId, "UQ_DocumentoClasificacion_Current")
+                .IsUnique()
+                .HasFilter("[IsCurrent] = 1");
+
+            entity.HasIndex(e => e.TipoArchivo, "IX_DocumentoClasificacion_TipoArchivo");
+
+            entity.Property(e => e.TipoArchivo).HasMaxLength(30).IsUnicode(false);
+            entity.Property(e => e.ListaTipoArchivo).HasMaxLength(400).IsUnicode(false);
+            entity.Property(e => e.NumeroFactura).HasMaxLength(50).IsUnicode(false);
+            entity.Property(e => e.ClaveAcceso).HasMaxLength(60).IsUnicode(false);
+            entity.Property(e => e.ModelCode).HasMaxLength(50).IsUnicode(false);
+            entity.Property(e => e.ValorTotal).HasColumnType("decimal(18,2)").HasDefaultValue(0m);
+            entity.Property(e => e.Confianza).HasColumnType("decimal(5,4)");
+            entity.Property(e => e.RawJson).HasColumnType("nvarchar(max)");
+            entity.Property(e => e.EsFacturaValida).HasDefaultValue(false);
+            entity.Property(e => e.VersionNumber).HasDefaultValue(1);
+            entity.Property(e => e.IsCurrent).HasDefaultValue(true);
+            entity.Property(e => e.CreatedDate)
+                .HasDefaultValueSql("(sysutcdatetime())")
+                .HasColumnType("datetime");
+
+            entity.HasOne(d => d.DataFileNavigation).WithMany(p => p.DocumentoClasificacion)
+                .HasForeignKey(d => d.DataFileId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_DocumentoClasificacion_DataFile");
+        });
+
+        modelBuilder.Entity<DocumentoItem>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("PK_DocumentoItem");
+            entity.Property(e => e.Id).UseIdentityColumn();
+
+            entity.HasIndex(e => new { e.DataFileId, e.PageNumber }, "IX_DocumentoItem_DataFileId");
+            entity.HasIndex(e => e.TipoRubro, "IX_DocumentoItem_TipoRubro");
+
+            entity.Property(e => e.Descripcion).HasMaxLength(500).IsUnicode(false);
+            entity.Property(e => e.TipoRubro).HasMaxLength(10).IsUnicode(false);
+            entity.Property(e => e.NumeroFactura).HasMaxLength(50).IsUnicode(false);
+            entity.Property(e => e.Cantidad).HasColumnType("decimal(18,4)");
+            entity.Property(e => e.ValorUnitario).HasColumnType("decimal(18,4)");
+            entity.Property(e => e.ValorTotal).HasColumnType("decimal(18,2)");
+            entity.Property(e => e.Confianza).HasColumnType("decimal(5,4)");
+            entity.Property(e => e.CreatedDate)
+                .HasDefaultValueSql("(sysutcdatetime())")
+                .HasColumnType("datetime");
+
+            entity.HasOne(d => d.DataFileNavigation).WithMany(p => p.DocumentoItem)
+                .HasForeignKey(d => d.DataFileId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_DocumentoItem_DataFile");
+        });
+
+        modelBuilder.Entity<DocumentoTag>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("PK_DocumentoTag");
+            entity.Property(e => e.Id).UseIdentityColumn();
+
+            entity.HasIndex(e => new { e.DataFileId, e.PageNumber, e.Tag, e.Origen },
+                    "UQ_DocumentoTag_Unico")
+                .IsUnique();
+
+            entity.HasIndex(e => e.Tag, "IX_DocumentoTag_Tag");
+
+            entity.Property(e => e.Tag).HasMaxLength(60).IsUnicode(false);
+            entity.Property(e => e.Categoria).HasMaxLength(30).IsUnicode(false);
+            entity.Property(e => e.Origen).HasMaxLength(10).IsUnicode(false);
+            entity.Property(e => e.Valor).HasMaxLength(200).IsUnicode(false);
+            entity.Property(e => e.Confianza).HasColumnType("decimal(5,4)");
+            entity.Property(e => e.CreatedDate)
+                .HasDefaultValueSql("(sysutcdatetime())")
+                .HasColumnType("datetime");
+
+            entity.HasOne(d => d.DataFileNavigation).WithMany(p => p.DocumentoTag)
+                .HasForeignKey(d => d.DataFileId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_DocumentoTag_DataFile");
+        });
+
+        modelBuilder.Entity<DocumentoDiagnostico>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("PK_DocumentoDiagnostico");
+            entity.Property(e => e.Id).UseIdentityColumn();
+
+            entity.HasIndex(e => new { e.DataFileId, e.Codigo },
+                    "UQ_DocumentoDiagnostico_File_Codigo")
+                .IsUnique();
+
+            entity.HasIndex(e => e.Codigo, "IX_DocumentoDiagnostico_Codigo");
+
+            entity.Property(e => e.Codigo).HasMaxLength(10).IsUnicode(false);
+            entity.Property(e => e.CodigoOriginal).HasMaxLength(15).IsUnicode(false);
+            entity.Property(e => e.Descripcion).HasMaxLength(300).IsUnicode(false);
+            entity.Property(e => e.ValorAsignado).HasColumnType("decimal(18,2)");
+            entity.Property(e => e.CreatedDate)
+                .HasDefaultValueSql("(sysutcdatetime())")
+                .HasColumnType("datetime");
+
+            entity.HasOne(d => d.DataFileNavigation).WithMany(p => p.DocumentoDiagnostico)
+                .HasForeignKey(d => d.DataFileId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_DocumentoDiagnostico_DataFile");
+        });
+
+        // ── REQ-019m: tipificación profunda ────────────────────────────────
+        modelBuilder.Entity<DocumentoProcedimiento>(e =>
+        {
+            e.ToTable("DocumentoProcedimiento");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.CodigoCpt).HasMaxLength(20);
+            e.Property(x => x.Descripcion).HasMaxLength(500).IsRequired();
+            e.Property(x => x.CodigoLiquidacion).HasMaxLength(20);
+            e.Property(x => x.RubroLiquidacion).HasMaxLength(250);
+            e.Property(x => x.OrigenMatch).HasMaxLength(20);
+            e.Property(x => x.NombreLr05).HasMaxLength(400);
+            e.Property(x => x.CodigoBeneficio).HasMaxLength(10);
+            e.Property(x => x.TipoMedicina).HasMaxLength(20);
+            e.Property(x => x.ScoreHomologacion).HasColumnType("decimal(5,3)");
+            e.Property(x => x.EstadoCorrelacion).HasMaxLength(20);
+            e.Property(x => x.CorrelacionDx).HasMaxLength(10);
+            e.Property(x => x.CreatedDate).HasColumnType("datetime");
+            e.HasOne(x => x.DataFileNavigation)
+             .WithMany()
+             .HasForeignKey(x => x.DataFileId)
+             .OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => x.DataFileId);
+        });
+
+        modelBuilder.Entity<ClasificacionSobre>(e =>
+        {
+            e.ToTable("ClasificacionSobre");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.TipoAtencion).HasMaxLength(30).IsRequired();
+            e.Property(x => x.Justificacion).HasMaxLength(2000);
+            e.Property(x => x.TipoPredominante).HasMaxLength(30);
+            e.Property(x => x.ModelCode).HasMaxLength(50);
+            e.Property(x => x.TotalSobre).HasColumnType("decimal(18,2)");
+            e.Property(x => x.CreatedDate).HasColumnType("datetime");
+            // Una sola vigente por caso: el índice filtrado lo garantiza en BD
+            e.HasIndex(x => x.CaseCode)
+             .HasFilter("[IsCurrent] = 1")
+             .IsUnique()
+             .HasDatabaseName("UQ_ClasificacionSobre_Vigente");
+        });
+
+        modelBuilder.Entity<SolicitudCliente>(e =>
+        {
+            e.ToTable("SolicitudCliente");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Cedula).HasMaxLength(20).IsRequired();
+            e.Property(x => x.NumeroContrato).HasMaxLength(20);
+            e.Property(x => x.CodigoProducto).HasMaxLength(20);
+            e.Property(x => x.CodigoRegion).HasMaxLength(20);
+            e.Property(x => x.CodigoPlan).HasMaxLength(40);
+            e.Property(x => x.NombrePlan).HasMaxLength(200);
+            e.Property(x => x.NombreTitular).HasMaxLength(200);
+            e.Property(x => x.Estado).HasMaxLength(30).IsRequired();
+            e.Property(x => x.ValorPresentado).HasColumnType("decimal(18,2)");
+            e.Property(x => x.NombreBeneficiario).HasMaxLength(200);
+            e.Property(x => x.CedulaBeneficiario).HasMaxLength(20);
+            e.Property(x => x.RelacionBeneficiario).HasMaxLength(60);
+            e.Property(x => x.GeneroBeneficiario).HasMaxLength(5);
+            e.Property(x => x.DeducibleCubierto).HasColumnType("decimal(18,2)");
+            // Un caso, una solicitud: el índice único lo garantiza en BD y no
+            // depende de que el código se acuerde de comprobarlo.
+            e.HasIndex(x => x.CaseCode).IsUnique()
+             .HasDatabaseName("IX_SolicitudCliente_CaseCode");
+            e.HasIndex(x => new { x.Cedula, x.CreatedDate })
+             .HasDatabaseName("IX_SolicitudCliente_Cedula");
+        });
+
+        // ── REQ-046: biblioteca de anexos estructurada ──────────────────────
+        modelBuilder.Entity<AnexoContrato>(e =>
+        {
+            e.ToTable("AnexoContrato");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Tipo).HasMaxLength(60).IsRequired();
+            e.Property(x => x.CodigoAcess).HasMaxLength(60);
+            e.Property(x => x.Nombre).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Version).HasMaxLength(40);
+            e.Property(x => x.Vigencia).HasMaxLength(100);
+            e.Property(x => x.ArchivoUri).HasMaxLength(500);
+            e.Property(x => x.CreatedBy).HasMaxLength(150);
+            e.Property(x => x.CreatedDate).HasColumnType("datetime");
+            e.Property(x => x.ModifiedDate).HasColumnType("datetime");
+        });
+
+        modelBuilder.Entity<Anexo>(e =>
+        {
+            e.ToTable("Anexo");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.CodigoPlan).HasMaxLength(40).IsRequired();
+            e.Property(x => x.NombrePlan).HasMaxLength(200);
+            e.Property(x => x.CodigoProducto).HasMaxLength(20);
+            e.Property(x => x.Version).HasMaxLength(40);
+            e.Property(x => x.ArchivoUri).HasMaxLength(500);
+            e.Property(x => x.Estado).HasMaxLength(30).IsRequired();
+            e.Property(x => x.CreatedBy).HasMaxLength(150);
+            e.Property(x => x.CreatedDate).HasColumnType("datetime");
+            e.Property(x => x.ModifiedDate).HasColumnType("datetime");
+            e.HasOne(x => x.Contrato).WithMany(c => c.Anexos)
+             .HasForeignKey(x => x.ContratoId).OnDelete(DeleteBehavior.NoAction);
+            e.HasIndex(x => new { x.CodigoPlan, x.CodigoProducto })
+             .HasDatabaseName("IX_Anexo_Plan");
+        });
+
+        modelBuilder.Entity<AnexoCobertura>(e =>
+        {
+            e.ToTable("AnexoCobertura");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Beneficio).HasMaxLength(200).IsRequired();
+            e.Property(x => x.CodigoBeneficio).HasMaxLength(20);
+            e.Property(x => x.Porcentaje).HasColumnType("decimal(5,2)");
+            e.Property(x => x.Tope).HasColumnType("decimal(18,2)");
+            e.Property(x => x.MonedaTope).HasMaxLength(10);
+            e.Property(x => x.Deducible).HasColumnType("decimal(18,2)");
+            e.Property(x => x.Copago).HasMaxLength(100);
+            e.Property(x => x.Periodo).HasMaxLength(60);
+            e.Property(x => x.Ambito).HasMaxLength(60);
+            e.Property(x => x.Notas).HasMaxLength(500);
+            e.Property(x => x.CreatedDate).HasColumnType("datetime");
+            e.HasOne(x => x.Anexo).WithMany(a => a.Coberturas)
+             .HasForeignKey(x => x.AnexoId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<AnexoCarencia>(e =>
+        {
+            e.ToTable("AnexoCarencia");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Beneficio).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Notas).HasMaxLength(500);
+            e.Property(x => x.CreatedDate).HasColumnType("datetime");
+            e.HasOne(x => x.Anexo).WithMany(a => a.Carencias)
+             .HasForeignKey(x => x.AnexoId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<AnexoExclusion>(e =>
+        {
+            e.ToTable("AnexoExclusion");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Texto).HasMaxLength(1000).IsRequired();
+            e.Property(x => x.ClausulaRef).HasMaxLength(200);
+            e.Property(x => x.CreatedDate).HasColumnType("datetime");
+            e.HasOne(x => x.Anexo).WithMany(a => a.Exclusiones)
+             .HasForeignKey(x => x.AnexoId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Contrato).WithMany()
+             .HasForeignKey(x => x.ContratoId).OnDelete(DeleteBehavior.NoAction);
+        });
+
+        modelBuilder.Entity<AnexoClausula>(e =>
+        {
+            e.ToTable("AnexoClausula");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Ordinal).HasMaxLength(60);
+            e.Property(x => x.Numeral).HasMaxLength(20);
+            e.Property(x => x.Literal).HasMaxLength(20);
+            e.Property(x => x.Titulo).HasMaxLength(200);
+            e.Property(x => x.Texto).IsRequired();
+            e.Property(x => x.CreatedDate).HasColumnType("datetime");
+            e.HasOne(x => x.Contrato).WithMany(c => c.Clausulas)
+             .HasForeignKey(x => x.ContratoId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<AnexoIngesta>(e =>
+        {
+            e.ToTable("AnexoIngesta");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Archivo).HasMaxLength(300).IsRequired();
+            e.Property(x => x.ArchivoUri).HasMaxLength(500);
+            e.Property(x => x.Estado).HasMaxLength(30).IsRequired();
+            e.Property(x => x.CreatedBy).HasMaxLength(150);
+            e.Property(x => x.CreatedDate).HasColumnType("datetime");
+        });
+
+        modelBuilder.Entity<CatalogoBeneficioCorrelacion>(e =>
+        {
+            e.ToTable("CatalogoBeneficioCorrelacion");
+            e.HasKey(x => x.CodigoBeneficio);
+            e.Property(x => x.CodigoBeneficio).HasMaxLength(10);
+            e.Property(x => x.Descripcion).HasMaxLength(200);
+            e.Property(x => x.TipoMedicina).HasMaxLength(20);
+            e.Property(x => x.CreatedDate).HasColumnType("datetime");
+        });
+
+        modelBuilder.Entity<CatalogoCodigoLiquidacion>(e =>
+        {
+            e.ToTable("CatalogoCodigoLiquidacion");
+            e.HasKey(x => x.Codigo);
+            e.Property(x => x.Codigo).HasMaxLength(20);
+            e.Property(x => x.Rubro).HasMaxLength(250).IsRequired();
+            e.Property(x => x.Descripcion).HasMaxLength(1000);
+            e.Property(x => x.CreatedDate).HasColumnType("datetime");
+        });
+
+        modelBuilder.Entity<DocumentoClasificacion>(e =>
+        {
+            e.Property(x => x.TipoSoporte).HasMaxLength(40);
+            e.Property(x => x.ResumenSoporte).HasMaxLength(600);
+            e.Property(x => x.EmisorRuc).HasMaxLength(20);
+            e.Property(x => x.EmisorNombre).HasMaxLength(250);
+            e.Property(x => x.EmisorNombreComercial).HasMaxLength(250);
+            e.Property(x => x.EmisorTipo).HasMaxLength(30);
+            e.Property(x => x.EmisorCiudad).HasMaxLength(100);
+            e.Property(x => x.EmisorPais).HasMaxLength(60);
+            e.Property(x => x.NumeroAutorizacion).HasMaxLength(60);
+            e.Property(x => x.FechaEmision).HasColumnType("date");
+            e.Property(x => x.FechaAtencion).HasColumnType("date");
+            e.Property(x => x.Subtotal).HasColumnType("decimal(18,2)");
+            e.Property(x => x.Iva).HasColumnType("decimal(18,2)");
+            e.Property(x => x.Moneda).HasMaxLength(10);
+            e.Property(x => x.PacienteSexo).HasMaxLength(10);
+            e.Property(x => x.MedicoNombre).HasMaxLength(250);
+            e.Property(x => x.MedicoEspecialidad).HasMaxLength(150);
+            e.Property(x => x.MedicoRegistro).HasMaxLength(60);
         });
 
         OnModelCreatingPartial(modelBuilder);
