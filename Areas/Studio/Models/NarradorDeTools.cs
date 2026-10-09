@@ -124,6 +124,9 @@ public static class NarradorDeTools
                                          bool esError, DateTime? inicio, DateTime? fin)
     {
         var code = (toolCode ?? string.Empty).Trim();
+        // El chat del cliente tiene sus propias copias de las tools ('cc_<tool>', Req046u):
+        // se narran igual que la original.
+        if (code.StartsWith("cc_", StringComparison.Ordinal)) code = code[3..];
         var titulo = Titulos.TryGetValue(code, out var t) ? t : Generico(code);
 
         double? segundos = (inicio.HasValue && fin.HasValue)

@@ -36,6 +36,17 @@ public class NarradorDeToolsTests
         Assert.False(string.IsNullOrWhiteSpace(v.Que));
     }
 
+    [Fact]
+    public void La_copia_del_chat_se_narra_igual_que_la_original()
+    {
+        const string vacio = "{\"rowCount\":0,\"rows\":[]}";
+        var original = NarradorDeTools.Narrar(1, "factura_ya_pagada_bd", vacio, false, T0, T1);
+        var copia = NarradorDeTools.Narrar(1, "cc_factura_ya_pagada_bd", vacio, false, T0, T1);
+
+        Assert.Equal(original.Que, copia.Que);
+        Assert.Equal(original.Resultado, copia.Resultado);
+    }
+
     // ── Nunca un dato de un tercero ─────────────────────────────────────────
 
     [Fact]
