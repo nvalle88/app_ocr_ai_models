@@ -92,6 +92,11 @@ public sealed class ToolStreamEvent
     public string? InputSummary { get; init; }
 
     /// <summary>
+    /// Los parámetros de la tool, ya convertidos (para <c>tool_use</c>): la pantalla del dictamen los muestra legibles.
+    /// </summary>
+    public IReadOnlyDictionary<string, object?>? Parametros { get; init; }
+
+    /// <summary>
     /// Resultado de la tool (para <c>tool_result</c>):
     /// <c>"ok"</c> si fue exitoso, <c>"error"</c> si falló.
     /// </summary>

@@ -370,7 +370,8 @@ public sealed class ClaudeCompletionService : IAiCompletionService
                     {
                         EventType    = "tool_use",
                         ToolName     = block.Name,
-                        InputSummary = BuildInputSummary(block.Input)
+                        InputSummary = BuildInputSummary(block.Input),
+                        Parametros   = ConvertSdkInput(block.Input)
                     }).ConfigureAwait(false);
                 }
 

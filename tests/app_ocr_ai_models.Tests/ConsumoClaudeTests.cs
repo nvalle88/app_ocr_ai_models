@@ -48,10 +48,10 @@ public class ConsumoClaudeTests
         var caso = Guid.NewGuid();
         var llamadas = 0;
         var soltar = new TaskCompletionSource();
-        GeneracionesDictamen.Generador gen = async (sp, u, c, plan, progreso, ct) =>
+        GeneracionesDictamen.Generador gen = async (sp, u, c, plan, emitir, ct) =>
         {
             Interlocked.Increment(ref llamadas);
-            await progreso(1, "Consultando las coberturas del anexo del plan");
+            await emitir("paso", new { paso = 1, texto = "Consultando las coberturas del anexo del plan" });
             await soltar.Task;
             return null;
         };
@@ -82,10 +82,10 @@ public class ConsumoClaudeTests
         var beaPrincipal = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "bea") }, "prueba"));
         var soltar = new TaskCompletionSource();
         var vistos = new System.Collections.Concurrent.ConcurrentBag<(Guid, string?)>();
-        GeneracionesDictamen.Generador gen = async (sp, u, c, plan, progreso, ct) =>
+        GeneracionesDictamen.Generador gen = async (sp, u, c, plan, emitir, ct) =>
         {
             vistos.Add((c, u.Identity?.Name));
-            await progreso(1, "avance del caso " + c);
+            await emitir("paso", new { paso = 1, texto = "avance del caso " + c });
             await soltar.Task;
             return null;
         };
@@ -109,11 +109,11 @@ public class ConsumoClaudeTests
         var (reg, _) = Registro();
         var caso = Guid.NewGuid();
         var soltar = new TaskCompletionSource();
-        var (g, _) = reg.Iniciar(caso, null, Auditor, async (sp, u, c, plan, progreso, ct) =>
+        var (g, _) = reg.Iniciar(caso, null, Auditor, async (sp, u, c, plan, emitir, ct) =>
         {
-            await progreso(1, "coberturas");
+            await emitir("paso", new { paso = 1, texto = "coberturas" });
             await soltar.Task;
-            await progreso(4, "Dictamen recibido; guardando");
+            await emitir("paso", new { paso = 4, texto = "Dictamen recibido; guardando" });
             return null;
         });
         // El primero sigue el avance y cierra la pantalla a mitad.
@@ -135,7 +135,7 @@ public class ConsumoClaudeTests
     public async Task El_error_de_la_generacion_le_llega_a_la_pantalla()
     {
         var (reg, _) = Registro();
-        var (g, _) = reg.Iniciar(Guid.NewGuid(), null, Auditor, (sp, u, c, plan, progreso, ct) => Task.FromResult<string?>("El servicio de IA de Azure no está respondiendo"));
+        var (g, _) = reg.Iniciar(Guid.NewGuid(), null, Auditor, (sp, u, c, plan, emitir, ct) => Task.FromResult<string?>("El servicio de IA de Azure no está respondiendo"));
         Assert.Equal("El servicio de IA de Azure no está respondiendo", await g.Terminado);
         var eventos = await Leer(g);
         Assert.StartsWith("error:", eventos[^1]);
@@ -146,7 +146,7 @@ public class ConsumoClaudeTests
     public async Task Si_el_servidor_se_detiene_la_generacion_lo_dice()
     {
         var (reg, vida) = Registro();
-        var (g, _) = reg.Iniciar(Guid.NewGuid(), null, Auditor, async (sp, u, c, plan, progreso, ct) =>
+        var (g, _) = reg.Iniciar(Guid.NewGuid(), null, Auditor, async (sp, u, c, plan, emitir, ct) =>
         {
             await Task.Delay(Timeout.Infinite, ct);
             return null;
@@ -160,7 +160,7 @@ public class ConsumoClaudeTests
     {
         var (reg, _) = Registro();
         string? quien = null; IServiceProvider? servicios = null;
-        var (g, _) = reg.Iniciar(Guid.NewGuid(), "PLAN-1", Auditor, (sp, u, c, plan, progreso, ct) =>
+        var (g, _) = reg.Iniciar(Guid.NewGuid(), "PLAN-1", Auditor, (sp, u, c, plan, emitir, ct) =>
         {
             quien = u.Identity?.Name; servicios = sp;
             return Task.FromResult<string?>(plan == "PLAN-1" ? null : "plan perdido");

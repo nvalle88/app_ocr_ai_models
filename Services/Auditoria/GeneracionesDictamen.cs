@@ -86,9 +86,12 @@ public sealed class GeneracionDictamen
 /// <summary>Las generaciones de dictamen en curso (una por caso), corriendo en segundo plano.</summary>
 public sealed class GeneracionesDictamen
 {
-    /// <summary>Genera el dictamen con los servicios de un scope propio. Devuelve null si salió bien o el mensaje de error.</summary>
+    /// <summary>
+    /// Genera el dictamen con los servicios de un scope propio. Devuelve null si salió bien o el mensaje de error.
+    /// <c>emitir(evento, datos)</c> publica el avance: «paso» (el paso, el texto y los datos de la consulta) y «respuesta».
+    /// </summary>
     public delegate Task<string?> Generador(IServiceProvider servicios, ClaimsPrincipal usuario, Guid caseCode, string? codigoPlan,
-                                             Func<int, string, Task> progreso, CancellationToken ct);
+                                             Func<string, object, Task> emitir, CancellationToken ct);
 
     /// <summary>Cuánto se recuerda una generación terminada, para la pantalla que se reconecta después.</summary>
     public static readonly TimeSpan Retencion = TimeSpan.FromMinutes(10);
@@ -139,7 +142,7 @@ public sealed class GeneracionesDictamen
         {
             using var scope = _scopes.CreateScope();
             error = await generar(scope.ServiceProvider, usuario, g.CaseCode, codigoPlan,
-                (paso, texto) => { g.Publicar("paso", new { paso, texto }); return Task.CompletedTask; }, _apagado);
+                (evento, datos) => { g.Publicar(evento, datos); return Task.CompletedTask; }, _apagado);
         }
         catch (OperationCanceledException) when (_apagado.IsCancellationRequested)
         {

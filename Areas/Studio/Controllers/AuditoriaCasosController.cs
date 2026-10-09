@@ -1105,7 +1105,7 @@ public sealed class AuditoriaCasosController : Controller
             try { error = await g.Terminado.WaitAsync(HttpContext.RequestAborted); }
             catch (OperationCanceledException) { return new EmptyResult(); }
         }
-        else error = await GenerarDictamenAsync(caseCode, codigoPlan, progreso: null, HttpContext.RequestAborted);
+        else error = await GenerarDictamenAsync(caseCode, codigoPlan, emitir: null, HttpContext.RequestAborted);
         if (error != null) TempData["Error"] = error;
         return RedirectToAction(nameof(Caso), new { caseCode });
     }
@@ -1162,6 +1162,8 @@ public sealed class AuditoriaCasosController : Controller
                 catch (OperationCanceledException) { }
                 catch (Exception) { /* cliente cerrado */ }
             });
+            // Cuánto lleva la generación: quien se engancha tarde (reabrió el caso, se reconectó) ve el reloj real.
+            await Emitir("reloj", new { seg = Math.Round((DateTime.UtcNow - g.Inicio).TotalSeconds, 1) });
             var lector = g.Seguir();
             try
             {
@@ -1192,8 +1194,7 @@ public sealed class AuditoriaCasosController : Controller
 
         try
         {
-            var error = await GenerarDictamenAsync(caseCode, codigoPlan,
-                (paso, texto) => Emitir("paso", new { paso, texto }), ct);
+            var error = await GenerarDictamenAsync(caseCode, codigoPlan, Emitir, ct);
             latidoCts.Cancel();
             if (error != null) await Emitir("error", new { mensaje = error });
             else await Emitir("done", new { url = Url.Action(nameof(Caso), new { caseCode }) });
@@ -1213,21 +1214,24 @@ public sealed class AuditoriaCasosController : Controller
     /// propio y el usuario que la pidió (queda como autor del dictamen). Es EXACTAMENTE la misma generación.
     /// </summary>
     private static Task<string?> GenerarEnFondoAsync(IServiceProvider servicios, System.Security.Claims.ClaimsPrincipal usuario,
-        Guid caseCode, string? codigoPlan, Func<int, string, Task> progreso, CancellationToken ct)
+        Guid caseCode, string? codigoPlan, Func<string, object, Task> emitir, CancellationToken ct)
     {
         var ctl = ActivatorUtilities.CreateInstance<AuditoriaCasosController>(servicios);
         ctl.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = servicios, User = usuario } };
-        return ctl.GenerarDictamenAsync(caseCode, codigoPlan, progreso, ct);
+        return ctl.GenerarDictamenAsync(caseCode, codigoPlan, emitir, ct);
     }
 
     /// <summary>
     /// Genera el dictamen del caso. Devuelve null si salió bien o el mensaje de error.
-    /// <paramref name="progreso"/> (paso 0-4, texto) recibe el avance real cuando se
-    /// corre por SSE; -1 = solo texto de actividad, sin mover los pasos.
+    /// <paramref name="emitir"/>(evento, datos) recibe el avance real cuando se corre por SSE: «paso» (paso 0-4,
+    /// texto; -1 = solo texto, sin mover los pasos) y, por cada tool, «respuesta». <c>t</c> = segundos desde el inicio.
     /// </summary>
-    private async Task<string?> GenerarDictamenAsync(Guid caseCode, string? codigoPlan, Func<int, string, Task>? progreso, CancellationToken ct)
+    private async Task<string?> GenerarDictamenAsync(Guid caseCode, string? codigoPlan, Func<string, object, Task>? emitir, CancellationToken ct)
     {
-        Task Paso(int n, string t) => progreso?.Invoke(n, t) ?? Task.CompletedTask;
+        var reloj = System.Diagnostics.Stopwatch.StartNew();
+        double T() => Math.Round(reloj.Elapsed.TotalSeconds, 1);
+        Task Emitir(string evento, object datos) => emitir?.Invoke(evento, datos) ?? Task.CompletedTask;
+        Task Paso(int n, string txt) => Emitir("paso", new { paso = n, texto = txt, t = T() });
 
         var caso = await _db.ProcessCase
             .Include(c => c.DataFile)
@@ -1415,8 +1419,19 @@ public sealed class AuditoriaCasosController : Controller
                 // Cada tool_use del modelo es avance REAL: se traduce al paso de la pantalla
                 // por lo que consulta (cobertura → 1; carencia/preexistencia/exclusión → 2;
                 // historial/sobres/fraude → 3). Lo que no encaja, solo actualiza el texto.
+                var consultas = 0;
+                var inicioConsulta = TimeSpan.Zero;
                 async Task AlUsarTool(ToolStreamEvent evt)
                 {
+                    if (evt.EventType == "tool_result")
+                    {
+                        await Emitir("respuesta", new
+                        {
+                            consulta = consultas, ok = evt.ResultStatus != "error",
+                            seg = Math.Round((reloj.Elapsed - inicioConsulta).TotalSeconds, 1), t = T()
+                        });
+                        return;
+                    }
                     if (evt.EventType != "tool_use") return;
                     var n = evt.ToolName.ToLowerInvariant();
                     var paso = n.Contains("cobertura") ? 1
@@ -1450,8 +1465,14 @@ public sealed class AuditoriaCasosController : Controller
                         "buscar_medicina"                      => "Buscando la medicina en el catálogo",
                         _                                      => "Consultando " + evt.ToolName.Replace('_', ' ')
                     };
-                    // Solo la frase: los parámetros de la tool («numeroFactura=…, claveAcceso=…») no le dicen nada al auditor.
-                    await Paso(paso, texto);
+                    // La frase y, aparte, con qué datos se consulta («Factura 002-006-…», «Clave de acceso RUC … · fecha»).
+                    consultas++;
+                    inicioConsulta = reloj.Elapsed;
+                    await Emitir("paso", new
+                    {
+                        paso, texto, consulta = consultas, t = T(),
+                        datos = DatosDeConsulta.ParaPantalla(evt.Parametros).Select(d => new { e = d.Etiqueta, v = d.Valor, c = d.Completo }),
+                    });
                 }
 
                 var toolsCtx = new ToolsContext
@@ -1461,7 +1482,7 @@ public sealed class AuditoriaCasosController : Controller
                     ExecutionId         = exec.ExecutionId,
                     CaseIdentity        = caseCedula,
                     ToolChoice          = agent.ToolChoice,
-                    StreamEventCallback = progreso == null ? null : AlUsarTool,
+                    StreamEventCallback = emitir == null ? null : AlUsarTool,
                     Consumo             = consumo
                 };
                 await Paso(0, $"Enviando {caso.DataFile.Count} documento(s) y la ficha al modelo");

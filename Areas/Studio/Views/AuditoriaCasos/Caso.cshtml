@@ -977,17 +977,38 @@
         .aud-gen-txt { display:block; line-height:24px; }
         .aud-gen-steps li.is-done .aud-gen-txt { color:var(--st-ink); }
         .aud-gen-steps li.is-now .aud-gen-txt { color:var(--st-blue); font-weight:700; }
-        /* Lo que está consultando ahora, bajo el paso en curso; los puntos suspensivos se mueven. */
-        .aud-gen-act { display:block; margin:6px 0 2px; padding:7px 11px; border-radius:9px; background:var(--st-bg-soft); border:1px solid var(--st-line);
-                       color:var(--st-ink); font-size:12.5px; line-height:1.45; font-weight:400; }
+        /* Lo que está consultando ahora, bajo el paso en curso: la frase con su reloj, los datos con que consulta
+           (cada uno con su etiqueta) y, cuando responde, cuánto tardó y que el modelo está leyendo la respuesta. */
+        .aud-gen-act { display:block; margin:8px 0 2px; padding:9px 11px 10px; border-radius:11px; background:var(--st-bg-soft);
+                       border:1px solid var(--st-line); color:var(--st-ink); font-size:12.5px; line-height:1.45; font-weight:400; }
         .aud-gen-act:empty { display:none; }
-        .aud-gen-act::after { content:""; display:inline-block; width:1.1em; text-align:left; animation:aud-gen-puntos 1.4s steps(1) infinite; }
-        .aud-gen-overlay.is-listo .aud-gen-act::after { content:none; }
+        .aud-gen-act-cab { display:flex; align-items:baseline; gap:10px; }
+        .aud-gen-act-que { flex:1; min-width:0; font-weight:600; color:var(--st-ink); }
+        .aud-gen-act.is-corriendo .aud-gen-act-que::after,
+        .aud-gen-puntos::after { content:""; display:inline-block; width:1.1em; text-align:left; animation:aud-gen-puntos 1.4s steps(1) infinite; }
+        .aud-gen-overlay.is-listo .aud-gen-act-que::after, .aud-gen-overlay.is-listo .js-seg-actual { display:none; }
         @@keyframes aud-gen-puntos { 0% { content:""; } 25% { content:"."; } 50% { content:".."; } 75% { content:"..."; } }
+        .aud-gen-act-seg { flex:none; font-size:11.5px; color:var(--st-muted); font-variant-numeric:tabular-nums; white-space:nowrap; }
+        .aud-gen-act-seg.is-ok { color:var(--st-ok); font-weight:700; }
+        .aud-gen-act-seg.is-error { color:var(--st-err); font-weight:700; }
+        .aud-gen-act-seg .fa { animation:aud-gen-check .3s ease-out; }
+        .aud-gen-datos { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+        .aud-gen-dato { display:inline-flex; flex-direction:column; min-width:0; max-width:100%; padding:4px 9px 5px; border-radius:8px;
+                        background:#fff; border:1px solid var(--st-line); box-shadow:0 1px 2px rgba(0,26,77,.05);
+                        animation:aud-gen-dato .35s cubic-bezier(.2,.8,.2,1) backwards; }
+        .aud-gen-dato:nth-child(2) { animation-delay:.07s; }
+        .aud-gen-dato:nth-child(3) { animation-delay:.14s; }
+        .aud-gen-dato:nth-child(4) { animation-delay:.21s; }
+        @@keyframes aud-gen-dato { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:none; } }
+        .aud-gen-dato em { font-style:normal; font-size:9.5px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:var(--st-muted); }
+        .aud-gen-dato span { font-size:12.5px; font-weight:600; color:var(--st-blue); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+        .aud-gen-dato[title] { cursor:help; }
+        .aud-gen-act-pie { margin-top:8px; padding-top:7px; border-top:1px dashed var(--st-line); color:var(--st-muted); font-size:12px; font-variant-numeric:tabular-nums; }
         .aud-gen-hint { margin:18px 0 0; padding-top:14px; border-top:1px solid var(--st-line); color:var(--st-muted); font-size:12px; line-height:1.5; }
         .aud-gen-hint .fa { color:var(--st-accent); }
         @@media (prefers-reduced-motion: reduce) {
-            .aud-gen-giro, .aud-gen-scan, .aud-gen-act::after, .aud-gen-steps li.is-now .aud-gen-punto::after, .aud-gen-box { animation:none; }
+            .aud-gen-giro, .aud-gen-scan, .aud-gen-act-que::after, .aud-gen-puntos::after, .aud-gen-dato, .aud-gen-act-seg .fa,
+            .aud-gen-steps li.is-now .aud-gen-punto::after, .aud-gen-box { animation:none; }
         }
         .aud-dict { position:relative; }
 
@@ -1938,7 +1959,9 @@
             var act = document.getElementById('audGenAct');
             var reloj = document.getElementById('audGenReloj');
             var anillo = document.getElementById('audGenAnillo');
-            var t0 = Date.now(), tAct = Date.now(), ultimo = '', nivel = 0;
+            var t0 = Date.now(), nivel = 0, consultas = 0;
+            // Lo que se muestra bajo el paso en curso: la frase, con qué datos se consulta, cuánto lleva y, al volver, cuánto tardó.
+            var actual = { texto: '', desde: Date.now(), datos: null, fin: null, ok: true, seg: null };
             // El paso en curso se ilumina, los anteriores quedan con su check, el anillo avanza (medio paso por el que está en curso)
             // y lo que se está consultando va debajo del paso en curso.
             function marca(n) {
@@ -1950,13 +1973,50 @@
                 if (anillo) anillo.style.strokeDashoffset = (326.73 * (1 - Math.min(1, (nivel + (nivel < lis.length ? 0.5 : 0)) / lis.length))).toFixed(1);
                 if (act && lis.length) lis[Math.min(nivel, lis.length - 1)].appendChild(act);
             }
-            function pinta() {
-                var s = Math.round((Date.now() - t0) / 1000), q = Math.round((Date.now() - tAct) / 1000);
-                if (reloj) reloj.textContent = s < 60 ? s + ' s' : Math.floor(s / 60) + ' min ' + (s % 60 < 10 ? '0' : '') + (s % 60) + ' s';
-                // Si el motor lleva rato sin consultar nada, está pensando con lo que ya trajo: decirlo, no repetir lo último.
-                if (act) act.textContent = q >= 15 && nivel < lis.length ? 'Analizando lo que encontró' : (ultimo || 'Conectando con el motor');
+            function esc(x) { return String(x == null ? '' : x).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+            function dura(ms) {
+                var s = Math.max(0, Math.round(ms / 1000));
+                return s < 60 ? s + ' s' : Math.floor(s / 60) + ' min ' + (s % 60 < 10 ? '0' : '') + (s % 60) + ' s';
             }
-            function actividad(txt) { if (txt) { ultimo = txt; tAct = Date.now(); } pinta(); }
+            // El servidor manda t = segundos desde que empezó la generación: así los tiempos cuadran aunque la pantalla se enganche tarde.
+            function cuando(d) { return typeof d.t === 'number' ? Math.min(Date.now(), t0 + d.t * 1000) : Date.now(); }
+            function dibuja() {
+                if (!act) return;
+                var corriendo = actual.fin == null;
+                var h = '<div class="aud-gen-act-cab"><span class="aud-gen-act-que">' + esc(actual.texto || 'Conectando con el motor') + '</span>';
+                if (corriendo) h += '<span class="aud-gen-act-seg js-seg-actual"></span>';
+                else h += '<span class="aud-gen-act-seg ' + (actual.ok ? 'is-ok' : 'is-error') + '"><i class="fa fa-' + (actual.ok ? 'check' : 'times') + '"></i> '
+                        + (actual.ok ? '' : 'falló · ') + String(Math.round(actual.seg * 10) / 10).replace('.', ',') + ' s</span>';
+                h += '</div>';
+                if (actual.datos && actual.datos.length)
+                    h += '<div class="aud-gen-datos">' + actual.datos.map(function (x) {
+                        return '<span class="aud-gen-dato"' + (x.c ? ' title="' + esc(x.c) + '"' : '') + '><em>' + esc(x.e) + '</em><span>' + esc(x.v) + '</span></span>';
+                    }).join('') + '</div>';
+                // Ya respondió y el modelo está leyendo la respuesta: se dice, con su propio reloj.
+                if (!corriendo && nivel < lis.length) h += '<div class="aud-gen-act-pie"><span class="aud-gen-puntos">Analizando la respuesta</span> <span class="js-seg-pie"></span></div>';
+                act.innerHTML = h;
+                act.classList.toggle('is-corriendo', corriendo);
+                pinta();
+            }
+            function pinta() {
+                var ahora = Date.now();
+                if (reloj) reloj.textContent = dura(ahora - t0) + (consultas ? ' · ' + consultas + (consultas === 1 ? ' consulta' : ' consultas') : '');
+                if (!act) return;
+                var a = act.querySelector('.js-seg-actual'); if (a) a.textContent = dura(ahora - actual.desde);
+                var p = act.querySelector('.js-seg-pie'); if (p && actual.fin != null) p.textContent = '· ' + dura(ahora - actual.fin);
+            }
+            function actividad(txt, d) {
+                if (!txt) { pinta(); return; }
+                actual = { texto: txt, desde: d ? cuando(d) : Date.now(), datos: (d && d.datos) || null, fin: null, ok: true, seg: null };
+                dibuja();
+            }
+            function respuesta(d) {
+                if (d.consulta && d.consulta !== consultas) return;   // la respuesta de una consulta que ya no es la que se muestra
+                actual.fin = cuando(d);
+                actual.ok = d.ok !== false;
+                actual.seg = typeof d.seg === 'number' ? d.seg : (actual.fin - actual.desde) / 1000;
+                dibuja();
+            }
             function fallo(msg) {
                 clearInterval(window._genTick); ov.classList.remove('is-on'); botonEnCurso(false);
                 if (cuerpo) cuerpo.classList.remove('is-generando');
@@ -1992,7 +2052,13 @@
                         else if (l.indexOf('data:') === 0) data += l.slice(5).trim();
                     });
                     var d = {}; try { d = JSON.parse(data || '{}'); } catch (e) { }
-                    if (ev === 'paso') { if (typeof d.paso === 'number' && d.paso >= 0) marca(d.paso); actividad(d.texto || ''); }
+                    if (ev === 'paso') {
+                        if (typeof d.paso === 'number' && d.paso >= 0) marca(d.paso);
+                        if (d.consulta) consultas = Math.max(consultas, d.consulta);
+                        actividad(d.texto || '', d);
+                    }
+                    else if (ev === 'respuesta') { respuesta(d); }
+                    else if (ev === 'reloj') { if (typeof d.seg === 'number') t0 = Date.now() - d.seg * 1000; pinta(); }
                     else if (ev === 'latido') { pinta(); }
                     else if (ev === 'done') { final = true; marca(lis.length); ov.classList.add('is-listo'); actividad('Dictamen listo'); clearInterval(window._genTick); location.replace(d.url || location.href.split('#')[0]); }
                     else if (ev === 'error') { final = true; fallo(d.mensaje || 'error'); }
