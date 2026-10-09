@@ -247,6 +247,14 @@ public sealed class PrestadorVerificado
     /// <summary>La hoja donde se lee su RUC (la de una de sus facturas, si está ahí).</summary>
     public app_ocr_ai_models.Services.Documents.CitaDocumento? RucEn { get; set; }
 
+    /// <summary>
+    /// No facturó en este sobre: aparece en el membrete de otras hojas (laboratorio, receta, epicrisis…). Se verifica igual,
+    /// por el RUC de su convenio (<see cref="DetectorAtendieron"/>).
+    /// </summary>
+    public bool SinFactura { get; set; }
+    /// <summary>Dónde aparece, si <see cref="SinFactura"/>: cada hoja con qué es (Etiqueta) y el nombre a marcar.</summary>
+    public List<app_ocr_ai_models.Services.Documents.CitaDocumento> Apariciones { get; set; } = new();
+
     /// <summary>A qué factura lleva una alerta: la de su establecimiento o, si habla de la factura, la primera ubicada.</summary>
     public app_ocr_ai_models.Services.Documents.CitaDocumento? DondeVer(AlertaPrestador a)
     {

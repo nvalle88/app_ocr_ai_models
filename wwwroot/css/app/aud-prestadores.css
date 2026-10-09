@@ -45,3 +45,11 @@
 @media (max-width: 768px) {
     .aud-prest-fuente { grid-template-columns: 1fr; }
 }
+
+/* Quienes atendieron sin facturar: en el chip, después de un rótulo; en el detalle, en su grupo y con dónde aparecen. */
+.aud-prest-chip .aud-prest-sep { font-weight: 400; color: var(--st-muted); margin-left: 4px; }
+.aud-prest-grupo { margin: 10px 0 2px; padding-top: 8px; border-top: 1px solid var(--st-line); font-size: 12px; font-weight: 700; color: var(--st-ink); }
+.aud-prest-grupo small { font-weight: 400; color: var(--st-muted); }
+.aud-prest-aparece { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 2px 0 0; font-size: 12px; }
+.aud-prest-aparece > small { color: var(--st-muted); }
+.aud-prest-aparece-tipo b { font-weight: 600; }

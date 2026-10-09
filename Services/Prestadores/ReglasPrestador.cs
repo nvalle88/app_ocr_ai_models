@@ -352,14 +352,29 @@ public static class ReglasPrestador
         sb.AppendLine(lista.Any(p => p.Fuentes.Any(f => f.Fuente == FuentesPrestador.Red))
             ? "## Prestadores que facturaron (verificados contra el SRI, nuestra base, ARCSA, ACESS y la red del plan)"
             : "## Prestadores que facturaron (verificados contra el SRI, nuestra base, ARCSA y ACESS)");
-        foreach (var p in lista)
+        void Fuentes(PrestadorVerificado p)
         {
-            sb.AppendLine($"- {p.Nombre ?? "(sin nombre)"} · RUC {p.Ruc}{(p.Tipo != null ? " · " + p.Tipo.ToLowerInvariant() : "")} · facturas {string.Join(", ", p.Facturas)}");
             foreach (var f in p.Fuentes)
                 sb.AppendLine($"  · {f.Nombre}{(f.ConsultadoEn != null ? " (consultado el " + f.ConsultadoEn.Value.ToString("dd/MM/yyyy") + ")" : "")}: {f.Resumen}{(f.Desactualizada ? " [no se pudo actualizar hoy]" : "")}");
             foreach (var a in p.Alertas)
                 sb.AppendLine($"  · {(a.Tono == "bad" ? "ALERTA" : "AVISO")} ({FuentesPrestador.Nombre(a.Fuente)}): {a.Texto}");
             if (p.Fuentes.Count == 0) sb.AppendLine("  · No se pudo verificar en ninguna fuente.");
+        }
+        foreach (var p in lista.Where(p => !p.SinFactura))
+        {
+            sb.AppendLine($"- {p.Nombre ?? "(sin nombre)"} · RUC {p.Ruc}{(p.Tipo != null ? " · " + p.Tipo.ToLowerInvariant() : "")} · facturas {string.Join(", ", p.Facturas)}");
+            Fuentes(p);
+        }
+        var atendieron = lista.Where(p => p.SinFactura).ToList();
+        if (atendieron.Count > 0)
+        {
+            sb.AppendLine("## Prestadores que atendieron sin facturar en este sobre (aparecen en el membrete de sus hojas; verificados por el RUC de su convenio)");
+            foreach (var p in atendieron)
+            {
+                sb.AppendLine($"- {p.Nombre ?? "(sin nombre)"} · RUC {p.Ruc} · aparece en: {DetectorAtendieron.DondeAparece(p.Apariciones)}");
+                Fuentes(p);
+            }
+            sb.AppendLine("Estos no facturaron en el sobre: dicen dónde se atendió el paciente (laboratorio, receta, epicrisis…). No son facturas ni se pagan por ellos.");
         }
         sb.AppendLine("Una ALERTA de un prestador (RUC inactivo o fantasma, establecimiento cerrado, permiso caducado) va en alertasFraude citando la fuente y la fecha de consulta. Un AVISO se menciona; no decide por sí solo.");
         if (lista.Any(p => p.Fuentes.Any(f => f.Fuente == FuentesPrestador.Red)))

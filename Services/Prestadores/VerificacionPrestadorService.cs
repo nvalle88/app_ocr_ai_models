@@ -25,11 +25,13 @@ public sealed class VerificacionPrestadorService
     private readonly IConfiguration _config;
     private readonly ILogger<VerificacionPrestadorService> _log;
     private readonly Func<DateTime> _ahora;
+    private readonly app_ocr_ai_models.Services.Documents.CitasDocumentoService? _citas;
 
     public VerificacionPrestadorService(ApplicationDbContext cal, OCRDbContext ocr, IConsultorGobierno gobierno,
-                                        IConfiguration config, ILogger<VerificacionPrestadorService> log, Func<DateTime>? ahora = null)
+                                        IConfiguration config, ILogger<VerificacionPrestadorService> log, Func<DateTime>? ahora = null,
+                                        app_ocr_ai_models.Services.Documents.CitasDocumentoService? citas = null)
     {
-        _cal = cal; _ocr = ocr; _gobierno = gobierno; _config = config; _log = log; _ahora = ahora ?? (() => DateTime.UtcNow);
+        _cal = cal; _ocr = ocr; _gobierno = gobierno; _config = config; _log = log; _ahora = ahora ?? (() => DateTime.UtcNow); _citas = citas;
     }
 
     /// <summary>
@@ -60,8 +62,79 @@ public sealed class VerificacionPrestadorService
         return res;
     }
 
-    public async Task<List<PrestadorVerificado>> VerificarCasoAsync(Guid caseCode, bool forzar, CancellationToken ct) =>
-        await VerificarAsync(await FacturasDelCasoAsync(caseCode, ct), forzar, ct, plan: await PlanDelCasoAsync(caseCode, ct));
+    public async Task<List<PrestadorVerificado>> VerificarCasoAsync(Guid caseCode, bool forzar, CancellationToken ct)
+    {
+        var plan = await PlanDelCasoAsync(caseCode, ct);
+        var lista = await VerificarAsync(await FacturasDelCasoAsync(caseCode, ct), forzar, ct, plan: plan);
+        // Los que ATENDIERON sin facturar (por el membrete de sus hojas) se verifican igual, por su RUC, y van aparte.
+        try { lista.AddRange(await AtendieronSinFacturarAsync(caseCode, lista, forzar, plan, ct)); }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        { _log.LogWarning(ex, "No se pudo buscar en {CaseCode} a los prestadores que atendieron sin facturar.", caseCode); }
+        return lista;
+    }
+
+    /// <summary>
+    /// Quién aparece en el membrete de las hojas del caso y no facturó en él (<see cref="DetectorAtendieron"/>), ya
+    /// verificado por el RUC de su convenio. Sin el servicio de hojas o sin los convenios, ninguno.
+    /// </summary>
+    private async Task<List<PrestadorVerificado>> AtendieronSinFacturarAsync(Guid caseCode, List<PrestadorVerificado> facturaron,
+                                                                            bool forzar, PlanDelCaso? plan, CancellationToken ct)
+    {
+        if (_citas == null) return new();
+        var diccionario = await DiccionarioDeConveniosAsync(ct);
+        if (diccionario.Count == 0) return new();
+        var paginas = await _citas.PaginasDelCasoAsync(caseCode, ct);
+        var hallados = DetectorAtendieron.Detectar(paginas, diccionario, facturaron.Select(p => p.Ruc).ToHashSet(StringComparer.Ordinal));
+        if (hallados.Count == 0) return new();
+        var verificados = await VerificarAsync(hallados.Select(h => new FacturaDelCaso(h.Ruc, null, null, null, null, null)).ToList(), forzar, ct, plan: plan);
+        foreach (var v in verificados)
+        {
+            var h = hallados.First(x => x.Ruc == v.Ruc);
+            v.Nombre = h.Nombre;          // el del membrete (su convenio), no el que se completa de otra fuente
+            v.SinFactura = true;
+            v.Apariciones = h.Apariciones;
+        }
+        return verificados;
+    }
+
+    // Los nombres que se buscan en los membretes: los convenios activos que no son médicos (un nombre de persona se repite
+    // demasiado: «Dra. Eugenia Vera» coincide con 5). Se leen de la base una vez cada pocas horas: cambian poco.
+    private static List<(string Clave, ConvenioConNombre Convenio)> _diccionario = new();
+    private static DateTime _diccionarioHasta = DateTime.MinValue;
+    private static readonly SemaphoreSlim _diccionarioCandado = new(1, 1);
+
+    private async Task<List<(string Clave, ConvenioConNombre Convenio)>> DiccionarioDeConveniosAsync(CancellationToken ct)
+    {
+        if (DateTime.UtcNow < _diccionarioHasta) return _diccionario;
+        await _diccionarioCandado.WaitAsync(ct);
+        try
+        {
+            if (DateTime.UtcNow < _diccionarioHasta) return _diccionario;
+            var cs = _config.GetConnectionString("SaludReclamos");
+            if (string.IsNullOrWhiteSpace(cs)) return _diccionario;
+            var convenios = new List<ConvenioConNombre>();
+            await using (var cn = new SqlConnection(cs))
+            {
+                await cn.OpenAsync(ct);
+                await using var cmd = cn.CreateCommand();
+                cmd.CommandTimeout = 30;
+                cmd.CommandText = @"SELECT NumeroConvenio, REPLACE(RTRIM(LTRIM(Rucins)), ' ', ''), NombreComercial, NombrePrestador, TipoPrestador
+                                    FROM Salud.dbo.Co03Convenio WITH (NOLOCK)
+                                    WHERE EstadoConvenio = 1 AND ISNULL(TipoPrestador, '') NOT LIKE 'M%dico'";
+                await using var r = await cmd.ExecuteReaderAsync(ct);
+                while (await r.ReadAsync(ct))
+                {
+                    var ruc = r[1] as string;
+                    if (string.IsNullOrWhiteSpace(ruc) || ruc.Length != 13) continue;
+                    convenios.Add(new ConvenioConNombre(Convert.ToInt32(r[0]), ruc, (r[2] as string)?.Trim(), (r[3] as string)?.Trim(), (r[4] as string)?.Trim()));
+                }
+            }
+            _diccionario = DetectorAtendieron.Diccionario(convenios);
+            _diccionarioHasta = DateTime.UtcNow.AddHours(6);
+            return _diccionario;
+        }
+        finally { _diccionarioCandado.Release(); }
+    }
 
     /// <summary>El plan del contrato, de la ficha del caso. Null si la ficha no lo resolvió: sin plan no hay red que mirar.</summary>
     public async Task<PlanDelCaso?> PlanDelCasoAsync(Guid caseCode, CancellationToken ct)

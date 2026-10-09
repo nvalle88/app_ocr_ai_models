@@ -29,6 +29,19 @@
                 data-pagina="@c.Pagina" data-evid="@c.Evidencia" data-file-id="@c.DataFileId"
                 title="Abrir @c.Nombre en la hoja @c.Pagina, con @que marcado"><i class="fa fa-search-plus" aria-hidden="true"></i> @texto <small>· hoja @c.Pagina</small></button>
     }
+    // Una hoja donde aparece quien atendió sin facturar: «doc. 9», que abre esa hoja con su nombre marcado.
+    void EnHoja(app_ocr_ai_models.Services.Documents.CitaDocumento c)
+    {
+        var texto = DetectorAtendieron.Referencia(c);
+        if (docBase == null) { <span>@texto</span> return; }
+        <button type="button" class="aud-prest-doc js-verfuente" data-url="@(docBase)&fileId=@c.DataFileId&inline=true" data-nombre="@c.Nombre"
+                data-pagina="@c.Pagina" data-evid="@c.Evidencia" data-file-id="@c.DataFileId"
+                title="Abrir @c.Nombre en la hoja @c.Pagina (@c.Etiqueta), con el nombre marcado">@texto</button>
+    }
+}
+@{
+    var facturaron = Model.Where(p => !p.SinFactura).ToList();
+    var atendieron = Model.Where(p => p.SinFactura).ToList();
 }
 @if (parte == "chip")
 {
@@ -40,9 +53,17 @@
     {
         <button type="button" class="aud-prest-chip aud-chip-muted" aria-expanded="false" aria-controls="@id" title="Clic para ver qué dijo cada fuente">
             <i class="fa fa-building-o"></i> Prestadores:
-            @foreach (var p in Model)
+            @foreach (var p in facturaron)
             {
                 <span class="aud-prest-nom aud-chip-@(p.Tono == "sin" ? "muted" : p.Tono)" title="@Titulo(p)">@Corto(p)</span>
+            }
+            @if (atendieron.Count > 0)
+            {
+                <span class="aud-prest-sep" title="Aparecen en las hojas del sobre pero no facturaron en él">atendieron:</span>
+                @foreach (var p in atendieron)
+                {
+                    <span class="aud-prest-nom aud-chip-@(p.Tono == "sin" ? "muted" : p.Tono)" title="@Titulo(p)">@Corto(p)</span>
+                }
             }
             <i class="fa fa-chevron-down aud-prest-flecha" aria-hidden="true"></i>
         </button>
@@ -50,43 +71,60 @@
 }
 else if (Model.Count > 0)
 {
-    <div id="@id" class="aud-prest" hidden>
-        @foreach (var p in Model)
-        {
-            <div class="aud-prest-item">
-                <div class="aud-prest-cab">
-                    <b>@(string.IsNullOrWhiteSpace(p.Nombre) ? "(sin nombre)" : p.Nombre)</b>
-                    <small>· RUC @{ EnDocumento(p.RucEn, p.Ruc, "el RUC"); }@(p.Tipo != null ? " · " + p.Tipo.ToLowerInvariant().Replace('_', ' ') : "")@(p.PersonaNatural ? " · persona natural" : "")</small>
-                </div>
-                @if (p.Facturas.Count > 0)
-                {
-                    <div class="aud-prest-facturas">
-                        <small>@(p.Facturas.Count == 1 ? "Factura" : "Facturas"):</small>
-                        @foreach (var f in p.Facturas)
-                        {
-                            p.FacturasEn.TryGetValue(f, out var dondeF);
-                            EnDocumento(dondeF, f, "el número de factura");
-                        }
-                    </div>
-                }
-                @foreach (var a in p.Alertas)
-                {
-                    var donde = p.DondeVer(a);
-                    <div class="aud-prest-alerta is-@a.Tono"><i class="fa @(a.Tono == "bad" ? "fa-exclamation-triangle" : "fa-exclamation-circle")"></i> @a.Texto <small>(@FuentesPrestador.Nombre(a.Fuente))</small>
-                        @if (donde != null) { EnDocumento(donde, "ver en la factura", "el número de factura"); }
-                    </div>
-                }
-                <ul class="aud-prest-fuentes">
-                    @foreach (var f in p.Fuentes)
-                    {
-                        <li class="aud-prest-fuente is-@f.Tono">
-                            <span class="aud-prest-fuente-nom"><i class="fa @(f.Tono == "ok" ? "fa-check" : f.Tono == "bad" ? "fa-times" : f.Tono == "warn" ? "fa-exclamation-circle" : f.Tono == "sin" ? "fa-question-circle" : "fa-minus")"></i> @(f.Nombre):
-                                @if (f.Url != null) { <a class="aud-prest-url" href="@f.Url" target="_blank" rel="noopener" title="Comprobarlo en la página pública de @f.Nombre (se abre aparte; ahí se escribe el @(f.Fuente == FuentesPrestador.Acess ? "número de cédula " + p.Ruc[..10] : "RUC " + p.Ruc))"><i class="fa fa-external-link"></i></a> }</span>
-                            <span class="aud-prest-fuente-txt">@f.Resumen@if (f.Desactualizada) { <small class="aud-prest-viejo"> · no se pudo actualizar hoy; esto es del @(f.ConsultadoEn?.ToString("dd/MM/yyyy"))</small> }</span>
-                        </li>
-                    }
-                </ul>
+    void Item(PrestadorVerificado p)
+    {
+        <div class="aud-prest-item">
+            <div class="aud-prest-cab">
+                <b>@(string.IsNullOrWhiteSpace(p.Nombre) ? "(sin nombre)" : p.Nombre)</b>
+                <small>· RUC @{ EnDocumento(p.RucEn, p.Ruc, "el RUC"); }@(p.Tipo != null ? " · " + p.Tipo.ToLowerInvariant().Replace('_', ' ') : "")@(p.PersonaNatural ? " · persona natural" : "")</small>
             </div>
+            @if (p.Facturas.Count > 0)
+            {
+                <div class="aud-prest-facturas">
+                    <small>@(p.Facturas.Count == 1 ? "Factura" : "Facturas"):</small>
+                    @foreach (var f in p.Facturas)
+                    {
+                        p.FacturasEn.TryGetValue(f, out var dondeF);
+                        EnDocumento(dondeF, f, "el número de factura");
+                    }
+                </div>
+            }
+            @if (p.SinFactura && p.Apariciones.Count > 0)
+            {
+                @* Dónde aparece, por qué es la hoja: Laboratorio (doc. 1, doc. 2) · Receta (doc. 3) *@
+                <div class="aud-prest-aparece">
+                    <small>Aparece en:</small>
+                    @foreach (var g in p.Apariciones.GroupBy(a => a.Etiqueta))
+                    {
+                        <span class="aud-prest-aparece-tipo"><b>@g.Key</b> (@foreach (var (a, i) in g.Select((a, i) => (a, i))) { if (i > 0) { <text>, </text> } EnHoja(a); })</span>
+                    }
+                </div>
+            }
+            @foreach (var a in p.Alertas)
+            {
+                var donde = p.DondeVer(a);
+                <div class="aud-prest-alerta is-@a.Tono"><i class="fa @(a.Tono == "bad" ? "fa-exclamation-triangle" : "fa-exclamation-circle")"></i> @a.Texto <small>(@FuentesPrestador.Nombre(a.Fuente))</small>
+                    @if (donde != null) { EnDocumento(donde, "ver en la factura", "el número de factura"); }
+                </div>
+            }
+            <ul class="aud-prest-fuentes">
+                @foreach (var f in p.Fuentes)
+                {
+                    <li class="aud-prest-fuente is-@f.Tono">
+                        <span class="aud-prest-fuente-nom"><i class="fa @(f.Tono == "ok" ? "fa-check" : f.Tono == "bad" ? "fa-times" : f.Tono == "warn" ? "fa-exclamation-circle" : f.Tono == "sin" ? "fa-question-circle" : "fa-minus")"></i> @(f.Nombre):
+                            @if (f.Url != null) { <a class="aud-prest-url" href="@f.Url" target="_blank" rel="noopener" title="Comprobarlo en la página pública de @f.Nombre (se abre aparte; ahí se escribe el @(f.Fuente == FuentesPrestador.Acess ? "número de cédula " + p.Ruc[..10] : "RUC " + p.Ruc))"><i class="fa fa-external-link"></i></a> }</span>
+                        <span class="aud-prest-fuente-txt">@f.Resumen@if (f.Desactualizada) { <small class="aud-prest-viejo"> · no se pudo actualizar hoy; esto es del @(f.ConsultadoEn?.ToString("dd/MM/yyyy"))</small> }</span>
+                    </li>
+                }
+            </ul>
+        </div>
+    }
+    <div id="@id" class="aud-prest" hidden>
+        @foreach (var p in facturaron) { Item(p); }
+        @if (atendieron.Count > 0)
+        {
+            <div class="aud-prest-grupo">Atendieron sin facturar en este sobre <small>· aparecen en el membrete de sus hojas; se verifican por el RUC de su convenio</small></div>
+            @foreach (var p in atendieron) { Item(p); }
         }
         <p class="aud-prest-nota">
             @{ var cuando = Model.Where(p => p.ConsultadoEn != null).Select(p => p.ConsultadoEn).Max(); }
