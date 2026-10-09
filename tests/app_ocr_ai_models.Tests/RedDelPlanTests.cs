@@ -22,8 +22,8 @@ public class RedDelPlanTests
 
     private static string Respuesta(params string[] filas) => $$"""{"rowCount":{{filas.Length}},"rows":[{{string.Join(",", filas)}}]}""";
 
-    private static string Fila(int convenio, string prestador, string convenioEstado, string? suRed, int? desde, int? hasta, string? como = null) =>
-        $$"""{"NumeroConvenio":{{convenio}},"Ruc":"0992714131001","Prestador":"{{prestador}}","TipoPrestador":"Hospital","Convenio":"{{convenioEstado}}","SuRed":{{(suRed == null ? "null" : "\"" + suRed + "\"")}},"QueSignifica":"x","NivelDesde":{{(desde?.ToString() ?? "null")}},"NivelHasta":{{(hasta?.ToString() ?? "null")}},"ComoSeBusco":{{(como == null ? "null" : "\"" + como + "\"")}}}""";
+    private static string Fila(int convenio, string prestador, string convenioEstado, string? suRed, int? desde, int? hasta, string? como = null, string tipo = "Clínica/Hospital") =>
+        $$"""{"NumeroConvenio":{{convenio}},"Ruc":"0992714131001","Prestador":"{{prestador}}","TipoPrestador":"{{tipo}}","Convenio":"{{convenioEstado}}","SuRed":{{(suRed == null ? "null" : "\"" + suRed + "\"")}},"QueSignifica":"x","NivelDesde":{{(desde?.ToString() ?? "null")}},"NivelHasta":{{(hasta?.ToString() ?? "null")}},"ComoSeBusco":{{(como == null ? "null" : "\"" + como + "\"")}}}""";
 
     private static PrestadorVerificado Evaluado(RedDelPlan red)
     {
@@ -42,7 +42,7 @@ public class RedDelPlanTests
         var f = Assert.Single(p.Fuentes);
         Assert.Equal("Red del plan", f.Nombre);
         Assert.Equal("ok", f.Tono);
-        Assert.Equal("en la red del plan Sky 50 Plus (convenio 61097): va con el porcentaje CON convenio", f.Resumen);
+        Assert.Equal("en la red del plan Sky 50 Plus («Milyk S.A.»): va con el porcentaje CON convenio", f.Resumen);
         Assert.Empty(p.Alertas);
         Assert.Equal("ok", p.Tono);
     }
@@ -51,10 +51,10 @@ public class RedDelPlanTests
     public void Con_convenio_pero_fuera_de_la_red_del_plan_es_aviso()
     {
         // Savercorp en NA-2888327: dos convenios, los dos EN CONVENIO y FUERA DE SU RED del plan Sky.
-        var red = ReglasPrestador.LeerRed(Respuesta(Fila(64158, "SAVERCORP S.A.", "EN CONVENIO", "FUERA DE SU RED", 5, 5, RedPropia),
-                                                    Fila(5101481, "SAVERCORP S.A.", "EN CONVENIO", "FUERA DE SU RED", 5, 5)), Sky, 4, null);
+        var red = ReglasPrestador.LeerRed(Respuesta(Fila(64158, "SAVERCORP S.A.", "EN CONVENIO", "FUERA DE SU RED", 5, 5, RedPropia, "Centro de Médicos"),
+                                                    Fila(5101481, "SAVERCORP S.A.", "EN CONVENIO", "FUERA DE SU RED", 5, 5, tipo: "Clínica/Hospital")), Sky, 4, null);
         var p = Evaluado(red);
-        Assert.Equal("fuera de la red del plan Sky 50 Plus (convenio 64158) · otro convenio con el mismo RUC: 5101481", p.Fuentes[0].Resumen);
+        Assert.Equal("fuera de la red del plan Sky 50 Plus («Savercorp S.A.» (centro de médicos)) · con el mismo RUC también: «Savercorp S.A.» (clínica/hospital)", p.Fuentes[0].Resumen);
         var a = Assert.Single(p.Alertas);
         Assert.Equal("warn", a.Tono);
         Assert.Equal(FuentesPrestador.Red, a.Fuente);
@@ -70,21 +70,21 @@ public class RedDelPlanTests
         var en = ReglasPrestador.LeerRed(Respuesta(Fila(69883, "PICO LOOR GABRIELA ESTEFANIA", "EN CONVENIO", "EN SU RED", 4, 7, RedPropia)), Sky, 4, null);
         en.RedesDelPlan = new() { "SKY", "STAR" };
         en.Convenios[0].Redes = new() { "65PLUS", "OPTIMUS-RED-DD", "POOL-STAR", "SKY", "STAR" };
-        Assert.Equal("en su red: en Armonix el convenio 69883 está en SKY y STAR (y en 3 redes más), redes del plan Sky 50 Plus: va con el porcentaje CON convenio",
+        Assert.Equal("en su red: en Armonix «Pico Loor Gabriela Estefania» está en SKY y STAR (y en 3 redes más), redes del plan Sky 50 Plus: va con el porcentaje CON convenio",
                      Evaluado(en).Fuentes[0].Resumen);
 
         // Savercorp: el centro médico (64158) no está en ninguna red y la clínica (5101481) solo en PRO, que un plan Sky no usa.
-        var fuera = ReglasPrestador.LeerRed(Respuesta(Fila(64158, "SAVERCORP S.A.", "EN CONVENIO", "FUERA DE SU RED", 5, 5, RedPropia),
-                                                      Fila(5101481, "SAVERCORP S.A.", "EN CONVENIO", "FUERA DE SU RED", 5, 5)), Sky, 4, null);
+        var fuera = ReglasPrestador.LeerRed(Respuesta(Fila(64158, "SAVERCORP S.A.", "EN CONVENIO", "FUERA DE SU RED", 5, 5, RedPropia, "Centro de Médicos"),
+                                                      Fila(5101481, "SAVERCORP S.A.", "EN CONVENIO", "FUERA DE SU RED", 5, 5, tipo: "Clínica/Hospital")), Sky, 4, null);
         fuera.RedesDelPlan = new() { "SKY", "STAR" };
         fuera.Convenios[1].Redes = new() { "PRO" };
-        Assert.Equal("fuera de su red: en Armonix el convenio 64158 no está en ninguna red y el 5101481 está en PRO; el plan Sky 50 Plus usa las redes SKY y STAR",
+        Assert.Equal("fuera de su red: en Armonix «Savercorp S.A.» (centro de médicos) no está en ninguna red y «Savercorp S.A.» (clínica/hospital) está en PRO; el plan Sky 50 Plus usa las redes SKY y STAR",
                      Evaluado(fuera).Fuentes[0].Resumen);
 
         // Registrado como «No Convenio»: el número va con su estado, no como si fuera un convenio.
         var nc = ReglasPrestador.LeerRed(Respuesta(Fila(67658, "GARCIA VELASQUEZ MARIA ELOISA", "SIN CONVENIO", "FUERA DE SU RED", 1, 7, RedPropia)), Sky, 4, null);
         nc.RedesDelPlan = new() { "SKY", "STAR" };
-        Assert.Equal("fuera de su red: en Armonix el n.º 67658 (sin convenio) no está en ninguna red; el plan Sky 50 Plus usa las redes SKY y STAR",
+        Assert.Equal("fuera de su red: en Armonix «Garcia Velasquez Maria Eloisa» (sin convenio) no está en ninguna red; el plan Sky 50 Plus usa las redes SKY y STAR",
                      Evaluado(nc).Fuentes[0].Resumen);
 
         // Sin convenio con Salud, en un plan con red propia.
@@ -112,9 +112,9 @@ public class RedDelPlanTests
         ReglasPrestador.Evaluar(p, null, null, nuestra, null, null, new DateTime(2026, 10, 8), red);
 
         Assert.Equal((5097608, true), ReglasPrestador.ConvenioDeLaFactura(p.Nombre, nuestra, red));
-        Assert.Equal("convenio 5097608 activo (clínica/hospital, Hospital General Arboleda), el de la factura · otro convenio activo con este RUC: 69929 (centro de médicos, Centro de Especialidades Arboleda)",
+        Assert.Equal("RUC 1391914660001 en convenio como «Hospital General Arboleda» (clínica/hospital), el de la factura · con el mismo RUC también: «Centro de Especialidades Arboleda» (centro de médicos)",
                      p.Fuentes.Single(f => f.Fuente == FuentesPrestador.Nuestra).Resumen);
-        Assert.Equal("en convenio y de su nivel (convenio 5097608; el prestador es de nivel 3 a 3 y el contrato de nivel 3): va con el porcentaje CON convenio · otro convenio con el mismo RUC: 69929",
+        Assert.Equal("en convenio y de su nivel: «Hospital General Arboleda» es de nivel 3 a 3 y el contrato de nivel 3; va con el porcentaje CON convenio · con el mismo RUC también: «Centro de Especialidades Arboleda»",
                      p.Fuentes.Single(f => f.Fuente == FuentesPrestador.Red).Resumen);
 
         // Sin nombre que los distinga, las dos fuentes toman el que prefiere la consulta de la red: siguen coincidiendo.
@@ -128,11 +128,11 @@ public class RedDelPlanTests
     {
         // Hospital del Río en NA-2986564 (Práctico 3D, contrato de nivel 3).
         var red = ReglasPrestador.LeerRed(Respuesta(Fila(61195, "HOSPITAL DEL RIO HOSPIRIO S A", "EN CONVENIO", "DE SU NIVEL", 3, 5, SinRedPropia),
-                                                    Fila(5096199, "HOSPITAL DEL RIO HOSPIRIO S A", "EN CONVENIO", null, 3, 4)), Practico, 3, null);
+                                                    Fila(5096199, "HOSPITAL DEL RIO HOSPIRIO S A", "EN CONVENIO", null, 3, 4, tipo: "Centro de Médicos")), Practico, 3, null);
         Assert.Equal(0, red.Modelo);
         var p = Evaluado(red);
         Assert.Equal("ok", p.Fuentes[0].Tono);
-        Assert.Equal("en convenio y de su nivel (convenio 61195; el prestador es de nivel 3 a 5 y el contrato de nivel 3): va con el porcentaje CON convenio · otro convenio con el mismo RUC: 5096199",
+        Assert.Equal("en convenio y de su nivel: «Hospital del Rio Hospirio S A» (clínica/hospital) es de nivel 3 a 5 y el contrato de nivel 3; va con el porcentaje CON convenio · con el mismo RUC también: «Hospital del Rio Hospirio S A» (centro de médicos)",
                      p.Fuentes[0].Resumen);
         Assert.Empty(p.Alertas);
     }
@@ -167,7 +167,7 @@ public class RedDelPlanTests
     {
         var red = ReglasPrestador.LeerRed(Respuesta(Fila(67658, "GARCIA VELASQUEZ MARIA ELOISA", "SIN CONVENIO", null, 1, 7, SinRedPropia)), Practico, 3, null);
         var p = Evaluado(red);
-        Assert.Equal("sin convenio, n.º 67658; el plan Practico 3D Sierra no tiene red propia: va con el porcentaje SIN convenio", p.Fuentes[0].Resumen);
+        Assert.Equal("«Garcia Velasquez Maria Eloisa» (sin convenio); el plan Practico 3D Sierra no tiene red propia: va con el porcentaje SIN convenio", p.Fuentes[0].Resumen);
         Assert.Equal("muted", p.Fuentes[0].Tono);
         Assert.Empty(p.Alertas);
     }
@@ -185,7 +185,7 @@ public class RedDelPlanTests
         var p = Evaluado(ReglasPrestador.LeerRed(Respuesta(Fila(64158, "SAVERCORP S.A.", "EN CONVENIO", "FUERA DE SU RED", 5, 5, RedPropia)), Sky, 4, null));
         var t = ReglasPrestador.TextoParaModelo(new[] { p })!;
         Assert.Contains("verificados contra el SRI, nuestra base, ARCSA, ACESS y la red del plan", t);
-        Assert.Contains("· Red del plan: fuera de la red del plan Sky 50 Plus (convenio 64158)", t);
+        Assert.Contains("· Red del plan: fuera de la red del plan Sky 50 Plus («Savercorp S.A.»)", t);
         Assert.Contains("· AVISO (Red del plan): fuera de la red del plan Sky 50 Plus", t);
         Assert.Contains("no es fraude", t);
 
