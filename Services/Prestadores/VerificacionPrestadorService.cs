@@ -119,6 +119,7 @@ public sealed class VerificacionPrestadorService
             {
                 Ruc = g.Key,
                 Nombre = primera.EmisorNombre?.Trim(),
+                NombreFactura = primera.EmisorNombre?.Trim(),   // el de la factura, sin completar (null si llegó solo por OCR)
                 Tipo = g.Select(f => f.EmisorTipo).FirstOrDefault(t => !string.IsNullOrWhiteSpace(t)),
                 PersonaNatural = EsPersonaNatural(g.Key),
                 Facturas = g.Select(f => f.NumeroFactura).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct().Select(n => n!).ToList(),

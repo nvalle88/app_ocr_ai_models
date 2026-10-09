@@ -104,7 +104,7 @@ public class VerificacionPrestadorTests
 
     // ── Reglas ──
     private static PrestadorVerificado Vozandes() => new()
-    { Ruc = "1792758270001", Nombre = "CORPORACION HVQ S A", Tipo = "HOSPITAL", Facturas = { "001-040-000006396" }, Establecimientos = { "001" } };
+    { Ruc = "1792758270001", Nombre = "CORPORACION HVQ S A", NombreFactura = "CORPORACION HVQ S A", Tipo = "HOSPITAL", Facturas = { "001-040-000006396" }, Establecimientos = { "001" } };
 
     [Fact]
     public void Un_hospital_activo_con_el_establecimiento_abierto_queda_en_verde()
@@ -133,7 +133,7 @@ public class VerificacionPrestadorTests
     [Fact]
     public void La_farmacia_con_el_permiso_ARCSA_caducado_es_alerta_roja()
     {
-        var p = new PrestadorVerificado { Ruc = "0990858322001", Nombre = "DIFARE S.A.", Tipo = "FARMACIA", Establecimientos = { "237" } };
+        var p = new PrestadorVerificado { Ruc = "0990858322001", Nombre = "DIFARE S.A.", NombreFactura = "DIFARE S.A.", Tipo = "FARMACIA", Establecimientos = { "237" } };
         var lista = LectorGobierno.ArcsaLista(ArcsaDifare); LectorGobierno.ArcsaDetalle(ArcsaDetalle237, lista[0]);
         ReglasPrestador.Evaluar(p, null, null, null, new ArcsaConsulta { Total = 1604, Permisos = lista }, null, new DateTime(2026, 10, 6));
         Assert.Equal("bad", p.Tono);
@@ -146,12 +146,12 @@ public class VerificacionPrestadorTests
     [Fact]
     public void La_especialidad_facturada_que_no_consta_en_ACESS_es_un_aviso()
     {
-        var p = new PrestadorVerificado { Ruc = "0102030405001", Nombre = "TENORIO NARVAEZ JUAN DORIAN", PersonaNatural = true, MedicoEspecialidad = "Acupuntura" };
+        var p = new PrestadorVerificado { Ruc = "0102030405001", Nombre = "TENORIO NARVAEZ JUAN DORIAN", NombreFactura = "TENORIO NARVAEZ JUAN DORIAN", PersonaNatural = true, MedicoEspecialidad = "Acupuntura" };
         ReglasPrestador.Evaluar(p, null, null, null, null, LectorGobierno.AcessTitulos(AcessTenorio), new DateTime(2026, 10, 6));
         Assert.Equal("warn", p.Tono);
         Assert.Contains(p.Alertas, a => a.Fuente == FuentesPrestador.Acess && a.Texto.Contains("Acupuntura"));
 
-        var q = new PrestadorVerificado { Ruc = "0102030405001", Nombre = "TENORIO NARVAEZ JUAN DORIAN", PersonaNatural = true, MedicoEspecialidad = "Ginecología y Obstetricia" };
+        var q = new PrestadorVerificado { Ruc = "0102030405001", Nombre = "TENORIO NARVAEZ JUAN DORIAN", NombreFactura = "TENORIO NARVAEZ JUAN DORIAN", PersonaNatural = true, MedicoEspecialidad = "Ginecología y Obstetricia" };
         ReglasPrestador.Evaluar(q, null, null, null, null, LectorGobierno.AcessTitulos(AcessTenorio), new DateTime(2026, 10, 6));
         Assert.Equal("ok", q.Tono);
     }
@@ -159,7 +159,7 @@ public class VerificacionPrestadorTests
     [Fact]
     public void La_actividad_que_no_es_de_salud_y_el_nombre_distinto_son_avisos()
     {
-        var p = Vozandes(); p.Nombre = "FERRETERIA EL TORNILLO";
+        var p = Vozandes(); p.Nombre = p.NombreFactura = "FERRETERIA EL TORNILLO";
         var sri = LectorGobierno.SriContribuyente(SriVozandes)!; sri.ActividadPrincipal = "VENTA AL POR MENOR DE ARTÍCULOS DE FERRETERÍA";
         ReglasPrestador.Evaluar(p, sri, null, null, null, null, new DateTime(2026, 10, 6));
         Assert.Equal("warn", p.Tono);
@@ -190,6 +190,16 @@ public class VerificacionPrestadorTests
         Assert.Equal("1792758270001", ExtractorFacturasOcr.Extraer(new[] { ("d", (string?)espaciada) }).Single().Ruc);
         Assert.False(ExtractorFacturasOcr.EsRucValido("9992758270001"));
         Assert.Empty(ExtractorFacturasOcr.Extraer(new[] { ("d", (string?)"RUC: 9992758270001") }));
+    }
+
+    [Fact]
+    public void Sin_nombre_en_la_factura_no_se_dice_que_la_factura_dice_otra_cosa()
+    {
+        // Factura que llegó solo por OCR: el nombre a la vista lo puso nuestra base. Compararlo con el SRI y decir
+        // «la factura dice…» era falso (8-oct-2026).
+        var p = Vozandes(); p.Nombre = "FERRETERIA EL TORNILLO"; p.NombreFactura = null;
+        ReglasPrestador.Evaluar(p, LectorGobierno.SriContribuyente(SriVozandes), null, null, null, null, new DateTime(2026, 10, 6));
+        Assert.DoesNotContain(p.Alertas, a => a.Texto.StartsWith("la factura dice"));
     }
 
     [Fact]

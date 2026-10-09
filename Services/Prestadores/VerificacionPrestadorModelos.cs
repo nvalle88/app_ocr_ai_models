@@ -216,8 +216,14 @@ public sealed class RedConvenio
 public sealed class PrestadorVerificado
 {
     public string Ruc { get; set; } = "";
-    /// <summary>Como viene en la factura (EmisorNombre).</summary>
+    /// <summary>Para mostrar: el de la factura o, si no trae (llegó solo por OCR), el de nuestra base, el SRI o ACESS.</summary>
     public string? Nombre { get; set; }
+    /// <summary>
+    /// El nombre TAL COMO VIENE en la factura (EmisorNombre), sin completar. Null cuando la factura llegó solo por OCR
+    /// (lo normal en Auditoría de Casos). Lo que dice «la factura dice…» o «el de la factura» sale de aquí, nunca de
+    /// <see cref="Nombre"/>, que puede venir de nuestra propia base.
+    /// </summary>
+    public string? NombreFactura { get; set; }
     /// <summary>HOSPITAL · CONSULTORIO · FARMACIA · LABORATORIO … (EmisorTipo de la clasificación).</summary>
     public string? Tipo { get; set; }
     public bool PersonaNatural { get; set; }

@@ -54,12 +54,12 @@ public class RedDelPlanTests
         var red = ReglasPrestador.LeerRed(Respuesta(Fila(64158, "SAVERCORP S.A.", "EN CONVENIO", "FUERA DE SU RED", 5, 5, RedPropia, "Centro de Médicos"),
                                                     Fila(5101481, "SAVERCORP S.A.", "EN CONVENIO", "FUERA DE SU RED", 5, 5, tipo: "Clínica/Hospital")), Sky, 4, null);
         var p = Evaluado(red);
-        Assert.Equal("fuera de la red del plan Sky 50 Plus («Savercorp S.A.» (centro de médicos)) · con el mismo RUC también: «Savercorp S.A.» (clínica/hospital)", p.Fuentes[0].Resumen);
+        Assert.Equal("«Savercorp S.A.» (centro de médicos): fuera de su red (no está en ninguna red) · «Savercorp S.A.» (clínica/hospital): fuera de su red (no está en ninguna red)", p.Fuentes[0].Resumen);
         var a = Assert.Single(p.Alertas);
         Assert.Equal("warn", a.Tono);
         Assert.Equal(FuentesPrestador.Red, a.Fuente);
         Assert.Contains("porcentaje SIN convenio", a.Texto);
-        Assert.Contains("Tiene convenio con Salud, pero en este plan cuenta la red", a.Texto);
+        Assert.StartsWith("ninguno de sus convenios está en la red del plan Sky 50 Plus", a.Texto);
         Assert.Equal("warn", p.Tono);
     }
 
@@ -78,7 +78,7 @@ public class RedDelPlanTests
                                                       Fila(5101481, "SAVERCORP S.A.", "EN CONVENIO", "FUERA DE SU RED", 5, 5, tipo: "Clínica/Hospital")), Sky, 4, null);
         fuera.RedesDelPlan = new() { "SKY", "STAR" };
         fuera.Convenios[1].Redes = new() { "PRO" };
-        Assert.Equal("fuera de su red: en Armonix «Savercorp S.A.» (centro de médicos) no está en ninguna red y «Savercorp S.A.» (clínica/hospital) está en PRO; el plan Sky 50 Plus usa las redes SKY y STAR",
+        Assert.Equal("«Savercorp S.A.» (centro de médicos): fuera de su red (no está en ninguna red) · «Savercorp S.A.» (clínica/hospital): fuera de su red (está en PRO); el plan Sky 50 Plus usa las redes SKY y STAR",
                      Evaluado(fuera).Fuentes[0].Resumen);
 
         // Registrado como «No Convenio»: el número va con su estado, no como si fuera un convenio.
@@ -93,34 +93,41 @@ public class RedDelPlanTests
         Assert.Equal("fuera de su red: no tiene convenio con Salud; el plan Sky 50 Plus usa las redes SKY y STAR", Evaluado(sin).Fuentes[0].Resumen);
     }
 
-    [Fact]
-    public void Nuestra_base_y_la_red_hablan_del_convenio_de_la_factura()
+    // Arboleda (8-oct-2026): el RUC 1391914660001 tiene dos convenios activos con el mismo nombre de empresa.
+    private static ConveniosNuestros Arboleda() => new() { Convenios = new()
     {
-        // NA de Arboleda (8-oct-2026): el RUC 1391914660001 tiene dos convenios activos con el mismo nombre de empresa.
-        // La factura dice «Hospital General Arboleda»: es el 5097608 (clínica), no el 69929 (centro médico). Antes la base
-        // mostraba uno y la red respondía por el otro.
-        var nuestra = new ConveniosNuestros { Convenios = new()
-        {
-            new ConvenioNuestro { NumeroConvenio = 5097608, Estado = 1, TipoPrestador = "Clínica/Hospital", NombreComercial = "Hospital General Arboleda", NombrePrestador = "CENTRO MEDICO Y SERVICIOS HOSPITALARIOS ARBOLEDA" },
-            new ConvenioNuestro { NumeroConvenio = 69929, Estado = 1, TipoPrestador = "Centro de Médicos", NombreComercial = "Centro de Especialidades Arboleda", NombrePrestador = "CENTRO MEDICO Y SERVICIOS HOSPITALARIOS ARBOLEDA" },
-        } };
-        var esencial = new PlanDelCaso("IND", "ESEN-S", 33, "ESENCIAL 3D", 3, null, "1", "SIERRA");
-        // La consulta de la red los devuelve en otro orden: primero el centro médico (sin nivel), luego la clínica.
-        var red = ReglasPrestador.LeerRed(Respuesta(Fila(69929, "CENTRO MEDICO Y SERVICIOS HOSPITALARIOS ARBOLEDA", "EN CONVENIO", null, 3, 3, SinRedPropia),
-                                                    Fila(5097608, "CENTRO MEDICO Y SERVICIOS HOSPITALARIOS ARBOLEDA", "EN CONVENIO", "DE SU NIVEL", 3, 3)), esencial, 3, null);
+        new ConvenioNuestro { NumeroConvenio = 5097608, Estado = 1, TipoPrestador = "Clínica/Hospital", NombreComercial = "Hospital General Arboleda", NombrePrestador = "CENTRO MEDICO Y SERVICIOS HOSPITALARIOS ARBOLEDA" },
+        new ConvenioNuestro { NumeroConvenio = 69929, Estado = 1, TipoPrestador = "Centro de Médicos", NombreComercial = "Centro de Especialidades Arboleda", NombrePrestador = "CENTRO MEDICO Y SERVICIOS HOSPITALARIOS ARBOLEDA" },
+    } };
+    private static readonly PlanDelCaso Esencial = new("IND", "ESEN-S", 33, "ESENCIAL 3D", 3, null, "1", "SIERRA");
+    // La consulta de la red los devuelve primero el centro médico (sin nivel), luego la clínica.
+    private static RedDelPlan RedArboleda() => ReglasPrestador.LeerRed(Respuesta(
+        Fila(69929, "CENTRO MEDICO Y SERVICIOS HOSPITALARIOS ARBOLEDA", "EN CONVENIO", null, 3, 3, SinRedPropia, "Centro de Médicos"),
+        Fila(5097608, "CENTRO MEDICO Y SERVICIOS HOSPITALARIOS ARBOLEDA", "EN CONVENIO", "DE SU NIVEL", 3, 3)), Esencial, 3, null);
+
+    [Fact]
+    public void Con_varios_convenios_se_muestran_todos_con_su_tipo()
+    {
+        // Arboleda: dos convenios con nombres distintos. No se elige uno: se dicen los dos, y en la red el resultado de cada uno.
         var p = new PrestadorVerificado { Ruc = "1391914660001", Nombre = "Hospital General Arboleda" };
-        ReglasPrestador.Evaluar(p, null, null, nuestra, null, null, new DateTime(2026, 10, 8), red);
+        ReglasPrestador.Evaluar(p, null, null, Arboleda(), null, null, new DateTime(2026, 10, 8), RedArboleda());
 
-        Assert.Equal((5097608, true), ReglasPrestador.ConvenioDeLaFactura(p.Nombre, nuestra, red));
-        Assert.Equal("RUC 1391914660001 en convenio como «Hospital General Arboleda» (clínica/hospital), el de la factura · con el mismo RUC también: «Centro de Especialidades Arboleda» (centro de médicos)",
+        Assert.Equal("RUC 1391914660001 en convenio como «Hospital General Arboleda» (clínica/hospital), «Centro de Especialidades Arboleda» (centro de médicos)",
                      p.Fuentes.Single(f => f.Fuente == FuentesPrestador.Nuestra).Resumen);
-        Assert.Equal("en convenio y de su nivel: «Hospital General Arboleda» es de nivel 3 a 3 y el contrato de nivel 3; va con el porcentaje CON convenio · con el mismo RUC también: «Centro de Especialidades Arboleda»",
-                     p.Fuentes.Single(f => f.Fuente == FuentesPrestador.Red).Resumen);
+        var red = p.Fuentes.Single(f => f.Fuente == FuentesPrestador.Red);
+        Assert.Equal("«Centro de Especialidades Arboleda» (centro de médicos): en convenio · «Hospital General Arboleda» (clínica/hospital): de su nivel (nivel 3 a 3); el contrato es de nivel 3",
+                     red.Resumen);
+        Assert.Equal("ok", red.Tono);
+        Assert.Empty(p.Alertas);
+    }
 
-        // Sin nombre que los distinga, las dos fuentes toman el que prefiere la consulta de la red: siguen coincidiendo.
-        Assert.Equal((69929, false), ReglasPrestador.ConvenioDeLaFactura("Arboleda", nuestra, red));
-        // Sin red, el activo de número más alto (el criterio de antes en nuestra base).
-        Assert.Equal((5097608, false), ReglasPrestador.ConvenioDeLaFactura(null, nuestra, null));
+    [Fact]
+    public void Con_el_mismo_nombre_va_un_solo_nombre_con_los_dos_tipos()
+    {
+        Assert.Equal("«Hospital del Río» (clínica/hospital y centro de médicos)",
+                     ReglasPrestador.ListaDeConvenios(new[] { ("Hospital del Río", (string?)"Clínica/Hospital"), ("Hospital del Río", "Centro de Médicos") }));
+        Assert.Equal("«Hospital General Arboleda» (clínica/hospital), «Centro de Especialidades Arboleda» (centro de médicos)",
+                     ReglasPrestador.ListaDeConvenios(new[] { ("Hospital General Arboleda", (string?)"Clínica/Hospital"), ("Centro de Especialidades Arboleda", "Centro de Médicos") }));
     }
 
     [Fact]
@@ -132,7 +139,7 @@ public class RedDelPlanTests
         Assert.Equal(0, red.Modelo);
         var p = Evaluado(red);
         Assert.Equal("ok", p.Fuentes[0].Tono);
-        Assert.Equal("en convenio y de su nivel: «Hospital del Rio Hospirio S A» (clínica/hospital) es de nivel 3 a 5 y el contrato de nivel 3; va con el porcentaje CON convenio · con el mismo RUC también: «Hospital del Rio Hospirio S A» (centro de médicos)",
+        Assert.Equal("«Hospital del Rio Hospirio S A» (clínica/hospital): de su nivel (nivel 3 a 5) · «Hospital del Rio Hospirio S A» (centro de médicos): en convenio; el contrato es de nivel 3",
                      p.Fuentes[0].Resumen);
         Assert.Empty(p.Alertas);
     }
