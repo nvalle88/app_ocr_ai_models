@@ -404,7 +404,8 @@ public sealed class ClaudeCompletionService : IAiCompletionService
                     {
                         EventType    = "tool_result",
                         ToolName     = block.Name,
-                        ResultStatus = toolIsError ? "error" : "ok"
+                        ResultStatus = toolIsError ? "error" : "ok",
+                        Respuesta    = toolResultJson
                     }).ConfigureAwait(false);
                 }
 

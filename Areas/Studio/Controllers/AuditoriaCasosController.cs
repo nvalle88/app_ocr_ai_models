@@ -1416,56 +1416,25 @@ public sealed class AuditoriaCasosController : Controller
                 _db.StepExecution.Add(exec);
                 await _db.SaveChangesAsync();
 
-                // Cada tool_use del modelo es avance REAL: se traduce al paso de la pantalla
-                // por lo que consulta (cobertura → 1; carencia/preexistencia/exclusión → 2;
-                // historial/sobres/fraude → 3). Lo que no encaja, solo actualiza el texto.
+                // Cada tool_use del modelo es avance REAL: va al tema que consulta (PasosDelDictamen), con su frase y
+                // sus datos; su tool_result dice cuánto tardó y si respondió.
                 var consultas = 0;
                 var inicioConsulta = TimeSpan.Zero;
                 async Task AlUsarTool(ToolStreamEvent evt)
                 {
                     if (evt.EventType == "tool_result")
                     {
+                        var nota = evt.ResultStatus == "error" ? PasosDelDictamen.NotaDelError(evt.Respuesta) : null;
                         await Emitir("respuesta", new
                         {
-                            consulta = consultas, ok = evt.ResultStatus != "error",
+                            consulta = consultas, ok = evt.ResultStatus != "error" || nota != null, nota,
                             seg = Math.Round((reloj.Elapsed - inicioConsulta).TotalSeconds, 1), t = T()
                         });
                         return;
                     }
                     if (evt.EventType != "tool_use") return;
-                    var n = evt.ToolName.ToLowerInvariant();
-                    var paso = n.Contains("cobertura") ? 1
-                             : (n.Contains("carencia") || n.Contains("preexist") || n.Contains("exclus") || n.Contains("clausula")) ? 2
-                             : (n.Contains("historial") || n.Contains("reclamo") || n.Contains("sobre") || n.Contains("factura") || n.Contains("autoriz")) ? 3
-                             : -1;
-                    var texto = n switch
-                    {
-                        "anexo_coberturas"                     => "Consultando las coberturas del anexo del plan",
-                        "coberturas_y_topes_del_plan"          => "Consultando coberturas y topes del plan",
-                        "anexo_carencias"                      => "Revisando las carencias del anexo",
-                        "anexo_exclusiones"                    => "Revisando las exclusiones del contrato",
-                        "anexo_clausula"                       => "Leyendo una cláusula del contrato",
-                        "verificar_ruc_sri"                    => "Verificando el RUC del prestador en el SRI",
-                        "verificar_permiso_arcsa"              => "Verificando el permiso del establecimiento en ARCSA",
-                        "verificar_titulos_acess"              => "Verificando los títulos del profesional en ACESS",
-                        "resolver_convenio_por_ruc"            => "Buscando el convenio del prestador en nuestra base",
-                        "consultar_diagnosticos_preexistentes" => "Revisando diagnósticos preexistentes",
-                        "consultar_preexistencias_por_cedula"  => "Revisando preexistencias por cédula",
-                        "historial_reembolsos_cliente_bd"      => "Cruzando el historial de reembolsos del afiliado",
-                        "buscar_sobres_cliente_bd"             => "Buscando otros sobres del afiliado",
-                        "factura_ya_pagada_bd"                 => "Verificando si la factura ya fue pagada",
-                        "buscar_factura_repetida_bd"           => "Buscando facturas repetidas",
-                        "cargar_factura_desde_sri"             => "Validando la factura en el SRI",
-                        "obtener_factura_repositorio"          => "Trayendo la factura electrónica del repositorio",
-                        "consultar_autorizaciones"             => "Consultando autorizaciones previas",
-                        "buscar_prestador_convenio"            => "Verificando el prestador y su convenio",
-                        "tarifario_prestador"                  => "Consultando el tarifario del prestador",
-                        "copago_del_prestador"                 => "Consultando el copago del prestador",
-                        "validar_medicina_vademecum"           => "Validando medicinas contra el vademécum",
-                        "buscar_medicina"                      => "Buscando la medicina en el catálogo",
-                        _                                      => "Consultando " + evt.ToolName.Replace('_', ' ')
-                    };
-                    // La frase y, aparte, con qué datos se consulta («Factura 002-006-…», «Clave de acceso RUC … · fecha»).
+                    var (paso, texto) = PasosDelDictamen.DeLaTool(evt.ToolName);
+                    // La frase y, aparte, con qué datos se consulta («factura 002-006-…», «clave de acceso RUC … del 26/09/2026»).
                     consultas++;
                     inicioConsulta = reloj.Elapsed;
                     await Emitir("paso", new
@@ -1488,7 +1457,7 @@ public sealed class AuditoriaCasosController : Controller
                 await Paso(0, $"Enviando {caso.DataFile.Count} documento(s) y la ficha al modelo");
                 var res = await svc.CompleteWithToolsAsync(aiRequest, toolsCtx, _toolExecutor!, ct);
                 texto = res.Text;
-                await Paso(4, "Dictamen recibido; guardando");
+                await Paso(PasosDelDictamen.Redactando, "Dictamen recibido; guardando");
 
                 exec.ResponseContent = texto;
                 exec.Status  = "Completed";
@@ -1501,7 +1470,7 @@ public sealed class AuditoriaCasosController : Controller
                 await Paso(0, $"Enviando {caso.DataFile.Count} documento(s) y la ficha al modelo");
                 var res = await svc.CompleteAsync(aiRequest, ct);
                 texto = res.Text;
-                await Paso(4, "Dictamen recibido; guardando");
+                await Paso(PasosDelDictamen.Redactando, "Dictamen recibido; guardando");
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

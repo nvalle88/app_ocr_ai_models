@@ -20,7 +20,7 @@ public class DatosDeConsultaTests
         });
         Assert.Equal(new[] { "Factura", "Clave de acceso", "Contrato" }, datos.Select(d => d.Etiqueta));
         Assert.Equal("002-006-000031344", datos[0].Valor);
-        Assert.Equal("RUC 0992454407001 · 26/09/2026", datos[1].Valor);
+        Assert.Equal("RUC 0992454407001 del 26/09/2026", datos[1].Valor);
         Assert.Equal("2609202601099245440700120020060000313440003134411", datos[1].Completo);   // entera, al pasar el mouse
         Assert.Equal("4017032", datos[2].Valor);
     }

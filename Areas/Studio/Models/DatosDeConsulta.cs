@@ -11,7 +11,7 @@ public sealed record DatoDeConsulta(string Etiqueta, string Valor, string? Compl
 /// <summary>
 /// Los parámetros con que el modelo llamó una tool, legibles para la pantalla de «Auditando el caso».
 /// factura_ya_pagada_bd llega con numeroFactura=…, claveAcceso=…, contratoActual=…; se muestra
-/// «Factura 002-006-000031344 · Clave de acceso RUC 0992454407001 · 26/09/2026 · Contrato 4017032».
+/// «factura 002-006-000031344 · clave de acceso RUC 0992454407001 del 26/09/2026 · contrato 4017032».
 /// Las etiquetas salen de los nombres reales del catálogo de tools (db-nexus-aud, 9-oct-2026).
 /// </summary>
 public static class DatosDeConsulta
@@ -115,7 +115,7 @@ public static class DatosDeConsulta
 
         // La clave de acceso son 49 dígitos que nadie lee: se dice de quién es la factura y de qué día (posiciones del SRI).
         if (RxClaveAcceso.IsMatch(texto) && DateTime.TryParseExact(texto[..8], "ddMMyyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var emitida))
-            return new DatoDeConsulta(etiqueta, $"RUC {texto[10..23]} · {emitida:dd/MM/yyyy}", texto);
+            return new DatoDeConsulta(etiqueta, $"RUC {texto[10..23]} del {emitida:dd/MM/yyyy}", texto);
 
         var m = RxFecha.Match(texto);
         if (m.Success) return new DatoDeConsulta(etiqueta, $"{m.Groups[3].Value}/{m.Groups[2].Value}/{m.Groups[1].Value}");

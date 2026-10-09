@@ -472,7 +472,7 @@ public sealed class InternalApiToolExecutor : IToolExecutor
                 string? Campo(string n) => toolInput.TryGetValue(n, out var v) ? v?.ToString() : null;
                 respPr = await _prestadores.VerificarFuenteJsonAsync(fuente, Campo("ruc") ?? Campo("cedula"), Campo("establecimiento"), false, ct)
                     .ConfigureAwait(false);
-                errPr = respPr.Contains("\"error\":", StringComparison.Ordinal);
+                errPr = EsErrorDeVerificacion(respPr);
             }
             catch (Exception ex)
             {
@@ -696,6 +696,23 @@ public sealed class InternalApiToolExecutor : IToolExecutor
     /// El gateway responde HTTP 200 con <c>Estado: "Error"</c> en el cuerpo.
     /// Sin mirar dentro, una tool caida parece sana.
     /// </summary>
+    /// <summary>
+    /// La verificación de un prestador falló solo si trae «error» ARRIBA ({"error":"RucInvalido",…}). Cada fuente de una
+    /// respuesta buena trae su propio "error":null: buscar el texto «"error":» marcaba como fallida TODA consulta que
+    /// salía bien (ACESS el 9-oct-2026: «títulos registrados: endocrinología» y en ToolInvocation, IsError = 1).
+    /// </summary>
+    public static bool EsErrorDeVerificacion(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("error", out var e)
+                && e.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined);
+        }
+        catch (JsonException) { return true; }
+    }
+
     private static bool EsErrorEnElCuerpo(string json)
     {
         try
