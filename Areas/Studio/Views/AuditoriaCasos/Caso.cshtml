@@ -454,18 +454,27 @@
 
         <div class="aud-gen-overlay" id="audGenOverlay" aria-hidden="true">
             <div class="aud-gen-box">
-                <div class="aud-gen-spin"></div>
+                @* El anillo se llena con los pasos; adentro, una hoja que se va leyendo. *@
+                <div class="aud-gen-hero" aria-hidden="true">
+                    <svg class="aud-gen-anillo" viewBox="0 0 120 120">
+                        <circle class="aud-gen-anillo-fondo" cx="60" cy="60" r="52" />
+                        <circle class="aud-gen-anillo-avance" id="audGenAnillo" cx="60" cy="60" r="52" />
+                    </svg>
+                    <div class="aud-gen-giro"></div>
+                    <div class="aud-gen-doc"><span></span><span></span><span></span><span></span><span></span><i class="aud-gen-scan"></i></div>
+                </div>
                 <h3>Auditando el caso</h3>
-                <ul class="aud-gen-steps">
-                    <li data-step="0"><i class="fa fa-file-text-o"></i> Leyendo los documentos del sobre</li>
-                    <li data-step="1"><i class="fa fa-book"></i> Verificando la cobertura en el anexo del plan</li>
-                    <li data-step="2"><i class="fa fa-gavel"></i> Revisando carencia, preexistencias y exclusiones</li>
-                    <li data-step="3"><i class="fa fa-search"></i> Cruzando historial y posibles alertas de fraude</li>
-                    <li data-step="4"><i class="fa fa-check-circle"></i> Redactando el dictamen</li>
-                </ul>
-                @* Actividad REAL reportada por el servidor (qué está consultando) + tiempo transcurrido *@
-                <p class="aud-gen-act" id="audGenAct"></p>
-                <p class="aud-gen-hint">El análisis toma cerca de un minuto. Puedes cerrar esta pantalla: el dictamen se sigue generando y queda guardado en el caso.</p>
+                <p class="aud-gen-reloj" id="audGenReloj">Empezando</p>
+                <ol class="aud-gen-steps">
+                    <li data-step="0"><span class="aud-gen-punto"><i class="fa fa-check"></i></span><span class="aud-gen-txt">Leyendo los documentos del sobre</span></li>
+                    <li data-step="1"><span class="aud-gen-punto"><i class="fa fa-check"></i></span><span class="aud-gen-txt">Verificando la cobertura en el anexo del plan</span></li>
+                    <li data-step="2"><span class="aud-gen-punto"><i class="fa fa-check"></i></span><span class="aud-gen-txt">Revisando carencia, preexistencias y exclusiones</span></li>
+                    <li data-step="3"><span class="aud-gen-punto"><i class="fa fa-check"></i></span><span class="aud-gen-txt">Cruzando historial y posibles alertas de fraude</span></li>
+                    <li data-step="4"><span class="aud-gen-punto"><i class="fa fa-check"></i></span><span class="aud-gen-txt">Redactando el dictamen</span></li>
+                </ol>
+                @* Lo que el servidor dice que está consultando: se muestra bajo el paso en curso. *@
+                <span class="aud-gen-act" id="audGenAct"></span>
+                <p class="aud-gen-hint"><i class="fa fa-info-circle"></i> Puedes cerrar esta pantalla: el dictamen se sigue generando y queda guardado en el caso.</p>
             </div>
         </div>
 
@@ -892,6 +901,7 @@
                     font-size:11.5px; color:#5b6472; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
         .aud-hoja:hover { background:#fff; color:#002F87; }
         .aud-hoja.is-on { background:#fff; color:#002F87; font-weight:600; }
+        .aud-hoja.is-blanca { color: var(--st-muted); }
         .aud-hoja .fa { width:14px; text-align:center; flex:0 0 auto; }
         .aud-docs-grp { font-size:11px; color:#5b6472; text-transform:uppercase; letter-spacing:.05em; padding:10px 7px 4px; margin-top:6px; border-top:1px solid var(--sal-linea); }
         .aud-docs-vacio { font-size:12px; color:#5b6472; padding:10px 7px; }
@@ -909,21 +919,76 @@
         /* El overlay vive DENTRO de la zona del dictamen: la ficha del paciente
            sigue visible mientras el motor trabaja. */
         .aud-dict-body { position:relative; min-height:280px; }
-        .aud-gen-overlay { position:absolute; inset:0; background:rgba(255,255,255,.94); z-index:40; display:none; align-items:flex-start; justify-content:center; border-radius:10px; padding-top:34px; }
-        .aud-gen-overlay.is-on { display:flex; }
-        .aud-gen-box { text-align:center; max-width:340px; padding:20px; }
-        .aud-gen-box h3 { color:#002F87; font-size:18px; margin:14px 0 16px; }
-        .aud-gen-spin { width:44px; height:44px; margin:0 auto; border:4px solid #e0e7f3; border-top-color:#002F87; border-radius:50%; animation:aud-spin 0.9s linear infinite; }
+        /* Mientras se genera, la zona crece hasta cubrir la tarjeta entera, y el fondo es opaco: nada de atrás se transparenta. */
+        .aud-dict-body.is-generando { min-height:640px; }
+        .aud-gen-overlay { position:absolute; inset:0; z-index:40; display:none; align-items:flex-start; justify-content:center; padding:26px 16px;
+                           border-radius:12px; background:linear-gradient(180deg, #fff 0%, var(--st-bg-soft) 100%); }
+        .aud-gen-overlay.is-on { display:flex; animation:aud-gen-entra .3s ease-out; }
+        @@keyframes aud-gen-entra { from { opacity:0; } to { opacity:1; } }
+        .aud-gen-box { width:100%; max-width:460px; text-align:center; background:#fff; border:1px solid var(--st-line); border-radius:18px;
+                       padding:28px 30px 20px; box-shadow:0 30px 60px -30px rgba(0,26,77,.35), 0 2px 6px rgba(0,26,77,.05);
+                       animation:aud-gen-sube .45s cubic-bezier(.2,.8,.2,1); }
+        @@keyframes aud-gen-sube { from { transform:translateY(10px); opacity:0; } to { transform:none; opacity:1; } }
+
+        /* El anillo: se llena con los pasos; un punto lo recorre para que se vea vivo; adentro, una hoja que se va leyendo. */
+        .aud-gen-hero { position:relative; width:112px; height:112px; margin:0 auto 14px; }
+        .aud-gen-anillo { width:112px; height:112px; transform:rotate(-90deg); display:block; }
+        .aud-gen-anillo circle { fill:none; stroke-width:6; }
+        .aud-gen-anillo-fondo { stroke:var(--st-line); }
+        .aud-gen-anillo-avance { stroke:var(--st-accent); stroke-linecap:round; stroke-dasharray:326.73; stroke-dashoffset:326.73;
+                                 transition:stroke-dashoffset .9s cubic-bezier(.4,0,.2,1), stroke .4s; }
+        .aud-gen-overlay.is-listo .aud-gen-anillo-avance { stroke:var(--st-ok); }
+        .aud-gen-giro { position:absolute; inset:0; border-radius:50%; animation:aud-spin 2.6s linear infinite; }
+        .aud-gen-giro::after { content:""; position:absolute; top:2.5px; left:50%; width:10px; height:10px; margin-left:-5px; border-radius:50%;
+                               background:var(--st-accent); box-shadow:0 0 0 4px color-mix(in srgb, var(--st-accent) 18%, transparent); }
         @@keyframes aud-spin { to { transform:rotate(360deg); } }
+        .aud-gen-doc { position:absolute; left:50%; top:50%; width:42px; height:52px; margin:-26px 0 0 -21px; border-radius:6px; overflow:hidden;
+                       background:#fff; border:2px solid var(--st-blue); box-shadow:0 6px 14px -8px rgba(0,26,77,.5); }
+        .aud-gen-doc span { display:block; height:3px; margin:6px 7px 0; border-radius:2px; background:var(--st-line); }
+        .aud-gen-doc span:first-child { margin-top:8px; width:14px; background:var(--st-blue); opacity:.55; }
+        .aud-gen-doc span:nth-child(3) { margin-right:13px; }
+        .aud-gen-doc span:nth-child(5) { margin-right:17px; }
+        .aud-gen-scan { position:absolute; left:0; right:0; top:0; height:16px; border-bottom:2px solid var(--st-accent);
+                        background:linear-gradient(180deg, transparent, color-mix(in srgb, var(--st-accent) 30%, transparent));
+                        animation:aud-gen-lee 1.8s cubic-bezier(.45,0,.55,1) infinite; }
+        @@keyframes aud-gen-lee { from { transform:translateY(-18px); } to { transform:translateY(52px); } }
+
+        .aud-gen-box h3 { color:var(--st-blue); font-size:19px; font-weight:700; margin:0 0 3px; }
+        .aud-gen-reloj { color:var(--st-muted); font-size:12.5px; margin:0 0 20px; font-variant-numeric:tabular-nums; }
+
+        /* Los pasos, en línea de tiempo: hecho (verde con check), en curso (azul con halo), por venir (gris). */
         .aud-gen-steps { list-style:none; margin:0; padding:0; text-align:left; }
-        .aud-gen-steps li { font-size:13px; color:#98a1af; padding:6px 0 6px 26px; position:relative; transition:.2s; }
-        .aud-gen-steps li .fa { position:absolute; left:0; top:7px; }
-        .aud-gen-steps li.is-done { color:#127a3e; }
-        .aud-gen-steps li.is-done .fa:before { content:"\f00c"; } /* check */
-        .aud-gen-steps li.is-now { color:#002F87; font-weight:700; }
-        .aud-gen-steps li.is-now:after { content:""; position:absolute; right:0; top:9px; width:8px; height:8px; border-radius:50%; background:#0057c8; animation:aud-pulse 1s ease-in-out infinite; }
-        @@keyframes aud-pulse { 0%,100%{opacity:.3;} 50%{opacity:1;} }
-        .aud-gen-hint { color:#98a1af; font-size:12px; margin-top:16px; }
+        .aud-gen-steps li { position:relative; padding:0 0 14px 38px; font-size:13.5px; color:var(--st-muted); }
+        .aud-gen-steps li:last-child { padding-bottom:0; }
+        .aud-gen-steps li::before { content:""; position:absolute; left:11px; top:26px; bottom:2px; width:2px; border-radius:1px; background:var(--st-line); transition:background .4s; }
+        .aud-gen-steps li:last-child::before { display:none; }
+        .aud-gen-steps li.is-done::before { background:var(--st-ok); }
+        .aud-gen-punto { position:absolute; left:0; top:0; width:24px; height:24px; border-radius:50%; border:2px solid var(--st-line); background:#fff;
+                         display:flex; align-items:center; justify-content:center; transition:background .3s, border-color .3s; }
+        .aud-gen-punto .fa { display:none; color:#fff; font-size:11px; }
+        .aud-gen-steps li.is-done .aud-gen-punto { background:var(--st-ok); border-color:var(--st-ok); }
+        .aud-gen-steps li.is-done .aud-gen-punto .fa { display:inline-block; animation:aud-gen-check .3s ease-out; }
+        @@keyframes aud-gen-check { from { transform:scale(.3); } to { transform:none; } }
+        .aud-gen-steps li.is-now .aud-gen-punto { border-color:var(--st-accent); }
+        .aud-gen-steps li.is-now .aud-gen-punto::before { content:""; width:10px; height:10px; border-radius:50%; background:var(--st-accent); }
+        .aud-gen-steps li.is-now .aud-gen-punto::after { content:""; position:absolute; inset:-6px; border-radius:50%; border:2px solid var(--st-accent);
+                                                          animation:aud-gen-halo 1.6s ease-out infinite; }
+        @@keyframes aud-gen-halo { from { transform:scale(.75); opacity:.7; } to { transform:scale(1.2); opacity:0; } }
+        .aud-gen-txt { display:block; line-height:24px; }
+        .aud-gen-steps li.is-done .aud-gen-txt { color:var(--st-ink); }
+        .aud-gen-steps li.is-now .aud-gen-txt { color:var(--st-blue); font-weight:700; }
+        /* Lo que está consultando ahora, bajo el paso en curso; los puntos suspensivos se mueven. */
+        .aud-gen-act { display:block; margin:6px 0 2px; padding:7px 11px; border-radius:9px; background:var(--st-bg-soft); border:1px solid var(--st-line);
+                       color:var(--st-ink); font-size:12.5px; line-height:1.45; font-weight:400; }
+        .aud-gen-act:empty { display:none; }
+        .aud-gen-act::after { content:""; display:inline-block; width:1.1em; text-align:left; animation:aud-gen-puntos 1.4s steps(1) infinite; }
+        .aud-gen-overlay.is-listo .aud-gen-act::after { content:none; }
+        @@keyframes aud-gen-puntos { 0% { content:""; } 25% { content:"."; } 50% { content:".."; } 75% { content:"..."; } }
+        .aud-gen-hint { margin:18px 0 0; padding-top:14px; border-top:1px solid var(--st-line); color:var(--st-muted); font-size:12px; line-height:1.5; }
+        .aud-gen-hint .fa { color:var(--st-accent); }
+        @@media (prefers-reduced-motion: reduce) {
+            .aud-gen-giro, .aud-gen-scan, .aud-gen-act::after, .aud-gen-steps li.is-now .aud-gen-punto::after, .aud-gen-box { animation:none; }
+        }
         .aud-dict { position:relative; }
 
         /* ── "Pregúntale al caso": dock del copiloto ── */
@@ -937,7 +1002,6 @@
                     box-shadow:0 28px 60px -18px rgba(0,26,77,.45); display:none; flex-direction:column; overflow:hidden; }
         /* El template trae [aria-hidden="true"]{pointer-events:none}: abierto, el panel DEBE recibir clics. */
         .aud-chat.is-abierto { display:flex; pointer-events:auto; }
-        .aud-gen-act { font-size:12px; color:#33507d; margin:12px 0 2px; min-height:16px; }
 
         /* Atención en Zendesk: estilos en ~/css/app/auditoria-zendesk.css (compartidos con la búsqueda). */
         /* Paciente por identificar (ámbar) / no beneficiario (rojo) + selectores de paciente */
@@ -1098,7 +1162,7 @@
             var visor = null;
             function ensureVisor() {
                 var host = document.getElementById('visorHost');
-                if (!visor) { host.innerHTML = ''; visor = StPdfViewer.create(host, { sinMiniaturas: true, alCambiarHoja: marcarHoja }); }
+                if (!visor) { host.innerHTML = ''; visor = StPdfViewer.create(host, { sinMiniaturas: true, alCambiarHoja: marcarHoja, alHojaEnBlanco: marcarHojaEnBlanco }); }
                 return visor;
             }
             function expandir() {
@@ -1142,6 +1206,16 @@
                 if (cont) cont.querySelectorAll('.aud-hoja').forEach(function (h) {
                     h.classList.toggle('is-on', parseInt(h.getAttribute('data-hoja'), 10) === n);
                 });
+            }
+            // Una hoja que el visor vio en blanco (el reverso escaneado): en la lista se atenúa y dice «en blanco».
+            function marcarHojaEnBlanco(n, url) {
+                var d = document.querySelector('.aud-docs .aud-doc.is-active');
+                if (!d || d.getAttribute('data-url') !== url) return;
+                var h = d.querySelector('.aud-hoja[data-hoja="' + n + '"]');
+                if (!h || h.classList.contains('is-blanca')) return;
+                h.classList.add('is-blanca');
+                h.title = 'Hoja ' + n + ' en blanco (reverso del escaneo)';
+                h.innerHTML = '<i class="fa fa-file-o"></i> Hoja ' + n + ' · en blanco';
             }
             function abrirEn(url, nombre, pagina, evid, fileId) {
                 var v = ensureVisor(), mio = ++turno;
@@ -1855,28 +1929,37 @@
                 return false;
             }
             var intentos = 0;
+            var cuerpo = document.getElementById('audDictBody');
             botonEnCurso(true);
+            ov.classList.remove('is-listo');
             ov.classList.add('is-on');
+            if (cuerpo) cuerpo.classList.add('is-generando');
             var lis = ov.querySelectorAll('.aud-gen-steps li');
             var act = document.getElementById('audGenAct');
+            var reloj = document.getElementById('audGenReloj');
+            var anillo = document.getElementById('audGenAnillo');
             var t0 = Date.now(), tAct = Date.now(), ultimo = '', nivel = 0;
+            // El paso en curso se ilumina, los anteriores quedan con su check, el anillo avanza (medio paso por el que está en curso)
+            // y lo que se está consultando va debajo del paso en curso.
             function marca(n) {
                 nivel = Math.max(nivel, n);
                 lis.forEach(function (li, k) {
                     li.classList.toggle('is-done', k < nivel);
                     li.classList.toggle('is-now', k === nivel);
                 });
+                if (anillo) anillo.style.strokeDashoffset = (326.73 * (1 - Math.min(1, (nivel + (nivel < lis.length ? 0.5 : 0)) / lis.length))).toFixed(1);
+                if (act && lis.length) lis[Math.min(nivel, lis.length - 1)].appendChild(act);
             }
             function pinta() {
-                if (!act) return;
                 var s = Math.round((Date.now() - t0) / 1000), q = Math.round((Date.now() - tAct) / 1000);
-                act.textContent = (ultimo || 'Conectando con el motor…') + ' · ' + s + ' s'
-                    + (q >= 10 ? ' · sin novedades desde hace ' + q + ' s (el modelo sigue trabajando)' : '');
+                if (reloj) reloj.textContent = s < 60 ? s + ' s' : Math.floor(s / 60) + ' min ' + (s % 60 < 10 ? '0' : '') + (s % 60) + ' s';
+                // Si el motor lleva rato sin consultar nada, está pensando con lo que ya trajo: decirlo, no repetir lo último.
+                if (act) act.textContent = q >= 15 && nivel < lis.length ? 'Analizando lo que encontró' : (ultimo || 'Conectando con el motor');
             }
             function actividad(txt) { if (txt) { ultimo = txt; tAct = Date.now(); } pinta(); }
             function fallo(msg) {
                 clearInterval(window._genTick); ov.classList.remove('is-on'); botonEnCurso(false);
-                var cuerpo = document.getElementById('audDictBody');
+                if (cuerpo) cuerpo.classList.remove('is-generando');
                 var al = document.createElement('div'); al.className = 'aud-alert';
                 al.innerHTML = '<i class="fa fa-exclamation-triangle"></i> No se pudo generar el dictamen: ' + msg;
                 if (cuerpo) cuerpo.insertBefore(al, cuerpo.firstChild);
@@ -1911,7 +1994,7 @@
                     var d = {}; try { d = JSON.parse(data || '{}'); } catch (e) { }
                     if (ev === 'paso') { if (typeof d.paso === 'number' && d.paso >= 0) marca(d.paso); actividad(d.texto || ''); }
                     else if (ev === 'latido') { pinta(); }
-                    else if (ev === 'done') { final = true; marca(lis.length); actividad('Dictamen listo'); clearInterval(window._genTick); location.replace(d.url || location.href.split('#')[0]); }
+                    else if (ev === 'done') { final = true; marca(lis.length); ov.classList.add('is-listo'); actividad('Dictamen listo'); clearInterval(window._genTick); location.replace(d.url || location.href.split('#')[0]); }
                     else if (ev === 'error') { final = true; fallo(d.mensaje || 'error'); }
                 }
                 return reader.read().then(function leer(r) {

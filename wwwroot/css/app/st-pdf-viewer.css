@@ -210,3 +210,10 @@
 .stpdf-xml-nota { color: #7a5200; }
 /* lo que cita el dictamen, marcado como en una hoja */
 .stpdf-xml .is-cita { background: rgba(255, 214, 0, .30); box-shadow: 0 0 0 2px rgba(214, 158, 0, .95); }
+
+/* Hoja escaneada casi sin tinta (reverso en blanco): el aviso va encima, para que se vea que el visor sí llegó. */
+.stpdf-blanca {
+    position: absolute; left: 50%; top: 18%; transform: translateX(-50%); pointer-events: none;
+    padding: 6px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600; white-space: nowrap;
+    color: var(--st-muted, #6b7688); background: var(--st-bg-soft, #f4f6f9); border: 1px solid var(--st-line, #d9dee6);
+}

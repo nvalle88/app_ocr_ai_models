@@ -1450,7 +1450,7 @@ public sealed class AuditoriaCasosController : Controller
                         "buscar_medicina"                      => "Buscando la medicina en el catálogo",
                         _                                      => "Consultando " + evt.ToolName.Replace('_', ' ')
                     };
-                    if (!string.IsNullOrWhiteSpace(evt.InputSummary)) texto += " · " + evt.InputSummary;
+                    // Solo la frase: los parámetros de la tool («numeroFactura=…, claveAcceso=…») no le dicen nada al auditor.
                     await Paso(paso, texto);
                 }
 

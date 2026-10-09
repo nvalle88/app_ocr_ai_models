@@ -898,6 +898,7 @@
                 p.tarea = null;
                 if (lienzo !== p.canvas) { p.wrap.replaceChild(lienzo, p.canvas); p.canvas = lienzo; }
                 p.provisional = false;
+                self._marcarSiEnBlanco(p, n);
                 p.capa.innerHTML = '';
                 p.capa.style.width = Math.floor(vp.width) + 'px';
                 p.capa.style.height = Math.floor(vp.height) + 'px';
@@ -914,6 +915,34 @@
             if (e && e.name === 'RenderingCancelledException') return;
             p.rendered = false;
         });
+    };
+
+    /**
+     * Una hoja escaneada casi sin tinta (el reverso de la hoja, que el escáner también digitaliza) se ve blanca y parece que
+     * el visor «no fue»: se le pone encima «Hoja N en blanco». Medido el 8-oct-2026 en NA-2916116 (126 hojas, 40 en blanco):
+     * con texto, 22–24 % de la hoja con tinta; en blanco, 0–0,5 %. Se mide sobre una copia de 120 px de ancho.
+     */
+    Visor.prototype._marcarSiEnBlanco = function (p, n) {
+        var c = p.canvas;
+        if (!c || !c.width) return;
+        try {
+            var w = 120, h = Math.max(1, Math.round(c.height * w / c.width));
+            var t = document.createElement('canvas');
+            t.width = w; t.height = h;
+            var x = t.getContext('2d');
+            x.fillStyle = 'white'; x.fillRect(0, 0, w, h);      // lo transparente cuenta como papel
+            x.drawImage(c, 0, 0, w, h);
+            var d = x.getImageData(0, 0, w, h).data, oscuros = 0;
+            for (var i = 0; i < d.length; i += 4)
+                if (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2] < 200) oscuros++;
+            var enBlanco = oscuros / (w * h) < 0.01;
+            p.enBlanco = enBlanco;
+            var marca = p.wrap.querySelector('.stpdf-blanca');
+            if (enBlanco && !marca) p.wrap.appendChild(el('div', 'stpdf-blanca', '<i class="fa fa-file-o" aria-hidden="true"></i> Hoja ' + n + ' en blanco'));
+            else if (!enBlanco && marca) marca.parentNode.removeChild(marca);
+            // Quien muestra la lista de hojas la puede atenuar (opts.alHojaEnBlanco(hoja, url)).
+            if (enBlanco && typeof this.opts.alHojaEnBlanco === 'function') { try { this.opts.alHojaEnBlanco(n, this.url); } catch (e) { } }
+        } catch (e) { /* un lienzo que no se puede leer no impide ver la hoja */ }
     };
 
     /** Re-maqueta todo (zoom / ajuste al ancho / rotación): recalcula tamaños. */
