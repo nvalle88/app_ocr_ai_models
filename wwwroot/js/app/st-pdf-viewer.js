@@ -37,6 +37,10 @@
         return l;
     }
 
+    // La rotación con que se ve una hoja: la que trae el PDF (/Rotate; la liquidación de Armonix viene vertical con 90°
+    // para verse apaisada) más la que el auditor le dio con el botón. Pasarle a pdf.js solo la del botón borraba la del PDF.
+    function rotacionDe(page, extra) { return (((page.rotate || 0) + (extra || 0)) % 360 + 360) % 360; }
+
     function el(tag, cls, html) {
         var n = document.createElement(tag);
         if (cls) n.className = cls;
@@ -805,7 +809,7 @@
         for (var n = 1; n <= this.total; n++) {
             (function (num) {
                 tareas.push(self.doc.getPage(num).then(function (page) {
-                    var base = page.getViewport({ scale: 1, rotation: 0 });
+                    var base = page.getViewport({ scale: 1, rotation: rotacionDe(page, 0) });
                     return { n: num, w: base.width, h: base.height };
                 }));
             })(n);
@@ -875,7 +879,7 @@
         if (!p || p.rendered || !this.doc) return Promise.resolve();
         p.rendered = true;
         return this.doc.getPage(n).then(function (page) {
-            var vp = page.getViewport({ scale: self.zoom, rotation: self.rotacion });
+            var vp = page.getViewport({ scale: self.zoom, rotation: rotacionDe(page, self.rotacion) });
             var dpr = global.devicePixelRatio || 1;
             // Con la hoja provisional a la vista, la nítida se pinta en OTRO lienzo y se cambia al
             // terminar (redimensionar el lienzo visible lo borraría durante el pintado).
@@ -898,6 +902,8 @@
                 p.tarea = null;
                 if (lienzo !== p.canvas) { p.wrap.replaceChild(lienzo, p.canvas); p.canvas = lienzo; }
                 p.provisional = false;
+                p.pintada = true;
+                self._esperandoHoja(n, false);
                 self._marcarSiEnBlanco(p, n);
                 p.capa.innerHTML = '';
                 p.capa.style.width = Math.floor(vp.width) + 'px';
@@ -1053,10 +1059,25 @@
         if (isNaN(n)) { this.inPag.value = this.pagina; return Promise.resolve(); }
         n = Math.min(Math.max(1, n), this.total);
         this.pagina = n;
+        // Primero se va a la hoja y después se pinta. Al revés, en un escaneo grande (126 hojas) la hoja pedida todavía
+        // no había bajado y el visor esperaba quieto, sin aviso: «doy clic en las hojas y no se corre» (9-oct-2026).
+        // Se va de golpe, no deslizando: deslizar por 80 hojas las pintaba todas al pasar.
+        this._irScroll(n, false);
+        this._esperandoHoja(n, true);
         return this._renderPagina(n).then(function () {
-            self._irScroll(n, true);
+            self._esperandoHoja(n, false);
+            if (self.pagina === n) self._irScroll(n, false);   // ya pintada, por si cambió su alto
             if (evidencia) return self.resaltar(evidencia);
-        });
+        }, function () { self._esperandoHoja(n, false); });
+    };
+
+    /** «Cargando la hoja N…» sobre la hoja a la que se fue y que todavía no está pintada. */
+    Visor.prototype._esperandoHoja = function (n, si) {
+        var p = this.paginas[n];
+        if (!p || !p.wrap) return;
+        var m = p.wrap.querySelector('.stpdf-esperando');
+        if (si && !m && !p.pintada && !p.provisional) p.wrap.appendChild(el('div', 'stpdf-esperando', '<span class="stpdf-esperando-gira"></span> Cargando la hoja ' + n + '…'));
+        else if (!si && m) m.parentNode.removeChild(m);
     };
 
     /** Baja el documento abierto. Mismo origen: el atributo download fuerza la descarga. */
@@ -1301,7 +1322,7 @@
                 });
             }
             return self.doc.getPage(n).then(function (page) {
-                var vp = page.getViewport({ scale: self.zoom, rotation: self.rotacion });
+                var vp = page.getViewport({ scale: self.zoom, rotation: rotacionDe(page, self.rotacion) });
                 var a = vp.convertToViewportPoint(bbox.x, bbox.y);
                 var b = vp.convertToViewportPoint(bbox.x + bbox.w, bbox.y + bbox.h);
 

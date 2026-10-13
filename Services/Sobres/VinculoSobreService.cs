@@ -345,6 +345,40 @@ public sealed class VinculoSobreService
         }
     }
 
+    /// <summary>
+    /// El ticket de Zendesk de varios sobres (broker), con su enlace: para el historial del paciente, donde cada sobre
+    /// anterior lleva su ticket. Una sola consulta. Vacío si el broker no responde.
+    /// </summary>
+    public async Task<Dictionary<string, (long Ticket, string Url)>> TicketsDeSobresAsync(IReadOnlyCollection<string> sobres, CancellationToken ct = default)
+    {
+        var res = new Dictionary<string, (long, string)>(StringComparer.OrdinalIgnoreCase);
+        var lista = sobres.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Take(200).ToList();
+        var cs = _config.GetConnectionString("SaludMessageBroker");
+        if (lista.Count == 0 || string.IsNullOrWhiteSpace(cs)) return res;
+        try
+        {
+            var (_, raiz) = await _zendesk.ObtenerAsync(ParametrosZendesk.Reembolso, ct);
+            await using var cn = new SqlConnection(cs);
+            await cn.OpenAsync(ct);
+            await using var cmd = cn.CreateCommand();
+            cmd.CommandTimeout = 20;
+            var nombres = lista.Select((_, i) => "@s" + i).ToList();
+            cmd.CommandText = $@"SELECT NumeroSobre, NULLIF(NumeroTicketZendesk, 0) FROM dbo.Sobre WITH (NOLOCK)
+                                 WHERE NumeroSobre IN ({string.Join(",", nombres)}) ORDER BY FechaCreacion DESC";
+            for (var i = 0; i < lista.Count; i++) cmd.Parameters.Add(new SqlParameter(nombres[i], System.Data.SqlDbType.VarChar, 30) { Value = lista[i] });
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct))
+                if (!r.IsDBNull(1) && r.GetValue(0)?.ToString()?.Trim() is { Length: > 0 } sobre && !res.ContainsKey(sobre))
+                {
+                    var t = Convert.ToInt64(r.GetValue(1));
+                    res[sobre] = (t, $"{raiz}/agent/tickets/{t}");
+                }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        { _log.LogWarning(ex, "No se pudieron leer los tickets de {N} sobres en el broker.", lista.Count); }
+        return res;
+    }
+
     private sealed record FilaBroker(string NumeroSobre, long? Ticket, string? Estado, DateTime? FechaCreacion,
                                      bool CompletaAnterior, string? NotaInterna);
 

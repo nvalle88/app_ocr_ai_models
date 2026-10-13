@@ -127,6 +127,9 @@ namespace app_ocr_ai_models
             // REQ-046n: ¿el sobre COMPLETA a uno anterior? (bdd_MessageBroker) + su atención en
             // Zendesk por servicio (ParametroServicioWeb), con notas internas para el auditor.
             builder.Services.AddScoped<app_ocr_ai_models.Services.Sobres.VinculoSobreService>();
+            builder.Services.AddScoped<app_ocr_ai_models.Services.Sobres.LiquidacionesReclamoService>();
+            builder.Services.AddScoped<app_ocr_ai_models.Services.Sobres.HistorialPacienteService>();
+            builder.Services.AddScoped<app_ocr_ai_models.Services.Sobres.LiquidacionPdfService>();
             builder.Services.AddScoped<app_ocr_ai_models.Services.Documents.CitasDocumentoService>();
 
             // REQ-019 T6: motor Claude — factory de proveedor IA + orquestador multi-paso

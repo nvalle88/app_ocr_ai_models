@@ -1,0 +1,186 @@
+@model app_ocr_ai_models.Services.Sobres.HistorialPaciente
+@using app_ocr_ai_models.Services.Sobres
+@{
+    // El historial del paciente en Armonix (12 meses), también para un sobre nuevo: un chip en la ficha que abre y cierra el
+    // panel debajo. Lo que va en el chip: cuántas atenciones, cuánto se pagó, cuántas por el mismo diagnóstico y los avisos de
+    // reglas fijas. La pantalla toma [data-hist="chip"] y [data-hist="panel"] y los pone en su lugar (aud-historial.js).
+    var h = Model;
+    var hoy = h.Hoy;
+    string F(DateTime d) => HistorialPacienteService.Fecha(d, hoy);
+    string D(decimal v) => HistorialPacienteService.Dinero(v);
+    var mismo = h.MismoDx;
+    var otras = h.Otras.Take(5).ToList();
+    var repetidaLiq = h.Liquidaciones.Any(r => r.Repetidas.Count > 0);
+    var hayPanel = h.Atenciones.Count > 0 || h.Liquidaciones.Count > 0;
+    const int Visibles = 7;
+    // La referencia del reclamo en Armonix («rec. 2133950379-1»): abre su liquidación (el PDF que genera api-armonix) en el
+    // visor de Soportes. Sin paciente identificado va como texto.
+    var liqUrl = ViewData["liqUrl"] as string;
+    void Ref(long reclamo, int alcance)
+    {
+        var r = $"{reclamo}-{alcance}";
+        if (liqUrl == null) { <small>rec. @r</small> return; }
+        <button type="button" class="aud-hist-ref js-verfuente" data-url="@(liqUrl)&reclamo=@reclamo&alcance=@alcance" data-nombre="Liquidación @(r).pdf"
+                title="Ver la liquidación del reclamo @r en el visor"><i class="fa fa-file-pdf-o" aria-hidden="true"></i> rec. @r</button>
+    }
+    // Los enlaces de un sobre: su ticket en Zendesk y sus documentos en Armonix web (se abren aparte).
+    var tickets = ViewData["tickets"] as Dictionary<string, (long Ticket, string Url)>;
+    var armonixSobre = ViewData["armonixSobre"] as string;
+    void Enlaces(string? sobre)
+    {
+        if (sobre == null) return;
+        (long Ticket, string Url) tk = default;
+        var conTicket = tickets != null && tickets.TryGetValue(sobre, out tk);
+        if (!conTicket && armonixSobre == null) return;
+        <span class="aud-hist-links">
+            @if (conTicket)
+            {
+                <a href="@tk.Url" target="_blank" rel="noopener" data-ventana="zendesk" title="Abrir el ticket #@tk.Ticket en Zendesk">Zendesk</a>
+            }
+            @if (conTicket && armonixSobre != null)
+            {
+                <text> · </text>
+            }
+            @if (armonixSobre != null)
+            {
+                <a href="@armonixSobre.Replace("{sobre}", sobre)" target="_blank" rel="noopener" data-ventana="armonix" title="Ver los documentos del sobre @sobre en Armonix">Armonix</a>
+            }
+        </span>
+    }
+}
+<div data-hist="chip">
+    @if (!hayPanel)
+    {
+        <span class="aud-chip-muted" title="Sin reclamos del paciente en Armonix en los últimos @h.Meses meses (fuera de este sobre)"><i class="fa fa-history" aria-hidden="true"></i> Historial: sin atenciones en @h.Meses meses</span>
+    }
+    else
+    {
+        <button type="button" class="aud-hist-chip aud-chip-muted" aria-expanded="false" aria-controls="audHist" title="Clic para ver el historial del paciente en Armonix">
+            @* El ícono va dentro del texto: si el texto no cabe en una línea, se parte con él y no queda el ícono solo arriba. *@
+            @if (h.Atenciones.Count > 0)
+            {
+                <span class="aud-hist-txt"><i class="fa fa-history" aria-hidden="true"></i> Historial: @h.Atenciones.Count atenciones en @h.Meses meses · US$ @D(h.Pagado) pagados@(h.Cie10DelSobre.Count > 0 ? $" · {mismo.Count} con el mismo diagnóstico" : "")</span>
+            }
+            else
+            {
+                <span class="aud-hist-txt"><i class="fa fa-history" aria-hidden="true"></i> Historial: sin atenciones en @h.Meses meses · liquidación de este sobre</span>
+            }
+            @foreach (var s in h.Senales)
+            {
+                <span class="aud-hist-pill aud-chip-@s.Tono">@s.Corto</span>
+            }
+            @if (repetidaLiq)
+            {
+                <span class="aud-hist-pill aud-chip-bad">Factura en dos alcances</span>
+            }
+            @if (h.LineasNegadas > 0)
+            {
+                <span class="aud-hist-pill aud-chip-warn" title="Líneas que Armonix no cubrió, con su motivo, en @h.Meses meses">@h.LineasNegadas rubro@(h.LineasNegadas == 1 ? "" : "s") negado@(h.LineasNegadas == 1 ? "" : "s") antes</span>
+            }
+            <i class="fa fa-chevron-down aud-hist-flecha" aria-hidden="true"></i>
+        </button>
+    }
+</div>
+<div data-hist="panel">
+    @if (hayPanel)
+    {
+        <section id="audHist" class="aud-hist" hidden aria-label="Historial del paciente en Armonix">
+            @foreach (var s in h.Senales)
+            {
+                <p class="aud-hist-senal is-@s.Tono"><i class="fa @(s.Tono == "bad" ? "fa-exclamation-triangle" : "fa-repeat")" aria-hidden="true"></i> <span>@s.Texto</span></p>
+            }
+            @if (h.Liquidaciones.Count > 0)
+            {
+                @await Html.PartialAsync("_LiquidacionesReclamo", h.Liquidaciones)
+            }
+            @if (h.Atenciones.Count > 0)
+            {
+                if (h.Cie10DelSobre.Count == 0)
+                {
+                    <p class="aud-hist-nota">No se leyó un CIE-10 en los documentos de este sobre: no se buscan las atenciones del mismo diagnóstico.</p>
+                }
+                else
+                {
+                    <h4 class="aud-hist-tit">Mismo diagnóstico que este sobre: @string.Join(" · ", h.Cie10DelSobre.Select(h.ConDescripcion))</h4>
+                    if (mismo.Count == 0)
+                    {
+                        <p class="aud-hist-nota">Ninguna atención anterior con este diagnóstico en @h.Meses meses.</p>
+                    }
+                    else
+                    {
+                        <table class="aud-hist-tabla">
+                            @* El panel vive en la columna de la ficha (angosta): la factura y el concepto van debajo del prestador. *@
+                            <colgroup><col class="c-fecha" /><col class="c-sobre" /><col /><col class="c-n" /><col class="c-n" /><col class="c-est" /></colgroup>
+                            <thead><tr><th>Fecha</th><th>Sobre</th><th>Prestador · factura</th><th class="n">Presentó</th><th class="n">Pagado</th><th>Estado</th></tr></thead>
+                            <tbody>
+                                @for (var i = 0; i < mismo.Count; i++)
+                                {
+                                    var a = mismo[i];
+                                    <tr class="@(i >= Visibles ? "is-mas" : "") @(a.FacturaDeEsteSobre != null ? "is-bad" : "")" hidden="@(i >= Visibles)" title="@string.Join(", ", a.Diagnosticos.Select(h.ConDescripcion))">
+                                        <td>@F(a.Fecha)</td>
+                                        <td class="aud-hist-dos">@(a.Sobre ?? "red")@{ Ref(a.Reclamo, a.Alcance); Enlaces(a.Sobre); }</td>
+                                        <td class="aud-hist-dos">@a.Prestador<small>@string.Join(" · ", a.Facturas.Take(2).Append(a.Concepto).Where(x => x.Length > 0))</small></td>
+                                        <td class="n">@D(a.Presentado)</td>
+                                        <td class="n">@D(a.Pagado)</td>
+                                        <td>@a.Estado</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                        if (mismo.Count > Visibles)
+                        {
+                            <button type="button" class="aud-hist-mas" data-hist-mas aria-expanded="false">Ver las @mismo.Count</button>
+                        }
+                    }
+                }
+                if (h.Negado.Count > 0)
+                {
+                    <h4 class="aud-hist-tit">Lo que ya se le negó y por qué</h4>
+                    <table class="aud-hist-tabla">
+                        <colgroup><col class="c-fecha" /><col class="c-que" /><col class="c-n" /><col /></colgroup>
+                        <thead><tr><th>Fecha</th><th>Qué</th><th class="n">No cubierto</th><th>Motivo que se le dio</th></tr></thead>
+                        <tbody>
+                            @foreach (var n in h.Negado)
+                            {
+                                <tr>
+                                    <td>@F(n.Ultima)</td>
+                                    <td class="aud-hist-dos">@n.Concepto@if (n.Veces > 1) {<small>@n.Veces veces</small>}</td>
+                                    <td class="n">@D(n.Valor)</td>
+                                    <td class="aud-hist-motivo">@n.Motivo</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                    if (h.MotivosNegados > h.Negado.Count)
+                    {
+                        <p class="aud-hist-nota">Se ven los @h.Negado.Count motivos más recientes de @h.MotivosNegados (@h.LineasNegadas rubros no cubiertos en @h.Meses meses).</p>
+                    }
+                }
+                if (otras.Count > 0)
+                {
+                    <h4 class="aud-hist-tit">Otras atenciones recientes</h4>
+                    <table class="aud-hist-tabla">
+                        <colgroup><col class="c-fecha" /><col class="c-sobre" /><col /><col class="c-n" /><col class="c-n" /></colgroup>
+                        <thead><tr><th>Fecha</th><th>Sobre</th><th>Diagnóstico · prestador</th><th class="n">Presentó</th><th class="n">Pagado</th></tr></thead>
+                        <tbody>
+                            @foreach (var a in otras)
+                            {
+                                <tr>
+                                    <td>@F(a.Fecha)</td>
+                                    <td class="aud-hist-dos">@(a.Sobre ?? "red")@{ Ref(a.Reclamo, a.Alcance); Enlaces(a.Sobre); }</td>
+                                    <td class="aud-hist-dos">@(a.Diagnosticos.Count > 0 ? string.Join(", ", a.Diagnosticos.Take(2).Select(h.ConDescripcion)) : "sin diagnóstico")<small>@a.Prestador</small></td>
+                                    <td class="n">@D(a.Presentado)</td>
+                                    <td class="n">@D(a.Pagado)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+                <p class="aud-hist-nota">
+                    @h.Reembolsos por reembolso y @h.EnRed en la red · presentado US$ @D(h.Presentado) · no cubierto US$ @D(h.NoCubierto)@if (h.Prestadores.Count > 0) {<text> · más usados: @string.Join(" · ", h.Prestadores.Select(p => $"{p.Nombre} {p.Veces}"))</text>}.
+                    Armonix, últimos @h.Meses meses, sin anulados y sin este sobre. El dictamen recibe este mismo resumen.
+                </p>
+            }
+        </section>
+    }
+</div>
