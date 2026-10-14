@@ -197,8 +197,9 @@
                 esperando(true);
                 fetch(url, { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' }, signal: ctl ? ctl.signal : undefined })
                     .then(function (r) {
-                        // Sesión vencida: el servidor manda al ingreso; esa página no se pega dentro de la lista.
-                        if (r.redirected && /\/Account\//i.test(r.url)) throw new Error('sesion');
+                        // Sesión vencida: a una petición de sección el servidor responde 401 (o manda al ingreso); esa
+                        // página no se pega dentro de la lista.
+                        if (r.status === 401 || (r.redirected && /\/Account\//i.test(r.url))) throw new Error('sesion');
                         if (!r.ok) throw new Error('http ' + r.status);
                         return r.text();
                     })
