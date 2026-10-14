@@ -46,6 +46,16 @@ public class HistorialPacienteTests
         Assert.Equal(new[] { "E784", "J209", "M891", "M892" }, HistorialPacienteService.Cie10DeTextos(textos));
     }
 
+    [Fact]
+    public void Los_cie10_que_declara_el_afiliado_se_leen_del_ticket()
+    {
+        // El primer comentario del ticket de NA-2943504 y de NA-2980788 (tal cual los manda el App).
+        Assert.Equal(new[] { "E784", "M891", "M892" }, HistorialPacienteService.Cie10Declarados(
+            "E784 - OTRA HIPERLIPIDEMIA,  M891 - DETENCION DEL CRECIMIENTO EPIFISARIO,  M892 - OTROS TRASTORNOS DEL DESARROLLO"));
+        Assert.Equal(new[] { "J20", "J304" }, HistorialPacienteService.Cie10Declarados("J20 - BRONQUITIS AGUDA,  J304 - RINITIS ALERGICA, NO ESPECIFICADA"));
+        Assert.Empty(HistorialPacienteService.Cie10Declarados("📋 Resumen ✅ Factura validada con XML: 1"));
+    }
+
     [Theory]
     [InlineData("006-100-000066363", "6-100-66363")]
     [InlineData("6-100-66363", "6-100-66363")]

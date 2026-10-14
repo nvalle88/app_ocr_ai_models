@@ -217,6 +217,9 @@ public sealed class AuditoriaCasosController : Controller
 
             var existente = await BuscarCasoExistenteAsync(s.NumeroSobre);
             var (puedeVer, dueno) = existente != null ? await AccesoAsync(existente.Value.caseCode) : (true, null);
+            // El historial del paciente (Armonix, 12 meses) se pide después, en segundo plano: aquí solo el pase.
+            if (_historial != null && item.Ficha is { PacientePorIdentificar: false, PacienteNumero: int personaBusq } && (existente == null || puedeVer))
+                item.HistorialToken = EmitirBusquedaHistorial(personaBusq, s.NumeroSobre, existente?.caseCode, item.Ficha.PacienteNombre);
             if (existente != null && !puedeVer)
             {
                 item.AuditadoPor = dueno ?? "otro auditor";
@@ -530,8 +533,8 @@ public sealed class AuditoriaCasosController : Controller
     // GET /Studio/AuditoriaCasos/HistorialPaciente?caseCode= — el historial del paciente en Armonix (12 meses): sus atenciones, las
     // del mismo diagnóstico que este sobre, lo que ya se le negó y por qué, y los avisos de reglas fijas. También para un sobre
     // nuevo, sin liquidar. Dentro van las liquidaciones del reclamo de este sobre, si ya se liquidó. La pantalla lo pide en
-    // segundo plano: chip en la ficha y panel que el mismo chip abre y cierra. 204 si no hay paciente ni liquidación; 503 si la
-    // base no responde.
+    // segundo plano: chip en la ficha, pestaña «Historial» a la izquierda y panel FLOTANTE (no ocupa la columna de la ficha).
+    // 204 si no hay paciente ni liquidación; 503 si la base no responde.
     [HttpGet]
     public async Task<IActionResult> HistorialPaciente(Guid caseCode)
     {
@@ -544,24 +547,11 @@ public sealed class AuditoriaCasosController : Controller
         cts.CancelAfter(TimeSpan.FromSeconds(40));
         try
         {
-            var h = await LeerHistorialAsync(caso, cts.Token) ?? new app_ocr_ai_models.Services.Sobres.HistorialPaciente { Meses = app_ocr_ai_models.Services.Sobres.HistorialPacienteService.Meses, Hoy = DateTime.Today };
-            if (_liquidaciones != null)
-                h.Liquidaciones = await _liquidaciones.DelSobreAsync(OcrPromptHelper.ExtractStringFromCaseContext(caso.Notes, "numeroSobre"), cts.Token);
-            var persona = LeerFicha(caso)?.PacienteNumero;
-            var hayPaciente = persona != null;
-            // Cada referencia «rec. 2133950379-1» abre la liquidación en el visor (solo si el paciente está identificado).
-            if (hayPaciente && _liquidacionPdf != null)
-                ViewData["liqUrl"] = Url.Action("LiquidacionPdf", new { caseCode });
-            // Cada sobre lleva su ticket de Zendesk y su visor de documentos en Armonix web (consultas360), que pide la persona.
-            var sobres = h.Atenciones.Select(a => a.Sobre).Concat(h.Liquidaciones.SelectMany(r => r.Alcances).Select(a => a.Sobre))
-                          .Where(s => s != null).Select(s => s!).ToList();
-            if (sobres.Count > 0) h.Tickets = await _vinculo.TicketsDeSobresAsync(sobres, cts.Token);
-            var armonixWeb = (HttpContext.RequestServices.GetRequiredService<IConfiguration>()["Saludsa:BaseUrls:ArmonixWeb"] ?? "").TrimEnd('/');
-            if (hayPaciente && armonixWeb.Length > 0)
-                h.ArmonixSobre = $"{armonixWeb}/#/liquidacion/visorArchivosRespaldo/2/{{sobre}}/{persona}";
-            ViewData["tickets"] = h.Tickets;
-            ViewData["armonixSobre"] = h.ArmonixSobre;
-            return !hayPaciente && h.Liquidaciones.Count == 0 ? NoContent() : PartialView("_HistorialPaciente", h);
+            var ficha = LeerFicha(caso);
+            var numeroSobre = OcrPromptHelper.ExtractStringFromCaseContext(caso.Notes, "numeroSobre");
+            var h = await LeerHistorialAsync(caso, cts.Token);
+            return await VistaHistorialAsync(h, ficha?.PacienteNumero, ficha?.PacienteNombre, numeroSobre, "audHist",
+                                             Url.Action("LiquidacionPdf", new { caseCode }), cts.Token);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -570,17 +560,96 @@ public sealed class AuditoriaCasosController : Controller
         }
     }
 
-    // GET /Studio/AuditoriaCasos/LiquidacionPdf?caseCode=&reclamo=&alcance= — la liquidación de un reclamo del paciente en
-    // PDF (la carta que recibe el afiliado, generada por api-armonix), para el visor de Soportes. Solo si el reclamo es del
-    // paciente de este caso (lo comprueba la base, no el navegador).
+    // GET /Studio/AuditoriaCasos/HistorialBusqueda?t= — el mismo historial en la pantalla Buscar, antes de abrir o auditar el
+    // sobre. «t» lo emitió la búsqueda de este usuario (paciente y sobre del lado del servidor, 1 h): el navegador no elige a
+    // quién consultar. Sin caso todavía, el diagnóstico sale de lo que declaró el afiliado en el ticket.
     [HttpGet]
-    public async Task<IActionResult> LiquidacionPdf(Guid caseCode, long reclamo, int alcance)
+    public async Task<IActionResult> HistorialBusqueda(string t)
     {
-        { var a = await AccesoAsync(caseCode); if (!a.puede) return SinAcceso(a.dueno); }
+        if (_historial == null || BusquedaHistorial(t) is not { } b) return NoContent();
+        var ct = HttpContext.RequestAborted;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(40));
+        try
+        {
+            List<string?>? textos = null;
+            if (b.CaseCode is Guid cc0)
+                textos = await _db.DataFile.AsNoTracking().Where(d => d.CaseCode == cc0).Select(d => d.Text).ToListAsync(cts.Token);
+            var h = await ArmarHistorialAsync(b.Persona, b.Sobre, b.CaseCode, textos, cts.Token);
+            return await VistaHistorialAsync(h, b.Persona, b.Paciente, b.Sobre, "audHist-" + t[..8],
+                                             Url.Action("LiquidacionPdf", new { h = t }), cts.Token, enBusqueda: true);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "No se pudo leer el historial del sobre {Sobre} en la búsqueda.", b.Sobre);
+            return StatusCode(503);
+        }
+    }
+
+    /// <summary>Lo que la búsqueda dejó para pedir el historial de un resultado: quién es el paciente y de qué sobre.</summary>
+    private sealed record HistorialBuscado(int Persona, string Sobre, Guid? CaseCode, string? Paciente);
+
+    private Microsoft.Extensions.Caching.Memory.IMemoryCache Cache =>
+        HttpContext.RequestServices.GetRequiredService<Microsoft.Extensions.Caching.Memory.IMemoryCache>();
+
+    /// <summary>Un pase para pedir el historial de un resultado de la búsqueda (1 h, del lado del servidor).</summary>
+    private string EmitirBusquedaHistorial(int persona, string sobre, Guid? caseCode, string? paciente)
+    {
+        var t = Guid.NewGuid().ToString("N");
+        Microsoft.Extensions.Caching.Memory.CacheExtensions.Set(Cache, "hist-busq:" + t, new HistorialBuscado(persona, sobre, caseCode, paciente), TimeSpan.FromHours(1));
+        return t;
+    }
+
+    private HistorialBuscado? BusquedaHistorial(string? t) =>
+        !string.IsNullOrWhiteSpace(t) && t.Length == 32 && Microsoft.Extensions.Caching.Memory.CacheExtensions.TryGetValue(Cache, "hist-busq:" + t, out HistorialBuscado? b) ? b : null;
+
+    /// <summary>
+    /// Arma la vista del historial: las liquidaciones del reclamo del sobre, el ticket de Zendesk de cada sobre y su visor en
+    /// Armonix web. La misma vista sirve al caso y a la búsqueda (enBusqueda: además, el resumen visible en la tarjeta).
+    /// </summary>
+    private async Task<IActionResult> VistaHistorialAsync(app_ocr_ai_models.Services.Sobres.HistorialPaciente? h, int? persona, string? paciente,
+        string? numeroSobre, string id, string? liqUrl, CancellationToken ct, bool enBusqueda = false)
+    {
+        h ??= new app_ocr_ai_models.Services.Sobres.HistorialPaciente { Meses = app_ocr_ai_models.Services.Sobres.HistorialPacienteService.Meses, Hoy = DateTime.Today };
+        if (_liquidaciones != null) h.Liquidaciones = await _liquidaciones.DelSobreAsync(numeroSobre, ct);
+        var hayPaciente = persona != null;
+        if (!hayPaciente && h.Liquidaciones.Count == 0) return NoContent();
+        // Cada referencia «rec. 2133950379-1» abre la liquidación en el visor (solo si el paciente está identificado).
+        if (hayPaciente && _liquidacionPdf != null) ViewData["liqUrl"] = liqUrl;
+        // Cada sobre lleva su ticket de Zendesk y su visor de documentos en Armonix web (consultas360), que pide la persona.
+        var sobres = h.Atenciones.Select(a => a.Sobre).Concat(h.Liquidaciones.SelectMany(r => r.Alcances).Select(a => a.Sobre))
+                      .Where(s => s != null).Select(s => s!).ToList();
+        if (sobres.Count > 0) h.Tickets = await _vinculo.TicketsDeSobresAsync(sobres, ct);
+        var armonixWeb = (HttpContext.RequestServices.GetRequiredService<IConfiguration>()["Saludsa:BaseUrls:ArmonixWeb"] ?? "").TrimEnd('/');
+        if (hayPaciente && armonixWeb.Length > 0)
+            h.ArmonixSobre = $"{armonixWeb}/#/liquidacion/visorArchivosRespaldo/2/{{sobre}}/{persona}";
+        ViewData["tickets"] = h.Tickets;
+        ViewData["armonixSobre"] = h.ArmonixSobre;
+        ViewData["histId"] = id;
+        ViewData["paciente"] = paciente;
+        ViewData["sobre"] = numeroSobre;
+        ViewData["enBusqueda"] = enBusqueda;
+        return PartialView("_HistorialPaciente", h);
+    }
+
+    // GET /Studio/AuditoriaCasos/LiquidacionPdf?caseCode=&reclamo=&alcance= (o ?h= desde la búsqueda) — la liquidación de un
+    // reclamo del paciente en PDF (la carta que recibe el afiliado, generada por api-armonix), para el visor. Solo si el
+    // reclamo es del paciente de ese caso o de esa búsqueda (lo comprueba la base, no el navegador).
+    [HttpGet]
+    public async Task<IActionResult> LiquidacionPdf(Guid caseCode, long reclamo, int alcance, string? h = null)
+    {
         if (_liquidacionPdf == null || reclamo <= 0 || alcance < 0) return NotFound();
         var ct = HttpContext.RequestAborted;
-        var caso = await _db.ProcessCase.AsNoTracking().Include(c => c.Notes).FirstOrDefaultAsync(c => c.CaseCode == caseCode, ct);
-        if (caso == null || LeerFicha(caso)?.PacienteNumero is not int persona) return NotFound();
+        int persona;
+        if (caseCode != Guid.Empty)
+        {
+            { var a = await AccesoAsync(caseCode); if (!a.puede) return SinAcceso(a.dueno); }
+            var caso = await _db.ProcessCase.AsNoTracking().Include(c => c.Notes).FirstOrDefaultAsync(c => c.CaseCode == caseCode, ct);
+            if (caso == null || LeerFicha(caso)?.PacienteNumero is not int p) return NotFound();
+            persona = p;
+        }
+        else if (BusquedaHistorial(h) is { } b) persona = b.Persona;
+        else return NotFound();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TimeSpan.FromSeconds(60));
         try
@@ -595,7 +664,7 @@ public sealed class AuditoriaCasosController : Controller
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _logger.LogWarning(ex, "No se pudo traer la liquidación {Reclamo}-{Alcance} de {CaseCode}.", reclamo, alcance, caseCode);
+            _logger.LogWarning(ex, "No se pudo traer la liquidación {Reclamo}-{Alcance}.", reclamo, alcance);
             return StatusCode(503, "Armonix no respondió.");
         }
     }
@@ -610,10 +679,22 @@ public sealed class AuditoriaCasosController : Controller
         var textos = caso.DataFile is { Count: > 0 } cargados
             ? cargados.Select(d => d.Text).ToList()
             : await _db.DataFile.AsNoTracking().Where(d => d.CaseCode == caso.CaseCode).Select(d => d.Text).ToListAsync(ct);
-        var facturas = _prestadores == null ? new List<app_ocr_ai_models.Services.Sobres.FacturaDelSobre>()
-            : (await _prestadores.FacturasDelCasoAsync(caso.CaseCode, ct)).Select(f => new app_ocr_ai_models.Services.Sobres.FacturaDelSobre(f.Ruc, f.NumeroFactura)).ToList();
-        return await _historial.DelPacienteAsync(persona, OcrPromptHelper.ExtractStringFromCaseContext(caso.Notes, "numeroSobre"),
-            app_ocr_ai_models.Services.Sobres.HistorialPacienteService.Cie10DeTextos(textos), facturas, ct);
+        return await ArmarHistorialAsync(persona, OcrPromptHelper.ExtractStringFromCaseContext(caso.Notes, "numeroSobre"), caso.CaseCode, textos, ct);
+    }
+
+    /// <summary>
+    /// El historial de una persona visto desde un sobre. El diagnóstico del sobre: los CIE-10 de sus documentos más los que
+    /// declaró el afiliado en el ticket; las facturas del caso (si existe) para reconocer la misma factura ya liquidada.
+    /// </summary>
+    private async Task<app_ocr_ai_models.Services.Sobres.HistorialPaciente?> ArmarHistorialAsync(int persona, string? numeroSobre, Guid? caseCode,
+        IEnumerable<string?>? textos, CancellationToken ct)
+    {
+        if (_historial == null) return null;
+        var cie = app_ocr_ai_models.Services.Sobres.HistorialPacienteService.Cie10DeTextos(textos ?? Array.Empty<string?>());
+        cie = cie.Union(await _vinculo.DiagnosticosDeclaradosAsync(numeroSobre, ct)).Distinct().ToList();
+        var facturas = _prestadores == null || caseCode is not Guid cc ? new List<app_ocr_ai_models.Services.Sobres.FacturaDelSobre>()
+            : (await _prestadores.FacturasDelCasoAsync(cc, ct)).Select(f => new app_ocr_ai_models.Services.Sobres.FacturaDelSobre(f.Ruc, f.NumeroFactura)).ToList();
+        return await _historial.DelPacienteAsync(persona, numeroSobre, cie, facturas, ct);
     }
 
     /// <summary>El historial del paciente para el modelo (dictamen y copiloto). Null si no hay o si la base no responde.</summary>
@@ -1493,7 +1574,7 @@ public sealed class AuditoriaCasosController : Controller
         if (ctxLiquidaciones != null) sb.AppendLine(ctxLiquidaciones).AppendLine();
 
         // El historial del paciente (12 meses): mismo diagnóstico, lo que ya se le negó y los avisos de reglas fijas. También si el sobre es nuevo.
-        await Paso(0, "Revisando el historial del paciente en Armonix");
+        await Paso(0, "Revisando las liquidaciones del paciente en Armonix");
         var ctxHistorial = await TextoHistorialAsync(caso, ct);
         if (ctxHistorial != null) sb.AppendLine(ctxHistorial).AppendLine();
 

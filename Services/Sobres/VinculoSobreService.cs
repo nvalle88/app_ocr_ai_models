@@ -379,6 +379,42 @@ public sealed class VinculoSobreService
         return res;
     }
 
+    /// <summary>
+    /// Los CIE-10 que declaró el afiliado al enviar el sobre: van en el primer comentario del ticket («E784 - OTRA
+    /// HIPERLIPIDEMIA, M891 - …»). El sobre no los guarda en ninguna tabla. Sirven para buscar el mismo diagnóstico en el
+    /// historial cuando los documentos no traen el código (21 de 64 sobres reales, 13-oct-2026) o el caso aún no existe.
+    /// Vacío si no hay ticket o Zendesk no responde. Se guarda 30 min.
+    /// </summary>
+    public async Task<List<string>> DiagnosticosDeclaradosAsync(string? numeroSobre, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(numeroSobre)) return new();
+        var clave = "zd-dx:" + numeroSobre.Trim();
+        if (_cache.TryGetValue(clave, out List<string>? guardado) && guardado != null) return guardado;
+        var res = new List<string>();
+        try
+        {
+            var b = await LeerBrokerAsync(numeroSobre.Trim(), ct);
+            if (b?.Ticket is not long ticket) return res;
+            var (token, raiz) = await _zendesk.ObtenerAsync(ParametrosZendesk.Reembolso, ct);
+            using var cli = _http.CreateClient();
+            cli.Timeout = TimeSpan.FromSeconds(20);
+            cli.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Bearer " + token);
+            // Los primeros comentarios (Zendesk los da del más viejo al más nuevo): ahí está lo que envió el afiliado.
+            var r = await cli.GetAsync($"{raiz}/api/v2/tickets/{ticket}/comments.json?per_page=3", ct);
+            if (!r.IsSuccessStatusCode) return res;
+            using var d = JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+            if (d.RootElement.TryGetProperty("comments", out var cs) && cs.ValueKind == JsonValueKind.Array)
+                foreach (var c in cs.EnumerateArray())
+                    if (c.TryGetProperty("plain_body", out var pb) && pb.GetString() is { } cuerpo)
+                        res.AddRange(app_ocr_ai_models.Services.Sobres.HistorialPacienteService.Cie10Declarados(cuerpo));
+            res = res.Distinct().ToList();
+            _cache.Set(clave, res, TimeSpan.FromMinutes(30));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        { _log.LogWarning(ex, "No se pudieron leer los diagnósticos declarados del sobre {Sobre}.", numeroSobre); }
+        return res;
+    }
+
     private sealed record FilaBroker(string NumeroSobre, long? Ticket, string? Estado, DateTime? FechaCreacion,
                                      bool CompletaAnterior, string? NotaInterna);
 

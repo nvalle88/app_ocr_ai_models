@@ -39,6 +39,8 @@ public sealed class ResultadoSobreVM
 
     /// <summary>Caso ya existente para este sobre: se ABRE, no se crea otro.</summary>
     public Guid? CaseCode { get; set; }
+    /// <summary>Pase para pedir el historial del paciente de este resultado (HistorialBusqueda). Null sin paciente identificado.</summary>
+    public string? HistorialToken { get; set; }
     public bool TieneDictamen { get; set; }
     /// <summary>El dictamen de este caso se está generando ahora en el servidor.</summary>
     public bool DictamenEnCurso { get; set; }

@@ -396,9 +396,9 @@
                 }
                 <div class="aud-prest-slot" data-prest-slot="panel"></div>
                 <div hidden data-prestadores-url="@Url.Action("VerificarPrestadores", new { caseCode = Model.CaseCode })"></div>
-                @* El panel del historial (lo abre el chip). Si el sobre ya se liquidó, dentro va su reclamo con la factura de cada alcance. *@
-                <div class="aud-hist-slot" data-hist-slot="panel"></div>
-                <div hidden data-historial-url="@Url.Action("HistorialPaciente", new { caseCode = Model.CaseCode })"></div>
+                @* El historial del paciente: chip aquí, pestaña «Historial» a la izquierda y panel FLOTANTE (no ocupa esta columna).
+                   Si el sobre ya se liquidó, dentro va su reclamo con la factura de cada alcance. *@
+                <div hidden data-historial-url="@Url.Action("HistorialPaciente", new { caseCode = Model.CaseCode })" data-hist-chip="[data-hist-slot=chip]" data-hist-tab></div>
                 <div class="aud-ficha-grid">
                     <div><label>Contrato</label><b>@f.NumeroContrato</b><small>@f.Producto · @f.Region · titular @f.TitularNombre</small></div>
                     <div><label>Plan</label><b>@(f.NombreComercial ?? f.NombrePlan ?? f.CodigoPlanInterno)</b><small>@f.CodigoPlanInterno v@(f.VersionPlan)@(f.PlanRegionCatalogo != null && !string.Equals(f.PlanRegionCatalogo, f.Region, StringComparison.OrdinalIgnoreCase) ? " · catálogo " + f.PlanRegionCatalogo : "")</small></div>
@@ -807,7 +807,6 @@
     <link rel="stylesheet" href="~/css/app/st-calidad.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/app/aud-preexistencias.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/app/aud-prestadores.css" asp-append-version="true" />
-    <link rel="stylesheet" href="~/css/app/aud-liquidaciones.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/app/aud-historial.css" asp-append-version="true" />
     <style>
         /* ── Auditoría de Casos — workspace ── */

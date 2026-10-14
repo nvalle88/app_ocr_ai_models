@@ -161,17 +161,30 @@
                         </div>
                     </div>
 
-                    @* ── Zendesk DEBAJO de la ficha: se pide en paralelo al cargar la pantalla (la ficha
-                         no lo espera), con su propio "cargando" y reintento si falla. ── *@
-                    @if (r.Vinculo?.Ticket != null || r.Vinculo?.TicketAnterior != null)
+                    @* ── Debajo de la ficha, LADO A LADO en pantallas anchas: la atención en Zendesk y el historial del paciente
+                         (Armonix, 12 meses, con la liquidación, el ticket y el sobre en Armonix de cada atención). Cada columna
+                         tiene su propio desplazamiento: se cruzan sin bajar la página. Los dos se piden en segundo plano. ── *@
+                    @{ var conZd = r.Vinculo?.Ticket != null || r.Vinculo?.TicketAnterior != null; var conHist = r.HistorialToken != null; }
+                    @if (conHist || r.Vinculo != null)
                     {
-                        <div class="axc-zd-cont" data-sobre="@s.NumeroSobre">
-                            <div class="aud-zd-cargando"><i class="fa fa-spinner fa-spin"></i> Cargando la atención en Zendesk…</div>
+                        <div class="axc-dos @(conHist && r.Vinculo != null ? "is-dos" : "")">
+                            @* Zendesk a la izquierda y el historial a la derecha: el panel flotante del historial entra por la derecha,
+                               encima de su propia columna, y no tapa Zendesk. *@
+                            @if (conZd)
+                            {
+                                <div class="axc-col axc-zd-cont" data-sobre="@s.NumeroSobre">
+                                    <div class="aud-zd-cargando"><i class="fa fa-spinner fa-spin"></i> Cargando la atención en Zendesk…</div>
+                                </div>
+                            }
+                            else if (r.Vinculo != null)
+                            {
+                                <div class="axc-col axc-zd-cont"><div class="aud-zd-sub"><i class="fa fa-ticket"></i> Este sobre todavía no tiene ticket en Zendesk.</div></div>
+                            }
+                            @if (conHist)
+                            {
+                                <div class="axc-col axc-hist" data-historial-url="@Url.Action("HistorialBusqueda", "AuditoriaCasos", new { area = "Studio", t = r.HistorialToken })" data-hist-resumen></div>
+                            }
                         </div>
-                    }
-                    else if (r.Vinculo != null)
-                    {
-                        <div class="axc-zd-cont"><div class="aud-zd-sub"><i class="fa fa-ticket"></i> Este sobre todavía no tiene ticket en Zendesk.</div></div>
                     }
                 </div>
             }
@@ -219,6 +232,7 @@
     <link rel="stylesheet" href="~/css/app/st-pdf-viewer.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/app/auditoria-zendesk.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/app/aud-preexistencias.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/aud-historial.css" asp-append-version="true" />
     <style>
 
         /* búsqueda + visor lado a lado: abierto el visor, la página se corre a la izquierda y el visor
@@ -390,6 +404,7 @@
     <script src="~/js/app/aud-preexistencias.js" asp-append-version="true"></script>
     <script src="~/lib/pdfjs/pdf.min.js"></script>
     <script src="~/js/app/st-pdf-viewer.js" asp-append-version="true"></script>
+    <script src="~/js/app/aud-historial.js" asp-append-version="true"></script>
     <script>
         // ── Zendesk: una petición POR SOBRE, todas a la vez (en paralelo), apenas carga la
         //    búsqueda. La ficha no la espera; si falla o tarda de más, se puede reintentar. ──

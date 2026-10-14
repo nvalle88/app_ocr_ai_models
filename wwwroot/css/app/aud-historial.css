@@ -1,55 +1,211 @@
-/* Historial del paciente en Armonix (12 meses): chip en la ficha que abre y cierra el panel debajo. Mismo patrón que los
-   prestadores. Letra chica, tablas sin recuadros; el color solo en los avisos (rojo: misma factura; ámbar: frecuencia). */
+/* Historial del paciente en Armonix (12 meses). En el caso: chip en la ficha + pestaña «Historial» a la izquierda (como
+   Soportes y Zendesk) que abren un PANEL FLOTANTE a la derecha; el visor de Soportes queda a la vista para abrir ahí cada
+   liquidación. En Buscar: un resumen visible en la tarjeta del sobre y el mismo panel. Colores: tokens --st-* (studio.css);
+   el color solo dice algo: rojo = la misma factura ya liquidada, ámbar = frecuencia o negado, azul = mismo diagnóstico. */
+
+/* ── Chip de la ficha y estados de carga ── */
 .aud-hist-slot { display: contents; }
 .aud-ficha-chips .aud-hist-chip { border: 0; border-radius: 12px; padding: 3px 10px; font: inherit; font-size: 11.5px; font-weight: 600;
                                   display: inline-flex; align-items: center; gap: 5px; cursor: pointer; flex-wrap: wrap; max-width: 100%; text-align: left; }
+.aud-hist-chip:hover { filter: brightness(.97); }
 .aud-hist-chip:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }
 .aud-hist-chip .aud-hist-txt .fa { margin-right: 3px; }
 .aud-hist-chip .aud-hist-pill { display: inline-block; padding: 0 6px; border-radius: 6px; font-size: 11px; font-weight: 700; line-height: 1.6; }
-.aud-hist-flecha { font-size: 9px; transition: transform .15s; }
-.aud-hist-chip[aria-expanded="true"] .aud-hist-flecha { transform: rotate(180deg); }
+.aud-hist-flecha { font-size: 11px; opacity: .7; }
 .aud-hist-estado { border-radius: 12px; padding: 3px 10px; font-size: 11.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; }
 .aud-hist-reintentar { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
 
-.aud-hist { grid-column: 1; margin: -4px 0 12px; border: 1px solid var(--st-line); border-radius: 10px; padding: 8px 12px; background: var(--st-bg-soft); }
-.aud-hist[hidden] { display: none; }
-.aud-hist-senal { display: flex; gap: 8px; align-items: baseline; margin: 2px 0 6px; font-size: 12px; font-weight: 600; line-height: 1.45; }
-.aud-hist-senal.is-bad { color: var(--st-err); }
-.aud-hist-senal.is-warn { color: var(--st-warn); }
-.aud-hist-tit { margin: 10px 0 4px; font-size: 12px; font-weight: 700; color: var(--st-blue); }
-.aud-hist-tabla { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
-.aud-hist-tabla col.c-fecha { width: 54px; }
-.aud-hist-tabla col.c-sobre { width: 112px; }
-.aud-hist-tabla col.c-que { width: 120px; }
-.aud-hist-tabla col.c-n { width: 64px; }
-.aud-hist-tabla col.c-est { width: 66px; }
-.aud-hist-tabla th { text-align: left; font-weight: 600; color: var(--st-muted); border-bottom: 1px solid var(--st-line); padding: 3px 6px; }
-.aud-hist-tabla td { padding: 3px 6px; border-bottom: 1px solid var(--st-line); vertical-align: top; color: var(--st-ink);
-                     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.aud-hist-tabla td.aud-hist-motivo { white-space: normal; }
-/* Dos líneas en una celda: el nombre arriba y, chico debajo, la factura y el concepto (o el prestador). */
-.aud-hist-tabla td.aud-hist-dos { white-space: normal; }
-.aud-hist-tabla td.aud-hist-dos small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.aud-hist-tabla .n { text-align: right; font-variant-numeric: tabular-nums; }
-.aud-hist-tabla td small { color: var(--st-muted); }
-.aud-hist-tabla tr.is-bad td { color: var(--st-err); font-weight: 600; }
-.aud-hist-tabla tr[hidden] { display: none; }
-.aud-hist-mas { margin: 4px 0 0; border: 0; background: none; padding: 0; font: inherit; font-size: 12px; color: var(--st-accent); cursor: pointer; text-decoration: underline; }
-.aud-hist-mas:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }
-.aud-hist-nota { margin: 8px 0 0; font-size: 11px; color: var(--st-muted); }
-/* La referencia del reclamo en Armonix: abre su liquidación en el visor de Soportes. */
-.aud-hist-ref { display: block; border: 0; background: none; padding: 0; font: inherit; font-size: 11px; color: var(--st-accent); cursor: pointer;
-                white-space: nowrap; text-decoration: underline dotted; text-underline-offset: 2px; text-align: left; }
-.aud-hist-ref:hover { color: var(--st-blue-2); text-decoration-style: solid; }
-.aud-hist-ref:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; border-radius: 3px; }
-.aud-hist-ref .fa { font-size: 10px; }
-/* Los enlaces del sobre: su ticket en Zendesk y sus documentos en Armonix web. */
-.aud-hist-links { display: block; font-size: 11px; white-space: nowrap; color: var(--st-muted); }
-.aud-hist-links a { color: var(--st-accent); text-decoration: underline dotted; text-underline-offset: 2px; }
-.aud-hist-links a:hover { color: var(--st-blue-2); text-decoration-style: solid; }
-/* Las liquidaciones del reclamo de este sobre van dentro del panel: sin su propio recuadro, y su tabla se ajusta a la
-   columna de la ficha (angosta cuando Zendesk está abierto). */
-.aud-hist .aud-liq-tabla { table-layout: fixed; }
-.aud-hist .aud-liq-tabla td, .aud-hist .aud-liq-tabla th { overflow-wrap: anywhere; }
-.aud-hist .aud-liq-tabla .n { white-space: normal; }
-.aud-hist .aud-liq { margin: 0 0 6px; padding: 0; border: 0; background: none; }
+/* ── Pestaña lateral «Historial» (junto a Soportes y Zendesk), siempre a la vista cuando hay historial ── */
+.aud-reopen-hist { display: inline-block; position: relative; }
+.aud-reopen-hist .fa { color: color-mix(in srgb, var(--st-accent) 45%, #fff); }
+.aud-reopen-hist .hp-tab-badge { position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px;
+                                 writing-mode: horizontal-tb; font-size: 11px; line-height: 18px; text-align: center; font-weight: 700;
+                                 background: var(--st-warn); color: #fff; box-shadow: 0 0 0 2px #fff; }
+.aud-reopen-hist .hp-tab-badge.is-bad { background: var(--st-err); }
+
+/* ── El panel flotante ── */
+.hp { position: fixed; top: 76px; right: 16px; bottom: 16px; z-index: 925; width: min(740px, calc(100vw - 460px)); min-width: min(520px, calc(100vw - 32px));
+      display: flex; flex-direction: column; background: #fff; border: 1px solid var(--st-line); border-radius: 16px;
+      box-shadow: 0 24px 48px -12px rgba(16, 24, 40, .28), 0 4px 12px rgba(16, 24, 40, .08);
+      transform: translateX(calc(100% + 32px)); opacity: 0; transition: transform .28s cubic-bezier(.2, .8, .2, 1), opacity .2s ease, width .25s ease; }
+.hp.is-abierto { transform: none; opacity: 1; }
+.hp.is-ancho { width: min(1120px, calc(100vw - 96px)); }
+.hp[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { .hp { transition: none; } }
+
+.hp-cab { display: flex; align-items: center; gap: 12px; padding: 14px 16px 12px; border-bottom: 1px solid var(--st-line);
+          background: linear-gradient(180deg, var(--st-bg-soft), #fff); border-radius: 16px 16px 0 0; }
+.hp-cab-ico { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: var(--st-blue); color: #fff; font-size: 17px; flex: none; }
+.hp-cab-txt { flex: 1; min-width: 0; }
+.hp-cab-txt h3 { margin: 0; font-size: 15px; font-weight: 700; color: var(--st-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hp-cab-txt small { font-size: 11.5px; color: var(--st-muted); }
+.hp-btn-ico { width: 32px; height: 32px; border: 1px solid var(--st-line); border-radius: 8px; background: #fff; color: var(--st-muted); cursor: pointer; flex: none; }
+.hp-btn-ico:hover { color: var(--st-blue); border-color: var(--st-blue); }
+.hp-btn-ico:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }
+
+/* min-height: 0: sin esto, en una columna flexible el cuerpo crece con su contenido y se sale del panel (se veía transparente). */
+.hp-cuerpo { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px 18px; scroll-behavior: smooth; }
+
+/* Totales */
+.hp-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+.hp-kpi { border: 1px solid var(--st-line); border-radius: 12px; padding: 10px 12px; background: #fff; min-width: 0; }
+.hp-kpi b { display: block; font-size: 19px; font-weight: 700; color: var(--st-ink); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hp-kpi span { display: block; font-size: 11.5px; font-weight: 600; color: var(--st-ink); }
+.hp-kpi small { display: block; font-size: 11px; color: var(--st-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hp-kpi.is-acento { border-color: color-mix(in srgb, var(--st-accent) 45%, transparent); background: color-mix(in srgb, var(--st-accent) 6%, #fff); }
+.hp-kpi.is-acento b { color: var(--st-blue); }
+.hp-kpi.is-aviso { border-color: color-mix(in srgb, var(--st-warn) 40%, transparent); background: color-mix(in srgb, var(--st-warn) 6%, #fff); }
+.hp-kpi.is-aviso b { color: var(--st-warn); }
+
+/* Avisos de reglas fijas */
+.hp-senal { display: flex; gap: 10px; align-items: flex-start; border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; font-size: 12.5px; line-height: 1.45; }
+.hp-senal > .fa { font-size: 15px; margin-top: 2px; }
+.hp-senal b { display: block; font-size: 12.5px; }
+.hp-senal p { margin: 2px 0 0; color: var(--st-ink); }
+.hp-senal.is-warn { background: color-mix(in srgb, var(--st-warn) 9%, #fff); border: 1px solid color-mix(in srgb, var(--st-warn) 30%, transparent); }
+.hp-senal.is-warn > .fa, .hp-senal.is-warn b { color: var(--st-warn); }
+.hp-senal.is-bad { background: color-mix(in srgb, var(--st-err) 7%, #fff); border: 1px solid color-mix(in srgb, var(--st-err) 30%, transparent); }
+.hp-senal.is-bad > .fa, .hp-senal.is-bad b { color: var(--st-err); }
+
+/* Línea de tiempo de 12 meses: una fila para el mismo diagnóstico y otra para el resto */
+.hp-linea { border: 1px solid var(--st-line); border-radius: 12px; padding: 10px 12px 6px; margin: 4px 0 12px; background: var(--st-bg-soft); }
+.hp-linea-fila { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: center; gap: 8px; height: 22px; }
+.hp-linea-tit { font-size: 11px; font-weight: 600; color: var(--st-muted); }
+.hp-linea-pista { position: relative; height: 2px; background: var(--st-line); border-radius: 2px; }
+.hp-punto { position: absolute; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; padding: 0; cursor: pointer;
+            border: 2px solid #fff; background: color-mix(in srgb, var(--st-muted) 70%, #fff); box-shadow: 0 0 0 1px color-mix(in srgb, var(--st-muted) 40%, transparent);
+            transition: transform .12s ease; }
+.hp-punto.is-mismo { background: var(--st-accent); box-shadow: 0 0 0 1px var(--st-blue); }
+.hp-punto.is-negado { box-shadow: 0 0 0 2px var(--st-warn); }
+.hp-punto.is-bad { background: var(--st-err); box-shadow: 0 0 0 2px var(--st-err); }
+.hp-punto:hover, .hp-punto:focus-visible { transform: scale(1.45); z-index: 2; outline: none; }
+.hp-linea-meses { position: relative; height: 16px; margin-left: 80px; }
+.hp-linea-meses span { position: absolute; transform: translateX(-50%); font-size: 10.5px; color: var(--st-muted); white-space: nowrap; }
+
+/* Barra fija al desplazar: búsqueda, filtros y pestañas */
+.hp-barra { position: sticky; top: -14px; z-index: 3; background: #fff; padding-top: 8px; margin-bottom: 10px; }
+.hp-filtros { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 6px; }
+.hp-buscar { flex: 1 1 260px; display: flex; align-items: center; gap: 6px; border: 1px solid var(--st-line); border-radius: 8px; padding: 0 10px; background: #fff; margin: 0; font-weight: 400; }
+.hp-buscar:focus-within { border-color: var(--st-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--st-accent) 18%, transparent); }
+.hp-buscar .fa { color: var(--st-muted); font-size: 13px; }
+.hp-buscar input { flex: 1; min-width: 0; border: 0; outline: 0; padding: 7px 0; font: inherit; font-size: 12.5px; color: var(--st-ink); background: transparent; }
+.hp-chips { display: flex; gap: 4px; }
+.hp-chip { border: 1px solid var(--st-line); background: #fff; border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 11.5px; font-weight: 600; color: var(--st-muted); cursor: pointer; }
+.hp-chip:hover { border-color: var(--st-blue); color: var(--st-blue); }
+.hp-chip[aria-pressed="true"] { background: var(--st-blue); border-color: var(--st-blue); color: #fff; }
+.hp-chip:focus-visible, .hp-sel:focus-visible, .hp-limpiar:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }
+.hp-sel { border: 1px solid var(--st-line); border-radius: 8px; padding: 5px 8px; font: inherit; font-size: 11.5px; color: var(--st-ink); background: #fff; max-width: 210px; }
+.hp-filtros-n { font-size: 11.5px; color: var(--st-muted); white-space: nowrap; }
+.hp-limpiar { border: 0; background: none; padding: 0; font: inherit; font-size: 11.5px; color: var(--st-accent); text-decoration: underline; cursor: pointer; }
+.hp-at[hidden], .hp-neg[hidden], .hp-vacio[hidden] { display: none; }
+
+/* Pestañas */
+.hp-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--st-line); margin: 0; }
+.hp-tab { border: 0; background: none; font: inherit; font-size: 12.5px; font-weight: 600; color: var(--st-muted); padding: 7px 10px 9px; cursor: pointer;
+          border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.hp-tab span { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 9px; background: var(--st-bg-soft); color: var(--st-ink); font-size: 11px; margin-left: 3px; }
+.hp-tab span.is-bad { background: var(--st-err); color: #fff; }
+.hp-tab span.is-filtrado { background: color-mix(in srgb, var(--st-accent) 14%, #fff); color: var(--st-blue); }
+.hp-tab[aria-selected="true"] { color: var(--st-blue); border-bottom-color: var(--st-blue); }
+.hp-tab:focus-visible { outline: 2px solid var(--st-blue); outline-offset: -2px; border-radius: 6px; }
+.hp-tabpanel[hidden] { display: none; }
+
+/* Una atención como tarjeta */
+.hp-at, .hp-neg { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; grid-template-areas: "fecha main monto" "fecha acc acc";
+                  gap: 2px 12px; padding: 10px 12px; border: 1px solid var(--st-line); border-radius: 12px; margin-bottom: 8px; background: #fff;
+                  transition: box-shadow .2s ease, border-color .2s ease; }
+.hp-neg { grid-template-areas: "fecha main monto"; }
+.hp-at:hover { border-color: color-mix(in srgb, var(--st-accent) 40%, var(--st-line)); }
+.hp-at.is-mismo { border-left: 3px solid var(--st-accent); }
+.hp-at.is-bad { border-color: color-mix(in srgb, var(--st-err) 45%, transparent); background: color-mix(in srgb, var(--st-err) 4%, #fff); }
+.hp-at.is-resaltada { box-shadow: 0 0 0 3px color-mix(in srgb, var(--st-accent) 35%, transparent); }
+.hp-at-fecha { grid-area: fecha; text-align: center; line-height: 1.05; padding-top: 2px; }
+.hp-at-fecha b { display: block; font-size: 18px; font-weight: 700; color: var(--st-ink); }
+.hp-at-fecha small { font-size: 11px; color: var(--st-muted); text-transform: uppercase; letter-spacing: .03em; }
+.hp-at-main { grid-area: main; min-width: 0; }
+.hp-at-l1 { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.hp-at-l1 strong { font-size: 12.5px; color: var(--st-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.hp-at-sobre { flex: none; font-size: 11px; color: var(--st-muted); background: var(--st-bg-soft); border-radius: 6px; padding: 0 6px; }
+.hp-at-l2 { font-size: 11.5px; color: var(--st-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hp-at-dx { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.hp-dx { font-size: 10.5px; font-weight: 600; padding: 0 6px; border-radius: 6px; background: var(--st-bg-soft); color: var(--st-muted); }
+.hp-dx.is-mismo { background: color-mix(in srgb, var(--st-accent) 12%, #fff); color: var(--st-blue); }
+.hp-at-alerta { margin-top: 4px; font-size: 11.5px; font-weight: 600; color: var(--st-err); }
+.hp-at-monto { grid-area: monto; text-align: right; white-space: nowrap; }
+.hp-at-monto b { display: block; font-size: 13px; color: var(--st-ink); font-variant-numeric: tabular-nums; }
+.hp-at-monto small { display: block; font-size: 11px; color: var(--st-muted); font-variant-numeric: tabular-nums; }
+.hp-estado { display: inline-block; margin-top: 3px; font-size: 10.5px; font-weight: 700; border-radius: 6px; padding: 0 6px; }
+.hp-estado.is-ok { color: var(--st-ok); background: color-mix(in srgb, var(--st-ok) 10%, #fff); }
+.hp-estado.is-warn { color: var(--st-warn); background: color-mix(in srgb, var(--st-warn) 10%, #fff); }
+.hp-estado.is-muted { color: var(--st-muted); background: var(--st-bg-soft); }
+.hp-neg-motivo { margin: 3px 0 0; font-size: 12px; color: var(--st-ink); line-height: 1.45; }
+
+/* Acciones: la liquidación (visor), el ticket (Zendesk) y el sobre (Armonix) */
+.hp-acc { grid-area: acc; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.hp-acc-btn { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--st-line); border-radius: 8px; background: #fff; padding: 3px 9px;
+              font: inherit; font-size: 11.5px; font-weight: 600; color: var(--st-blue); text-decoration: none; cursor: pointer; }
+.hp-acc-btn small { font-weight: 400; color: var(--st-muted); }
+.hp-acc-btn:hover { border-color: var(--st-blue); background: color-mix(in srgb, var(--st-accent) 6%, #fff); text-decoration: none; }
+.hp-acc-btn:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }
+.hp-acc-btn.is-active { border-color: var(--st-blue); background: color-mix(in srgb, var(--st-accent) 10%, #fff); }
+.hp-acc-ref { font-size: 11px; color: var(--st-muted); }
+
+/* Compacta (resumen de Buscar, en media pantalla): sin diagnósticos; las acciones en un segundo renglón, bajo el prestador,
+   para que el ojo no cruce un hueco ancho entre el nombre y el monto. */
+.hp-at.is-compacta { grid-template-columns: 40px minmax(0, 1fr) auto; grid-template-areas: "fecha main monto" "fecha acc acc"; padding: 8px 10px; margin-bottom: 6px; }
+.hp-at.is-compacta .hp-acc { margin-top: 4px; }
+.hp-at.is-compacta .hp-at-fecha b { font-size: 15px; }
+
+.hp-nota { font-size: 11.5px; color: var(--st-muted); margin: 0 0 8px; }
+.hp-vacio { font-size: 12.5px; color: var(--st-muted); padding: 14px 0; text-align: center; }
+.hp-pie { margin: 14px 0 0; font-size: 11px; color: var(--st-muted); }
+
+/* «Este sobre»: los alcances del reclamo del sobre, con el mismo formato de tarjeta */
+.hp-liq-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 4px 0 8px; }
+.hp-liq-tit { font-weight: 700; font-size: 12.5px; color: var(--st-blue); }
+.hp-liq-pill { font-size: 11.5px; font-weight: 600; border-radius: 999px; padding: 2px 10px; }
+.hp-liq-pill.is-ok { color: var(--st-ok); background: color-mix(in srgb, var(--st-ok) 10%, #fff); }
+.hp-liq-pill.is-bad { color: var(--st-err); background: color-mix(in srgb, var(--st-err) 10%, #fff); }
+.hp-at.is-este { border-left: 3px solid var(--st-blue); background: color-mix(in srgb, var(--st-accent) 4%, #fff); }
+.hp-at-sobre.is-este { background: var(--st-blue); color: #fff; }
+.hp-at-l1 { flex-wrap: wrap; }
+
+/* ── Resumen visible en la tarjeta de Buscar ── */
+.hp-res { margin: 12px 0 4px; border: 1px solid var(--st-line); border-radius: 12px; padding: 12px 14px; background: linear-gradient(180deg, var(--st-bg-soft), #fff 60%); }
+.hp-res-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 10px; }
+.hp-res-tit { font-weight: 700; font-size: 13px; color: var(--st-blue); }
+.hp-res-tit small { font-weight: 400; color: var(--st-muted); margin-left: 4px; }
+.hp-res-num { font-size: 12px; color: var(--st-muted); }
+.hp-res-num b { color: var(--st-ink); font-variant-numeric: tabular-nums; }
+.hp-res-abrir { margin-left: auto; border: 1px solid var(--st-blue); background: var(--st-blue); color: #fff; border-radius: 8px; padding: 5px 12px;
+                font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.hp-res-abrir:hover { background: var(--st-blue-2); }
+.hp-res-abrir:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }
+.hp-res-sub { font-size: 11.5px; font-weight: 600; color: var(--st-muted); margin: 6px 0; }
+.hp-res-cargando { font-size: 12px; color: var(--st-muted); margin: 10px 0 0; }
+
+@media (max-width: 900px) {
+    .hp { top: 8px; right: 8px; bottom: 8px; left: 8px; width: auto; min-width: 0; }
+    .hp-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ── Buscar: la pantalla aprovecha el ancho y, bajo la ficha, el historial y Zendesk van LADO A LADO ── */
+@media (min-width: 1440px) { .axc-split:not(.con-visor) > .axc { max-width: min(1720px, 96vw); } }
+.axc-dos { display: grid; grid-template-columns: minmax(0, 1fr); border-top: 1px solid var(--st-line); }
+.axc-dos > .axc-col { min-width: 0; padding: 12px 16px 14px; }
+.axc-dos > .axc-zd-cont { border-top: 0; }
+.axc-dos > .axc-col + .axc-col { border-top: 1px solid var(--st-line); }
+@media (min-width: 1200px) {
+    .axc-dos.is-dos { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    /* Cada columna con su propio desplazamiento: se cruzan sin bajar la página. */
+    .axc-dos.is-dos > .axc-col { max-height: calc(100vh - 120px); overflow-y: auto; overscroll-behavior: contain; }
+    .axc-dos.is-dos > .axc-col + .axc-col { border-top: 0; border-left: 1px solid var(--st-line); }
+}
+.axc-col .hp-res { margin: 0; border: 0; padding: 0; background: none; }
+.axc-col .hp-res-cab { position: sticky; top: -12px; z-index: 2; background: #fff; padding: 6px 0 8px; margin: -6px 0 8px; border-bottom: 1px solid var(--st-line); }
+.hp-res .hp-senal { padding: 8px 10px; font-size: 12px; }
+.hp-linea.is-mini { padding: 8px 10px 4px; margin: 2px 0 10px; }
+.hp-linea.is-mini .hp-linea-fila { grid-template-columns: 64px minmax(0, 1fr); height: 20px; }
+.hp-linea.is-mini .hp-linea-meses { margin-left: 72px; }
+.hp-linea.is-mini .hp-punto { width: 10px; height: 10px; margin: -5px 0 0 -5px; }
+

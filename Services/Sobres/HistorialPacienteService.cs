@@ -315,6 +315,12 @@ WHERE r.PersonaNumero = @persona AND r.FechaIncurrencia >= @desde AND r.EstadoRe
         return res.ToList();
     }
 
+    private static readonly Regex RxDeclarado = new(@"(?<![A-Za-z0-9])([A-TV-Z]\d{2}(?:\.?\d{1,2})?)\s+-\s+[A-ZÁÉÍÓÚÑ]", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+
+    /// <summary>Los CIE-10 tal como los declara el afiliado en el sobre del App: «E784 - OTRA HIPERLIPIDEMIA, M891 - …».</summary>
+    public static List<string> Cie10Declarados(string? texto) =>
+        RxDeclarado.Matches(texto ?? "").Select(m => Cie10(m.Groups[1].Value)).Where(c => c != null).Select(c => c!).Distinct().ToList();
+
     /// <summary>«E78.4» → «E784»; null si no es un CIE-10.</summary>
     public static string? Cie10(string? c)
     {
