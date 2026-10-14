@@ -26,6 +26,10 @@ public static class HoraEcuador
     public static DateTime DeUtc(DateTime utc) =>
         TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), Zona);
 
+    /// <summary>Una hora de Ecuador en UTC, para comparar con lo guardado (p. ej. el inicio de un día del filtro).</summary>
+    public static DateTime AUtc(DateTime ecuador) =>
+        TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(ecuador, DateTimeKind.Unspecified), Zona);
+
     /// <summary>Texto ISO de Zendesk → "dd/MM/yyyy HH:mm" en hora de Ecuador (o el texto tal cual).</summary>
     public static string Texto(string? iso, string formato = "dd/MM/yyyy HH:mm") =>
         DateTimeOffset.TryParse(iso, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var d)

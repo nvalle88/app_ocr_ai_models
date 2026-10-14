@@ -142,9 +142,8 @@
            asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Exportar" asp-route-caseCode="@Model.CaseCode" asp-route-que="completo">
             <i class="fa fa-file-pdf-o"></i> Exportar PDF
         </a>
-        @* Volver A DONDE VENÍAS (inicio, historial o búsqueda); si no hay historial, a la búsqueda. *@
-        <a class="aud-btn-ghost" data-st-nav asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Index"
-           onclick="if (history.length > 1 && document.referrer && document.referrer.indexOf(location.host) >= 0) { history.back(); return false; }"><i class="fa fa-arrow-left"></i> Volver</a>
+        @* Volver A DONDE VENÍAS (historial con sus filtros, inicio o búsqueda); si no hay de dónde, al historial. *@
+        <a class="aud-btn-ghost" data-st-volver asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Historial"><i class="fa fa-arrow-left"></i> Volver</a>
     </div>
 </div>
 

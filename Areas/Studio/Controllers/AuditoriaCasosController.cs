@@ -153,25 +153,90 @@ public sealed class AuditoriaCasosController : Controller
     [HttpGet]
     public IActionResult Index() => View(new AuditoriaCasosViewModel());
 
-    // GET /Studio/AuditoriaCasos/Historial — la página del historial de casos.
+    // GET /Studio/AuditoriaCasos/Historial — TODOS los casos auditados, uno por sobre. La base busca (sobre, cédula del
+    // titular o del paciente, contrato, nombre), filtra (fechas, resolución, auditor, riesgo alto, sin documentos, consulta
+    // que falló, revisión), cuenta y pagina: de ella llegan la fila de conteos y los 25 casos de la página, no el índice
+    // entero. Todo va en la dirección: «Volver» desde un caso regresa a la misma página con los mismos filtros.
     [HttpGet]
-    public async Task<IActionResult> Historial()
+    public async Task<IActionResult> Historial(string? q = null, string? periodo = null, DateTime? desde = null, DateTime? hasta = null,
+        string? res = null, string? auditor = null, string? riesgo = null, string? sindocs = null, string? falla = null,
+        string? rev = null, int pagina = 1)
     {
-        var lista = await CargarRecientesAsync(100);
-        var enCurso = _generaciones?.CasosEnCurso() ?? new HashSet<Guid>();
-        foreach (var x in lista) x.DictamenEnCurso = enCurso.Contains(x.CaseCode);
-        // En qué va la revisión de cada uno: se puede revisar después, desde aquí.
-        if (_calidad != null)
+        const int PorPagina = 25;
+        var ct = HttpContext.RequestAborted;
+        var hoy = app_ocr_ai_models.Services.HoraEcuador.DeUtc(DateTime.UtcNow).Date;
+        // Accesos rápidos de fecha; un rango escrito a mano manda sobre ellos.
+        if (desde == null && hasta == null)
+            (desde, hasta) = periodo switch
+            {
+                "hoy" => (hoy, hoy),
+                "7d"  => (hoy.AddDays(-6), hoy),
+                "30d" => (hoy.AddDays(-29), hoy),
+                "mes" => (new DateTime(hoy.Year, hoy.Month, 1), hoy),
+                _     => ((DateTime?)null, (DateTime?)null)
+            };
+        else periodo = null;
+        var veTodos = VeTodos;
+        var filtros = new app_ocr_ai_models.Services.Auditoria.FiltrosHistorial(
+            string.IsNullOrWhiteSpace(q) ? null : q.Trim(), desde, hasta,
+            string.IsNullOrWhiteSpace(res) ? null : res.Trim(),
+            veTodos ? app_ocr_ai_models.Services.Seguridad.AccesoCasos.UsuarioDe(auditor) : null,
+            riesgo == "alto", sindocs == "1", falla == "1", string.IsNullOrWhiteSpace(rev) ? null : rev.Trim());
+        // Quien no ve todos, solo sus casos (sin usuario en la sesión: ninguno).
+        var soloDe = veTodos ? null : app_ocr_ai_models.Services.Seguridad.AccesoCasos.Yo(User) ?? string.Empty;
+
+        var conteos = await app_ocr_ai_models.Services.Auditoria.FiltroHistorialCasos.ContarAsync(_db, ProcesoAuditoria, filtros, soloDe, ct);
+        var tot = conteos.FirstOrDefault(c => c.EsTotal == 1) ?? new app_ocr_ai_models.Services.Auditoria.ConteoHistorial();
+        var vm = new HistorialCasosVM
         {
-            var estados = await _calidad.ResumenesAsync(lista.Where(x => x.TieneAuditoria).Select(x => x.CaseCode).ToList());
-            foreach (var x in lista.Where(x => x.TieneAuditoria))
-                x.Revision = estados.TryGetValue(x.CaseCode, out var r)
-                    ? r
-                    : new app_ocr_ai_models.Services.Calidad.ResumenRevision(
-                          app_ocr_ai_models.Services.Calidad.EstadoRevision.SinRevisar, 0, 0, false, false, null);
-        }
-        return View(lista);
+            Q = filtros.Q, Periodo = periodo, FechaDesde = filtros.Desde, FechaHasta = filtros.Hasta,
+            Resolucion = filtros.Resolucion, Auditor = filtros.Auditor, RiesgoAlto = filtros.RiesgoAlto,
+            SinDocumentos = filtros.SinDocumentos, ConFalla = filtros.ConFalla, Rev = filtros.Rev, VeTodos = veTodos,
+            PorPagina = PorPagina,
+            HayRevision = tot.ConDictamen > 0,
+            Resoluciones = app_ocr_ai_models.Services.Auditoria.FiltroHistorialCasos.Resoluciones
+                .Select(r => (r.Clave, r.Nombre, tot.DeResolucion(r.Clave))).ToList(),
+            Auditores = veTodos
+                ? conteos.Where(c => c.EsTotal == 0 && !string.IsNullOrWhiteSpace(c.Auditor))
+                    .Select(c => (c.Auditor!, c.DelAuditor)).OrderByDescending(x => x.Item2).ThenBy(x => x.Item1).ToList()
+                : new(),
+            NumRiesgoAlto = tot.RiesgoAlto, NumSinDocumentos = tot.SinDocumentos, NumConFalla = tot.ConFalla,
+            Todos = tot.Todos, SinRevisar = tot.SinRevisar, FaltaSupervisor = tot.FaltaSupervisor,
+            ConDiscrepancia = tot.ConDiscrepancia, Revisados = tot.Revisados,
+            Total = tot.Total,
+        };
+        vm.Paginas = Math.Max(1, (int)Math.Ceiling(vm.Total / (double)PorPagina));
+        vm.Pagina = Math.Clamp(pagina, 1, vm.Paginas);
+        var filas = vm.Total == 0 ? new List<app_ocr_ai_models.Services.Auditoria.FilaCasoAuditoria>()
+            : await app_ocr_ai_models.Services.Auditoria.FiltroHistorialCasos.PaginaAsync(
+                _db, ProcesoAuditoria, filtros, soloDe, (vm.Pagina - 1) * PorPagina, PorPagina, ct);
+        var enCurso = _generaciones?.CasosEnCurso() ?? new HashSet<Guid>();
+        vm.Casos = filas.Select(f => new CasoAuditoriaReciente
+        {
+            CaseCode = f.CaseCode, CargadoPor = f.Auditor, Estado = "—", StartDate = f.StartDate, Documentos = f.Documentos,
+            NumeroSobre = f.Sobre, NombreTitular = f.Titular, NombrePaciente = f.PacienteNombre, PacienteRelacion = f.PacienteRelacion,
+            TieneAuditoria = f.TieneAuditoria, DictamenEnCurso = enCurso.Contains(f.CaseCode), Revision = Revision(f),
+            Resolucion = f.TieneAuditoria ? f.Resolucion : null, Riesgo = f.Riesgo,
+        }).ToList();
+        // Buscar, filtrar o paginar desde la página: solo la sección de resultados (la página no se recarga). La misma dirección
+        // sirve la página entera o la sección: que el navegador no guarde la sección y la muestre suelta al volver con «Atrás».
+        Response.Headers.Vary = "X-Requested-With";
+        if (Request.Headers.XRequestedWith != "XMLHttpRequest") return View(vm);
+        Response.Headers.CacheControl = "no-store";
+        return PartialView("_HistorialResultados", vm);
     }
+
+    /// <summary>El chip de la revisión, con lo que la página ya trajo de la base (sin otra consulta).</summary>
+    private static app_ocr_ai_models.Services.Calidad.ResumenRevision? Revision(app_ocr_ai_models.Services.Auditoria.FilaCasoAuditoria f) =>
+        !f.TieneAuditoria ? null
+        : new app_ocr_ai_models.Services.Calidad.ResumenRevision(
+            f.EstadoRevision switch
+            {
+                "faltasup" => app_ocr_ai_models.Services.Calidad.EstadoRevision.FaltaSupervisor,
+                "revisado" => app_ocr_ai_models.Services.Calidad.EstadoRevision.Cerrado,
+                _          => app_ocr_ai_models.Services.Calidad.EstadoRevision.SinRevisar,
+            },
+            f.Revisiones, f.Discrepan, f.RequiereSupervisor, f.TieneSupervisor, f.VeredictoFinal);
 
     // GET /Studio/AuditoriaCasos/Buscar?criterio=... — la búsqueda es idempotente:
     // GET (no POST) para que "atrás" desde un caso funcione y la URL sea compartible.
@@ -2210,77 +2275,6 @@ public sealed class AuditoriaCasosController : Controller
             }
         }
         return vm;
-    }
-
-    private async Task<List<CasoAuditoriaReciente>> CargarRecientesAsync(int max = 8)
-    {
-        var consulta = _db.ProcessCase.AsNoTracking().Where(c => c.DefinitionCode == ProcesoAuditoria);
-        if (!VeTodos)
-            consulta = consulta.Where(app_ocr_ai_models.Services.Seguridad.AccesoCasos.DeUsuario(
-                app_ocr_ai_models.Services.Seguridad.AccesoCasos.Yo(User) ?? string.Empty));
-        var casos = await consulta
-            .OrderByDescending(c => c.StartDate)
-            .Take(Math.Max(max * 2, 20))
-            .Select(c => new
-            {
-                c.CaseCode, c.State, c.StartDate,
-                CreadoPor = c.Notes.Where(n => n.Title == OcrPromptHelper.ContextoSobreNoteTitle).OrderBy(n => n.CreatedAt).Select(n => n.CreatedBy).FirstOrDefault(),
-                Reasignado = c.Notes.Where(n => n.Title == app_ocr_ai_models.Services.Seguridad.AccesoCasos.NotaDueno).OrderByDescending(n => n.CreatedAt).Select(n => n.Detail).FirstOrDefault(),
-                Docs = c.DataFile.Count,
-                Contexto = c.Notes.Where(n => n.Title == OcrPromptHelper.ContextoSobreNoteTitle).Select(n => n.Detail).FirstOrDefault(),
-                Ficha    = c.Notes.Where(n => n.Title == NoteFichaAfiliado).Select(n => n.Detail).FirstOrDefault(),
-                TieneAud = c.Notes.Any(n => n.Title == NoteAuditoriaCasos)
-            })
-            .ToListAsync();
-
-        var lista = new List<CasoAuditoriaReciente>();
-        foreach (var c in casos)
-        {
-            string? sobre = null, titular = null, paciente = null, relacion = null;
-            if (!string.IsNullOrWhiteSpace(c.Contexto))
-            {
-                try
-                {
-                    using var doc = JsonDocument.Parse(c.Contexto);
-                    if (doc.RootElement.TryGetProperty("numeroSobre", out var s)) sobre = s.GetString();
-                    if (doc.RootElement.TryGetProperty("nombreTitular", out var t)) titular = t.GetString();
-                }
-                catch (JsonException) { }
-            }
-            // El paciente del reembolso (puede ser un dependiente): el reembolso es
-            // de UNA persona, y esa es la que la lista debe enseñar.
-            if (!string.IsNullOrWhiteSpace(c.Ficha))
-            {
-                try
-                {
-                    using var doc = JsonDocument.Parse(c.Ficha);
-                    if (doc.RootElement.TryGetProperty("PacienteNombre", out var p)) paciente = p.GetString();
-                    if (doc.RootElement.TryGetProperty("PacienteRelacion", out var r)) relacion = r.GetString();
-                }
-                catch (JsonException) { }
-            }
-            lista.Add(new CasoAuditoriaReciente
-            {
-                CaseCode         = c.CaseCode,
-                CargadoPor       = app_ocr_ai_models.Services.Seguridad.AccesoCasos.UsuarioDe(c.Reasignado)
-                                   ?? app_ocr_ai_models.Services.Seguridad.AccesoCasos.Dueno(c.CreadoPor),
-                Estado           = c.State ?? "—",
-                StartDate        = c.StartDate,
-                Documentos       = c.Docs,
-                NumeroSobre      = sobre,
-                NombreTitular    = titular,
-                NombrePaciente   = paciente,
-                PacienteRelacion = relacion,
-                TieneAuditoria   = c.TieneAud
-            });
-        }
-        // UN sobre por fila: los casos duplicados de antes (mismo sobre auditado
-        // varias veces) se colapsan al más reciente.
-        return lista
-            .GroupBy(x => x.NumeroSobre ?? x.CaseCode.ToString())
-            .Select(g => g.First())
-            .Take(max)
-            .ToList();
     }
 
     /// <summary>

@@ -46,7 +46,10 @@
 </head>
 <body>
     <div class="acciones">
-        <a href="#" onclick="history.back();return false;">← Volver</a>
+        @* Se abre en otra pestaña (desde el historial o el caso): «Volver» la cierra y queda la de antes. Si la pestaña ya
+           tenía historia, el navegador no deja cerrarla y el enlace lleva al caso. *@
+        <a href="@Url.Action("Caso", "AuditoriaCasos", new { area = "Studio", caseCode = Context.Request.Query["caseCode"].ToString() })"
+           onclick="if (history.length === 1) { window.close(); }">← Volver</a>
         <button type="button" onclick="window.print()">⬇ Descargar PDF / Imprimir</button>
     </div>
 

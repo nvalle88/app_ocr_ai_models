@@ -65,6 +65,61 @@ public sealed class VinculoZendeskVM
 }
 
 /// <summary>Fila de la lista de casos de auditoría recientes.</summary>
+/// <summary>El historial de casos auditados, paginado en el servidor: la página, la búsqueda, los filtros y sus conteos.</summary>
+public sealed class HistorialCasosVM
+{
+    public List<CasoAuditoriaReciente> Casos { get; set; } = new();
+    public string? Q { get; set; }
+    /// <summary>Acceso rápido de fecha: hoy, 7d, 30d, mes (null si el rango es a mano o no hay).</summary>
+    public string? Periodo { get; set; }
+    public DateTime? FechaDesde { get; set; }
+    public DateTime? FechaHasta { get; set; }
+    public string? Resolucion { get; set; }
+    public string? Auditor { get; set; }
+    public bool RiesgoAlto { get; set; }
+    public bool SinDocumentos { get; set; }
+    public bool ConFalla { get; set; }
+    public string? Rev { get; set; }
+    /// <summary>Ve todos los casos (supervisor): solo entonces se filtra por auditor.</summary>
+    public bool VeTodos { get; set; }
+    public int Pagina { get; set; } = 1;
+    public int Paginas { get; set; } = 1;
+    public int PorPagina { get; set; } = 25;
+    /// <summary>Casos que cumplen la búsqueda y todos los filtros (todas las páginas).</summary>
+    public int Total { get; set; }
+    public bool HayRevision { get; set; }
+    // Cuántos quedarían al elegir cada opción (con los demás filtros puestos).
+    public List<(string Clave, string Nombre, int N)> Resoluciones { get; set; } = new();
+    public List<(string Usuario, int N)> Auditores { get; set; } = new();
+    public int NumRiesgoAlto { get; set; }
+    public int NumSinDocumentos { get; set; }
+    public int NumConFalla { get; set; }
+    public int Todos { get; set; }
+    public int SinRevisar { get; set; }
+    public int FaltaSupervisor { get; set; }
+    public int ConDiscrepancia { get; set; }
+    public int Revisados { get; set; }
+    public int PrimeraFila => Total == 0 ? 0 : (Pagina - 1) * PorPagina + 1;
+    public int UltimaFila => Math.Min(Total, Pagina * PorPagina);
+    public bool HayFiltros => Q != null || FechaDesde != null || FechaHasta != null || Resolucion != null || Auditor != null
+                              || RiesgoAlto || SinDocumentos || ConFalla || Rev != null;
+
+    /// <summary>Los parámetros de la dirección con los filtros de ahora (para los enlaces de páginas y de revisión).</summary>
+    public Dictionary<string, string?> Ruta(string? rev, int pagina)
+    {
+        var r = new Dictionary<string, string?>
+        {
+            ["q"] = Q, ["res"] = Resolucion, ["auditor"] = Auditor, ["rev"] = rev,
+            ["riesgo"] = RiesgoAlto ? "alto" : null, ["sindocs"] = SinDocumentos ? "1" : null, ["falla"] = ConFalla ? "1" : null,
+            ["pagina"] = pagina > 1 ? pagina.ToString() : null,
+        };
+        if (Periodo != null) r["periodo"] = Periodo;
+        else { r["desde"] = FechaDesde?.ToString("yyyy-MM-dd"); r["hasta"] = FechaHasta?.ToString("yyyy-MM-dd"); }
+        foreach (var k in r.Where(kv => kv.Value == null).Select(kv => kv.Key).ToList()) r.Remove(k);
+        return r;
+    }
+}
+
 public sealed class CasoAuditoriaReciente
 {
     /// <summary>Quién cargó el caso (usuario de la nota ContextoSobre).</summary>
@@ -84,6 +139,10 @@ public sealed class CasoAuditoriaReciente
     public app_ocr_ai_models.Services.Calidad.ResumenRevision? Revision { get; set; }
     public DateTime StartDate { get; set; }
     public int Documentos { get; set; }
+
+    /// <summary>La resolución del dictamen vigente y su riesgo legal (para la lista del historial).</summary>
+    public string? Resolucion { get; set; }
+    public string? Riesgo { get; set; }
 
     /// <summary>Quién se muestra en la lista: el paciente si se resolvió; si no, el titular.</summary>
     public string? Persona => string.IsNullOrWhiteSpace(NombrePaciente) ? NombreTitular : NombrePaciente;

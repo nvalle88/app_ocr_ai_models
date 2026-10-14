@@ -1,9 +1,11 @@
-﻿@model List<CasoAuditoriaReciente>
+﻿@model HistorialCasosVM
 @inject app_ocr_ai_models.Services.Seguridad.MenuNexus Menu
 @{
     ViewData["Title"] = "Historial de auditorías";
-    // La página del HISTORIAL: los casos auditados viven aquí — no roban espacio
-    // en la pantalla de análisis. Filtro en vivo por sobre o paciente.
+    // La página del HISTORIAL: los casos auditados viven aquí — no roban espacio en la pantalla de análisis. La base busca,
+    // filtra, cuenta y pagina (25 por página). Buscar, filtrar o paginar cambia SOLO la sección de resultados
+    // (_HistorialResultados): la página no se recarga y el cuadro de texto no se toca.
+    var m = Model;
 }
 
 <div class="axh">
@@ -12,12 +14,11 @@
         <div>
             <div class="axh-crumb">Studio · Auditoría</div>
             <h1><i class="fa fa-history"></i> Historial de auditorías</h1>
-            <p>Los casos auditados, uno por sobre. Escribe para filtrar por sobre o paciente.</p>
+            <p>Los casos auditados, uno por sobre. Busca por sobre, cédula (del titular o del paciente), contrato o nombre.</p>
         </div>
         <div class="axh-head-acciones">
-            @* Volver a donde venías (inicio o caso); si no hay historial, al inicio. *@
-            <a class="axh-btn-ghost" href="~/" data-st-nav
-               onclick="if (history.length > 1 && document.referrer && document.referrer.indexOf(location.host) >= 0) { history.back(); return false; }">
+            @* Volver a la pantalla de la que se llegó (inicio o búsqueda), aunque se hayan cambiado filtros; si no, al inicio. *@
+            <a class="axh-btn-ghost" href="~/" data-st-volver>
                 <i class="fa fa-arrow-left"></i> Volver
             </a>
             @if (Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.Calidad))
@@ -32,86 +33,18 @@
         </div>
     </div>
 
-    <div class="axh-filtro">
-        <input type="search" id="axhFiltro" placeholder="Filtrar por sobre o paciente…" autocomplete="off" />
-        <span class="axh-conteo" id="axhConteo">@Model.Count caso(s)</span>
-    </div>
-    @if (Model.Any(c => c.Revision != null))
-    {
-        @* En qué va la revisión humana: lo pendiente de revisar se encuentra de un clic. *@
-        <div class="axh-revfiltro" id="axhRevFiltro" role="group" aria-label="Filtrar por revisión">
-            <button type="button" class="is-activo" data-rev="">Todos</button>
-            <button type="button" data-rev="sinrevisar">Sin revisar (@Model.Count(c => c.Revision?.Estado == app_ocr_ai_models.Services.Calidad.EstadoRevision.SinRevisar))</button>
-            <button type="button" data-rev="faltasup">Falta supervisor (@Model.Count(c => c.Revision?.Estado == app_ocr_ai_models.Services.Calidad.EstadoRevision.FaltaSupervisor))</button>
-            <button type="button" data-rev="discrepa">Con discrepancia (@Model.Count(c => c.Revision?.Discrepan > 0))</button>
-            <button type="button" data-rev="revisado">Revisados (@Model.Count(c => c.Revision?.Estado == app_ocr_ai_models.Services.Calidad.EstadoRevision.Cerrado))</button>
+    @* El texto se busca con «Buscar» o Enter (no mientras se escribe); los filtros, la revisión y las páginas, al tocarlos.
+       Sin JavaScript sigue funcionando como un formulario GET normal. *@
+    <form class="axh-barra" method="get" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Historial" id="axhForm" role="search">
+        <div class="axh-filtro">
+            <input type="search" name="q" id="axhFiltro" value="@m.Q" placeholder="Sobre, cédula del titular o del paciente, contrato o nombre…" autocomplete="off" aria-label="Buscar casos" />
+            <button type="submit" class="axh-buscar" id="axhBuscar"><i class="fa fa-search" aria-hidden="true"></i> <span>Buscar</span></button>
+            <span class="axh-conteo" id="axhConteo" role="status" aria-live="polite">@(m.Total == 0 ? "0 casos" : $"Mostrando {m.PrimeraFila}–{m.UltimaFila} de {m.Total} caso{(m.Total == 1 ? "" : "s")}")</span>
         </div>
-    }
-
-    @if (!Model.Any())
-    {
-        <div class="axh-vacio"><i class="fa fa-inbox"></i> Aún no hay casos auditados.</div>
-    }
-    else
-    {
-        <div class="axh-lista" id="axhLista">
-            @foreach (var c in Model)
-            {
-                var estRev = c.Revision?.Estado switch
-                {
-                    app_ocr_ai_models.Services.Calidad.EstadoRevision.SinRevisar      => "sinrevisar",
-                    app_ocr_ai_models.Services.Calidad.EstadoRevision.FaltaSupervisor => "faltasup",
-                    app_ocr_ai_models.Services.Calidad.EstadoRevision.Cerrado         => "revisado",
-                    _ => "sindictamen"
-                };
-                <div class="axh-fila" data-st-fila data-filtro="@(((c.NumeroSobre ?? "") + " " + (c.Persona ?? "")).ToLowerInvariant())"
-                     data-rev="@estRev" data-discrepa="@(c.Revision?.Discrepan > 0 ? "1" : "0")">
-                    <a class="axh-main" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Caso" asp-route-caseCode="@c.CaseCode">
-                        <span class="axh-ico"><i class="fa fa-user"></i></span>
-                        @* El nombre va COMPLETO (hasta dos renglones); el sobre y los datos del caso, debajo y en pequeño. *@
-                        <span class="axh-txt">
-                            <span class="axh-pers" title="@(c.Persona ?? "")">@(c.Persona ?? "—")@if (!string.IsNullOrWhiteSpace(c.PacienteRelacion) && c.PacienteRelacion != "Titular") { <span class="axh-rel">@c.PacienteRelacion</span> }</span>
-                            <span class="axh-sobre">
-                                <b>@(c.NumeroSobre ?? "—")</b>
-                                <span>· @c.Documentos doc(s)</span>
-                                <span>· @app_ocr_ai_models.Services.HoraEcuador.DeUtc(c.StartDate).ToString("dd/MM/yyyy HH:mm")</span>
-                                @if (!string.IsNullOrWhiteSpace(c.CargadoPor))
-                                {
-                                    <span title="Quién cargó el caso">· <i class="fa fa-user-o"></i> @c.CargadoPor</span>
-                                }
-                            </span>
-                        </span>
-                        @if (c.DictamenEnCurso) { <span class="axh-est curso" title="Se está generando ahora en el servidor"><i class="fa fa-spinner fa-spin"></i> Dictamen en curso</span> }
-                        else if (c.TieneAuditoria) { <span class="axh-est ok"><i class="fa fa-check"></i> Dictamen</span> }
-                        else { <span class="axh-est pend">Pendiente</span> }
-                        @if (c.Revision != null)
-                        {
-                            <span class="st-chip axh-rev @c.Revision.Tono" title="Revisión humana del dictamen">@c.Revision.Texto@(c.Revision.Discrepan > 0 ? " · discrepa" : "")</span>
-                        }
-                    </a>
-                    @* Exportar a PDF: el documento completo, solo la resolución o solo el chat. *@
-                    <span class="axh-exp" title="Exportar a PDF">
-                        @if (c.Revision != null)
-                        {
-                            @* Revisar después: abre el caso ya en modo revisión, o la lista de revisiones si ya tiene. *@
-                            if (c.Revision.Revisiones == 0)
-                            {
-                                <a class="axh-exp-btn" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Caso" asp-route-caseCode="@c.CaseCode" asp-route-revisar="true" title="Revisar el dictamen"><i class="fa fa-check-square-o"></i> Revisar</a>
-                            }
-                            else
-                            {
-                                <a class="axh-exp-btn" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Revisiones" asp-route-caseCode="@c.CaseCode" title="Ver las revisiones"><i class="fa fa-list"></i> Revisiones (@c.Revision.Revisiones)</a>
-                            }
-                        }
-                        <a class="axh-exp-btn" target="_blank" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Exportar" asp-route-caseCode="@c.CaseCode" asp-route-que="completo"><i class="fa fa-file-pdf-o"></i> Completo</a>
-                        <a class="axh-exp-btn @(c.TieneAuditoria ? "" : "is-off")" target="_blank" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Exportar" asp-route-caseCode="@c.CaseCode" asp-route-que="resolucion"><i class="fa fa-gavel"></i> Resolución</a>
-                        <a class="axh-exp-btn" target="_blank" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Exportar" asp-route-caseCode="@c.CaseCode" asp-route-que="chat"><i class="fa fa-comments-o"></i> Chat</a>
-                    </span>
-                    <a class="axh-abrir" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Caso" asp-route-caseCode="@c.CaseCode" title="Abrir el caso"><i class="fa fa-angle-right"></i></a>
-                </div>
-            }
+        <div class="axh-zona" id="axhResultados">
+            <partial name="_HistorialResultados" model="m" />
         </div>
-    }
+    </form>
 
 </div>
 
@@ -139,6 +72,16 @@
                             padding: 0 15px; font-size: 14px; color: #1f2733; background: #fff; }
         .axh-filtro input:focus { outline: none; border-color: #0057c8; box-shadow: 0 0 0 3px rgba(0,87,200,.14); }
         .axh-conteo { font-size: 12px; color: #8a93a2; white-space: nowrap; }
+        .axh-buscar { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 18px; border: 0; border-radius: 10px;
+                      background: #002F87; color: #fff; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+        .axh-buscar:hover { background: #0043b8; }
+        .axh-buscar:focus-visible { outline: 2px solid #0057c8; outline-offset: 2px; }
+        .axh-buscar[disabled] { opacity: .7; cursor: progress; }
+        /* La sección de resultados mientras llega la nueva: se atenúa, no desaparece. */
+        .axh-zona { transition: opacity .12s; }
+        .axh-zona.is-cargando { opacity: .5; }
+        .axh-error { display: flex; align-items: center; gap: 12px; background: #fff; border: 1px solid #f3c9c6; border-radius: 12px;
+                     padding: 14px 18px; color: #a3261d; font-size: 13.5px; margin-top: 8px; }
 
         .axh-lista { background: #fff; border: 1px solid #e6e9ee; border-radius: 12px;
                      box-shadow: 0 1px 2px rgba(16,24,40,.04); overflow: hidden; }
@@ -178,38 +121,139 @@
         .axh-abrir { color: #c3cede; font-size: 16px; }
         .axh-vacio { background: #fff; border: 1px dashed #dde3ec; border-radius: 12px; padding: 26px;
                      color: #8a93a2; font-size: 13.5px; display: flex; align-items: center; gap: 10px; }
+        /* Barra de búsqueda y filtros */
+        .axh-barra { margin-bottom: 12px; }
+        .axh-barra .axh-filtro { margin-bottom: 8px; }
+        .axh-filtros { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+        .axh-grupo { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid var(--st-line); border-radius: 12px; background: #fff; }
+        .axh-grupo-tit { font-size: 12px; font-weight: 700; color: var(--st-muted); margin-right: 2px; }
+        .axh-grupo-sep { font-size: 12px; color: var(--st-muted); }
+        .axh-grupo input[type=date] { border: 1px solid var(--st-line); border-radius: 8px; padding: 3px 6px; font-size: 12px; color: var(--st-ink); }
+        .axh-chip { display: inline-flex; align-items: center; gap: 4px; margin: 0; padding: 4px 10px; border: 1px solid var(--st-line); border-radius: 999px;
+                    background: var(--st-bg-soft); font-size: 12.5px; font-weight: 600; color: var(--st-muted); cursor: pointer; user-select: none; }
+        .axh-chip input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+        .axh-chip:hover { border-color: var(--st-blue); color: var(--st-blue); }
+        .axh-chip.is-on { border-color: var(--st-blue); color: #fff; background: var(--st-blue); }
+        .axh-chip.is-riesgo.is-on { border-color: var(--st-err); background: var(--st-err); }
+        .axh-chip:focus-within { outline: 2px solid var(--st-blue); outline-offset: 2px; }
+        .axh-sel { border: 1px solid var(--st-line); border-radius: 10px; padding: 6px 10px; font-size: 12.5px; color: var(--st-ink); background: #fff; }
+        .axh-sel:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }
+        .axh-limpiar { font-size: 12.5px; font-weight: 600; color: var(--st-accent); }
+        /* La resolución del dictamen en la fila */
+        .axh-res { flex: 0 0 auto; font-size: 10.5px; font-weight: 800; border-radius: 999px; padding: 4px 10px; white-space: nowrap; }
+        .axh-res.is-ok { color: var(--st-ok); background: color-mix(in srgb, var(--st-ok) 12%, #fff); }
+        .axh-res.is-bad { color: var(--st-err); background: color-mix(in srgb, var(--st-err) 10%, #fff); }
+        .axh-res.is-warn { color: var(--st-warn); background: color-mix(in srgb, var(--st-warn) 12%, #fff); }
+        .axh-res.is-muted { color: var(--st-muted); background: var(--st-bg-soft); }
+        .axh-res.is-borde { background: #fff; border: 1px solid color-mix(in srgb, var(--st-err) 40%, transparent); }
+        /* Paginado: anterior, números (primera, última y dos alrededor de la actual) y siguiente. */
+        .axh-pag { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; margin: 16px 0 0; }
+        .axh-pag-btn, .axh-pag-num { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 36px; height: 36px;
+                                     padding: 0 12px; border: 1.5px solid var(--st-line); border-radius: 10px; background: #fff;
+                                     font-size: 13px; font-weight: 700; color: var(--st-blue); text-decoration: none; }
+        .axh-pag-btn:hover, .axh-pag-num:hover { border-color: var(--st-blue); background: var(--st-bg-soft); color: var(--st-blue); text-decoration: none; }
+        .axh-pag-num.is-actual { background: var(--st-blue); border-color: var(--st-blue); color: #fff; }
+        .axh-pag-btn.is-off { color: var(--st-muted); opacity: .55; }
+        .axh-pag-hueco { color: var(--st-muted); padding: 0 2px; }
+        .axh-pag a:focus-visible, .axh-revfiltro a:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }
     </style>
 }
 
 @section Scripts {
     <script>
-        // Filtro en vivo, sin servidor: por sobre o paciente, y por en qué va la revisión.
+        // Buscar, filtrar y paginar SIN recargar la página: se pide al servidor solo la sección de resultados
+        // (X-Requested-With) y se reemplaza; el cuadro de texto no se toca. La dirección se actualiza (pushState), así que
+        // «Volver», «Atrás» y compartir el enlace llevan a lo mismo. El texto se busca con «Buscar» o Enter; los filtros, al
+        // cambiar. Un acceso rápido de fecha borra el rango a mano, y un rango a mano quita el acceso.
         (function () {
-            var inp = document.getElementById('axhFiltro');
-            var filas = document.querySelectorAll('.axh-fila');
-            var conteo = document.getElementById('axhConteo');
-            var botones = document.querySelectorAll('#axhRevFiltro button');
-            var rev = '';
-            if (!inp) return;
-            function aplicar() {
-                var q = inp.value.trim().toLowerCase();
-                var visibles = 0;
-                filas.forEach(function (f) {
-                    var ok = (!q || (f.dataset.filtro || '').indexOf(q) >= 0)
-                          && (!rev || (rev === 'discrepa' ? f.dataset.discrepa === '1' : f.dataset.rev === rev));
-                    f.classList.toggle('is-oculta', !ok);
-                    if (ok) visibles++;
+            var form = document.getElementById('axhForm'), inp = document.getElementById('axhFiltro'),
+                zona = document.getElementById('axhResultados'), boton = document.getElementById('axhBuscar'),
+                conteo = document.getElementById('axhConteo');
+            if (!form || !inp || !zona || !window.fetch || !window.history.pushState) return;
+            var ctl = null, textoBoton = boton.innerHTML;
+
+            // La dirección con lo elegido: los campos vacíos no viajan.
+            function direccion() {
+                var p = new URLSearchParams();
+                Array.prototype.forEach.call(form.elements, function (x) {
+                    if (!x.name || ((x.type === 'radio' || x.type === 'checkbox') && !x.checked)) return;
+                    var v = (x.value || '').trim();
+                    if (v) p.append(x.name, v);
                 });
-                if (conteo) conteo.textContent = visibles + ' caso(s)';
+                var s = p.toString();
+                return form.getAttribute('action') + (s ? '?' + s : '');
             }
-            inp.addEventListener('input', aplicar);
-            botones.forEach(function (b) {
-                b.addEventListener('click', function () {
-                    rev = b.getAttribute('data-rev') || '';
-                    botones.forEach(function (x) { x.classList.toggle('is-activo', x === b); });
-                    aplicar();
-                });
+
+            function esperando(si) {
+                zona.classList.toggle('is-cargando', si);
+                zona.setAttribute('aria-busy', si ? 'true' : 'false');
+                boton.disabled = si;
+                boton.innerHTML = si ? '<i class="fa fa-spinner fa-spin" aria-hidden="true"></i> <span>Buscando…</span>' : textoBoton;
+            }
+
+            function cargar(url, guardar) {
+                if (ctl) ctl.abort();
+                ctl = window.AbortController ? new AbortController() : null;
+                esperando(true);
+                fetch(url, { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' }, signal: ctl ? ctl.signal : undefined })
+                    .then(function (r) {
+                        // Sesión vencida: el servidor manda al ingreso; esa página no se pega dentro de la lista.
+                        if (r.redirected && /\/Account\//i.test(r.url)) throw new Error('sesion');
+                        if (!r.ok) throw new Error('http ' + r.status);
+                        return r.text();
+                    })
+                    .then(function (html) {
+                        zona.innerHTML = html;
+                        var nuevo = zona.querySelector('[data-axh-conteo]');
+                        if (nuevo) conteo.textContent = nuevo.getAttribute('data-axh-conteo');
+                        if (guardar) history.pushState({ axh: 1 }, '', url);
+                        esperando(false);
+                        // Paginando desde abajo: los resultados nuevos se ven desde su comienzo.
+                        if (form.getBoundingClientRect().top < 0) form.scrollIntoView({ block: 'start' });
+                    })
+                    .catch(function (e) {
+                        if (e && e.name === 'AbortError') return;
+                        esperando(false);
+                        // Sin sesión: la página entera (el ingreso devuelve aquí con los mismos filtros).
+                        if (e && e.message === 'sesion') { location.assign(url); return; }
+                        var aviso = document.createElement('div');
+                        aviso.className = 'axh-error'; aviso.setAttribute('role', 'alert');
+                        aviso.innerHTML = '<i class="fa fa-exclamation-triangle" aria-hidden="true"></i> ';
+                        aviso.appendChild(document.createTextNode('No se pudo traer el historial. '));
+                        var b = document.createElement('button');
+                        b.type = 'button'; b.className = 'axh-btn-ghost'; b.textContent = 'Reintentar';
+                        b.addEventListener('click', function () { aviso.remove(); cargar(url, guardar); });
+                        aviso.appendChild(b);
+                        zona.insertBefore(aviso, zona.firstChild);
+                    });
+            }
+
+            // El cuadro muestra la búsqueda de lo que se está viendo (al paginar, limpiar o volver con «Atrás»).
+            function textoDe(url) { try { return new URL(url, location.href).searchParams.get('q') || ''; } catch (e) { return inp.value; } }
+
+            form.addEventListener('submit', function (e) { e.preventDefault(); cargar(direccion(), true); });
+            form.addEventListener('change', function (e) {
+                var x = e.target;
+                if (x === inp) return;
+                if (x.hasAttribute('data-axh-periodo'))
+                    form.querySelectorAll('[data-axh-rango]').forEach(function (d) { d.value = ''; });
+                if (x.hasAttribute('data-axh-rango'))
+                    form.querySelectorAll('[data-axh-periodo]').forEach(function (r) { r.checked = false; });
+                // El chip responde al instante; los números llegan con la sección.
+                form.querySelectorAll('.axh-chip input').forEach(function (c) { c.closest('.axh-chip').classList.toggle('is-on', c.checked); });
+                cargar(direccion(), true);
             });
+            zona.addEventListener('click', function (e) {
+                if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+                var a = e.target.closest && e.target.closest('a[data-axh-nav]');
+                if (!a) return;
+                e.preventDefault();
+                inp.value = textoDe(a.href);
+                cargar(a.href, true);
+            });
+            window.addEventListener('popstate', function () { inp.value = textoDe(location.href); cargar(location.href, false); });
+            history.replaceState({ axh: 1 }, '', location.href);
+            if (inp.value) { inp.focus(); var n = inp.value.length; try { inp.setSelectionRange(n, n); } catch (e) { /* type=search */ } }
         })();
     </script>
 }

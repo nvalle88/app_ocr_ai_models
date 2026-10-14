@@ -1,0 +1,150 @@
+@model HistorialCasosVM
+@{
+    // La sección del historial que cambia al buscar, filtrar o paginar: los filtros con sus números, la revisión, la lista y
+    // el paginador. Llega sola (fetch) sin recargar la página; la primera vez, dentro de Historial.cshtml.
+    var m = Model;
+    string Url_(string? rev, int pagina) => Url.Action("Historial", m.Ruta(rev, pagina))!;
+    string? Sel(bool si) => si ? "selected" : null;
+    // La resolución del dictamen en la fila, con su color: negado rojo, escalar ámbar, pagos en verde.
+    string ClaseRes(string? r) => app_ocr_ai_models.Services.Auditoria.FiltroHistorialCasos.Normalizar(r) switch
+    {
+        var x when x.StartsWith("neg") => "is-bad", var x when x.StartsWith("escal") => "is-warn",
+        var x when x.StartsWith("aprob") || x.StartsWith("pago") => "is-ok", _ => "is-muted"
+    };
+    // Las páginas que se muestran: la primera, la última y dos a cada lado de la actual; el resto, «…».
+    var paginas = Enumerable.Range(1, m.Paginas).Where(n => n == 1 || n == m.Paginas || Math.Abs(n - m.Pagina) <= 2).ToList();
+}
+<div data-axh-conteo="@(m.Total == 0 ? "0 casos" : $"Mostrando {m.PrimeraFila}–{m.UltimaFila} de {m.Total} caso{(m.Total == 1 ? "" : "s")}")">
+    <div class="axh-filtros">
+        <div class="axh-grupo" role="group" aria-label="Fecha del caso">
+            <span class="axh-grupo-tit"><i class="fa fa-calendar" aria-hidden="true"></i> Fecha</span>
+            @foreach (var (val, nombre) in new[] { ("", "Todas"), ("hoy", "Hoy"), ("7d", "7 días"), ("30d", "30 días"), ("mes", "Este mes") })
+            {
+                var marcado = val == "" ? m.Periodo == null && m.FechaDesde == null && m.FechaHasta == null : m.Periodo == val;
+                <label class="axh-chip @(marcado ? "is-on" : "")"><input type="radio" name="periodo" value="@val" checked="@marcado" data-axh-periodo /> @nombre</label>
+            }
+            <input type="date" name="desde" value="@(m.Periodo == null ? m.FechaDesde?.ToString("yyyy-MM-dd") : null)" aria-label="Desde" data-axh-rango />
+            <span class="axh-grupo-sep">a</span>
+            <input type="date" name="hasta" value="@(m.Periodo == null ? m.FechaHasta?.ToString("yyyy-MM-dd") : null)" aria-label="Hasta" data-axh-rango />
+        </div>
+        <select name="res" class="axh-sel" aria-label="Resolución del dictamen">
+            <option value="">Toda resolución</option>
+            @foreach (var (clave, nombre, n) in m.Resoluciones)
+            {
+                <option value="@clave" selected="@Sel(m.Resolucion == clave)">@nombre (@n)</option>
+            }
+        </select>
+        @if (m.VeTodos && m.Auditores.Count > 0)
+        {
+            <select name="auditor" class="axh-sel" aria-label="Auditor">
+                <option value="">Todos los auditores</option>
+                @foreach (var (usuario, n) in m.Auditores)
+                {
+                    <option value="@usuario" selected="@Sel(string.Equals(m.Auditor, usuario, StringComparison.OrdinalIgnoreCase))">@usuario (@n)</option>
+                }
+            </select>
+        }
+        <label class="axh-chip is-riesgo @(m.RiesgoAlto ? "is-on" : "")"><input type="checkbox" name="riesgo" value="alto" checked="@m.RiesgoAlto" /> Riesgo alto (@m.NumRiesgoAlto)</label>
+        <label class="axh-chip @(m.SinDocumentos ? "is-on" : "")" title="Casos sin documentos leídos: hay que volver a traerlos"><input type="checkbox" name="sindocs" value="1" checked="@m.SinDocumentos" /> Sin documentos (@m.NumSinDocumentos)</label>
+        <label class="axh-chip @(m.ConFalla ? "is-on" : "")" title="El dictamen se hizo con alguna consulta que falló"><input type="checkbox" name="falla" value="1" checked="@m.ConFalla" /> Falló una consulta (@m.NumConFalla)</label>
+        @if (m.HayFiltros) { <a class="axh-limpiar" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Historial" data-axh-nav>Limpiar filtros</a> }
+    </div>
+    @if (m.Rev != null) { <input type="hidden" name="rev" value="@m.Rev" /> }
+
+    @if (m.HayRevision)
+    {
+        @* En qué va la revisión humana: lo pendiente de revisar se encuentra de un clic (sobre todos los casos). *@
+        <nav class="axh-revfiltro" aria-label="Filtrar por revisión">
+            <a class="@(m.Rev == null ? "is-activo" : "")" href="@Url_(null, 1)" data-axh-nav>Toda revisión (@m.Todos)</a>
+            <a class="@(m.Rev == "sinrevisar" ? "is-activo" : "")" href="@Url_("sinrevisar", 1)" data-axh-nav>Sin revisar (@m.SinRevisar)</a>
+            <a class="@(m.Rev == "faltasup" ? "is-activo" : "")" href="@Url_("faltasup", 1)" data-axh-nav>Falta supervisor (@m.FaltaSupervisor)</a>
+            <a class="@(m.Rev == "discrepa" ? "is-activo" : "")" href="@Url_("discrepa", 1)" data-axh-nav>Con discrepancia (@m.ConDiscrepancia)</a>
+            <a class="@(m.Rev == "revisado" ? "is-activo" : "")" href="@Url_("revisado", 1)" data-axh-nav>Revisados (@m.Revisados)</a>
+        </nav>
+    }
+
+    @if (!m.Casos.Any())
+    {
+        <div class="axh-vacio"><i class="fa fa-inbox"></i> @(m.HayFiltros ? "Ningún caso cumple la búsqueda o los filtros." : "Aún no hay casos auditados.")</div>
+    }
+    else
+    {
+        <div class="axh-lista" id="axhLista">
+            @foreach (var c in m.Casos)
+            {
+                var estRev = c.Revision?.Estado switch
+                {
+                    app_ocr_ai_models.Services.Calidad.EstadoRevision.SinRevisar      => "sinrevisar",
+                    app_ocr_ai_models.Services.Calidad.EstadoRevision.FaltaSupervisor => "faltasup",
+                    app_ocr_ai_models.Services.Calidad.EstadoRevision.Cerrado         => "revisado",
+                    _ => "sindictamen"
+                };
+                <div class="axh-fila" data-st-fila data-rev="@estRev">
+                    <a class="axh-main" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Caso" asp-route-caseCode="@c.CaseCode">
+                        <span class="axh-ico"><i class="fa fa-user"></i></span>
+                        @* El nombre va COMPLETO (hasta dos renglones); el sobre y los datos del caso, debajo y en pequeño. *@
+                        <span class="axh-txt">
+                            <span class="axh-pers" title="@(c.Persona ?? "")">@(c.Persona ?? "—")@if (!string.IsNullOrWhiteSpace(c.PacienteRelacion) && c.PacienteRelacion != "Titular") { <span class="axh-rel">@c.PacienteRelacion</span> }</span>
+                            <span class="axh-sobre">
+                                <b>@(c.NumeroSobre ?? "—")</b>
+                                <span>· @c.Documentos doc(s)</span>
+                                <span>· @app_ocr_ai_models.Services.HoraEcuador.DeUtc(c.StartDate).ToString("dd/MM/yyyy HH:mm")</span>
+                                @if (!string.IsNullOrWhiteSpace(c.CargadoPor))
+                                {
+                                    <span title="Quién cargó el caso">· <i class="fa fa-user-o"></i> @c.CargadoPor</span>
+                                }
+                            </span>
+                        </span>
+                        @if (c.DictamenEnCurso) { <span class="axh-est curso" title="Se está generando ahora en el servidor"><i class="fa fa-spinner fa-spin"></i> Dictamen en curso</span> }
+                        else if (c.TieneAuditoria && !string.IsNullOrWhiteSpace(c.Resolucion))
+                        {
+                            <span class="axh-res @ClaseRes(c.Resolucion)" title="Resolución del dictamen">@(c.Resolucion!.StartsWith("Devol") ? "Devolución" : c.Resolucion)</span>
+                            @if (app_ocr_ai_models.Services.Auditoria.FiltroHistorialCasos.Normalizar(c.Riesgo) == "alto") { <span class="axh-res is-bad is-borde" title="Riesgo legal del dictamen">Riesgo alto</span> }
+                        }
+                        else if (c.TieneAuditoria) { <span class="axh-est ok"><i class="fa fa-check"></i> Dictamen</span> }
+                        else { <span class="axh-est pend">Pendiente</span> }
+                        @if (c.Revision != null)
+                        {
+                            <span class="st-chip axh-rev @c.Revision.Tono" title="Revisión humana del dictamen">@c.Revision.Texto@(c.Revision.Discrepan > 0 ? " · discrepa" : "")</span>
+                        }
+                    </a>
+                    @* Exportar a PDF: el documento completo, solo la resolución o solo el chat. *@
+                    <span class="axh-exp" title="Exportar a PDF">
+                        @if (c.Revision != null)
+                        {
+                            @* Revisar después: abre el caso ya en modo revisión, o la lista de revisiones si ya tiene. *@
+                            if (c.Revision.Revisiones == 0)
+                            {
+                                <a class="axh-exp-btn" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Caso" asp-route-caseCode="@c.CaseCode" asp-route-revisar="true" title="Revisar el dictamen"><i class="fa fa-check-square-o"></i> Revisar</a>
+                            }
+                            else
+                            {
+                                <a class="axh-exp-btn" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Revisiones" asp-route-caseCode="@c.CaseCode" title="Ver las revisiones"><i class="fa fa-list"></i> Revisiones (@c.Revision.Revisiones)</a>
+                            }
+                        }
+                        <a class="axh-exp-btn" target="_blank" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Exportar" asp-route-caseCode="@c.CaseCode" asp-route-que="completo"><i class="fa fa-file-pdf-o"></i> Completo</a>
+                        <a class="axh-exp-btn @(c.TieneAuditoria ? "" : "is-off")" target="_blank" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Exportar" asp-route-caseCode="@c.CaseCode" asp-route-que="resolucion"><i class="fa fa-gavel"></i> Resolución</a>
+                        <a class="axh-exp-btn" target="_blank" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Exportar" asp-route-caseCode="@c.CaseCode" asp-route-que="chat"><i class="fa fa-comments-o"></i> Chat</a>
+                    </span>
+                    <a class="axh-abrir" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Caso" asp-route-caseCode="@c.CaseCode" title="Abrir el caso"><i class="fa fa-angle-right"></i></a>
+                </div>
+            }
+        </div>
+        @if (m.Paginas > 1)
+        {
+            <nav class="axh-pag" aria-label="Páginas">
+                @if (m.Pagina > 1) { <a class="axh-pag-btn" href="@Url_(m.Rev, m.Pagina - 1)" rel="prev" data-axh-nav><i class="fa fa-angle-left" aria-hidden="true"></i> Anterior</a> }
+                else { <span class="axh-pag-btn is-off" aria-disabled="true"><i class="fa fa-angle-left" aria-hidden="true"></i> Anterior</span> }
+                @for (var i = 0; i < paginas.Count; i++)
+                {
+                    if (i > 0 && paginas[i] - paginas[i - 1] > 1) { <span class="axh-pag-hueco" aria-hidden="true">…</span> }
+                    var n = paginas[i];
+                    if (n == m.Pagina) { <span class="axh-pag-num is-actual" aria-current="page">@n</span> }
+                    else { <a class="axh-pag-num" href="@Url_(m.Rev, n)" data-axh-nav>@n</a> }
+                }
+                @if (m.Pagina < m.Paginas) { <a class="axh-pag-btn" href="@Url_(m.Rev, m.Pagina + 1)" rel="next" data-axh-nav>Siguiente <i class="fa fa-angle-right" aria-hidden="true"></i></a> }
+                else { <span class="axh-pag-btn is-off" aria-disabled="true">Siguiente <i class="fa fa-angle-right" aria-hidden="true"></i></span> }
+            </nav>
+        }
+    }
+</div>

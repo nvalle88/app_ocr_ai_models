@@ -21,8 +21,9 @@
    en document se registra después que este y correría más tarde.
 
    Marcas para las vistas:
-   - data-st-nav         el clic navega aunque su onclick haga preventDefault
-                         (el «Volver» que llama a history.back()).
+   - data-st-nav         el clic navega aunque su onclick haga preventDefault.
+   - data-st-volver      el «Volver»: lleva a la pantalla de la que se llegó, con
+                         sus filtros; si no hay de dónde, a su href (ver abajo).
    - data-st-sin-espera  no marcar nunca este elemento ni lo que lleva dentro.
    - data-st-fila        la fila entera se ve «abriendo» al pulsar un enlace suyo.
    - data-st-texto       en un botón de envío: el texto mientras espera
@@ -150,4 +151,37 @@
 
     // Volver con «atrás»: la página sale de la caché tal como se dejó, con el giro.
     window.addEventListener('pageshow', function (e) { if (e.persisted) limpiar(); });
+
+    // ── «Volver» (a[data-st-volver]) ──
+    // No es el «atrás» del navegador: después de entrar, lo anterior es el login, y en el historial cada filtro es una
+    // página más. Cada pantalla recuerda en la pestaña de qué pantalla se llegó (con su dirección completa: filtros y
+    // página) y «Volver» lleva ahí. No cuentan el login ni la misma pantalla con otro filtro; al llegar con un «Volver»
+    // no se recuerda nada nuevo (así historial → caso → volver → volver termina donde empezó, no en el caso). Sin de
+    // dónde, el href del enlace.
+    function prepararVolver() {
+        var enlaces = document.querySelectorAll('a[data-st-volver]');
+        var clave = 'st-volver:' + location.pathname, volviendo = 'st-volviendo';
+        function leer(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
+        function poner(k, v) { try { if (v == null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch (e) { /* sin almacenamiento: queda el href */ } }
+        function sirve(url) {
+            var u;
+            try { u = new URL(url, location.href); } catch (e) { return null; }
+            if (u.origin !== location.origin || /^\/Account\//i.test(u.pathname) || u.pathname === location.pathname) return null;
+            return u.href;
+        }
+        var llegoVolviendo = leer(volviendo) === '1';
+        poner(volviendo, null);
+        if (!enlaces.length) return;
+        var origen = !llegoVolviendo && document.referrer ? sirve(document.referrer) : null;
+        if (origen) poner(clave, origen);
+        var destino = origen || sirve(leer(clave) || '');
+        enlaces.forEach(function (a) {
+            if (destino) a.href = destino;
+            a.addEventListener('click', function (e) {
+                if (e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) poner(volviendo, '1');
+            });
+        });
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', prepararVolver);
+    else prepararVolver();
 })();
