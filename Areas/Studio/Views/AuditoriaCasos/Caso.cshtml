@@ -1818,6 +1818,7 @@
                 anexoUrl: '@anexoDocUrl', anexoNombre: '@anexoNombre',
                 contratoUrl: '@(contratoUrl ?? "")', contratoNombre: '@contratoNombre',
                 revUrl: '@Url.Action("RevisarRespuesta", "AuditoriaCasos", new { area = "Studio" })',
+                docBase: '@docBase',
                 totalUrl: '@Url.Action("TotalPreguntasCaso", "AuditoriaCasos", new { area = "Studio", caseCode = Model.CaseCode })',
                 preguntasUrl: '@Url.Action("PreguntasCaso", "AuditoriaCasos", new { area = "Studio", caseCode = Model.CaseCode })',
                 conversacionUrl: '@Url.Action("ConversacionCaso", "AuditoriaCasos", new { area = "Studio", caseCode = Model.CaseCode })',
@@ -1915,18 +1916,30 @@
                 var cont = document.createElement('div'); cont.className = 'aud-msg-citas';
                 lista.forEach(function (c) {
                     if (!c) return;
-                    var esContrato = (c.fuente || '').toLowerCase() === 'contrato';
-                    var url = esContrato ? CFG.contratoUrl : CFG.anexoUrl;
-                    if (!url) return;
+                    var fuente = (c.fuente || '').toLowerCase();
                     var b = document.createElement('button');
                     b.type = 'button'; b.className = 'aud-fuente js-verfuente';
-                    b.setAttribute('data-url', url);
-                    b.setAttribute('data-nombre', esContrato ? CFG.contratoNombre : CFG.anexoNombre);
+                    if (fuente === 'documento') {
+                        // Un documento del sobre: abre Soportes en su hoja con la frase marcada (como las citas del dictamen).
+                        if (!c.dataFileId) return;
+                        b.className += ' aud-fuente-doc';
+                        b.setAttribute('data-url', CFG.docBase + '&fileId=' + c.dataFileId + '&inline=true');
+                        b.setAttribute('data-nombre', c.archivo || 'Documento');
+                        b.setAttribute('data-file-id', c.dataFileId);
+                    } else {
+                        var esContrato = fuente === 'contrato';
+                        var url = esContrato ? CFG.contratoUrl : CFG.anexoUrl;
+                        if (!url) return;
+                        b.setAttribute('data-url', url);
+                        b.setAttribute('data-nombre', esContrato ? CFG.contratoNombre : CFG.anexoNombre);
+                    }
                     if (c.pagina) b.setAttribute('data-pagina', c.pagina);
                     if (c.textoOrigen) b.setAttribute('data-evid', c.textoOrigen);
-                    b.innerHTML = '<i class="fa fa-search-plus"></i> ' +
-                        (c.etiqueta || 'ver la fuente') +
-                        ' · ' + (esContrato ? 'contrato' : 'anexo') + (c.pagina ? ' · pág. ' + c.pagina : '');
+                    var i = document.createElement('i'); i.className = 'fa fa-search-plus';
+                    b.appendChild(i);
+                    b.appendChild(document.createTextNode(' ' + (c.etiqueta || 'ver la fuente') + ' · ' +
+                        (fuente === 'documento' ? (c.archivo || 'documento') : fuente === 'contrato' ? 'contrato' : 'anexo') +
+                        (c.pagina ? ' · pág. ' + c.pagina : '')));
                     cont.appendChild(b);
                 });
                 // Las citas llegan después de la respuesta: bajar aquí deshacía irALaPregunta.

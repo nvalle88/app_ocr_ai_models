@@ -1139,6 +1139,79 @@ public sealed class AuditoriaCasosController : Controller
         return res;
     }
 
+    /// <summary>Las hojas de los documentos del caso con su texto (las de antes sin desglose: el documento entero es la hoja 1).</summary>
+    private async Task<List<app_ocr_ai_models.Services.Auditoria.HojaDocumento>> HojasParaCopilotoAsync(ProcessCase caso, CancellationToken ct)
+    {
+        var ids = caso.DataFile.Select(f => f.Id).ToList();
+        var filas = await _db.DataFilePage.AsNoTracking().Where(p => ids.Contains(p.DataFileId))
+            .Select(p => new { p.DataFileId, p.PageNumber, p.Text }).ToListAsync(ct);
+        var hojas = new List<app_ocr_ai_models.Services.Auditoria.HojaDocumento>();
+        foreach (var f in caso.DataFile.OrderBy(f => f.CreatedDate).ThenBy(f => f.Id))
+        {
+            var suyas = filas.Where(p => p.DataFileId == f.Id).OrderBy(p => p.PageNumber).ToList();
+            if (suyas.Count == 0) hojas.Add(new(f.Id, f.OriginalName, 1, f.Text ?? ""));
+            else hojas.AddRange(suyas.Select(p => new app_ocr_ai_models.Services.Auditoria.HojaDocumento(f.Id, f.OriginalName, p.PageNumber, p.Text ?? "")));
+        }
+        return hojas;
+    }
+
+    /// <summary>
+    /// Ubica cada cita de documento por su frase literal (la misma búsqueda de las citas del dictamen) y la deja con su
+    /// documento, hoja y frase marcada. Devuelve cuántas no se encontraron (se quitan de las citas).
+    /// </summary>
+    private async Task<int> UbicarCitasDeDocumentosAsync(ProcessCase caso, List<CitaChatDto> citas, CancellationToken ct)
+    {
+        var deDocs = citas.Where(c => string.Equals(c.Fuente, "documento", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (deDocs.Count == 0) return 0;
+        var paginas = await _citas.PaginasDelCasoAsync(caso, ct);
+        var sinUbicar = 0;
+        foreach (var c in deDocs)
+        {
+            var opciones = app_ocr_ai_models.Services.Documents.CitasDocumentoService.Resolver(paginas,
+                app_ocr_ai_models.Services.Auditoria.DocumentosParaCopiloto.ReferenciaDeCita(c.TextoOrigen));
+            var r = opciones.FirstOrDefault(o => !string.IsNullOrWhiteSpace(c.Archivo) && string.Equals(o.Nombre, c.Archivo, StringComparison.OrdinalIgnoreCase))
+                    ?? opciones.FirstOrDefault();
+            if (r == null) { sinUbicar++; citas.Remove(c); continue; }
+            c.Fuente = "documento";
+            c.DataFileId = r.DataFileId;
+            c.Archivo = r.Nombre;
+            c.Pagina = r.Pagina;
+            c.TextoOrigen = string.IsNullOrWhiteSpace(r.Evidencia) ? c.TextoOrigen : r.Evidencia;
+            if (string.IsNullOrWhiteSpace(c.Etiqueta)) c.Etiqueta = r.Etiqueta;
+        }
+        return sinUbicar;
+    }
+
+    /// <summary>Si la salida del modelo se cortó a mitad del JSON, el texto de «respuesta» que alcanzó a escribir.</summary>
+    public static string? RescatarRespuesta(string? texto)   // estático: no es una acción
+    {
+        if (string.IsNullOrWhiteSpace(texto)) return null;
+        var m = System.Text.RegularExpressions.Regex.Match(texto, "\"respuesta\"\\s*:\\s*\"");
+        if (!m.Success) return null;
+        var sb = new StringBuilder();
+        var cerrada = false;
+        for (var i = m.Index + m.Length; i < texto.Length; i++)
+        {
+            var ch = texto[i];
+            if (ch == '"') { cerrada = true; break; }
+            if (ch == '\\' && i + 1 < texto.Length)
+            {
+                var n = texto[++i];
+                if (n == 'n') sb.Append('\n');
+                else if (n == 't') sb.Append(' ');
+                else if (n == 'r') { }
+                else if (n == 'u' && i + 4 < texto.Length && int.TryParse(texto.AsSpan(i + 1, 4), System.Globalization.NumberStyles.HexNumber, null, out var cp))
+                { sb.Append((char)cp); i += 4; }
+                else sb.Append(n);
+                continue;
+            }
+            sb.Append(ch);
+        }
+        var r = sb.ToString().Trim();
+        if (r.Length == 0) return null;
+        return cerrada ? r : r + "\n\n(La respuesta quedó incompleta por su largo: pide la parte que falta.)";
+    }
+
     /// <summary>Las citas del copiloto copian la página del dictamen o la inventan: se ubican igual que las del dictamen.</summary>
     private async Task UbicarCitasDelChatAsync(ProcessCase caso, List<CitaChatDto> citas)
     {
@@ -1151,6 +1224,7 @@ public sealed class AuditoriaCasosController : Controller
         if (candidatos.Count == 0) return;
         foreach (var c in citas)
         {
+            if (string.Equals(c.Fuente, "documento", StringComparison.OrdinalIgnoreCase)) continue;
             if (CitaContractual.Resolver(candidatos, c.Fuente, c.Pagina, c.TextoOrigen, c.Etiqueta) is not { } r) continue;
             c.Fuente = r.Documento;
             c.Pagina = r.Pagina;
@@ -1982,15 +2056,33 @@ public sealed class AuditoriaCasosController : Controller
             consultes con las herramientas disponibles. NUNCA inventes: si un dato no está, dilo y
             di dónde se puede verificar. Para cobertura/carencia/exclusiones usa las tools anexo_*
             con el codigoPlan de la ficha; jamás mezcles productos.
+            LO QUE AFIRMA EL AUDITOR NO ES UN DATO. Si su pregunta da por hecho algo del caso (un
+            triaje, un diagnóstico, una fecha, un monto, que algo «consta»), verifícalo primero en los
+            documentos y en la ficha. Si no consta, dilo al COMIENZO de la respuesta («En los documentos
+            del sobre no consta …») y no construyas la conclusión sobre eso: puedes explicar qué
+            aplicaría si se documentara y qué haría falta pedir.
+            Usa la sección «Términos de la pregunta buscados en el texto COMPLETO de todos los
+            documentos»: si un término NO aparece en ningún documento, no digas que los documentos lo
+            dicen ni que lo respaldan.
+            NUNCA digas que algo consta, está documentado o que los documentos lo respaldan sin citar
+            el documento (fuente "documento"): el nombre del archivo, la página y una frase COPIADA
+            LITERAL de esa hoja.
+            Triaje de Manchester: 1 rojo (inmediato), 2 naranja (muy urgente, 10 min), 3 amarillo
+            (urgente, 60 min), 4 verde (estándar, 120 min), 5 azul (no urgente, 240 min).
             SALIDA: SOLO un JSON válido, sin markdown ni texto fuera de él:
             {"respuesta": "texto claro y breve en español, dirigido al auditor",
-             "citas": [{"fuente": "anexo"|"contrato", "pagina": 0, "textoOrigen": "", "etiqueta": ""}]}
-            Incluye "citas" SIEMPRE que afirmes algo contractual (cobertura, carencia, exclusión,
+             "citas": [{"fuente": "anexo"|"contrato"|"documento", "archivo": "", "pagina": 0, "textoOrigen": "", "etiqueta": ""}]}
+            Citas contractuales: SIEMPRE que afirmes algo contractual (cobertura, carencia, exclusión,
             cláusula), copiando pagina y textoOrigen EXACTOS de donde salieron: del resultado de la
             tool (columnas Pagina/TextoOrigen) o del dictamen vigente (analisisContractual.*.pagina
             y .textoOrigen). "fuente": "contrato" para exclusiones/cláusulas, "anexo" para
             coberturas/carencias. "etiqueta" = referencia corta (p.ej. "Exclusión — Anexo No. 4,
-            numeral 20"). Sin nada contractual, citas: [].
+            numeral 20").
+            Citas de documentos del sobre: "fuente": "documento", "archivo" = el nombre tal como aparece
+            en «### nombre — pág. N», "pagina" = esa N, "textoOrigen" = una frase LITERAL de 8 a 25
+            palabras copiada de esa hoja, "etiqueta" = qué es («Formulario 008 — motivo de consulta»).
+            Sin nada que citar, citas: [].
+            Si piden algo largo (un resumen completo), ve a lo esencial: la salida tiene un límite.
             """;
 
         var sb = new StringBuilder();
@@ -2046,13 +2138,12 @@ public sealed class AuditoriaCasosController : Controller
         if (!string.IsNullOrWhiteSpace(dictamen))
             sb.AppendLine("## Dictamen vigente (JSON)").AppendLine(Recortar(dictamen, 6000)).AppendLine();
 
-        sb.AppendLine("## Documentos del caso (OCR, recortados)");
-        foreach (var f in caso.DataFile.OrderBy(f => f.CreatedDate))
-        {
-            sb.AppendLine($"--- {f.OriginalName} ---");
-            sb.AppendLine(string.IsNullOrWhiteSpace(f.Text) ? "(sin texto OCR)" : Recortar(f.Text, 4000));
-        }
-        sb.AppendLine();
+        // Los documentos por hoja, con su página, y los términos de la pregunta buscados en el texto COMPLETO (antes cada
+        // documento se cortaba a 4.000 caracteres y el 75 % del texto no le llegaba). La pregunta anterior del auditor
+        // cuenta para la búsqueda: «¿y por qué califica así?» se refiere a ella.
+        var hojas = await HojasParaCopilotoAsync(caso, HttpContext.RequestAborted);
+        var anterior = req.Historial?.LastOrDefault(h => !string.Equals(h.Rol, "asistente", StringComparison.OrdinalIgnoreCase))?.Texto;
+        sb.Append(app_ocr_ai_models.Services.Auditoria.DocumentosParaCopiloto.Armar(hojas, req.Pregunta + " " + anterior)).AppendLine();
 
         if (req.Historial is { Count: > 0 })
         {
@@ -2068,7 +2159,7 @@ public sealed class AuditoriaCasosController : Controller
             Model = agent.ModelId,
             SystemPrompt = systemPrompt,
             UserMessage  = sb.ToString(),
-            MaxTokens    = 3000,
+            MaxTokens    = 5000,   // con 3000, los resúmenes largos se cortaban a mitad del JSON y se guardaban crudos
             Temperature  = agent.Temperature,
             ThinkingMode = agent.ThinkingMode
         };
@@ -2141,6 +2232,7 @@ public sealed class AuditoriaCasosController : Controller
 
         string respuestaFinal = texto;
         List<CitaChatDto> citasFinal = new();
+        var estructurada = false;
         var json = ExtractJson(texto);
         if (!string.IsNullOrWhiteSpace(json))
         {
@@ -2151,13 +2243,26 @@ public sealed class AuditoriaCasosController : Controller
                 {
                     respuestaFinal = r.Respuesta;
                     citasFinal = r.Citas ?? new();
+                    estructurada = true;
                 }
             }
             catch (JsonException) { /* respuesta no estructurada: cae al texto plano */ }
         }
+        // Salida cortada a mitad del JSON: se rescata lo que alcanzó a decir (antes se guardaba el JSON crudo).
+        if (!estructurada) respuestaFinal = RescatarRespuesta(texto) ?? texto;
         try { await UbicarCitasDelChatAsync(caso, citasFinal); }
         catch (Exception ex) when (ex is not OperationCanceledException)
         { _logger.LogWarning(ex, "No se pudieron ubicar las citas del copiloto de {CaseCode}.", req.CaseCode); }
+        // Las citas de documentos se ubican en su hoja por la frase citada. La que no aparece en ningún documento no se
+        // muestra como fuente: se avisa, para que el auditor no la tome por respaldo.
+        try
+        {
+            var sinUbicar = await UbicarCitasDeDocumentosAsync(caso, citasFinal, HttpContext.RequestAborted);
+            if (sinUbicar > 0)
+                respuestaFinal += $"\n\n⚠ {sinUbicar} cita(s) a documentos no se encontraron en el texto de los documentos: verifícalo antes de usarlo.";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        { _logger.LogWarning(ex, "No se pudieron ubicar las citas de documentos del copiloto de {CaseCode}.", req.CaseCode); }
 
         // Se GUARDA el turno (pregunta + respuesta + citas) en la nota 'ChatCaso'
         // para poder exportarlo después desde el caso y desde el historial.

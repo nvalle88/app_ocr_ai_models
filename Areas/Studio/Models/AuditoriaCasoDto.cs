@@ -250,10 +250,13 @@ public sealed class RespuestaChatDto
 
 public sealed class CitaChatDto
 {
-    public string? Fuente { get; set; }       // "anexo" | "contrato"
+    public string? Fuente { get; set; }       // "anexo" | "contrato" | "documento"
     public int? Pagina { get; set; }
     public string? TextoOrigen { get; set; }
     public string? Etiqueta { get; set; }
+    /// <summary>Cita de un documento del sobre: cuál (lo ubica el servidor por la frase citada) y su nombre.</summary>
+    public int? DataFileId { get; set; }
+    public string? Archivo { get; set; }
 }
 
 /// <summary>Un turno del chat guardado en la nota 'ChatCaso' (para exportar).</summary>

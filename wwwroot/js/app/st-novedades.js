@@ -222,6 +222,17 @@
         window.addEventListener('scroll', reubicarPronto, true);
         window.addEventListener('resize', reubicarPronto);
         document.addEventListener('keydown', teclas, true);
+        // Lo que la pantalla cambia sola también mueve el foco: los prestadores llegan en segundo plano y su chip
+        // reemplaza al «Verificando…»; un panel que se abre empuja lo de abajo. Lo que cambia la burbuja no cuenta.
+        if (window.MutationObserver) {
+            tour.vigia = new MutationObserver(function (cambios) {
+                for (var k = 0; k < cambios.length; k++) {
+                    var t = cambios[k].target;
+                    if (tour && !tour.burbuja.contains(t) && t !== tour.foco) { reubicarPronto(); return; }
+                }
+            });
+            tour.vigia.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class', 'open', 'aria-expanded'] });
+        }
         ir(0, 1);
     }
 
@@ -376,6 +387,7 @@
         window.removeEventListener('scroll', reubicarPronto, true);
         window.removeEventListener('resize', reubicarPronto);
         document.removeEventListener('keydown', teclas, true);
+        if (tour.vigia) tour.vigia.disconnect();
         tour.foco.remove();
         tour.burbuja.remove();
         var t = tour;

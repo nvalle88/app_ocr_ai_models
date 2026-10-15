@@ -34,7 +34,12 @@
             "el": ".nx-buscar",
             "titulo": "Busca tu primer sobre",
             "texto": "Escribe el número de sobre (NA-…) o la cédula del afiliado. Antes de auditar verás la ficha, el ticket y lo que ya se le pagó.",
-            "practica": { "tipo": "submit", "en": ".nx-buscar", "pide": "Escribe un sobre o una cédula y pulsa Auditar.", "foco": ".nx-buscar input" }
+            "practica": {
+              "tipo": "submit",
+              "en": ".nx-buscar",
+              "pide": "Escribe un sobre o una cédula y pulsa Auditar.",
+              "foco": ".nx-buscar input"
+            }
           }
         ]
       },
@@ -90,19 +95,66 @@
             "el": "#audVisor",
             "esperar": 4000,
             "titulo": "Los documentos del sobre",
-            "texto": "Facturas, documentos clínicos y recetas, ya leídos. Fíltralos por tipo y ábrelos en el visor."
+            "texto": "Facturas, documentos clínicos y recetas, ya leídos. Se abren aquí, sin salir del caso."
           },
           {
-            "el": ".aud-ficha",
+            "el": "#audDocsFiltros",
+            "titulo": "Filtra o busca un documento",
+            "texto": "Por tipo, por nombre o por número de factura. La estrella deja solo los que cita el dictamen. Al final de la lista están el anexo del plan y el contrato."
+          },
+          {
+            "el": ".aud-ficha-pac",
             "esperar": 4000,
-            "titulo": "La ficha del paciente",
-            "texto": "Contrato, carencias, preexistencias y plan. Si el plan no es el que corresponde, lo cambias aquí."
+            "titulo": "Para quién es el reembolso",
+            "texto": "El paciente que dice el sobre. Si no es esa persona, o el sobre no lo dice, elígelo entre los beneficiarios del contrato: nunca se asume el titular."
+          },
+          {
+            "el": ".aud-ficha-chips",
+            "titulo": "Contrato, carencias y preexistencias",
+            "texto": "Si el contrato está vigente, hasta cuándo corre cada carencia y qué preexistencias tiene el paciente. Los que tienen flecha abren su detalle."
+          },
+          {
+            "el": "[data-prest-slot=chip] > *",
+            "esperar": 3000,
+            "titulo": "Los prestadores, verificados",
+            "texto": "Quién facturó y quién atendió, comprobado en el SRI, en nuestra base, en ARCSA y en ACESS. El detalle dice qué respondió cada fuente y abre cada factura en su hoja.",
+            "practica": {
+              "tipo": "click",
+              "en": ".aud-prest-chip",
+              "pide": "Abre el detalle de los prestadores."
+            }
+          },
+          {
+            "el": "[data-hist-slot=chip] > *",
+            "esperar": 3000,
+            "titulo": "Lo que ya se le pagó o negó",
+            "texto": "Las liquidaciones del paciente en Armonix de los últimos 12 meses: las del mismo diagnóstico, las negadas y su motivo. El resumen abre el detalle."
+          },
+          {
+            "el": ".aud-vinc",
+            "titulo": "El anexo con el que se audita",
+            "texto": "El código del plan y su versión, con el anexo y el contrato vinculados al caso: «automático» si lo resolvió Nexus, «elegido por ti» si lo cambiaste. Ábrelos para confirmar coberturas y exclusiones."
+          },
+          {
+            "el": ".aud-vinc-cambiar",
+            "titulo": "¿Plan equivocado? Cámbialo",
+            "texto": "Elige otro plan del mismo producto: queda guardado en el caso como «elegido por ti». Después regenera el dictamen para que lo use."
           },
           {
             "el": "#audDictBody",
             "esperar": 4000,
             "titulo": "El dictamen que propone Nexus",
-            "texto": "Aprobar, pago parcial, negar, devolver o escalar, con el análisis clínico y del contrato. Cada afirmación lleva a la página del documento de donde sale."
+            "texto": "Aprobar, pago parcial, negar, devolver o escalar, con el análisis clínico y del contrato."
+          },
+          {
+            "el": "#audDictBody .js-verfuente",
+            "titulo": "Cada afirmación lleva a su fuente",
+            "texto": "Abre el anexo, el contrato o el documento del sobre en la página de donde sale, con el texto marcado."
+          },
+          {
+            "el": "#audGenBtn",
+            "titulo": "Regenera cuando algo cambie",
+            "texto": "Si cambiaste el paciente o el plan, o el sobre trae documentos nuevos. Tarda un par de minutos y puedes seguir revisando mientras."
           },
           {
             "el": "#audRevision",
@@ -114,7 +166,7 @@
             "el": "#audChatBtn",
             "esperar": 3000,
             "titulo": "Pregúntale al caso",
-            "texto": "Pregunta sobre los documentos, la cobertura o el historial; la respuesta cita de dónde sale."
+            "texto": "Pregunta sobre los documentos, la cobertura o el historial. Lo que afirmes en la pregunta lo comprueba primero en los documentos, y cada respuesta dice de qué hoja sale."
           },
           {
             "el": ".aud-tabs",
@@ -163,6 +215,23 @@
   },
   "novedades": [
     {
+      "id": "caso-copiloto-verifica-2026-10-15",
+      "fecha": "2026-10-15",
+      "titulo": "Caso: el copiloto comprueba lo que le dices",
+      "resumen": "Si en la pregunta afirmas algo (un triaje, un diagnóstico, una fecha), el copiloto primero lo busca en todas las hojas del sobre; si no consta, te lo dice al comienzo. Lo que sí consta lo cita con su documento y su hoja.",
+      "pantalla": "/Studio/AuditoriaCasos/Caso",
+      "ir": null,
+      "irTexto": "Se muestra en el próximo caso que abras.",
+      "pasos": [
+        {
+          "el": "#audChatBtn",
+          "esperar": 3000,
+          "titulo": "Comprueba antes de responder",
+          "texto": "Lee los documentos completos, no solo su comienzo. Si afirmas algo que no está en ninguna hoja, te lo dice antes de contestar; lo que sí consta lo cita con su documento y su hoja."
+        }
+      ]
+    },
+    {
       "id": "caso-chat-memoria-2026-10-15",
       "fecha": "2026-10-15",
       "titulo": "Caso: lo que ya se le preguntó al caso",
@@ -179,7 +248,10 @@
           "esperar": 3000,
           "titulo": "El número dice cuántas preguntas tiene el caso",
           "texto": "Lo que se le preguntó al caso queda guardado, con quién lo preguntó y cómo se calificó cada respuesta.",
-          "practica": { "tipo": "click", "pide": "Abre el chat." }
+          "practica": {
+            "tipo": "click",
+            "pide": "Abre el chat."
+          }
         },
         {
           "el": ".aud-chat-indice",
@@ -207,7 +279,12 @@
           "el": ".axh-filtro",
           "titulo": "Busca por cédula, sobre, contrato o nombre",
           "texto": "La cédula puede ser la del titular o la del paciente, con o sin el cero inicial. La búsqueda empieza cuando pulsas Buscar o Enter.",
-          "practica": { "tipo": "submit", "en": "#axhForm", "pide": "Escribe un apellido o una cédula y pulsa Buscar.", "foco": "#axhFiltro" }
+          "practica": {
+            "tipo": "submit",
+            "en": "#axhForm",
+            "pide": "Escribe un apellido o una cédula y pulsa Buscar.",
+            "foco": "#axhFiltro"
+          }
         },
         {
           "el": ".axh-filtros",
@@ -263,7 +340,10 @@
           "esperar": 9000,
           "titulo": "Abre Liquidaciones",
           "texto": "La pestaña lateral abre el historial del paciente en Armonix sin tapar el dictamen.",
-          "practica": { "tipo": "click", "pide": "Pulsa la pestaña Liquidaciones." }
+          "practica": {
+            "tipo": "click",
+            "pide": "Pulsa la pestaña Liquidaciones."
+          }
         },
         {
           "el": ".hp-tabs",
