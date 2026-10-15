@@ -1327,6 +1327,138 @@ public sealed class AuditoriaCasosController : Controller
         return Json(new { ok = true });
     }
 
+    // ── «Pregúntale al caso»: lo ya conversado, a pedido y en partes livianas ──
+    // El chat es un componente aparte: la página del caso no lee nada de él. Al abrirlo se traen SOLO las preguntas (la base
+    // las saca del JSON con OPENJSON: las respuestas no viajan); al retomar una conversación, solo los turnos de esa.
+
+    // GET /Studio/AuditoriaCasos/TotalPreguntasCaso?caseCode= — solo el número del botón: es lo único que se pide al cargar
+    // la página. La lista y las respuestas se piden cuando el auditor abre el chat o retoma una conversación.
+    [HttpGet]
+    public async Task<IActionResult> TotalPreguntasCaso(Guid caseCode)
+    {
+        { var a = await AccesoAsync(caseCode); if (!a.puede) return SinAcceso(a.dueno); }
+        var total = await _db.Database.SqlQuery<int>($"""
+            SELECT COUNT(*) AS Value
+            FROM (SELECT TOP 1 n.Detail FROM dbo.Notes n WHERE n.CaseCode = {caseCode} AND n.Title = {NoteChatCaso} ORDER BY n.CreatedAt) n
+            CROSS APPLY OPENJSON(n.Detail) j
+            WHERE ISJSON(n.Detail) = 1
+            """).SingleAsync(HttpContext.RequestAborted);
+        return Json(new { total });
+    }
+
+    // GET /Studio/AuditoriaCasos/PreguntasCaso?caseCode= — «Lo que ya se preguntó», agrupado por conversación.
+    [HttpGet]
+    public async Task<IActionResult> PreguntasCaso(Guid caseCode)
+    {
+        { var a = await AccesoAsync(caseCode); if (!a.puede) return SinAcceso(a.dueno); }
+        var filas = await _db.Database.SqlQuery<PreguntaChatFila>($"""
+            SELECT CAST(j.[key] AS int) AS Turno, t.Pregunta, t.Fecha, t.Usuario, t.Nombre, t.Conversacion
+            FROM (SELECT TOP 1 n.Detail FROM dbo.Notes n WHERE n.CaseCode = {caseCode} AND n.Title = {NoteChatCaso} ORDER BY n.CreatedAt) n
+            CROSS APPLY OPENJSON(n.Detail) j
+            CROSS APPLY OPENJSON(j.value) WITH (Pregunta nvarchar(1000) '$.Pregunta', Fecha nvarchar(40) '$.Fecha',
+                Usuario nvarchar(256) '$.Usuario', Nombre nvarchar(256) '$.Nombre', Conversacion nvarchar(80) '$.Conversacion') t
+            WHERE ISJSON(n.Detail) = 1
+            """).ToListAsync(HttpContext.RequestAborted);
+        var yo = app_ocr_ai_models.Services.Seguridad.AccesoCasos.Yo(User);
+        var grupos = AgruparConversaciones(filas.OrderBy(f => f.Turno).ToList());
+        return Json(new
+        {
+            total = filas.Count,
+            conversaciones = grupos.Select(g => new
+            {
+                id = g.Id,
+                fecha = g.Filas[0].Fecha is { } f0 ? FechaChat(f0) : null,
+                preguntas = g.Filas.Select(f => new
+                {
+                    turno = f.Turno, pregunta = f.Pregunta, fecha = f.Fecha is { } fx ? FechaChat(fx) : null,
+                    quien = f.Usuario == null ? null : f.Usuario == yo ? "Tú" : f.Nombre ?? f.Usuario,
+                }),
+            }).Reverse(),   // la más reciente primero
+        });
+    }
+
+    // GET /Studio/AuditoriaCasos/ConversacionCaso?caseCode=&turnos=3,4,5 — los turnos completos de la conversación que se
+    // retoma (pregunta, respuesta, citas) y cómo calificó cada persona sus respuestas.
+    [HttpGet]
+    public async Task<IActionResult> ConversacionCaso(Guid caseCode, string? turnos)
+    {
+        { var a = await AccesoAsync(caseCode); if (!a.puede) return SinAcceso(a.dueno); }
+        var pedidos = (turnos ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(x => int.TryParse(x, out var n) ? n : -1).Where(n => n >= 0).Distinct().Take(60).ToList();
+        if (pedidos.Count == 0) return Json(new { turnos = Array.Empty<object>() });
+        var lista = string.Join(",", pedidos);
+        var ct = HttpContext.RequestAborted;
+        var filas = await _db.Database.SqlQuery<TurnoChatFila>($"""
+            SELECT CAST(j.[key] AS int) AS Turno, t.Pregunta, t.Respuesta, t.Citas, t.Fecha, t.Usuario, t.Nombre
+            FROM (SELECT TOP 1 n.Detail FROM dbo.Notes n WHERE n.CaseCode = {caseCode} AND n.Title = {NoteChatCaso} ORDER BY n.CreatedAt) n
+            CROSS APPLY OPENJSON(n.Detail) j
+            CROSS APPLY OPENJSON(j.value) WITH (Pregunta nvarchar(max) '$.Pregunta', Respuesta nvarchar(max) '$.Respuesta',
+                Citas nvarchar(max) '$.Citas' AS JSON, Fecha nvarchar(40) '$.Fecha', Usuario nvarchar(256) '$.Usuario',
+                Nombre nvarchar(256) '$.Nombre') t
+            WHERE ISJSON(n.Detail) = 1 AND j.[key] IN (SELECT value FROM STRING_SPLIT({lista}, ','))
+            """).ToListAsync(ct);
+        var revs = _calidad == null ? new List<app_ocr_ai_models.Services.Calidad.RevisionRespuesta>()
+            : (await _calidad.RevisionesDeRespuestasAsync(caseCode, ct)).Where(r => pedidos.Contains(r.Turno)).ToList();
+        var yo = app_ocr_ai_models.Services.Seguridad.AccesoCasos.Yo(User);
+        return Json(new
+        {
+            turnos = filas.OrderBy(f => f.Turno).Select(f => new
+            {
+                turno = f.Turno, pregunta = f.Pregunta, respuesta = f.Respuesta,
+                citas = LeerCitas(f.Citas),
+                fecha = f.Fecha is { } fx ? FechaChat(fx) : null,
+                quien = f.Usuario == null ? null : f.Usuario == yo ? "Tú" : f.Nombre ?? f.Usuario,
+                revisiones = revs.Where(r => r.Turno == f.Turno).Select(r => new
+                {
+                    quien = r.Usuario == yo ? "Tú" : r.Nombre ?? r.Usuario, mia = r.Usuario == yo, correcta = r.Correcta,
+                    motivos = r.Correcta ? null : app_ocr_ai_models.Services.Calidad.CatalogoRevision.NombresMotivos(r.Motivos),
+                    comentario = r.Comentario,
+                }),
+            }),
+        });
+    }
+
+    /// <summary>
+    /// Las preguntas en conversaciones. Las nuevas traen su conversación; las de antes (sin ella) se agrupan por sesión:
+    /// seguidas, con menos de 30 minutos entre una y otra. El id de una sesión es «s» + su primer turno, y una pregunta
+    /// que la retoma lo guarda: queda en la misma conversación.
+    /// </summary>
+    private static List<(string Id, List<PreguntaChatFila> Filas)> AgruparConversaciones(List<PreguntaChatFila> filas)
+    {
+        var grupos = new List<(string Id, List<PreguntaChatFila> Filas)>();
+        var porId = new Dictionary<string, List<PreguntaChatFila>>();
+        string? sesion = null; DateTime? anterior = null;
+        foreach (var f in filas)
+        {
+            var cuando = DateTime.TryParse(f.Fecha, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var d) ? d : (DateTime?)null;
+            string id;
+            if (!string.IsNullOrWhiteSpace(f.Conversacion)) { id = f.Conversacion!; sesion = null; }
+            else
+            {
+                if (sesion == null || anterior == null || cuando == null || (cuando.Value - anterior.Value).TotalMinutes > 30) sesion = "s" + f.Turno;
+                id = sesion;
+            }
+            anterior = cuando;
+            if (!porId.TryGetValue(id, out var lista)) { lista = new(); porId[id] = lista; grupos.Add((id, lista)); }
+            lista.Add(f);
+        }
+        return grupos;
+    }
+
+    /// <summary>La fecha ISO (UTC) de un turno, en hora de Ecuador: «2026-10-08T12:34».</summary>
+    private static string? FechaChat(string iso) =>
+        DateTime.TryParse(iso, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var d)
+            ? app_ocr_ai_models.Services.HoraEcuador.DeUtc(d).ToString("yyyy-MM-ddTHH:mm") : null;
+
+    private static List<CitaChatDto> LeerCitas(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return new();
+        try { return JsonSerializer.Deserialize<List<CitaChatDto>>(json, JsonOpts) ?? new(); }
+        catch (JsonException) { return new(); }
+    }
+
     private static List<TurnoChatGuardado> LeerTurnosChat(ProcessCase caso)
     {
         var nc = caso.Notes.FirstOrDefault(n => n.Title == NoteChatCaso);
@@ -2030,7 +2162,7 @@ public sealed class AuditoriaCasosController : Controller
         // Se GUARDA el turno (pregunta + respuesta + citas) en la nota 'ChatCaso'
         // para poder exportarlo después desde el caso y desde el historial.
         int? turno = null;
-        try { turno = await GuardarTurnoChatAsync(caso, req.Pregunta!.Trim(), respuestaFinal, citasFinal); }
+        try { turno = await GuardarTurnoChatAsync(caso, req.Pregunta!.Trim(), respuestaFinal, citasFinal, req.Conversacion); }
         catch (Exception ex) { _logger.LogWarning(ex, "[REQ-046m] No se pudo guardar el turno de chat de {CaseCode}.", req.CaseCode); }
 
         // El turno identifica la respuesta para revisarla («¿es correcta?»).
@@ -2038,7 +2170,7 @@ public sealed class AuditoriaCasosController : Controller
     }
 
     /// <summary>Guarda un turno del chat en la nota 'ChatCaso' (array JSON acumulado). Devuelve su posición.</summary>
-    private async Task<int> GuardarTurnoChatAsync(ProcessCase caso, string pregunta, string respuesta, List<CitaChatDto> citas)
+    private async Task<int> GuardarTurnoChatAsync(ProcessCase caso, string pregunta, string respuesta, List<CitaChatDto> citas, string? conversacion)
     {
         var nota = caso.Notes.FirstOrDefault(n => n.Title == NoteChatCaso);
         List<TurnoChatGuardado> turnos = new();
@@ -2047,7 +2179,12 @@ public sealed class AuditoriaCasosController : Controller
             try { turnos = JsonSerializer.Deserialize<List<TurnoChatGuardado>>(nota.Detail, JsonOpts) ?? new(); }
             catch (JsonException) { turnos = new(); }
         }
-        turnos.Add(new TurnoChatGuardado { Pregunta = pregunta, Respuesta = respuesta, Citas = citas, Fecha = DateTime.UtcNow });
+        turnos.Add(new TurnoChatGuardado
+        {
+            Pregunta = pregunta, Respuesta = respuesta, Citas = citas, Fecha = DateTime.UtcNow,
+            Usuario = app_ocr_ai_models.Services.Seguridad.AccesoCasos.Yo(User), Nombre = MiNombre(),
+            Conversacion = string.IsNullOrWhiteSpace(conversacion) ? null : conversacion.Trim()[..Math.Min(conversacion.Trim().Length, 40)],
+        });
         var payload = JsonSerializer.Serialize(turnos);
         if (nota != null) nota.Detail = payload;
         else _db.Note.Add(new Note

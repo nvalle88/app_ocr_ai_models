@@ -202,6 +202,8 @@
                 foreach (var t in Model.Chat)
                 {
                     <div class="qa">
+                        @* Quién preguntó y cuándo (las preguntas de antes del 14-oct-2026 no guardan quién). *@
+                        <div class="vacio">@(t.Nombre ?? t.Usuario ?? "Pregunta") · @app_ocr_ai_models.Services.HoraEcuador.DeUtc(t.Fecha).ToString("dd/MM/yyyy HH:mm")</div>
                         <div class="q">P: @t.Pregunta</div>
                         <div class="a">@t.Respuesta
                         @if (t.Citas != null && t.Citas.Any())

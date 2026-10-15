@@ -98,6 +98,15 @@
     </nav>
 
     <div class="pull-right" style="margin-left:auto; display:flex; align-items:center; gap:10px">
+        @if (User.Identity?.IsAuthenticated == true)
+        {
+            @* Ayuda: primeros pasos para quien llega y novedades para quien ya usa Nexus. El número es lo que este usuario
+               tiene por ver (st-novedades.js; catálogo en wwwroot/novedades.json). *@
+            <button type="button" class="nx-novedades" id="nxNovedades" hidden aria-haspopup="dialog" aria-expanded="false" aria-controls="nxNovedadesPanel"
+                    data-usuario="@User.Identity?.Name" data-catalogo="@Url.Content("~/novedades.json")">
+                <i class="fa fa-question-circle" aria-hidden="true"></i> <span class="nx-novedades-texto">Ayuda</span> <span class="nx-novedades-punto" hidden></span>
+            </button>
+        }
         @if (Menu.Encendido && !string.IsNullOrWhiteSpace(quien))
         {
             <span class="nx-quien" title="@User.Identity?.Name"><i class="fa fa-user-circle-o"></i> @quien</span>

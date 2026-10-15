@@ -1,0 +1,306 @@
+{
+  "_nota": "Novedades de Nexus. Cada una: en qué pantalla está (ruta sin parámetros), y los pasos del recorrido: el elemento real a resaltar (selector CSS), qué decir y, si es de práctica, qué tiene que hacer la persona para seguir (click, submit o change sobre 'en'). Un paso cuyo elemento no aparece se salta: así respeta los roles sin decir nada. 'ir': adónde llevar al pulsar «Muéstrame» (null = se muestra la próxima vez que se entre a esa pantalla, con 'irTexto' explicándolo). La novedad viaja en el mismo commit que el cambio.",
+  "primerosPasos": {
+    "_nota": "Para quien entra por primera vez: una bienvenida y un capítulo por pantalla, que se ofrece cuando la persona llega a esa pantalla trabajando (el del caso, al abrir su primer caso). Quien elige «Empezar» no ve como nuevas las novedades de hoy: ya forman parte de lo que aprende.",
+    "bienvenida": {
+      "titulo": "Te damos la bienvenida a Nexus",
+      "texto": "Aquí auditas los sobres de reembolso: buscas el sobre, Nexus junta la ficha del paciente, los documentos y lo que Armonix ya le pagó, y te propone un dictamen que tú revisas y decides.",
+      "nota": "Cada parte se muestra en su pantalla, mientras trabajas. Las retomas cuando quieras en Ayuda, arriba a la derecha."
+    },
+    "capitulos": [
+      {
+        "id": "pp-inicio",
+        "titulo": "Empieza por el sobre",
+        "donde": "En el inicio",
+        "pantalla": "/",
+        "ir": "/",
+        "pasos": [
+          {
+            "el": ".nx-pasos",
+            "titulo": "Así se audita en Nexus",
+            "texto": "Buscas el sobre, Nexus lee los documentos y arma el contexto, y tú revisas el dictamen que propone. La decisión siempre es tuya."
+          },
+          {
+            "el": ".nx-casos",
+            "titulo": "Tus casos recientes",
+            "texto": "Retoma un caso donde lo dejaste. Solo ves los tuyos, salvo que supervises."
+          },
+          {
+            "el": "a[href$='/Studio/AuditoriaCasos/Historial']",
+            "titulo": "Todos tus casos, en el historial",
+            "texto": "Búscalos por cédula, sobre o nombre, y filtra lo que falta revisar."
+          },
+          {
+            "el": ".nx-buscar",
+            "titulo": "Busca tu primer sobre",
+            "texto": "Escribe el número de sobre (NA-…) o la cédula del afiliado. Antes de auditar verás la ficha, el ticket y lo que ya se le pagó.",
+            "practica": { "tipo": "submit", "en": ".nx-buscar", "pide": "Escribe un sobre o una cédula y pulsa Auditar.", "foco": ".nx-buscar input" }
+          }
+        ]
+      },
+      {
+        "id": "pp-buscar",
+        "titulo": "Mira el sobre antes de auditar",
+        "donde": "Al buscar un sobre",
+        "pantalla": "/Studio/AuditoriaCasos/Buscar",
+        "ir": null,
+        "irTexto": "Se muestra cuando busques tu primer sobre.",
+        "pasos": [
+          {
+            "el": ".axc-res-top",
+            "esperar": 4000,
+            "titulo": "El sobre y en qué va",
+            "texto": "Número, producto, región y contrato, y el estado del trámite en Armonix."
+          },
+          {
+            "el": ".axc-res-body",
+            "esperar": 4000,
+            "titulo": "La ficha del paciente",
+            "texto": "Si el contrato está vigente, las carencias, las preexistencias y el plan, resueltos de la base. No hace falta abrir Armonix."
+          },
+          {
+            "el": ".axc-zd-cont",
+            "esperar": 6000,
+            "titulo": "El ticket de Zendesk",
+            "texto": "Lo que escribió el afiliado y lo que se le respondió, con los adjuntos."
+          },
+          {
+            "el": ".axc-hist",
+            "esperar": 6000,
+            "titulo": "Lo que ya se le pagó o negó",
+            "texto": "Las liquidaciones del paciente en 12 meses: mismo diagnóstico, negativas y su motivo."
+          },
+          {
+            "el": ".axc-res-cta",
+            "esperar": 4000,
+            "titulo": "Audita el sobre",
+            "texto": "Nexus trae los documentos, los lee y prepara el dictamen en un par de minutos. Si el sobre ya fue auditado, abre su caso."
+          }
+        ]
+      },
+      {
+        "id": "pp-caso",
+        "titulo": "Revisa el caso y decide",
+        "donde": "En el caso",
+        "pantalla": "/Studio/AuditoriaCasos/Caso",
+        "ir": null,
+        "irTexto": "Se muestra cuando abras tu primer caso.",
+        "pasos": [
+          {
+            "el": "#audVisor",
+            "esperar": 4000,
+            "titulo": "Los documentos del sobre",
+            "texto": "Facturas, documentos clínicos y recetas, ya leídos. Fíltralos por tipo y ábrelos en el visor."
+          },
+          {
+            "el": ".aud-ficha",
+            "esperar": 4000,
+            "titulo": "La ficha del paciente",
+            "texto": "Contrato, carencias, preexistencias y plan. Si el plan no es el que corresponde, lo cambias aquí."
+          },
+          {
+            "el": "#audDictBody",
+            "esperar": 4000,
+            "titulo": "El dictamen que propone Nexus",
+            "texto": "Aprobar, pago parcial, negar, devolver o escalar, con el análisis clínico y del contrato. Cada afirmación lleva a la página del documento de donde sale."
+          },
+          {
+            "el": "#audRevision",
+            "esperar": 3000,
+            "titulo": "Tú decides",
+            "texto": "Revisa el dictamen: confírmalo o corrígelo. Lo negado o de riesgo alto necesita además el visto bueno del supervisor."
+          },
+          {
+            "el": "#audChatBtn",
+            "esperar": 3000,
+            "titulo": "Pregúntale al caso",
+            "texto": "Pregunta sobre los documentos, la cobertura o el historial; la respuesta cita de dónde sale."
+          },
+          {
+            "el": ".aud-tabs",
+            "esperar": 3000,
+            "titulo": "Zendesk y Liquidaciones, a un lado",
+            "texto": "Las pestañas laterales los abren sin tapar el dictamen."
+          },
+          {
+            "el": "a[href*='/Exportar']",
+            "esperar": 2000,
+            "titulo": "Lleva el caso a PDF",
+            "texto": "La resolución y el chat en un documento para imprimir o adjuntar."
+          }
+        ]
+      },
+      {
+        "id": "pp-historial",
+        "titulo": "Encuentra tus casos",
+        "donde": "En el historial",
+        "pantalla": "/Studio/AuditoriaCasos/Historial",
+        "ir": "/Studio/AuditoriaCasos/Historial",
+        "pasos": [
+          {
+            "el": ".axh-filtro",
+            "titulo": "Busca por cédula, sobre, contrato o nombre",
+            "texto": "La cédula puede ser la del titular o la del paciente, con o sin el cero inicial. La búsqueda empieza cuando pulsas Buscar o Enter."
+          },
+          {
+            "el": ".axh-filtros",
+            "titulo": "Filtra",
+            "texto": "Fecha, resolución, riesgo alto, casos sin documentos o con una consulta que falló. El número de cada opción dice cuántos quedarían."
+          },
+          {
+            "el": ".axh-revfiltro",
+            "titulo": "Lo que falta revisar",
+            "texto": "Sin revisar, falta el visto bueno del supervisor, con discrepancia o ya revisados."
+          },
+          {
+            "el": ".axh-exp:has(a[href*='revisar=true'])",
+            "titulo": "Revisa o exporta desde la lista",
+            "texto": "Revisar abre el caso listo para revisar. Completo, Resolución y Chat sacan el PDF de todo el caso, solo de la resolución o solo de las preguntas que se le hicieron."
+          }
+        ]
+      }
+    ]
+  },
+  "novedades": [
+    {
+      "id": "caso-chat-memoria-2026-10-15",
+      "fecha": "2026-10-15",
+      "titulo": "Caso: lo que ya se le preguntó al caso",
+      "resumen": "El chat guarda lo que se le preguntó a cada caso y quién lo preguntó. Puedes retomar una conversación anterior o empezar una nueva, que no arrastra lo de antes.",
+      "pantalla": "/Studio/AuditoriaCasos/Caso",
+      "ir": null,
+      "irTexto": "Se muestra en el próximo caso que abras con preguntas al chat.",
+      "requiere": "#audChatBtn .aud-chat-n",
+      "requiereEsperar": 6000,
+      "requiereTexto": "A este caso todavía no se le ha preguntado nada en el chat.",
+      "pasos": [
+        {
+          "el": "#audChatBtn",
+          "esperar": 3000,
+          "titulo": "El número dice cuántas preguntas tiene el caso",
+          "texto": "Lo que se le preguntó al caso queda guardado, con quién lo preguntó y cómo se calificó cada respuesta.",
+          "practica": { "tipo": "click", "pide": "Abre el chat." }
+        },
+        {
+          "el": ".aud-chat-indice",
+          "esperar": 4000,
+          "titulo": "Lo que ya se preguntó",
+          "texto": "Toca una pregunta para retomar esa conversación: vuelven sus respuestas y lo que preguntes sigue ese hilo."
+        },
+        {
+          "el": "#audChatForm",
+          "esperar": 2000,
+          "titulo": "Lo nuevo empieza limpio",
+          "texto": "Si escribes aquí sin retomar nada, es una conversación nueva: el copiloto no tiene en cuenta lo que se habló antes."
+        }
+      ]
+    },
+    {
+      "id": "historial-2026-10-14",
+      "fecha": "2026-10-14",
+      "titulo": "Historial: busca por cédula y filtra todos los casos",
+      "resumen": "Busca por la cédula del titular o del paciente, el sobre, el contrato o un nombre; filtra por fecha, resolución, riesgo y revisión, y recorre todos los casos página por página.",
+      "pantalla": "/Studio/AuditoriaCasos/Historial",
+      "ir": "/Studio/AuditoriaCasos/Historial",
+      "pasos": [
+        {
+          "el": ".axh-filtro",
+          "titulo": "Busca por cédula, sobre, contrato o nombre",
+          "texto": "La cédula puede ser la del titular o la del paciente, con o sin el cero inicial. La búsqueda empieza cuando pulsas Buscar o Enter.",
+          "practica": { "tipo": "submit", "en": "#axhForm", "pide": "Escribe un apellido o una cédula y pulsa Buscar.", "foco": "#axhFiltro" }
+        },
+        {
+          "el": ".axh-filtros",
+          "titulo": "Filtra sin perder tu búsqueda",
+          "texto": "Fecha, resolución, riesgo alto, casos sin documentos o con una consulta que falló. El número junto a cada opción dice cuántos casos quedarían al elegirla."
+        },
+        {
+          "el": "select[name=auditor]",
+          "titulo": "Los casos de cada auditor",
+          "texto": "Como supervisor ves los casos de todos; aquí eliges los de una persona."
+        },
+        {
+          "el": ".axh-revfiltro",
+          "titulo": "Lo pendiente de revisar, a un clic",
+          "texto": "Sin revisar, falta el visto bueno del supervisor, con discrepancia o ya revisados."
+        },
+        {
+          "el": ".axh-exp:has(a[href*='revisar=true'])",
+          "titulo": "Revisa o exporta sin abrir el caso",
+          "texto": "Revisar abre el caso listo para revisar el dictamen. Completo, Resolución y Chat sacan el PDF de lo que necesitas: todo el caso, solo la resolución o solo las preguntas que se le hicieron."
+        },
+        {
+          "el": ".axh-pag",
+          "titulo": "Todos los casos, de 25 en 25",
+          "texto": "El historial ya no se corta en los más recientes: pasa de página sin que la pantalla se recargue."
+        },
+        {
+          "el": "a[data-st-volver]",
+          "titulo": "Volver te lleva a donde estabas",
+          "texto": "Regresa a la pantalla de la que llegaste, aunque hayas cambiado filtros. Desde un caso, vuelve al historial con tus filtros puestos."
+        }
+      ]
+    },
+    {
+      "id": "caso-liquidaciones-2026-10-13",
+      "fecha": "2026-10-13",
+      "titulo": "Caso: las liquidaciones del paciente de los últimos 12 meses",
+      "resumen": "Lo que Armonix ya pagó o negó al paciente —con el mismo diagnóstico, lo negado y su motivo— con la liquidación, el ticket de Zendesk y Armonix web a un clic.",
+      "pantalla": "/Studio/AuditoriaCasos/Caso",
+      "ir": null,
+      "irTexto": "Se muestra en el próximo caso que abras.",
+      "requiere": ".aud-reopen-hist",
+      "requiereTexto": "Este paciente no tiene atenciones en los últimos 12 meses, así que no hay liquidaciones que enseñarte.",
+      "pasos": [
+        {
+          "el": "[data-hist-slot=chip]",
+          "esperar": 9000,
+          "titulo": "El resumen, junto a la ficha",
+          "texto": "Cuántas atenciones tuvo el paciente en 12 meses y si alguna se negó."
+        },
+        {
+          "el": ".aud-reopen-hist",
+          "esperar": 9000,
+          "titulo": "Abre Liquidaciones",
+          "texto": "La pestaña lateral abre el historial del paciente en Armonix sin tapar el dictamen.",
+          "practica": { "tipo": "click", "pide": "Pulsa la pestaña Liquidaciones." }
+        },
+        {
+          "el": ".hp-tabs",
+          "esperar": 4000,
+          "titulo": "Mismo diagnóstico, lo negado, todas y este sobre",
+          "texto": "Cada atención trae su liquidación en el visor, el ticket de Zendesk y el enlace a Armonix web, que se abren en otra pestaña."
+        },
+        {
+          "el": ".hp-filtros",
+          "esperar": 2000,
+          "titulo": "Busca y filtra dentro del historial",
+          "texto": "Escribe un prestador, una factura o un diagnóstico; elige reembolso o red, solo lo negado, un prestador o el período."
+        }
+      ]
+    },
+    {
+      "id": "buscar-zendesk-liquidaciones-2026-10-13",
+      "fecha": "2026-10-13",
+      "titulo": "Buscar: el ticket y las liquidaciones lado a lado",
+      "resumen": "Al buscar un sobre ves el ticket de Zendesk a la izquierda y las liquidaciones del paciente a la derecha, antes de auditar.",
+      "pantalla": "/Studio/AuditoriaCasos/Buscar",
+      "ir": null,
+      "irTexto": "Se muestra la próxima vez que busques un sobre.",
+      "pasos": [
+        {
+          "el": ".axc-zd-cont",
+          "esperar": 6000,
+          "titulo": "El ticket de Zendesk",
+          "texto": "Los comentarios y adjuntos del ticket del sobre, sin salir de Nexus."
+        },
+        {
+          "el": ".axc-hist",
+          "esperar": 6000,
+          "titulo": "Las liquidaciones del paciente",
+          "texto": "Lo que Armonix pagó o negó en 12 meses, para auditar con el contexto completo."
+        }
+      ]
+    }
+  ]
+}

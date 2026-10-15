@@ -233,6 +233,21 @@ public sealed class CalidadDictamenService
 
     // ── Respuestas del copiloto ────────────────────────────────────────────
 
+    /// <summary>Cómo calificó cada persona las respuestas del copiloto de un caso (para mostrarlas en la conversación).</summary>
+    public async Task<List<RevisionRespuesta>> RevisionesDeRespuestasAsync(Guid caseCode, CancellationToken ct = default)
+    {
+        try
+        {
+            return await _db.RevisionRespuesta.AsNoTracking().Where(r => r.CaseCode == caseCode)
+                .OrderBy(r => r.FechaHora).ToListAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _log.LogWarning(ex, "[Calidad] No se pudieron leer las revisiones de respuestas de {CaseCode}.", caseCode);
+            return new();
+        }
+    }
+
     public async Task<RevisionRespuesta> GuardarRespuestaAsync(Guid caseCode, int turno, string usuario, string? nombre,
         string? pregunta, string? respuesta, bool correcta, IReadOnlyList<string>? motivos, string? comentario)
     {

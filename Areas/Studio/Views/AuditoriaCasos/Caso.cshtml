@@ -779,9 +779,16 @@
     <i class="fa fa-comments"></i> Pregúntale al caso
 </button>
 <div class="aud-chat" id="audChat" aria-hidden="true">
+    @* La esquina de arriba a la izquierda cambia el tamaño (el chat está anclado abajo a la derecha). Sin aria-hidden: en
+       Nexus [aria-hidden=true] no recibe clics. *@
+    <span class="aud-chat-asa" id="audChatAsa" title="Arrastra para cambiar el tamaño del chat"></span>
     <div class="aud-chat-head">
         <span><i class="fa fa-comments"></i> Pregúntale al caso <small>@Model.NumeroSobre</small></span>
-        <button type="button" id="audChatCerrar" title="Cerrar"><i class="fa fa-times"></i></button>
+        <span class="aud-chat-head-acc">
+            <button type="button" id="audChatNueva" class="aud-chat-nueva" hidden aria-label="Nueva conversación" title="Nueva conversación: lo conversado no se le pasa al copiloto"><i class="fa fa-plus" aria-hidden="true"></i> Nueva</button>
+            <button type="button" id="audChatGrande" class="aud-chat-tam" title="Agrandar el chat" aria-pressed="false"><i class="fa fa-expand" aria-hidden="true"></i></button>
+            <button type="button" id="audChatCerrar" title="Cerrar"><i class="fa fa-times"></i></button>
+        </span>
     </div>
     <div class="aud-chat-msgs" id="audChatMsgs">
         <div class="aud-chat-hola">
@@ -1053,6 +1060,13 @@
                     box-shadow:0 28px 60px -18px rgba(0,26,77,.45); display:none; flex-direction:column; overflow:hidden; }
         /* El template trae [aria-hidden="true"]{pointer-events:none}: abierto, el panel DEBE recibir clics. */
         .aud-chat.is-abierto { display:flex; pointer-events:auto; }
+        /* Más grande, si el auditor lo quiere: el botón de la cabecera o la esquina de arriba a la izquierda. */
+        .aud-chat.is-grande { width:min(820px, calc(100vw - 40px)); height:calc(100vh - 80px); }
+        .aud-chat.is-redimensionando { user-select:none; }
+        .aud-chat-asa { position:absolute; left:0; top:0; z-index:2; width:16px; height:16px; cursor:nwse-resize; touch-action:none; pointer-events:auto;
+                        border-top-left-radius:16px;
+                        background:linear-gradient(135deg, rgba(255,255,255,.7) 0 2px, transparent 2px 5px, rgba(255,255,255,.7) 5px 7px, transparent 7px); }
+        .aud-chat-head .aud-chat-tam { font-size:14px; }
 
         /* Atención en Zendesk: estilos en ~/css/app/auditoria-zendesk.css (compartidos con la búsqueda). */
         /* Paciente por identificar (ámbar) / no beneficiario (rojo) + selectores de paciente */
@@ -1073,7 +1087,7 @@
         .aud-chat-sug button { text-align:left; background:#fff; border:1px solid #d7dce3; border-radius:10px;
                                padding:8px 12px; font-size:12.5px; color:#33507d; cursor:pointer; }
         .aud-chat-sug button:hover { border-color:#0057c8; background:#eaf0fb; }
-        .aud-msg { max-width:88%; margin-bottom:10px; border-radius:12px; padding:9px 12px; font-size:13px; line-height:1.55; }
+        .aud-msg { max-width:88%; margin-bottom:10px; border-radius:12px; padding:9px 12px; font-size:13px; line-height:1.55; overflow-wrap:anywhere; }
         .aud-msg.de-auditor { margin-left:auto; background:#002F87; color:#fff; border-bottom-right-radius:4px; }
         .aud-msg.de-copiloto { margin-right:auto; background:#fff; border:1px solid #e6e9ee; color:#1f2733; border-bottom-left-radius:4px; white-space:pre-line; }
         .aud-msg .aud-fuente { margin-top:8px; }
@@ -1089,6 +1103,31 @@
         .aud-chat-input button { flex:0 0 44px; height:40px; border:0; border-radius:10px; background:#002F87; color:#fff;
                                  font-size:14px; cursor:pointer; }
         .aud-chat-input button:disabled { opacity:.5; }
+        /* La conversación que ya tuvo el caso */
+        .aud-chat-n { min-width:20px; height:20px; padding:0 6px; border-radius:10px; background:#E0A200; color:#1F2A33; font-size:11px; font-weight:800; line-height:20px; text-align:center; }
+        .aud-chat-cargando { font-size:12.5px; color:#5b6472; padding:8px 4px; }
+        .aud-chat-indice { background:#fff; border:1px solid #e6e9ee; border-radius:10px; margin-bottom:12px; font-size:12.5px; }
+        .aud-chat-indice summary { cursor:pointer; padding:8px 12px; font-weight:700; color:#002F87; }
+        .aud-chat-indice { margin-top:12px; }
+        .aud-chat-indice-nota { margin:0 12px 6px; font-size:11.5px; color:#5b6472; line-height:1.45; }
+        .aud-chat-indice ol { margin:0; padding:0 12px 10px 30px; }
+        .aud-chat-indice li { margin:3px 0; }
+        .aud-chat-indice li button { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; width:100%;
+                                     border:0; background:none; padding:1px 0; text-align:left; color:#1f2733; cursor:pointer; font-size:12.5px; line-height:1.4; }
+        .aud-chat-indice li button:hover { color:#002F87; text-decoration:underline; }
+        .aud-chat-head-acc { display:inline-flex; align-items:center; gap:10px; }
+        .aud-chat-head .aud-chat-nueva { border:1px solid rgba(159,192,255,.6); border-radius:8px; padding:3px 9px; font-size:12px; font-weight:700; color:#fff; }
+        .aud-chat-head .aud-chat-nueva:hover { background:rgba(255,255,255,.12); color:#fff; }
+        .aud-chat-head .aud-chat-nueva[hidden] { display:none; }
+        .aud-chat-retomada { margin-bottom:10px; padding:7px 10px; border-radius:8px; background:#FFF6E5; color:#1F2A33; font-size:12px; line-height:1.45; }
+        .aud-chat-retomada .fa { color:#936B00; }
+        .aud-msg-quien { text-align:right; font-size:11px; color:#8a93a2; margin:6px 2px 3px; }
+        .aud-msg.de-auditor { transition:box-shadow .2s; }
+        .aud-msg.de-auditor.is-resaltada { box-shadow:0 0 0 3px #E0A200; }
+        .aud-msg-otros { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; font-size:11.5px; white-space:normal; }
+        .aud-msg-otros span { border-radius:999px; padding:2px 8px; background:#f1f4f8; color:#5b6472; }
+        .aud-msg-otros span.is-ok { background:#EAF5EB; color:#1A7F37; }
+        .aud-msg-otros span.is-mal { background:#FDECEA; color:#D42118; }
 
         .aud-visor.aud-panel { display:flex; flex-direction:column; }
         .aud-visor-host { flex:1 1 auto; min-height:0; min-width:0; background:#f6f7f9; border-radius:0 0 10px 0; overflow:hidden; }
@@ -1779,6 +1818,9 @@
                 anexoUrl: '@anexoDocUrl', anexoNombre: '@anexoNombre',
                 contratoUrl: '@(contratoUrl ?? "")', contratoNombre: '@contratoNombre',
                 revUrl: '@Url.Action("RevisarRespuesta", "AuditoriaCasos", new { area = "Studio" })',
+                totalUrl: '@Url.Action("TotalPreguntasCaso", "AuditoriaCasos", new { area = "Studio", caseCode = Model.CaseCode })',
+                preguntasUrl: '@Url.Action("PreguntasCaso", "AuditoriaCasos", new { area = "Studio", caseCode = Model.CaseCode })',
+                conversacionUrl: '@Url.Action("ConversacionCaso", "AuditoriaCasos", new { area = "Studio", caseCode = Model.CaseCode })',
                 motivos: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(app_ocr_ai_models.Services.Calidad.CatalogoRevision.MotivosRespuesta.Select(m => new { c = m.Codigo, n = m.Nombre, g = app_ocr_ai_models.Services.Calidad.CatalogoRevision.GrupoDe(m.Codigo), b = app_ocr_ai_models.Services.Calidad.CatalogoRevision.PalabrasDe(m.Codigo) })))
             };
             var btn = document.getElementById('audChatBtn'), panel = document.getElementById('audChat');
@@ -1791,13 +1833,60 @@
             btn.addEventListener('click', function () {
                 panel.classList.add('is-abierto'); panel.setAttribute('aria-hidden', 'false');
                 btn.classList.add('is-oculto'); txt.focus();
+                mostrarPrevias();
             });
             cerrar.addEventListener('click', function () {
                 panel.classList.remove('is-abierto'); panel.setAttribute('aria-hidden', 'true');
                 btn.classList.remove('is-oculto');
             });
-            if (sug) sug.addEventListener('click', function (e) {
-                var b = e.target.closest('button'); if (!b) return;
+
+            // ── El tamaño del chat: «Agrandar» o arrastrar la esquina. Se recuerda en este navegador. ──
+            (function () {
+                var tam = document.getElementById('audChatGrande'), asa = document.getElementById('audChatAsa'), CLAVE = 'audChatTam';
+                if (!tam || !asa) return;
+                // t: null (normal), 'grande', o {w, h} (lo que dejó arrastrando).
+                function aplicar(t) {
+                    var medida = t && typeof t === 'object';
+                    panel.classList.toggle('is-grande', t === 'grande');
+                    panel.style.width = medida ? t.w + 'px' : '';
+                    panel.style.height = medida ? t.h + 'px' : '';
+                    var grande = t === 'grande' || medida;
+                    tam.setAttribute('aria-pressed', grande ? 'true' : 'false');
+                    tam.title = grande ? 'Volver al tamaño normal' : 'Agrandar el chat';
+                    tam.querySelector('i').className = 'fa ' + (grande ? 'fa-compress' : 'fa-expand');
+                }
+                function guardar(t) { try { if (t) localStorage.setItem(CLAVE, JSON.stringify(t)); else localStorage.removeItem(CLAVE); } catch (e) { /* sin almacenamiento */ } }
+                try { var g = localStorage.getItem(CLAVE); if (g) aplicar(JSON.parse(g)); } catch (e) { /* sin almacenamiento */ }
+                tam.addEventListener('click', function () {
+                    var t = panel.classList.contains('is-grande') || panel.style.width ? null : 'grande';
+                    aplicar(t); guardar(t);
+                });
+                // Anclado abajo a la derecha: arrastrar la esquina hacia la izquierda lo ensancha, hacia arriba lo alarga.
+                asa.addEventListener('pointerdown', function (e) {
+                    e.preventDefault();
+                    var r = panel.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY, w0 = r.width, h0 = r.height;
+                    asa.setPointerCapture(e.pointerId);
+                    panel.classList.add('is-redimensionando');
+                    function mover(ev) {
+                        panel.classList.remove('is-grande');
+                        panel.style.width = Math.max(340, Math.min(window.innerWidth - 40, w0 + (x0 - ev.clientX))) + 'px';
+                        panel.style.height = Math.max(360, Math.min(window.innerHeight - 40, h0 + (y0 - ev.clientY))) + 'px';
+                    }
+                    function soltar() {
+                        asa.removeEventListener('pointermove', mover);
+                        asa.removeEventListener('pointerup', soltar);
+                        asa.removeEventListener('pointercancel', soltar);
+                        panel.classList.remove('is-redimensionando');
+                        var f = panel.getBoundingClientRect(), t = { w: Math.round(f.width), h: Math.round(f.height) };
+                        aplicar(t); guardar(t);
+                    }
+                    asa.addEventListener('pointermove', mover);
+                    asa.addEventListener('pointerup', soltar);
+                    asa.addEventListener('pointercancel', soltar);
+                });
+            })();
+            msgs.addEventListener('click', function (e) {
+                var b = e.target.closest && e.target.closest('#audChatSug button'); if (!b) return;
                 txt.value = b.textContent.trim(); form.dispatchEvent(new Event('submit', { cancelable: true }));
             });
 
@@ -1821,7 +1910,7 @@
                 if (rol === 'auditor') msgs.scrollTop = msgs.scrollHeight; else irALaPregunta();
                 return d;
             }
-            function citas(burb, lista) {
+            function citas(burb, lista, quieto) {
                 if (!lista || !lista.length) return;
                 var cont = document.createElement('div'); cont.className = 'aud-msg-citas';
                 lista.forEach(function (c) {
@@ -1841,7 +1930,7 @@
                     cont.appendChild(b);
                 });
                 // Las citas llegan después de la respuesta: bajar aquí deshacía irALaPregunta.
-                if (cont.children.length) { burb.appendChild(cont); irALaPregunta(); }
+                if (cont.children.length) { burb.appendChild(cont); if (!quieto) irALaPregunta(); }
             }
 
             // «¿Es correcta?» debajo de cada respuesta: se revisa en el momento (o después, en
@@ -1899,11 +1988,201 @@
                 if (window.StMulti) StMulti.mejorar(box);
             }
 
+            // ── Lo que ya se le preguntó al caso ──
+            // El chat no depende de la página: el número del botón y la lista se piden aparte, y de lo anterior viajan solo
+            // las preguntas. Por defecto la conversación es NUEVA: lo conversado antes no se le pasa al copiloto, así un
+            // análisis nuevo no arrastra lo de otro. Tocar una pregunta anterior RETOMA esa conversación: trae sus respuestas
+            // y lo que se pregunte sigue ese hilo. «Nueva conversación» lo suelta.
+            var MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+            var inicio = msgs.innerHTML;            // el saludo y las sugerencias, para empezar de nuevo
+            var previas = null, pidiendo = null;    // las conversaciones anteriores (solo preguntas), se piden una vez
+            var nueva = document.getElementById('audChatNueva');
+            var conv = nuevaConv();
+            function nuevaConv() { return 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+            function nodo(tag, clase, texto) { var e = document.createElement(tag); if (clase) e.className = clase; if (texto != null) e.textContent = texto; return e; }
+            function dosDig(n) { return (n < 10 ? '0' : '') + n; }
+            function ahoraIso() { var d = new Date(); return d.getFullYear() + '-' + dosDig(d.getMonth() + 1) + '-' + dosDig(d.getDate()) + 'T' + dosDig(d.getHours()) + ':' + dosDig(d.getMinutes()); }
+            function nombreDia(iso) {
+                var d = new Date(iso.slice(0, 10) + 'T00:00:00'), h = new Date(); h.setHours(0, 0, 0, 0);
+                var dias = Math.round((h - d) / 86400000);
+                if (dias === 0) return 'Hoy';
+                if (dias === 1) return 'Ayer';
+                return d.getDate() + ' de ' + MESES[d.getMonth()] + (d.getFullYear() !== h.getFullYear() ? ' de ' + d.getFullYear() : '');
+            }
+            function delDia(iso) { var n = nombreDia(iso); return n === 'Hoy' ? 'de hoy' : n === 'Ayer' ? 'de ayer' : 'del ' + n; }
+            // Algunas respuestas largas quedaron guardadas como el JSON del modelo sin interpretar ({"respuesta":"…\n…"}):
+            // se muestran como texto. Si el JSON vino cortado, se rescata lo que dice.
+            function textoRespuesta(s) {
+                var x = (s || '').trim();
+                if (x.indexOf('{"respuesta"') !== 0) return s || '';
+                try { var o = JSON.parse(x); if (o && typeof o.respuesta === 'string') return o.respuesta; } catch (e) { /* cortado */ }
+                return x.replace(/^\{"respuesta"\s*:\s*"/, '').replace(/"\s*,\s*"citas"[\s\S]*$/, '').replace(/"\s*\}\s*$/, '')
+                        .replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\t/g, ' ');
+            }
+            // Lo que esta persona ya dijo de una respuesta, con «Cambiar» para corregirlo.
+            function marcarRevisada(burb, r) {
+                var box = burb.querySelector('.aud-msg-rev');
+                if (!box) return;
+                var q = box.querySelector('.aud-msg-rev-q'), ok = box.querySelector('.aud-msg-rev-ok');
+                q.hidden = true;
+                ok.textContent = '';
+                ok.appendChild(nodo('i', 'fa ' + (r.correcta ? 'fa-check' : 'fa-times')));
+                ok.appendChild(document.createTextNode(' ' + (r.correcta ? 'La marcaste correcta.' : 'La marcaste con error' + (r.motivos ? ': ' + r.motivos : '') + '.') + ' '));
+                var c = nodo('button', 'aud-msg-rev-cambiar', 'Cambiar');
+                c.type = 'button';
+                c.addEventListener('click', function () { ok.hidden = true; q.hidden = false; });
+                ok.appendChild(c);
+                ok.hidden = false;
+            }
+            // Cómo la calificaron los demás (el supervisor ve lo del auditor y al revés).
+            function otrasRevisiones(burb, lista) {
+                var otras = lista.filter(function (r) { return !r.mia; });
+                if (!otras.length) return;
+                var d = nodo('div', 'aud-msg-otros');
+                otras.forEach(function (r) {
+                    var s = nodo('span', r.correcta ? 'is-ok' : 'is-mal');
+                    s.appendChild(nodo('i', 'fa ' + (r.correcta ? 'fa-check' : 'fa-times')));
+                    s.appendChild(document.createTextNode(' ' + r.quien + (r.correcta ? ': correcta' : ': con error' + (r.motivos ? ' (' + r.motivos + ')' : ''))));
+                    if (r.comentario) s.title = 'Lo correcto: ' + r.comentario;
+                    d.appendChild(s);
+                });
+                burb.appendChild(d);
+            }
+            function contador(n) {
+                var e = btn.querySelector('.aud-chat-n');
+                if (!n) { if (e) e.remove(); return; }
+                if (!e) { e = nodo('span', 'aud-chat-n'); e.title = 'Preguntas que ya se le hicieron a este caso'; btn.appendChild(e); }
+                e.textContent = String(n);
+            }
+            function pedirPrevias() {
+                if (!pidiendo) pidiendo = fetch(CFG.preguntasUrl, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+                    .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
+                    .then(function (d) { previas = d; contador(d.total); return d; })
+                    .catch(function () { pidiendo = null; return null; });
+                return pidiendo;
+            }
+            // «Lo que ya se preguntó»: solo las preguntas, numeradas en el orden en que se hicieron. Tocar una retoma SU
+            // conversación (las que se hicieron seguidas, o las que la retomaron después).
+            function pintarPrevias() {
+                var viejo = msgs.querySelector('.aud-chat-indice');
+                if (viejo) viejo.remove();
+                if (!previas || !previas.total) return;
+                var idx = nodo('details', 'aud-chat-indice');
+                idx.open = true;
+                idx.appendChild(nodo('summary', null, 'Lo que ya se preguntó (' + previas.total + ')'));
+                idx.appendChild(nodo('p', 'aud-chat-indice-nota', 'Toca una pregunta para retomar esa conversación. Lo que escribas abajo empieza una nueva, sin tener en cuenta lo anterior.'));
+                var todas = [];
+                previas.conversaciones.forEach(function (c) { c.preguntas.forEach(function (p) { todas.push({ p: p, c: c }); }); });
+                todas.sort(function (a, b) { return a.p.turno - b.p.turno; });
+                var ol = nodo('ol');
+                todas.forEach(function (x) {
+                    var li = nodo('li'), b = nodo('button', null, x.p.pregunta || '');
+                    b.type = 'button';
+                    b.title = 'Retomar esta conversación' + (x.p.quien ? ' (preguntó ' + x.p.quien + ')' : '');
+                    b.addEventListener('click', function () { retomar(x.c, x.p.turno); });
+                    li.appendChild(b);
+                    ol.appendChild(li);
+                });
+                idx.appendChild(ol);
+                msgs.appendChild(idx);
+            }
+            function mostrarPrevias() {
+                if (msgs.querySelector('.aud-msg')) return;          // hay una conversación en pantalla: no se interrumpe
+                if (previas) { pintarPrevias(); return; }
+                var aviso = nodo('div', 'aud-chat-cargando', 'Buscando lo que ya se le preguntó a este caso…');
+                msgs.appendChild(aviso);
+                pedirPrevias().then(function () { aviso.remove(); if (!msgs.querySelector('.aud-msg')) pintarPrevias(); });
+            }
+            // Retomar: la conversación con sus respuestas, y lo que se pregunte sigue ese hilo (y queda en ella).
+            function retomar(c, turnoTocado) {
+                if (ocupado) return;
+                var ids = c.preguntas.map(function (p) { return p.turno; }).join(',');
+                msgs.innerHTML = '';
+                var aviso = nodo('div', 'aud-chat-cargando', 'Trayendo esa conversación…');
+                msgs.appendChild(aviso);
+                fetch(CFG.conversacionUrl + '&turnos=' + encodeURIComponent(ids), { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+                    .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
+                    .then(function (d) {
+                        msgs.innerHTML = '';
+                        conv = c.id;
+                        historial = [];
+                        var banda = nodo('div', 'aud-chat-retomada');
+                        banda.appendChild(nodo('i', 'fa fa-history'));
+                        banda.appendChild(document.createTextNode(' Retomas la conversación ' + (c.fecha ? delDia(c.fecha) : 'anterior') + '. Lo que preguntes sigue este hilo.'));
+                        msgs.appendChild(banda);
+                        var objetivo = null;
+                        (d.turnos || []).forEach(function (t) {
+                            var quien = nodo('div', 'aud-msg-quien', (t.quien || 'Pregunta anterior') + (t.fecha ? ' · ' + t.fecha.slice(11, 16) : ''));
+                            msgs.appendChild(quien);
+                            var p = nodo('div', 'aud-msg de-auditor', t.pregunta || '');
+                            msgs.appendChild(p);
+                            var texto = textoRespuesta(t.respuesta);
+                            var b = nodo('div', 'aud-msg de-copiloto', texto);
+                            msgs.appendChild(b);
+                            citas(b, t.citas, true);
+                            otrasRevisiones(b, t.revisiones || []);
+                            revisionRespuesta(b, t.turno);
+                            var mia = (t.revisiones || []).filter(function (r) { return r.mia; })[0];
+                            if (mia) marcarRevisada(b, mia);
+                            historial.push({ rol: 'auditor', texto: t.pregunta || '' }, { rol: 'asistente', texto: texto });
+                            if (t.turno === turnoTocado) objetivo = { quien: quien, p: p };
+                        });
+                        nueva.hidden = false;
+                        if (objetivo) {
+                            // Cuando el texto ya se acomodó (las citas y la calificación cambian el alto): la pregunta tocada, arriba.
+                            var llevar = function () { msgs.scrollTop = msgs.scrollTop + objetivo.quien.getBoundingClientRect().top - msgs.getBoundingClientRect().top - 8; };
+                            requestAnimationFrame(function () { llevar(); setTimeout(llevar, 250); });
+                            objetivo.p.classList.add('is-resaltada');
+                            setTimeout(function () { objetivo.p.classList.remove('is-resaltada'); }, 2200);
+                        }
+                        txt.focus({ preventScroll: true });
+                    })
+                    .catch(function () {
+                        aviso.textContent = 'No se pudo traer esa conversación. ';
+                        var v = nodo('button', 'aud-msg-rev-cambiar', 'Volver');
+                        v.type = 'button';
+                        v.addEventListener('click', empezarNueva);
+                        aviso.appendChild(v);
+                    });
+            }
+            function empezarNueva() {
+                if (ocupado) return;
+                conv = nuevaConv();
+                historial = [];
+                msgs.innerHTML = inicio;
+                nueva.hidden = true;
+                pintarPrevias();
+                txt.focus();
+            }
+            nueva.addEventListener('click', empezarNueva);
+            // La pregunta recién hecha queda en su conversación (y en el número del botón).
+            function anotarPregunta(texto, turno) {
+                if (!previas) previas = { total: 0, conversaciones: [] };
+                previas.total++;
+                var c = previas.conversaciones.filter(function (x) { return x.id === conv; })[0];
+                var ahora = ahoraIso();
+                if (!c) { c = { id: conv, fecha: ahora, preguntas: [] }; previas.conversaciones.unshift(c); }
+                c.preguntas.push({ turno: turno, pregunta: texto, fecha: ahora, quien: 'Tú' });
+                contador(previas.total);
+            }
+            // Al cargar la página se pide SOLO el número del botón (aparte: el caso no lo espera). La lista de preguntas se
+            // pide al abrir el chat, y las respuestas al retomar una conversación.
+            function pedirTotal() {
+                fetch(CFG.totalUrl, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+                    .then(function (r) { return r.ok ? r.json() : null; })
+                    .then(function (d) { if (d && !previas) contador(d.total); })
+                    .catch(function () { /* sin número: el chat funciona igual */ });
+            }
+            if ('requestIdleCallback' in window) window.requestIdleCallback(pedirTotal, { timeout: 4000 });
+            else setTimeout(pedirTotal, 1500);
+
             form.addEventListener('submit', function (e) {
                 e.preventDefault();
                 var q = (txt.value || '').trim();
                 if (!q || ocupado) return;
-                if (sug) sug.remove();
+                var s0 = msgs.querySelector('#audChatSug'); if (s0) s0.remove();
+                var pv = msgs.querySelector('.aud-chat-indice'); if (pv) pv.remove();
+                nueva.hidden = false;
                 burbuja('auditor', q);
                 historial.push({ rol: 'auditor', texto: q });
                 txt.value = ''; ocupado = true;
@@ -1919,14 +2198,14 @@
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json',
                                'RequestVerificationToken': tokenEl ? tokenEl.value : '' },
-                    body: JSON.stringify({ caseCode: CFG.caseCode, pregunta: q, historial: historial.slice(-8) })
+                    body: JSON.stringify({ caseCode: CFG.caseCode, pregunta: q, historial: historial.slice(-8), conversacion: conv })
                 })
                 .then(function (r) { return r.json(); })
                 .then(function (r) {
                     esc.remove();
                     var b = burbuja('copiloto', r.respuesta || 'No obtuve respuesta. Intenta de nuevo.');
                     if (r.ok) { historial.push({ rol: 'asistente', texto: r.respuesta || '' }); citas(b, r.citas); }
-                    if (r.ok && r.turno != null) revisionRespuesta(b, r.turno);
+                    if (r.ok && r.turno != null) { revisionRespuesta(b, r.turno); anotarPregunta(q, r.turno); }
                 })
                 .catch(function () { esc.remove(); burbuja('copiloto', 'No se pudo consultar. Revisa la conexión e intenta de nuevo.'); })
                 .finally(function () { ocupado = false; form.querySelector('button').disabled = false; txt.focus({ preventScroll: true }); });

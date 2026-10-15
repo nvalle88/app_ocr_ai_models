@@ -74,6 +74,7 @@
     <link rel="stylesheet" href="~/css/app/st-clic.css" asp-append-version="true" />
     @RenderSection("Styles", required: false)
     @* Teléfonos: solo reglas para pantallas angostas; en computador no cambia nada. Va al final para mandar sobre lo anterior. *@
+    <link rel="stylesheet" href="~/css/app/st-novedades.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/app/nx-movil.css" asp-append-version="true" />
 
 </head>
@@ -121,6 +122,7 @@
     <span class="hide" id="span_mensaje_timer">@TempData["MensajeTimer"]</span>
     @RenderSection("Scripts", required: false)
     <script src="~/js/app/st-clic.js" asp-append-version="true"></script>
+    <script src="~/js/app/st-novedades.js" asp-append-version="true"></script>
     <script src="~/js/sweetalert2.all.min.js"></script>
     <script src="~/js/global.js"></script>
 </body>

@@ -231,6 +231,8 @@ public sealed class PreguntaCasoRequest
     public Guid CaseCode { get; set; }
     public string? Pregunta { get; set; }
     public List<TurnoChat>? Historial { get; set; }
+    /// <summary>La conversación a la que pertenece la pregunta (una nueva por defecto; la anterior si se retomó).</summary>
+    public string? Conversacion { get; set; }
 }
 
 public sealed class TurnoChat
@@ -261,6 +263,34 @@ public sealed class TurnoChatGuardado
     public string? Respuesta { get; set; }
     public List<CitaChatDto> Citas { get; set; } = new();
     public DateTime Fecha { get; set; }
+    /// <summary>Quién preguntó (usuario y nombre). Los turnos de antes del 14-oct-2026 no lo tienen.</summary>
+    public string? Usuario { get; set; }
+    public string? Nombre { get; set; }
+    /// <summary>La conversación a la que pertenece. Los turnos de antes no lo tienen: se agrupan por sesión.</summary>
+    public string? Conversacion { get; set; }
+}
+
+/// <summary>Una pregunta ya hecha al caso, sin su respuesta (la lista «Lo que ya se preguntó»).</summary>
+public sealed class PreguntaChatFila
+{
+    public int Turno { get; set; }
+    public string? Pregunta { get; set; }
+    public string? Fecha { get; set; }
+    public string? Usuario { get; set; }
+    public string? Nombre { get; set; }
+    public string? Conversacion { get; set; }
+}
+
+/// <summary>Un turno completo (pregunta, respuesta y citas) de una conversación que se retoma.</summary>
+public sealed class TurnoChatFila
+{
+    public int Turno { get; set; }
+    public string? Pregunta { get; set; }
+    public string? Respuesta { get; set; }
+    public string? Citas { get; set; }
+    public string? Fecha { get; set; }
+    public string? Usuario { get; set; }
+    public string? Nombre { get; set; }
 }
 
 /// <summary>El selector de «qué estuvo mal» (parcial _MotivosMulti).</summary>

@@ -1,0 +1,124 @@
+/* ══════════════════════════════════════════════════════════════════════════
+   Novedades: el botón de la barra, el aviso al entrar a una pantalla con algo
+   nuevo, el recorrido (foco sobre el elemento real + burbuja) y el panel.
+   Colores de estilo-saludsa (tokens.json): azul institucional para lo que se lee,
+   ámbar SOLO para el foco (es el «mira esto» de la marca), tinta para el texto.
+   ══════════════════════════════════════════════════════════════════════════ */
+:root {
+    --nxn-azul: #002F87;
+    --nxn-azul-medio: #2E6DB4;
+    --nxn-ambar: #E0A200;
+    --nxn-ambar-texto: #936B00;
+    --nxn-ambar-suave: #FFF6E5;
+    --nxn-tinta: #1F2A33;
+    --nxn-gris: #5B6672;
+    --nxn-linea: #E8EAEE;
+    --nxn-fuente: Arial, "Segoe UI", Helvetica, sans-serif;
+}
+
+/* ── El botón de la barra ── */
+.nx-novedades { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border: 1px solid rgba(255,255,255,.55);
+                border-radius: 8px; background: transparent; color: #fff; font: 600 13px var(--nxn-fuente); cursor: pointer; position: relative; }
+.nx-novedades:hover { background: rgba(255,255,255,.14); }
+.nx-novedades:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.nx-novedades[hidden] { display: none; }
+.nx-novedades-punto { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--nxn-ambar); color: var(--nxn-tinta);
+                      font: 700 11px/18px var(--nxn-fuente); text-align: center; }
+.nx-novedades-punto[hidden] { display: none; }
+
+/* ── El panel con la lista ── */
+.nxn-panel { position: fixed; top: 58px; right: 16px; z-index: 10050; width: min(380px, calc(100vw - 32px)); max-height: calc(100vh - 80px);
+             overflow: auto; background: #fff; border: 1px solid var(--nxn-linea); border-radius: 12px;
+             box-shadow: 0 12px 32px rgba(31,42,51,.18); font-family: var(--nxn-fuente); color: var(--nxn-tinta); }
+.nxn-panel[hidden] { display: none; }
+.nxn-panel-cab { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 10px; border-bottom: 1px solid var(--nxn-linea); }
+.nxn-panel-cab h2 { margin: 0; font-size: 16px; font-weight: 700; color: var(--nxn-azul); }
+.nxn-cerrar { border: 0; background: transparent; color: var(--nxn-gris); font-size: 18px; line-height: 1; padding: 4px 6px; cursor: pointer; border-radius: 6px; }
+.nxn-cerrar:hover { background: var(--nxn-linea); }
+.nxn-lista { list-style: none; margin: 0; padding: 4px 0; }
+.nxn-item { padding: 12px 16px; border-bottom: 1px solid var(--nxn-linea); }
+.nxn-item:last-child { border-bottom: 0; }
+.nxn-item-fecha { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--nxn-gris); }
+.nxn-nueva { padding: 1px 7px; border-radius: 999px; background: var(--nxn-ambar-suave); color: var(--nxn-ambar-texto); font-weight: 700; }
+.nxn-item h3 { margin: 4px 0 4px; font-size: 14px; font-weight: 700; color: var(--nxn-tinta); line-height: 1.3; }
+.nxn-item p { margin: 0 0 8px; font-size: 12.5px; color: var(--nxn-gris); line-height: 1.45; }
+.nxn-item-nota { display: block; margin-top: 6px; font-size: 11.5px; color: var(--nxn-gris); }
+
+/* ── Botones de la burbuja y del panel ── */
+.nxn-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--nxn-azul);
+           background: var(--nxn-azul); color: #fff; font: 700 12.5px var(--nxn-fuente); cursor: pointer; }
+.nxn-btn:hover { background: var(--nxn-azul-medio); border-color: var(--nxn-azul-medio); }
+.nxn-btn.is-suave { background: #fff; color: var(--nxn-azul); border-color: var(--nxn-linea); }
+.nxn-btn.is-suave:hover { border-color: var(--nxn-azul); }
+.nxn-btn.is-texto { background: transparent; border-color: transparent; color: var(--nxn-gris); padding: 0 6px; font-weight: 600; }
+.nxn-btn.is-texto:hover { color: var(--nxn-tinta); text-decoration: underline; }
+.nxn-btn:focus-visible, .nxn-cerrar:focus-visible { outline: 2px solid var(--nxn-azul); outline-offset: 2px; }
+
+/* ── El aviso al entrar a una pantalla con novedades ── */
+/* Abajo a la IZQUIERDA: a la derecha está «Pregúntale al caso» y su chat. */
+.nxn-aviso { position: fixed; left: 16px; bottom: 16px; z-index: 10040; width: min(360px, calc(100vw - 32px)); padding: 14px 16px;
+             background: #fff; border: 1px solid var(--nxn-linea); border-left: 4px solid var(--nxn-ambar); border-radius: 10px;
+             box-shadow: 0 10px 28px rgba(31,42,51,.16); font-family: var(--nxn-fuente); color: var(--nxn-tinta); }
+.nxn-aviso h2 { margin: 0 0 4px; font-size: 14.5px; font-weight: 700; color: var(--nxn-azul); }
+.nxn-aviso p { margin: 0 0 10px; font-size: 12.5px; color: var(--nxn-gris); line-height: 1.45; }
+.nxn-aviso-acc { display: flex; gap: 8px; align-items: center; }
+
+/* ── El recorrido: el foco (todo se apaga menos el elemento) y la burbuja ── */
+.nxn-foco { position: fixed; z-index: 10060; pointer-events: none; border-radius: 10px;
+            box-shadow: 0 0 0 3px var(--nxn-ambar), 0 0 0 100vmax rgba(31,42,51,.55);
+            transition: top .2s ease, left .2s ease, width .2s ease, height .2s ease; }
+.nxn-burbuja { position: fixed; z-index: 10070; width: min(360px, calc(100vw - 32px)); padding: 16px 16px 12px; background: #fff;
+               border-radius: 12px; box-shadow: 0 14px 36px rgba(31,42,51,.28); font-family: var(--nxn-fuente); color: var(--nxn-tinta); }
+.nxn-burbuja:focus { outline: none; }
+.nxn-burbuja[aria-busy=true] .nxn-paso { color: var(--nxn-ambar-texto); }
+.nxn-paso { font-size: 11.5px; color: var(--nxn-gris); margin-bottom: 4px; }
+.nxn-burbuja h2 { margin: 0 0 6px; font-size: 15.5px; font-weight: 700; color: var(--nxn-azul); line-height: 1.3; }
+.nxn-burbuja p { margin: 0 0 10px; font-size: 13px; line-height: 1.5; }
+.nxn-practica { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 12px; padding: 9px 11px; border-radius: 8px;
+                background: var(--nxn-ambar-suave); color: var(--nxn-tinta); font-size: 12.5px; line-height: 1.45; }
+.nxn-practica .fa { color: var(--nxn-ambar-texto); margin-top: 2px; }
+.nxn-practica.is-hecha { background: #EAF5EB; }
+.nxn-practica.is-hecha .fa { color: #1A7F37; }
+.nxn-pie { display: flex; align-items: center; gap: 6px; }
+.nxn-pie .nxn-espacio { flex: 1 1 auto; }
+.nxn-pico { position: absolute; width: 14px; height: 14px; background: #fff; transform: rotate(45deg); }
+/* Lo que el script esconde con [hidden] no debe reaparecer por su display propio. */
+.nxn-burbuja [hidden], .nxn-aviso [hidden], .nxn-panel [hidden] { display: none !important; }
+.nxn-pico.is-arriba { top: -7px; }
+.nxn-pico.is-abajo { bottom: -7px; }
+
+/* ── Las secciones del panel: primeros pasos (con su avance) y novedades ── */
+.nxn-seccion + .nxn-seccion { border-top: 6px solid var(--nxn-linea); }
+.nxn-seccion-cab { display: flex; align-items: baseline; justify-content: space-between; padding: 12px 16px 2px; }
+.nxn-seccion-cab h3 { margin: 0; font-size: 13.5px; font-weight: 700; color: var(--nxn-azul); }
+.nxn-seccion-cab span { font-size: 12px; color: var(--nxn-gris); }
+.nxn-avance { height: 6px; margin: 6px 16px 2px; border-radius: 3px; background: var(--nxn-linea); overflow: hidden; }
+.nxn-avance > div { height: 100%; background: var(--nxn-azul); border-radius: 3px; }
+.nxn-hecho { padding: 1px 7px; border-radius: 999px; background: #EAF5EB; color: #1A7F37; font-weight: 700; }
+
+/* ── La bienvenida: la primera vez, al centro ── */
+.nxn-velo { position: fixed; inset: 0; z-index: 10080; display: flex; align-items: center; justify-content: center; padding: 16px;
+            background: rgba(31,42,51,.55); }
+.nxn-bienvenida { width: min(520px, 100%); max-height: calc(100vh - 32px); overflow: auto; padding: 26px 26px 18px; background: #fff;
+                  border-radius: 14px; border-top: 6px solid var(--nxn-azul); box-shadow: 0 18px 48px rgba(31,42,51,.3);
+                  font-family: var(--nxn-fuente); color: var(--nxn-tinta); }
+.nxn-bienvenida h2 { margin: 0 0 8px; font-size: 22px; font-weight: 700; color: var(--nxn-azul); line-height: 1.25; }
+.nxn-bienv-texto { margin: 0 0 16px; font-size: 14px; line-height: 1.55; }
+/* Las cuatro partes son una secuencia: van numeradas. */
+.nxn-capitulos { list-style: none; counter-reset: cap; margin: 0 0 18px; padding: 0; }
+.nxn-capitulos li { counter-increment: cap; display: grid; grid-template-columns: 30px 1fr; column-gap: 10px; align-items: baseline;
+                    padding: 8px 0; border-top: 1px solid var(--nxn-linea); }
+.nxn-capitulos li::before { content: counter(cap); grid-row: span 2; align-self: start; width: 26px; height: 26px; border-radius: 50%;
+                            background: var(--nxn-azul); color: #fff; font: 700 13px/26px var(--nxn-fuente); text-align: center; }
+.nxn-capitulos b { font-size: 14px; color: var(--nxn-tinta); }
+.nxn-capitulos span { font-size: 12.5px; color: var(--nxn-gris); }
+.nxn-bienv-acc { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.nxn-bienv-acc .nxn-btn { height: 38px; padding: 0 18px; font-size: 13.5px; }
+.nxn-bienv-nota { margin: 12px 0 0; font-size: 12px; color: var(--nxn-gris); line-height: 1.45; }
+
+@media (prefers-reduced-motion: reduce) {
+    .nxn-foco { transition: none; }
+}
+@media (max-width: 600px) {
+    .nx-novedades span.nx-novedades-texto { display: none; }
+}
