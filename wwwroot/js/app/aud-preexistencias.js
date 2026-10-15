@@ -87,4 +87,11 @@
         var token = document.querySelector('input[name=__RequestVerificationToken]');
         if (marca && token) completarFicha(marca.getAttribute('data-ficha-actualizar'), token.value);
     });
+
+    // «Volver a consultar en Armonix» (junto al chip): las mismas preexistencias, leídas de nuevo, sin recargar el caso.
+    document.addEventListener('click', function (e) {
+        var b = e.target.closest && e.target.closest('[data-preex-reconsultar]');
+        var token = document.querySelector('input[name=__RequestVerificationToken]');
+        if (b && token) completarFicha(b.getAttribute('data-preex-reconsultar'), token.value);
+    });
 })();

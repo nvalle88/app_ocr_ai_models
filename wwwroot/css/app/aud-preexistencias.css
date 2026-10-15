@@ -29,3 +29,8 @@
     .aud-preex-fila { grid-template-columns: 52px minmax(0, 1fr); }
     .aud-preex-tipo, .aud-preex-det { grid-column: 2; }
 }
+/* «Volver a consultar en Armonix», junto al chip: vuelve a leer las preexistencias sin recargar el caso. */
+.aud-preex-reconsultar-btn { border: 1px solid var(--st-line); background: #fff; color: var(--st-muted); border-radius: 12px;
+                             width: 24px; height: 22px; padding: 0; font-size: 11px; cursor: pointer; display: inline-grid; place-items: center; }
+.aud-preex-reconsultar-btn:hover { color: var(--st-blue); border-color: var(--st-blue); }
+.aud-preex-reconsultar-btn:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }

@@ -949,7 +949,7 @@ public sealed class AuditoriaCasosController : Controller
         vm.Ficha = LeerFicha(caso);
         // De antes de la v4, o v4 guardada sin el detalle porque Armonix falló a medias: se completa en segundo plano.
         vm.FichaPorActualizar = vm.Ficha is { } fa && !fa.PacientePorIdentificar && fa.PacienteEsBeneficiario != false
-                                && (fa.FichaVersion < 4 || fa.Preexistencias == null);
+                                && (fa.FichaVersion < 5 || fa.Preexistencias == null);   // v5: la v4 escondía preexistencias por la fecha fin
         vm.Vinculo = LeerVinculo(caso);   // lo guardado; la pantalla lo refresca en segundo plano
 
         // Las hojas del sobre con su texto: para la lista de Soportes (qué trae cada hoja) y, si hay
@@ -1725,6 +1725,14 @@ public sealed class AuditoriaCasosController : Controller
             await Paso(0, "Resolviendo la ficha del afiliado en la base");
             try { await ResolverYGuardarFichaAsync(caso, ct); }
             catch (Exception ex) { _logger.LogWarning(ex, "[REQ-046k] No se pudo resolver la ficha antes de generar {CaseCode}.", caseCode); }
+        }
+        // Ficha de antes de la v5: escondía las preexistencias con «fecha fin» pasada. Se completan ANTES de analizar,
+        // para que el dictamen no vuelva a salir sin ellas aunque nadie haya abierto el caso desde el arreglo.
+        if (LeerFicha(caso) is { FichaVersion: < 5, PacienteNumero: not null, PacientePorIdentificar: false } fv && fv.PacienteEsBeneficiario != false)
+        {
+            await Paso(0, "Actualizando las preexistencias del paciente en Armonix");
+            try { await RefrescarPreexistenciasAsync(caso, fv, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { _logger.LogWarning(ex, "No se pudieron actualizar las preexistencias antes de generar {CaseCode}.", caseCode); }
         }
 
         // El auditor eligió el plan del caso → se guarda en el contexto para que las
@@ -2572,7 +2580,7 @@ public sealed class AuditoriaCasosController : Controller
     // si Armonix no contesta (la VPN), el chip se queda como estaba y no se traba nada.
     [HttpPost]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> ActualizarFicha(Guid caseCode)
+    public async Task<IActionResult> ActualizarFicha(Guid caseCode, bool forzar = false)
     {
         { var a = await AccesoAsync(caseCode); if (!a.puede) return StatusCode(403); }
         var caso = await _db.ProcessCase.Include(c => c.Notes).FirstOrDefaultAsync(c => c.CaseCode == caseCode);
@@ -2581,42 +2589,56 @@ public sealed class AuditoriaCasosController : Controller
         if (f == null || f.PacienteNumero == null) return NoContent();
         // Respuestas: 200 = chip y detalle nuevos · 503 = Armonix no respondió (la pantalla ofrece «Reintentar») ·
         // 409 = la ficha ya no es del mismo paciente o contrato (recargar el caso) · 204 = nada que mostrar.
-        if (f.FichaVersion < 4 || f.Preexistencias == null)
+        // forzar: el auditor pidió volver a consultar (botón junto al chip), aunque la ficha ya tenga su detalle.
+        if (forzar || f.FichaVersion < 5 || f.Preexistencias == null)
         {
-            // SOLO se agrega el detalle de las preexistencias a la ficha que ya hay: paciente, plan y anexo (que el
-            // auditor pudo elegir a mano) no se tocan. Rearmarla entera perdía el paciente si el sobre no aparecía
-            // (un caso archivado «NA-…-archivado», o la VPN que no contesta) y pisaba el anexo elegido.
-            FichaAfiliado? nueva;
-            using (var cts = CancellationTokenSource.CreateLinkedTokenSource(HttpContext.RequestAborted))
-            {
-                cts.CancelAfter(TimeSpan.FromSeconds(60));
-                try
-                {
-                    nueva = await _ficha.ResolverAsync(OcrPromptHelper.ExtractStringFromCaseContext(caso.Notes, "numeroSobre"),
-                        f.NumeroContrato, f.Producto, f.Region, f.PacienteNumero, cts.Token);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException || !HttpContext.RequestAborted.IsCancellationRequested)
-                {
-                    _logger.LogWarning(ex, "No se pudo armar el detalle de preexistencias de {CaseCode} en segundo plano.", caseCode);
-                    return StatusCode(503);
-                }
-            }
-            // Sin detalle = Armonix falló a medias (la ficha se arma tolerando errores): se ofrece reintentar.
-            if (nueva?.Preexistencias == null) return StatusCode(503);
-            // Tiene que ser el MISMO paciente del mismo contrato; si no, se deja la ficha como está.
-            if (nueva.PacienteNumero != f.PacienteNumero
-                || !string.Equals(nueva.NumeroContrato, f.NumeroContrato, StringComparison.OrdinalIgnoreCase))
-                return StatusCode(409);
-            f.Preexistencias = nueva.Preexistencias;
-            f.PacientePreexistencias = nueva.PacientePreexistencias;   // sin las anuladas
-            f.FichaVersion = 4;
-            var nota = caso.Notes.First(n => n.Title == NoteFichaAfiliado);
-            nota.Detail = JsonSerializer.Serialize(f);
-            await _db.SaveChangesAsync();
+            var estado = await RefrescarPreexistenciasAsync(caso, f, HttpContext.RequestAborted);
+            if (estado != 200) return StatusCode(estado);
         }
         // Lo mismo que pide la pantalla para pintar el chip: paciente identificado y beneficiario.
         if (f is not { FichaVersion: >= 4 } || f.PacientePorIdentificar || f.PacienteEsBeneficiario == false) return NoContent();
         return PartialView("_PreexistenciasActualizada", f);
+    }
+
+    /// <summary>
+    /// Vuelve a leer las preexistencias del paciente en Armonix y las guarda en la ficha. SOLO eso: paciente, plan y anexo
+    /// (que el auditor pudo elegir a mano) no se tocan. Rearmarla entera perdía el paciente si el sobre no aparecía (un caso
+    /// archivado «NA-…-archivado», o la VPN que no contesta) y pisaba el anexo elegido.
+    /// 200 = listo · 503 = Armonix no respondió (se ofrece reintentar) · 409 = ya no es el mismo paciente o contrato.
+    /// </summary>
+    private async Task<int> RefrescarPreexistenciasAsync(ProcessCase caso, FichaAfiliado f, CancellationToken ct)
+    {
+        FichaAfiliado? nueva;
+        using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            cts.CancelAfter(TimeSpan.FromSeconds(60));
+            try
+            {
+                nueva = await _ficha.ResolverAsync(OcrPromptHelper.ExtractStringFromCaseContext(caso.Notes, "numeroSobre"),
+                    f.NumeroContrato, f.Producto, f.Region, f.PacienteNumero, cts.Token);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex, "No se pudo armar el detalle de preexistencias de {CaseCode}.", caso.CaseCode);
+                return 503;
+            }
+        }
+        // Sin detalle = Armonix falló a medias (la ficha se arma tolerando errores): se ofrece reintentar.
+        if (nueva?.Preexistencias == null) return 503;
+        // Tiene que ser el MISMO paciente del mismo contrato; si no, se deja la ficha como está.
+        if (nueva.PacienteNumero != f.PacienteNumero
+            || !string.Equals(nueva.NumeroContrato, f.NumeroContrato, StringComparison.OrdinalIgnoreCase))
+            return 409;
+        f.Preexistencias = nueva.Preexistencias;
+        f.PacientePreexistencias = nueva.PacientePreexistencias;   // sin las anuladas
+        f.FichaVersion = 5;
+        var nota = caso.Notes.First(n => n.Title == NoteFichaAfiliado);
+        nota.Detail = JsonSerializer.Serialize(f);
+        // Lo leído de Armonix se muestra aunque no se pueda guardar; la próxima apertura lo vuelve a intentar.
+        try { await _db.SaveChangesAsync(ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        { _logger.LogWarning(ex, "Se leyeron las preexistencias de {CaseCode} pero no se pudo guardar la ficha.", caso.CaseCode); }
+        return 200;
     }
 
     private async Task ResolverYGuardarFichaAsync(ProcessCase caso, CancellationToken ct)

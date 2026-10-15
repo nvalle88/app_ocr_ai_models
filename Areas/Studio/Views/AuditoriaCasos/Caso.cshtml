@@ -376,6 +376,9 @@
                     {
                         @await Html.PartialAsync("_CarenciasChips", f, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["pref"] = "aud" })
                         <div class="aud-preex-slot" data-preex-slot="chip">@await Html.PartialAsync("_Preexistencias", f, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["pref"] = "aud", ["parte"] = "chip", ["id"] = "audPreex" })</div>
+                        @* Si la ficha quedó mal (Armonix falló, cambió algo), se vuelven a leer las preexistencias sin recargar el caso. *@
+                        <button type="button" class="aud-preex-reconsultar-btn" data-preex-reconsultar="@Url.Action("ActualizarFicha", new { caseCode = Model.CaseCode, forzar = true })"
+                                title="Volver a consultar las preexistencias en Armonix" aria-label="Volver a consultar las preexistencias en Armonix"><i class="fa fa-refresh" aria-hidden="true"></i></button>
                         @if (!string.IsNullOrWhiteSpace(f.PacienteDesde))
                         { <span class="aud-chip-muted"><i class="fa fa-calendar-o"></i> Incluido desde @f.PacienteDesde</span> }
                     }

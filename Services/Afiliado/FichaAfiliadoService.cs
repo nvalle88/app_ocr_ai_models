@@ -365,8 +365,10 @@ public sealed class FichaAfiliadoService
                 }
 
                 // PK real de Cl07: (Region, CodigoProducto, ContratoNumero, PersonaNumero, CodigoDiagnostico, FechaInicio).
-                // Solo las VIGENTES: sin FechaFinDiagnostico pasada y NO anuladas (EstadoDiagnostico 2), como
-                // Armonix. Medido 6-oct-2026: 1.005 anuladas tenían la fecha de fin vacía o futura y se mostraban.
+                // Vigentes = NO anuladas (EstadoDiagnostico 2), igual que Armonix (Cl07DiagnosticosNoCubiertosDB.cs:35 y la
+                // liquidación, LiquidacionesService.cs:1809). La FechaFinDiagnostico NO es un vencimiento: Armonix la llena
+                // con la fecha del día al guardar o editar la preexistencia (ExclusionSaludService.cs:759). Filtrar por ella
+                // escondía el 66 % de las preexistencias (medido 15-oct-2026: 500.107 de 758.107; NA-2992838 sin su diabetes).
                 // CodigoTipoEnf dice si se declaró, si fue un hallazgo, una discapacidad…; el nombre sale de Lr13.
                 var filasCl07 = new List<ReglasPreexistencias.FilaCl07>();
                 await using (var cmd = new SqlCommand(
@@ -375,7 +377,6 @@ public sealed class FichaAfiliadoService
                       LEFT JOIN Salud.dbo.Lr13Diagnosticos d ON d.CodigoDiagnostico = c.CodigoDiagnostico
                       WHERE c.Region=@reg AND c.CodigoProducto=@prod AND c.ContratoNumero=@c AND c.PersonaNumero=@p
                         AND ISNULL(c.EstadoDiagnostico, 1) <> 2
-                        AND (c.FechaFinDiagnostico IS NULL OR c.FechaFinDiagnostico >= CAST(GETDATE() AS date))
                       ORDER BY c.FechaInicio, c.CodigoDiagnostico", cn))
                 {
                     cmd.Parameters.AddWithValue("@reg",  (object?)ficha.Region   ?? DBNull.Value);
@@ -528,7 +529,7 @@ public sealed class FichaAfiliadoService
 public sealed class FichaAfiliado
 {
     /// <summary>Esquema de la ficha guardada; una versión menor se re-resuelve al abrir el caso.</summary>
-    public int FichaVersion { get; set; } = 4;   // v4: preexistencias con tipo y carencia, sin anuladas (v3: amb/hosp + Cl23)
+    public int FichaVersion { get; set; } = 5;   // v5: preexistencias sin el filtro de fecha fin (v4 escondía las de fecha fin pasada) · v4: con tipo y carencia, sin anuladas · v3: amb/hosp + Cl23
 
     // Contrato
     public string? NumeroContrato { get; set; }
