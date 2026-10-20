@@ -8,6 +8,13 @@
     function panelDe(chip) { return document.getElementById(chip.getAttribute('aria-controls')); }
 
     document.addEventListener('click', function (e) {
+        var x = e.target.closest && e.target.closest('.aud-preex [data-panel-cerrar]');
+        if (x) {
+            var pan = x.closest('.aud-preex');
+            var ch = document.querySelector('.aud-preex-chip[aria-controls="' + pan.id + '"]');
+            if (ch) { poner(ch, pan, false); ch.focus(); } else pan.hidden = true;
+            return;
+        }
         var chip = e.target.closest && e.target.closest('.aud-preex-chip[aria-controls]');
         var panel = chip && panelDe(chip);
         if (panel) poner(chip, panel, panel.hidden);
@@ -53,10 +60,18 @@
         lugar.appendChild(s);
     }
 
-    function completarFicha(url, token) {
+    // boton: la consulta la pidió el ↻ del chip; mientras tanto gira el propio ↻ (sin texto que parta el chip). El aviso
+    // solo aparece si falla. Sin boton (la ficha vieja que se completa al abrir), «Validando con Armonix…» como siempre.
+    function completarFicha(url, token, boton) {
         var lugar = document.querySelector('[data-preex-slot="chip"]');
         if (!lugar) return;
-        estado(lugar, 'cargando');
+        var icono = boton && boton.querySelector('.fa');
+        if (boton) {
+            if (boton.getAttribute('aria-busy') === 'true') return;   // ya está consultando
+            boton.setAttribute('aria-busy', 'true');
+            if (icono) icono.classList.add('fa-spin');
+            estado(lugar, null);                                       // quita un «No se pudo validar» anterior
+        } else estado(lugar, 'cargando');
         var ctl = window.AbortController ? new AbortController() : null;
         var reloj = ctl ? setTimeout(function () { ctl.abort(); }, 75000) : null;   // el servidor corta a los 60 s
         fetch(url, {
@@ -78,8 +93,11 @@
                 if (nuevo && destino) destino.innerHTML = nuevo.innerHTML;   // reemplaza también el «Validando…»
             });
         }).catch(function (e) {
-            estado(lugar, typeof e === 'string' ? e : 'armonix', function () { completarFicha(url, token); });
-        }).finally(function () { if (reloj) clearTimeout(reloj); });
+            estado(lugar, typeof e === 'string' ? e : 'armonix', function () { completarFicha(url, token, boton); });
+        }).finally(function () {
+            if (reloj) clearTimeout(reloj);
+            if (boton) { boton.removeAttribute('aria-busy'); if (icono) icono.classList.remove('fa-spin'); }
+        });
     }
 
     document.addEventListener('DOMContentLoaded', function () {
@@ -92,6 +110,6 @@
     document.addEventListener('click', function (e) {
         var b = e.target.closest && e.target.closest('[data-preex-reconsultar]');
         var token = document.querySelector('input[name=__RequestVerificationToken]');
-        if (b && token) completarFicha(b.getAttribute('data-preex-reconsultar'), token.value);
+        if (b && token) completarFicha(b.getAttribute('data-preex-reconsultar'), token.value, b);
     });
 })();

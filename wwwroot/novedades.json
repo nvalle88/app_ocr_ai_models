@@ -109,9 +109,20 @@
             "texto": "El paciente que dice el sobre. Si no es esa persona, o el sobre no lo dice, elígelo entre los beneficiarios del contrato: nunca se asume el titular."
           },
           {
+            "el": ".aud-ficha-grid",
+            "titulo": "Contrato, plan y carencias",
+            "texto": "El contrato, su plan y deducible, y hasta cuándo corre cada carencia. Arriba a la derecha, si el contrato está vigente y desde cuándo está incluido el paciente."
+          },
+          {
             "el": ".aud-ficha-chips",
-            "titulo": "Contrato, carencias y preexistencias",
-            "texto": "Si el contrato está vigente, hasta cuándo corre cada carencia y qué preexistencias tiene el paciente. Los que tienen flecha abren su detalle."
+            "titulo": "Lo que se consulta, en chips",
+            "texto": "Contratos, preexistencias, prestadores y liquidaciones. Cada chip abre su detalle y su ↻ vuelve a consultar."
+          },
+          {
+            "el": ".aud-rc-chip",
+            "esperar": 6000,
+            "titulo": "Todos sus contratos",
+            "texto": "Cuántos contratos tiene o tuvo el paciente y cuáles lo cubrían el día de la atención. En ámbar si eran dos o más."
           },
           {
             "el": "[data-prest-slot=chip] > *",
@@ -171,8 +182,8 @@
           {
             "el": ".aud-tabs",
             "esperar": 3000,
-            "titulo": "Zendesk y Liquidaciones, a un lado",
-            "texto": "Las pestañas laterales los abren sin tapar el dictamen."
+            "titulo": "Zendesk, Liquidaciones y Contratos, a un lado",
+            "texto": "Las pestañas laterales los abren sin tapar el dictamen. Contratos muestra todos los contratos del paciente y cuáles lo cubrían el día de la atención."
           },
           {
             "el": "a[href*='/Exportar']",
@@ -214,6 +225,90 @@
     ]
   },
   "novedades": [
+    {
+      "id": "caso-ficha-ordenada-2026-10-20",
+      "fecha": "2026-10-20",
+      "titulo": "Caso: la ficha del paciente, ordenada",
+      "resumen": "Arriba a la derecha, si el contrato está vigente y desde cuándo está incluido el paciente. Las carencias, dentro del contrato. Abajo, los chips: cada uno con su ↻ para volver a consultar, y su detalle se cierra con la X.",
+      "pantalla": "/Studio/AuditoriaCasos/Caso",
+      "ir": null,
+      "irTexto": "Se muestra en el próximo caso que abras.",
+      "requiere": ".aud-ficha-estado",
+      "requiereEsperar": 4000,
+      "requiereTexto": "Este caso todavía no tiene la ficha del paciente.",
+      "pasos": [
+        {
+          "el": ".aud-ficha-estado",
+          "titulo": "El contrato y el paciente, arriba",
+          "texto": "Si el contrato está vigente, si el paciente es beneficiario de él y desde cuándo está incluido."
+        },
+        {
+          "el": ".aud-ficha-car",
+          "titulo": "Las carencias, dentro del contrato",
+          "texto": "Cada una con su estado, desde cuándo se cumple y los días del plan."
+        },
+        {
+          "el": ".aud-ficha-chips",
+          "esperar": 6000,
+          "titulo": "Un ↻ en cada chip",
+          "texto": "Contratos, preexistencias, prestadores y liquidaciones: si algo no cargó o cambió en Armonix, el ↻ vuelve a consultar sin recargar el caso. Las liquidaciones se leen siempre en vivo al abrir el caso."
+        },
+        {
+          "el": ".aud-preex-chip[aria-controls]",
+          "titulo": "El detalle se abre debajo",
+          "texto": "Al tocar un chip, su detalle aparece debajo de los chips; la X lo cierra.",
+          "practica": {
+            "tipo": "click",
+            "pide": "Abre las preexistencias."
+          }
+        }
+      ]
+    },
+    {
+      "id": "caso-contratos-del-paciente-2026-10-20",
+      "fecha": "2026-10-20",
+      "titulo": "Caso: todos los contratos del paciente",
+      "resumen": "Ahora ves los planes que tiene o tuvo el paciente y cuáles lo cubrían el día de la atención. Si eran dos o más, el chip y la pestaña Contratos se ponen en ámbar.",
+      "pantalla": "/Studio/AuditoriaCasos/Caso",
+      "ir": null,
+      "irTexto": "Se muestra en el próximo caso que abras.",
+      "requiere": ".aud-rc-chip",
+      "requiereEsperar": 8000,
+      "requiereTexto": "Los contratos del paciente todavía no llegaron para este caso.",
+      "pasos": [
+        {
+          "el": ".aud-rc-chip",
+          "esperar": 3000,
+          "titulo": "Nuevo: sus contratos",
+          "texto": "Cuántos tiene o tuvo: activos, anulados y de los que salió. La pestaña Contratos, a la izquierda, muestra el número y abre lo mismo. Su ↻ vuelve a consultar.",
+          "practica": {
+            "tipo": "click",
+            "pide": "Ábrelo."
+          }
+        },
+        {
+          "el": "#audContratos .rc-dia",
+          "esperar": 8000,
+          "titulo": "Quién lo cubría ese día",
+          "texto": "Los planes del día de la atención, con su código y versión. Si son dos o más, revisa que no se reembolse dos veces."
+        },
+        {
+          "el": "#audContratos .rc-plan.is-caso",
+          "titulo": "Un plan por tarjeta",
+          "texto": "El del caso primero. En los otros, lo que no coincide con él va en ámbar. Al tocar la tarjeta: preexistencias y quiénes están.",
+          "practica": {
+            "tipo": "click",
+            "pide": "Toca la tarjeta del plan del caso."
+          }
+        },
+        {
+          "el": "#audContratos [data-rc-vista=historial]",
+          "esperar": 2000,
+          "titulo": "Historial",
+          "texto": "Una línea por plan: cuándo entró, cuándo salió y qué tenía el día de la atención."
+        }
+      ]
+    },
     {
       "id": "caso-copiloto-verifica-2026-10-15",
       "fecha": "2026-10-15",

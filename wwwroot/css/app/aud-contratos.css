@@ -1,0 +1,242 @@
+/* Los contratos del paciente: un chip propio en la ficha y una pestaña lateral con cuántos son abren el cajón (el mismo .hp de
+   Liquidaciones). Adentro, dos vistas: Cobertura (el día de la atención, un plan por tarjeta y lo que tuvo antes) e Historial
+   (una línea por plan, como un mapa de metro). Cada plan se nombra como lo dice el auditor, con su código y versión al lado. */
+:root {
+    --rc-azul-medio: #2e6db4; --rc-gris-claro: #aaaeb4; --rc-tarjeta: #eaf1fb; --rc-circulo: #e1ebf8; --rc-neutro: #f7f7f7;
+    --rc-ambar: #e0a200; --rc-ambar-texto: #936b00; --rc-ambar-fondo: #fff6e5; --rc-ambar-borde: #f1dca6; --rc-rojo-fondo: #fdecea;
+}
+.hp-rc .t-ok { color: var(--st-ok); } .hp-rc .t-aviso { color: var(--rc-ambar-texto); } .hp-rc .t-mal { color: var(--st-err); }
+.hp-rc .t-gris, .hp-rc .t-nada { color: var(--st-muted); } .hp-rc .t-tinta { color: var(--st-ink); }
+
+/* ── El chip de la ficha ── */
+.aud-rc-slot { display: inline-flex; align-items: center; }
+.aud-rc-slot:empty { display: none; }
+.aud-rc-chip { border: 0; border-radius: 12px; padding: 3px 10px; font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer;
+               display: inline-flex; align-items: center; gap: 5px; }
+.aud-rc-chip b { font-weight: 700; }
+.aud-rc-chip:hover { filter: brightness(.96); text-decoration: underline; text-underline-offset: 2px; }
+.aud-rc-chip:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }
+.aud-rc-chip.aud-chip-warn { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--rc-ambar) 60%, #fff); }
+.aud-rc-flecha { font-size: 10px; opacity: .75; }
+/* El ↻ del chip: el extremo derecho del mismo chip (como Preexistencias, Prestadores y Liquidaciones). */
+.aud-rc-slot { gap: 6px; flex-wrap: wrap; }
+.aud-rc-grupo { display: inline-flex; align-items: stretch; max-width: 100%; }
+.aud-rc-grupo .aud-rc-chip { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.aud-rc-reconsultar-btn { border: 0; box-shadow: inset 1px 0 0 rgba(0, 0, 0, .08); background: #eef2f8; color: #5b6472; border-radius: 0 12px 12px 0;
+                          padding: 0 9px 0 7px; font-size: 11px; cursor: pointer; display: inline-grid; place-items: center; }
+.aud-rc-grupo .aud-chip-warn + .aud-rc-reconsultar-btn { background: #fef3e0; color: var(--st-warn); }
+.aud-rc-reconsultar-btn:hover { background: #e1e8f3; color: var(--st-blue); }
+.aud-rc-reconsultar-btn[aria-busy="true"] { color: var(--st-blue); cursor: progress; }
+.aud-rc-reconsultar-btn:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }
+.aud-rc-aviso { font-size: 11.5px; color: var(--st-warn); background: none !important; padding: 0 !important; }
+.aud-rc-aviso button, .aud-rc-estado button { border: 0; background: none; padding: 0; font: inherit; color: var(--st-accent); text-decoration: underline; cursor: pointer; }
+
+/* La pestaña lateral «Contratos»: cuántos contratos de salud; ámbar si hay algo que revisar. */
+.aud-reopen-contratos { display: inline-block; position: relative; }
+.aud-reopen-contratos .aud-rc-badge { position: absolute; top: -7px; right: -7px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px;
+                                      writing-mode: horizontal-tb; font-size: 11px; line-height: 19px; text-align: center; font-weight: 700;
+                                      background: var(--st-blue); color: #fff; box-shadow: 0 0 0 2px #fff; font-variant-numeric: tabular-nums; }
+.aud-reopen-contratos .aud-rc-badge.is-aviso { background: var(--rc-ambar); color: var(--st-ink); }
+
+/* ── El cajón ── */
+.hp.hp-rc { width: min(880px, calc(100vw - 120px)); }
+.hp.hp-rc.is-ancho { width: min(1160px, calc(100vw - 64px)); }
+.hp-rc .hp-cuerpo { background: var(--rc-neutro); display: grid; gap: 16px; align-content: start; }
+.rc-cob[hidden], .rc-hist[hidden], .rc-plan-det[hidden], .rc-ant-det[hidden] { display: none !important; }
+.rc-cargando { margin: 0; font-size: 12.5px; color: var(--st-muted); }
+.rc-cargando.is-mal { color: var(--st-warn); }
+.rc-cargando button { border: 0; background: none; padding: 0; font: inherit; color: var(--st-accent); text-decoration: underline; cursor: pointer; }
+.rc-cob { display: grid; gap: 16px; }
+.rc-zona { margin: 0 0 8px; font-size: 13px; font-weight: 700; letter-spacing: 0; color: var(--st-ink); }
+.rc-zona small { margin-left: 4px; font-size: 12px; font-weight: 400; color: var(--st-muted); }
+
+/* El código del plan y su versión: una etiqueta propia, siempre junto al nombre. */
+.rc-cod { display: inline-flex; align-items: baseline; gap: 5px; margin-left: 6px; padding: 1px 7px; border-radius: 6px; background: var(--rc-tarjeta);
+          color: var(--st-blue); font-size: 11.5px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; vertical-align: 1px; }
+.rc-cod i { font-style: normal; font-weight: 400; color: var(--rc-azul-medio); }
+.rc-tag { margin-left: 6px; font-style: normal; font-size: 11px; font-weight: 700; color: var(--st-blue); background: var(--rc-tarjeta); border-radius: 8px; padding: 1px 7px; white-space: nowrap; }
+/* El producto y el contrato junto al nombre de un plan; el producto, también como etiqueta en la tarjeta. */
+.rc-ident { font-size: 12px; font-weight: 400; color: var(--st-muted); white-space: nowrap; }
+.rc-prod { display: inline-block; margin-right: 6px; padding: 1px 7px; border-radius: 6px; background: var(--rc-neutro); border: 1px solid var(--st-line);
+           color: var(--st-ink); font-size: 11.5px; font-weight: 700; vertical-align: 1px; }
+.rc-plan-id .rc-cod { margin-left: 0; }
+.rc-sw { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 3px; }
+.rc-sw.c-caso { background: var(--st-blue); } .rc-sw.c-vig { background: var(--rc-azul-medio); } .rc-sw.c-fin { background: var(--rc-gris-claro); }
+
+/* ── Quién es el paciente ── */
+.rc-persona { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 4px 14px; align-items: start; }
+.rc-avatar { width: 48px; height: 48px; border-radius: 50%; background: var(--st-blue); color: #fff; display: grid; place-items: center; font-size: 16px; font-weight: 700; }
+.rc-persona-txt h4 { margin: 0; font-size: 19px; font-weight: 700; line-height: 1.25; color: var(--st-ink); }
+.rc-persona-txt p { margin: 2px 0 0; font-size: 12.5px; color: var(--st-muted); }
+.rc-persona-txt .rc-conteo { color: var(--st-ink); font-weight: 700; }
+/* Los contratos salen de varias fichas de persona de la misma cédula: se dice arriba, y en cada contrato de otra ficha. */
+.rc-persona-txt .rc-fichas { color: var(--rc-azul-medio); font-weight: 600; }
+.rc-persona-txt .rc-fichas.is-aviso { color: var(--rc-ambar-texto); }
+.rc-otra-ficha { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 1px 7px; border-radius: 6px; background: var(--rc-tarjeta);
+                 color: var(--rc-azul-medio); font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+.rc-vistas { display: inline-flex; border: 1px solid var(--st-line); border-radius: 9px; overflow: hidden; background: #fff; }
+.rc-vistas button { border: 0; background: #fff; padding: 6px 12px; font: inherit; font-size: 12px; color: var(--st-muted); cursor: pointer; }
+.rc-vistas button + button { border-left: 1px solid var(--st-line); }
+.rc-vistas button.is-on { background: var(--st-blue); color: #fff; font-weight: 700; }
+.rc-vistas button .fa { margin-right: 3px; }
+
+/* ── El día de la atención: la respuesta, primero ── */
+.rc-dia { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 16px; padding: 14px 16px; background: #fff; border: 1px solid var(--st-line); border-radius: 12px; }
+.rc-dia.is-doble { background: var(--rc-ambar-fondo); border-color: var(--rc-ambar-borde); box-shadow: inset 4px 0 0 var(--rc-ambar); }
+.rc-dia.is-nada { background: var(--rc-rojo-fondo); box-shadow: inset 4px 0 0 var(--st-err); }
+.rc-hoja { align-self: start; display: grid; text-align: center; border-radius: 8px; overflow: hidden; background: #fff; border: 1px solid var(--st-line); }
+.rc-hoja-mes { background: var(--st-blue); color: #fff; font-size: 11px; font-weight: 700; padding: 3px 0; }
+.rc-hoja b { font-size: 30px; line-height: 1.1; color: var(--st-blue); padding-top: 4px; }
+.rc-hoja-dia { font-size: 11px; color: var(--st-muted); padding-bottom: 6px; }
+.rc-dia-txt h4 { margin: 0 0 8px; font-size: 16px; font-weight: 700; color: var(--st-ink); }
+.rc-dia-txt ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.rc-dia-txt li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 13.5px; color: var(--st-ink); }
+.rc-dia-txt li .rc-cod, .rc-dia-txt li .rc-tag { margin-left: 0; }
+.rc-dia-txt li > span { font-size: 12px; color: var(--st-muted); }
+.rc-dia-accion { margin: 10px 0 0; font-size: 13px; font-weight: 700; color: var(--rc-ambar-texto); }
+.rc-dia-nota { margin: 8px 0 0; font-size: 12.5px; color: var(--st-muted); }
+.rc-dia-nota.is-mal { color: var(--st-err); font-weight: 700; }
+
+/* ── Sus planes: una tarjeta por plan, el del caso primero; toda la tarjeta despliega su detalle ── */
+.rc-plan { background: #fff; border: 1px solid var(--st-line); border-radius: 12px; padding: 14px 16px 0; margin-bottom: 10px; }
+/* El plan del caso: borde azul, fondo azul muy claro y la franja con el clip arriba, a todo el ancho de la tarjeta. */
+.rc-plan.is-caso { border: 2px solid var(--st-blue); background: color-mix(in srgb, var(--st-blue) 4%, #fff); padding-top: 0; }
+.rc-plan-caso { margin: 0 -16px 12px; padding: 6px 16px; border-radius: 9px 9px 0 0; background: var(--st-blue); color: #fff;
+                font-size: 12.5px; font-weight: 700; display: flex; align-items: center; gap: 7px; }
+.rc-plan-caso .fa { transform: rotate(35deg); }
+.rc-plan-caso span { font-weight: 400; opacity: .85; }
+.rc-plan.is-caso .rc-dato { background: #fff; }
+.rc-plan.is-caso .rc-plan-pie { border-top-color: color-mix(in srgb, var(--st-blue) 20%, #fff); }
+.rc-plan.is-abre { cursor: pointer; }
+.rc-plan.is-abre:hover { border-color: color-mix(in srgb, var(--rc-azul-medio) 45%, #fff); }
+.rc-plan.is-abre:focus-visible, .rc-ant.is-abre:focus-visible { outline: 2px solid var(--st-accent); outline-offset: 2px; }
+.rc-plan-cab { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+.rc-plan-ico { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: var(--rc-circulo); color: var(--st-blue); font-size: 16px; }
+.rc-plan-ico.is-chico { width: 28px; height: 28px; font-size: 12px; }
+.rc-plan-id h5 { margin: 0; font-size: 16.5px; line-height: 1.25; font-weight: 700; color: var(--st-ink); }
+.rc-plan-id > span { font-size: 12px; color: var(--st-muted); }
+.rc-plan-id .rc-cod { margin-left: 4px; }
+.rc-plan-est { display: grid; justify-items: end; gap: 4px; }
+.rc-est { font-size: 12px; font-weight: 700; white-space: nowrap; }
+.rc-est .fa { font-size: 8px; position: relative; top: -1px; margin-right: 4px; }
+.rc-del-caso { font-size: 11px; font-weight: 700; color: #fff; background: var(--st-blue); border-radius: 8px; padding: 2px 8px; }
+.rc-frase { margin: 10px 0 12px 50px; font-size: 13px; color: var(--st-ink); }
+.rc-datos { margin-left: 50px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.rc-dato { min-width: 0; padding: 8px 10px; border-radius: 8px; background: var(--rc-neutro); display: flex; flex-direction: column; gap: 1px; }
+.rc-dato small { font-size: 11px; color: var(--st-muted); }
+.rc-dato b { font-size: 14.5px; font-variant-numeric: tabular-nums; }
+.rc-dato > span { font-size: 11.5px; color: var(--st-muted); font-variant-numeric: tabular-nums; }
+/* Lo que no coincide con el del caso: fondo ámbar, una raya a la izquierda y lo que dice el del caso. */
+.rc-dato.is-dif { background: var(--rc-ambar-fondo); box-shadow: inset 3px 0 0 var(--rc-ambar); }
+.rc-dif { margin-top: 3px; font-size: 11.5px; font-weight: 700; color: var(--rc-ambar-texto) !important; }
+.rc-nota-plan { margin: 8px 0 0 50px; font-size: 12px; color: var(--st-muted); }
+.rc-plan-pie { margin: 12px -16px 0; padding: 9px 16px 9px 66px; border-top: 1px solid var(--st-line); display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.rc-abre { font-size: 12.5px; font-weight: 700; color: var(--rc-azul-medio); }
+.rc-abre .fa { font-size: 10px; margin-left: 3px; transition: transform .2s ease; }
+.rc-plan.is-abierta .rc-abre .fa { transform: rotate(180deg); }
+.rc-num { margin-left: auto; font-size: 11.5px; color: var(--st-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rc-plan-det { margin: 12px 0 0 50px; padding-top: 12px; border-top: 1px dashed var(--st-line); cursor: default; }
+
+/* Lo que llega al desplegar: preexistencias y quiénes están, lado a lado. */
+.rc-ficha { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 12px 18px; }
+.rc-bloque h6 { margin: 0 0 8px; font-size: 12.5px; font-weight: 700; color: var(--st-ink); }
+.rc-bloque h6 small { margin-left: 4px; font-weight: 400; color: var(--st-muted); }
+.rc-pre, .rc-fam { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.rc-pre li { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 0 8px; padding: 3px 6px; border-radius: 6px; font-size: 12.5px; line-height: 1.35; }
+.rc-pre li > b { grid-row: span 3; color: var(--st-ink); font-variant-numeric: tabular-nums; }
+.rc-pre-nom { color: var(--st-ink); }
+.rc-pre-nom small { margin-left: 6px; font-size: 11.5px; color: var(--st-muted); }
+.rc-pre-que { font-size: 12px; font-weight: 700; }
+.rc-pre li.is-dif { background: var(--rc-ambar-fondo); box-shadow: inset 3px 0 0 var(--rc-ambar); }
+.rc-falta { margin: 8px 0 0; padding: 6px 8px; border-radius: 6px; background: var(--rc-ambar-fondo); box-shadow: inset 3px 0 0 var(--rc-ambar);
+            color: var(--rc-ambar-texto); font-size: 11.5px; font-weight: 700; }
+.rc-falta b { color: var(--st-ink); }
+.rc-vacio { margin: 0; font-size: 12.5px; color: var(--st-muted); }
+.rc-vacio .fa { margin-right: 4px; }
+.rc-fam li { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.rc-mini { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 10.5px; font-weight: 700; color: var(--st-blue);
+           background: #fff; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--st-blue) 25%, #fff); }
+.rc-fam li.is-paciente .rc-mini { background: var(--st-blue); color: #fff; box-shadow: none; }
+.rc-fam li.is-fuera .rc-mini { color: var(--st-muted); box-shadow: inset 0 0 0 1.5px var(--st-line); }
+.rc-fam-txt { min-width: 0; }
+.rc-fam-txt b { display: block; font-size: 12.5px; color: var(--st-ink); }
+.rc-fam li.is-fuera .rc-fam-txt b { color: var(--st-muted); }
+.rc-fam-txt small { font-size: 11px; color: var(--st-muted); }
+.rc-fam em { font-style: normal; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+.rc-anexo { grid-column: 1 / -1; justify-self: start; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; color: var(--st-accent); }
+
+/* ── Lo que tuvo antes: una línea por plan ── */
+.rc-antes > ul { list-style: none; margin: 0; padding: 0; background: #fff; border: 1px solid var(--st-line); border-radius: 12px; }
+.rc-ant { display: grid; grid-template-columns: 92px 28px minmax(0, 1fr) auto 14px; gap: 4px 12px; align-items: center; padding: 10px 16px; }
+.rc-ant + .rc-ant { border-top: 1px solid var(--st-line); }
+.rc-ant.is-abre { cursor: pointer; }
+.rc-ant.is-abre:hover { background: color-mix(in srgb, var(--rc-neutro) 60%, #fff); }
+.rc-ant-anios { font-size: 13px; font-weight: 700; color: var(--st-ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rc-ant-txt { min-width: 0; }
+.rc-ant-txt > b { display: block; font-size: 13.5px; color: var(--st-ink); }
+.rc-ant-txt > span { font-size: 12px; color: var(--st-muted); }
+.rc-ant .rc-cod { background: var(--rc-neutro); color: var(--st-muted); }
+.rc-ant .rc-cod i { color: var(--st-muted); }
+.rc-ant-abre { font-size: 11px; color: var(--rc-azul-medio); transition: transform .2s ease; }
+.rc-ant.is-abierta .rc-ant-abre { transform: rotate(180deg); }
+.rc-ant.is-servicio .rc-ant-txt > b, .rc-ant.is-servicio .rc-ant-anios { color: var(--st-muted); font-weight: 400; }
+.rc-ant.is-servicio .rc-plan-ico { background: var(--rc-neutro); color: var(--st-muted); }
+.rc-ant-det { grid-column: 1 / -1; margin-top: 6px; padding-top: 10px; border-top: 1px dashed var(--st-line); display: grid; gap: 12px; cursor: default; }
+.rc-ant-datos { margin: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-radius: 8px; background: var(--rc-neutro); }
+.rc-ant-datos > div { min-width: 0; padding: 6px 10px; }
+.rc-ant-datos > div + div { box-shadow: inset 1px 0 0 var(--st-line); }
+.rc-ant-datos dt { font-size: 10.5px; font-weight: 400; color: var(--st-muted); }
+.rc-ant-datos dd { margin: 0; font-size: 12.5px; font-weight: 700; color: var(--st-ink); font-variant-numeric: tabular-nums; }
+
+/* ── Historial: una línea por plan, como un mapa de metro ── */
+.rc-hist { display: grid; gap: 10px; }
+.rc-leyenda { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--st-muted); }
+.rc-leyenda span { display: inline-flex; align-items: center; gap: 6px; }
+.rc-metro { list-style: none; margin: 0; padding: 6px 0; background: #fff; border: 1px solid var(--st-line); border-radius: 12px; }
+.rc-h { display: grid; grid-template-columns: 96px auto minmax(0, 1fr); align-items: stretch; }
+.rc-h time { padding: 9px 12px 0 0; text-align: right; font-size: 12.5px; font-weight: 700; color: var(--st-ink); font-variant-numeric: tabular-nums; }
+.rc-h.is-hoy time { color: var(--st-blue); }
+.rc-g { display: grid; grid-template-columns: repeat(var(--n), 20px); padding: 0 6px; }
+.rc-l { position: relative; display: block; }
+.rc-l::before { content: ""; position: absolute; left: 9px; width: 3px; border-radius: 2px; background: currentColor; }
+.rc-l.pasa::before { top: 0; bottom: 0; }
+.rc-l.ini::before { top: 16px; bottom: 0; }
+.rc-l.fin::before { top: 0; height: 16px; }
+.rc-l.pasa-fin::before { top: 0; height: 22px; background: linear-gradient(currentColor, transparent); }
+.rc-l.ini::after, .rc-l.fin::after, .rc-l.marca::after { content: ""; position: absolute; left: 4px; top: 11px; width: 13px; height: 13px; border-radius: 50%; box-sizing: border-box; }
+.rc-l.ini::after { background: currentColor; box-shadow: 0 0 0 3px #fff; }
+.rc-l.fin::after { background: #fff; border: 3px solid currentColor; }
+.rc-l.marca::after { top: 14px; background: var(--rc-ambar); border: 2px solid #fff; box-shadow: 0 0 0 2px var(--rc-ambar); }
+.rc-l.c-caso { color: var(--st-blue); } .rc-l.c-vig { color: var(--rc-azul-medio); } .rc-l.c-fin { color: var(--rc-gris-claro); }
+.rc-h-txt { min-width: 0; padding: 8px 16px 14px 8px; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; color: var(--st-muted); }
+.rc-h-txt > b { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 13.5px; color: var(--st-ink); }
+.rc-h-txt > b .rc-cod, .rc-h-txt > b .rc-tag { margin-left: 0; }
+.rc-h.c-caso .rc-pn { color: var(--st-blue); }
+.rc-h.is-sale .rc-h-txt > b, .rc-h.is-sale .rc-pn { color: var(--st-muted); }
+.rc-h.is-sale .rc-cod { background: var(--rc-neutro); color: var(--st-muted); }
+.rc-h.is-sale .rc-cod i { color: var(--st-muted); }
+.rc-h-num { margin-left: 4px; font-size: 11.5px; color: var(--rc-gris-claro); font-variant-numeric: tabular-nums; }
+.rc-h-nota { color: var(--rc-azul-medio); font-weight: 700; }
+.rc-h.is-atencion { background: var(--rc-ambar-fondo); box-shadow: inset 0 1px 0 var(--rc-ambar-borde), inset 0 -1px 0 var(--rc-ambar-borde); }
+.rc-h.is-atencion .rc-h-txt > b { color: var(--rc-ambar-texto); }
+.rc-h-lista { list-style: none; margin: 3px 0 0; padding: 0; display: grid; gap: 3px; }
+.rc-h-lista li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; font-size: 13px; font-weight: 700; color: var(--st-ink); }
+.rc-h-lista .rc-cod, .rc-h-lista .rc-tag { margin-left: 0; }
+.rc-h-accion { margin-top: 5px; font-weight: 700; color: var(--rc-ambar-texto); }
+
+@media (max-width: 760px) {
+    .rc-persona { grid-template-columns: 40px minmax(0, 1fr); }
+    .rc-vistas { grid-column: 1 / -1; justify-self: start; }
+    .rc-frase, .rc-datos, .rc-nota-plan, .rc-plan-det { margin-left: 0; }
+    .rc-plan-pie { padding-left: 16px; }
+    .rc-datos, .rc-ficha { grid-template-columns: minmax(0, 1fr); }
+    .rc-ant { grid-template-columns: minmax(0, 1fr) auto 14px; }
+    .rc-ant-anios { grid-column: 1; } .rc-ant .rc-plan-ico { display: none; }
+    .rc-ant-txt { grid-column: 1 / -1; grid-row: 2; }
+    .rc-ant-det { grid-column: 1 / -1; }
+    .rc-ant-datos { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .rc-h { grid-template-columns: 76px auto minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .rc-abre .fa, .rc-ant-abre { transition: none; }
+}

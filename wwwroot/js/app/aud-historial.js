@@ -257,16 +257,38 @@
             badge.title = (malas ? malas + ' alerta(s)' : '') + (malas && avisos ? ' · ' : '') + (avisos ? avisos + ' aviso(s)' : '');
             b.appendChild(badge);
         }
-        tabs.appendChild(b);
+        // Orden fijo, llegue lo que llegue primero: Zendesk, Liquidaciones, Correlación.
+        var corr = tabs.querySelector('.aud-reopen-corr');
+        if (corr) tabs.insertBefore(b, corr); else tabs.appendChild(b);
     }
 
-    function cargar(marca) {
-        var url = marca.getAttribute('data-historial-url');
+    // El ↻ al final del chip de la ficha (una sola pieza con él, como en Preexistencias): vuelve a consultar Armonix sin lo
+    // guardado (el servidor guarda lo leído media hora para la pantalla, el dictamen y el chat).
+    function conReconsultar(lugarChip, marca) {
+        var grupo = document.createElement('div');
+        grupo.className = 'aud-hist-grupo';
+        while (lugarChip.firstChild) grupo.appendChild(lugarChip.firstChild);
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'aud-hist-reconsultar-btn';
+        b.title = 'Volver a consultar las liquidaciones en Armonix'; b.setAttribute('aria-label', 'Volver a consultar las liquidaciones en Armonix');
+        var i = document.createElement('i'); i.className = 'fa fa-refresh'; i.setAttribute('aria-hidden', 'true');
+        b.appendChild(i);
+        b.addEventListener('click', function () { cargar(marca, true, b); });
+        grupo.appendChild(b);
+        lugarChip.appendChild(grupo);
+    }
+
+    function cargar(marca, forzar, boton) {
+        var url = marca.getAttribute('data-historial-url') + (forzar ? '&forzar=true' : '');
         var chipSel = marca.getAttribute('data-hist-chip');
         var lugarChip = chipSel ? document.querySelector(chipSel) : null;
         var enResumen = marca.hasAttribute('data-hist-resumen');
-        var reintentar = function () { cargar(marca); };
-        if (lugarChip) estado(lugarChip, 'cargando');
+        var reintentar = function () { cargar(marca, true); };
+        if (boton) {
+            if (boton.getAttribute('aria-busy') === 'true') return;   // ya está consultando
+            boton.setAttribute('aria-busy', 'true');
+            var gira = boton.querySelector('.fa'); if (gira) gira.classList.add('fa-spin');
+        } else if (lugarChip) estado(lugarChip, 'cargando');
         if (enResumen) marca.innerHTML = '<p class="hp-res-cargando"><i class="fa fa-spinner fa-spin" aria-hidden="true"></i> Revisando las liquidaciones del paciente en Armonix…</p>';
         var ctl = window.AbortController ? new AbortController() : null;
         var reloj = ctl ? setTimeout(function () { ctl.abort(); }, 45000) : null;
@@ -289,14 +311,17 @@
                     document.body.appendChild(drawer);
                 }
                 var chip = t.content.querySelector('[data-hist="chip"]');
-                if (lugarChip && chip) lugarChip.innerHTML = chip.innerHTML;
+                if (lugarChip && chip) { lugarChip.innerHTML = chip.innerHTML; conReconsultar(lugarChip, marca); }
                 var res = t.content.querySelector('[data-hist="resumen"]');
                 if (enResumen && res) marca.innerHTML = res.innerHTML;
                 if (marca.hasAttribute('data-hist-tab')) pestanaLateral(drawer);
             }).catch(function (e) {
                 if (enResumen) { marca.innerHTML = ''; estado(marca, e === 'sesion' ? 'sesion' : 'fallo', reintentar); }
                 else estado(lugarChip, e === 'sesion' ? 'sesion' : 'fallo', reintentar);
-            }).finally(function () { if (reloj) clearTimeout(reloj); });
+            }).finally(function () {
+                if (reloj) clearTimeout(reloj);
+                if (boton) { boton.removeAttribute('aria-busy'); var g = boton.querySelector('.fa'); if (g) g.classList.remove('fa-spin'); }
+            });
     }
 
     document.addEventListener('DOMContentLoaded', function () {

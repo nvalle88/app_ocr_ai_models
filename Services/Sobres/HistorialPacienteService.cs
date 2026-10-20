@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace app_ocr_ai_models.Services.Sobres;
 
@@ -99,9 +100,11 @@ public sealed class HistorialPacienteService
     private readonly IConfiguration _config;
     private readonly ILogger<HistorialPacienteService> _log;
 
-    public HistorialPacienteService(IConfiguration config, ILogger<HistorialPacienteService> log)
+    private readonly IMemoryCache? _cache;
+
+    public HistorialPacienteService(IConfiguration config, ILogger<HistorialPacienteService> log, IMemoryCache? cache = null)
     {
-        _config = config; _log = log;
+        _config = config; _log = log; _cache = cache;
     }
 
     // Anulados (2) fuera; los agrupados de Genia (201) también: repiten las líneas de los reclamos por diagnóstico y duplican montos.
@@ -128,9 +131,28 @@ JOIN Salud.dbo.Lr22FacturasReclamos f WITH (NOLOCK)
   ON f.NumeroReclamo = r.NumeroReclamo AND f.NumeroAlcance = r.NumeroAlcance AND f.FechaAnulacion IS NULL
 WHERE r.PersonaNumero = @persona AND r.FechaIncurrencia >= @desde AND r.EstadoReclamo NOT IN (2, 201);";
 
-    /// <summary>El historial del paciente. Null si no hay cadena de conexión.</summary>
+    /// <summary>El historial del paciente. Null si no hay cadena de conexión. Se lee una vez cada media hora para la pantalla,
+    /// el dictamen y el chat; la clave lleva TODO lo que cambia el resultado (persona, sobre, diagnósticos y facturas del sobre).
+    /// <paramref name="forzar"/> (el ↻ del auditor) vuelve a consultar.</summary>
     public async Task<HistorialPaciente?> DelPacienteAsync(int personaNumero, string? numeroSobre, IReadOnlyCollection<string> cie10DelSobre,
-                                                           IReadOnlyCollection<FacturaDelSobre> facturasDelSobre, CancellationToken ct)
+                                                           IReadOnlyCollection<FacturaDelSobre> facturasDelSobre, CancellationToken ct, bool forzar = false)
+    {
+        if (_cache == null) return await LeerDelPacienteAsync(personaNumero, numeroSobre, cie10DelSobre, facturasDelSobre, ct);
+        var clave = "hist:v1:" + ClaveHistorial(personaNumero, numeroSobre, cie10DelSobre, facturasDelSobre);
+        if (!forzar && _cache.TryGetValue(clave, out HistorialPaciente? guardado) && guardado != null) return guardado;
+        var leido = await LeerDelPacienteAsync(personaNumero, numeroSobre, cie10DelSobre, facturasDelSobre, ct);
+        if (leido != null) _cache.Set(clave, leido, LiquidacionesReclamoService.Vigencia);
+        return leido;
+    }
+
+    /// <summary>La clave de lo leído: persona, sobre, diagnósticos y facturas del sobre (ordenados: el orden no cambia el resultado).</summary>
+    public static string ClaveHistorial(int personaNumero, string? numeroSobre, IEnumerable<string> cie10, IEnumerable<FacturaDelSobre> facturas) =>
+        $"{personaNumero}|{(numeroSobre ?? "").Trim().ToUpperInvariant()}|" +
+        string.Join(",", cie10.Select(c => c.Trim().ToUpperInvariant()).Distinct().OrderBy(c => c, StringComparer.Ordinal)) + "|" +
+        string.Join(",", facturas.Select(f => $"{f.Ruc?.Trim()}:{f.Numero?.Trim()}").Distinct().OrderBy(f => f, StringComparer.Ordinal));
+
+    private async Task<HistorialPaciente?> LeerDelPacienteAsync(int personaNumero, string? numeroSobre, IReadOnlyCollection<string> cie10DelSobre,
+                                                                IReadOnlyCollection<FacturaDelSobre> facturasDelSobre, CancellationToken ct)
     {
         var cs = _config.GetConnectionString("SaludReclamos");
         if (string.IsNullOrWhiteSpace(cs)) return null;

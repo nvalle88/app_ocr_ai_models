@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace app_ocr_ai_models.Services.Sobres;
 
@@ -55,9 +56,13 @@ public sealed class LiquidacionesReclamoService
     private readonly IConfiguration _config;
     private readonly ILogger<LiquidacionesReclamoService> _log;
 
-    public LiquidacionesReclamoService(IConfiguration config, ILogger<LiquidacionesReclamoService> log)
+    private readonly IMemoryCache? _cache;
+    /// <summary>Lo leído de un sobre sirve media hora a la pantalla, al dictamen y al chat: no se vuelve a consultar Armonix.</summary>
+    public static readonly TimeSpan Vigencia = TimeSpan.FromMinutes(30);
+
+    public LiquidacionesReclamoService(IConfiguration config, ILogger<LiquidacionesReclamoService> log, IMemoryCache? cache = null)
     {
-        _config = config; _log = log;
+        _config = config; _log = log; _cache = cache;
     }
 
     private const string Consulta = @"
@@ -71,8 +76,19 @@ LEFT JOIN Salud.dbo.Co03Convenio c WITH (NOLOCK) ON c.NumeroConvenio = f.NumeroC
 WHERE r.NumeroReclamo IN (SELECT NumeroReclamo FROM Salud.dbo.Lr02Reclamos WITH (NOLOCK) WHERE NumeroSobre = @sobre)
 ORDER BY r.NumeroReclamo, r.NumeroAlcance, f.NumeroLineaDetalle";
 
-    /// <summary>Los reclamos en los que se liquidó el sobre, con todos sus alcances. Vacío si el sobre aún no se liquidó.</summary>
-    public async Task<List<ReclamoLiquidado>> DelSobreAsync(string? numeroSobre, CancellationToken ct)
+    /// <summary>Los reclamos en los que se liquidó el sobre, con todos sus alcances. Vacío si el sobre aún no se liquidó.
+    /// Se lee una vez cada media hora; <paramref name="forzar"/> (el ↻ del auditor) vuelve a consultar.</summary>
+    public async Task<List<ReclamoLiquidado>> DelSobreAsync(string? numeroSobre, CancellationToken ct, bool forzar = false)
+    {
+        if (_cache == null || string.IsNullOrWhiteSpace(numeroSobre)) return await LeerDelSobreAsync(numeroSobre, ct);
+        var clave = "liq:v1:" + numeroSobre.Trim().ToUpperInvariant();
+        if (!forzar && _cache.TryGetValue(clave, out List<ReclamoLiquidado>? guardado) && guardado != null) return guardado;
+        var leido = await LeerDelSobreAsync(numeroSobre, ct);
+        _cache.Set(clave, leido, Vigencia);
+        return leido;
+    }
+
+    private async Task<List<ReclamoLiquidado>> LeerDelSobreAsync(string? numeroSobre, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(numeroSobre)) return new();
         var cs = _config.GetConnectionString("SaludReclamos");

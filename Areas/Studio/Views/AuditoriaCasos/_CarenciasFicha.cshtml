@@ -1,0 +1,55 @@
+@model app_ocr_ai_models.Services.Afiliado.FichaAfiliado
+@{
+    // Las carencias en la ficha del CASO, como un dato más del contrato: una tablita (tipo · estado · fecha y días). La misma
+    // información que _CarenciasChips, que sigue siendo la de la pantalla de Buscar (allá van como chips).
+    string F(string? iso) => DateTime.TryParse(iso, out var d) ? d.ToString("dd/MM/yyyy") : "?";
+
+    void Fila(string tipo, int? dias, bool? cumplida, string? hasta)
+    {
+        if (dias == null) return;
+        <span class="aud-car-tipo">@tipo</span>
+        if (dias <= 0)
+        {
+            <span class="aud-car-ok"><i class="fa fa-check-circle" aria-hidden="true"></i> sin carencia</span><span></span>
+        }
+        else if (cumplida == true)
+        {
+            <span class="aud-car-ok"><i class="fa fa-check-circle" aria-hidden="true"></i> cumplida</span>
+            <small title="@dias días desde la inclusión del paciente">desde @F(hasta) · @dias días</small>
+        }
+        else if (cumplida == false)
+        {
+            <span class="aud-car-bad"><i class="fa fa-hourglass-half" aria-hidden="true"></i> en carencia</span>
+            <small title="@dias días desde la inclusión del paciente">hasta @F(hasta) · @dias días</small>
+        }
+        else
+        {
+            <span class="aud-car-muted">sin dato</span><small>@dias días</small>
+        }
+    }
+}
+<div class="aud-ficha-car">
+    <label>Carencias</label>
+    <div class="aud-car-tabla">
+        @{
+            Fila("Ambulatoria", Model.DiasCarenciaAmbulatorio, Model.CarenciaAmbCumplida, Model.CarenciaAmbHasta);
+            Fila("Hospitalaria", Model.DiasCarenciaHospitalario, Model.CarenciaHospCumplida, Model.CarenciaHospHasta);
+        }
+        @if (Model.CarenciasContrato.Any())
+        {
+            var cc = Model.CarenciasContrato;
+            var resumen = string.Join(" · ", new[]
+            {
+                cc.Max(c => c.DiasAmb)  > 1 ? $"amb hasta {cc.Max(c => c.DiasAmb)} d"  : null,
+                cc.Max(c => c.DiasHos)  > 1 ? $"hosp hasta {cc.Max(c => c.DiasHos)} d" : null,
+                cc.Max(c => c.DiasPree) > 0 ? $"preexistencias {cc.Max(c => c.DiasPree)} d" : null,
+                cc.All(c => c.DiasAmb <= 1 && c.DiasHos <= 1 && c.DiasPree == 0) ? "carencia eliminada" : null
+            }.Where(x => x != null));
+            var detalle = string.Join("\n", cc.Take(25).Select(c =>
+                $"Cobertura {c.Cobertura}: amb {c.DiasAmb} d · hosp {c.DiasHos} d · preexist. {c.DiasPree} d (desde {F(c.Desde)})"));
+            <span class="aud-car-tipo">Del contrato</span>
+            <span class="aud-car-warn" title="@detalle"><i class="fa fa-exclamation-circle" aria-hidden="true"></i> @cc.Count cobertura@(cc.Count == 1 ? "" : "s")</span>
+            <small title="@detalle">@resumen</small>
+        }
+    </div>
+</div>

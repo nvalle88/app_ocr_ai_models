@@ -29,8 +29,18 @@
     .aud-preex-fila { grid-template-columns: 52px minmax(0, 1fr); }
     .aud-preex-tipo, .aud-preex-det { grid-column: 2; }
 }
-/* «Volver a consultar en Armonix», junto al chip: vuelve a leer las preexistencias sin recargar el caso. */
-.aud-preex-reconsultar-btn { border: 1px solid var(--st-line); background: #fff; color: var(--st-muted); border-radius: 12px;
-                             width: 24px; height: 22px; padding: 0; font-size: 11px; cursor: pointer; display: inline-grid; place-items: center; }
-.aud-preex-reconsultar-btn:hover { color: var(--st-blue); border-color: var(--st-blue); }
+/* «Volver a consultar en Armonix»: el extremo derecho del MISMO chip (mismo alto y fondo, esquinas solo a la derecha),
+   para que se lea como parte de las preexistencias. Mientras consulta gira el ↻; un aviso, si lo hay, va después. */
+.aud-preex-grupo { display: inline-flex; align-items: stretch; max-width: 100%; }
+.aud-preex-grupo .aud-preex-chip,
+.aud-preex-grupo .aud-preex-slot > span { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+/* El slot es display:contents: chip, ↻ y aviso son hijos de la pieza; el aviso va al final (order), no entre los dos. */
+.aud-preex-grupo .aud-preex-reconsultar-btn { order: 1; }
+.aud-preex-grupo .aud-preex-estado { order: 2; margin-left: 6px; }
+.aud-preex-reconsultar-btn { border: 0; box-shadow: inset 1px 0 0 rgba(0, 0, 0, .08); background: #eef2f8; color: #5b6472;
+                             border-radius: 0 12px 12px 0; padding: 0 9px 0 7px; font-size: 11px; cursor: pointer; display: inline-grid; place-items: center; }
+.aud-preex-reconsultar-btn:hover { background: #e1e8f3; color: var(--st-blue); }
+.aud-preex-reconsultar-btn[aria-busy="true"] { color: var(--st-blue); cursor: progress; }
+/* Si falla, «No se pudo validar · Reintentar» sale DESPUÉS de la pieza, no dentro: no parte el chip. */
+.aud-preex-grupo { flex-wrap: wrap; row-gap: 4px; }
 .aud-preex-reconsultar-btn:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }

@@ -64,8 +64,10 @@ public sealed class AuditoriaCasosController : Controller
         app_ocr_ai_models.Services.Auditoria.GeneracionesDictamen? generaciones = null,
         app_ocr_ai_models.Services.Sobres.LiquidacionesReclamoService? liquidaciones = null,
         app_ocr_ai_models.Services.Sobres.HistorialPacienteService? historial = null,
-        app_ocr_ai_models.Services.Sobres.LiquidacionPdfService? liquidacionPdf = null)
+        app_ocr_ai_models.Services.Sobres.LiquidacionPdfService? liquidacionPdf = null,
+        app_ocr_ai_models.Services.Afiliado.RecorridoContratosService? recorrido = null)
     {
+        _recorrido = recorrido;
         _liquidacionPdf = liquidacionPdf;
         _generaciones = generaciones;
         _liquidaciones = liquidaciones;
@@ -97,6 +99,8 @@ public sealed class AuditoriaCasosController : Controller
     private readonly app_ocr_ai_models.Services.Sobres.HistorialPacienteService? _historial;
     /// <summary>El PDF de la liquidación de un reclamo (api-armonix). Null en pruebas.</summary>
     private readonly app_ocr_ai_models.Services.Sobres.LiquidacionPdfService? _liquidacionPdf;
+    /// <summary>El recorrido de contratos del paciente en Armonix. Null en pruebas.</summary>
+    private readonly app_ocr_ai_models.Services.Afiliado.RecorridoContratosService? _recorrido;
 
     // ── Quién ve qué caso ───────────────────────────────────────────────────
     // Con el ingreso por usuario de Salud, cada auditor ve sus casos (los que cargó o le
@@ -601,7 +605,7 @@ public sealed class AuditoriaCasosController : Controller
     // segundo plano: chip en la ficha, pestaña «Historial» a la izquierda y panel FLOTANTE (no ocupa la columna de la ficha).
     // 204 si no hay paciente ni liquidación; 503 si la base no responde.
     [HttpGet]
-    public async Task<IActionResult> HistorialPaciente(Guid caseCode)
+    public async Task<IActionResult> HistorialPaciente(Guid caseCode, bool forzar = false)
     {
         { var a = await AccesoAsync(caseCode); if (!a.puede) return SinAcceso(a.dueno); }
         if (_historial == null && _liquidaciones == null) return NoContent();
@@ -614,15 +618,115 @@ public sealed class AuditoriaCasosController : Controller
         {
             var ficha = LeerFicha(caso);
             var numeroSobre = OcrPromptHelper.ExtractStringFromCaseContext(caso.Notes, "numeroSobre");
-            var h = await LeerHistorialAsync(caso, cts.Token);
+            // Al abrir el caso se consulta SIEMPRE en vivo (también con el ↻); lo leído queda media hora para que el dictamen
+            // y el chat usen esa misma lectura en vez de volver a la base.
+            var h = await LeerHistorialAsync(caso, cts.Token, forzar: true);
             return await VistaHistorialAsync(h, ficha?.PacienteNumero, ficha?.PacienteNombre, numeroSobre, "audHist",
-                                             Url.Action("LiquidacionPdf", new { caseCode }), cts.Token);
+                                             Url.Action("LiquidacionPdf", new { caseCode }), cts.Token, forzar: true);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "No se pudo leer el historial del paciente de {CaseCode}.", caseCode);
             return StatusCode(503);
         }
+    }
+
+    // GET /Studio/AuditoriaCasos/RecorridoContratos?caseCode=[&parte=resumen] — todos los contratos en los que el paciente es o
+    // fue beneficiario (titular o dependiente, cualquier estado y producto), con lo que lo cubría el día de la atención. Se
+    // pide por partes, y en vivo cada vez:
+    //   parte=resumen  al abrir el caso, en segundo plano: el chip, la pestaña con cuántos son y el cajón vacío (consulta liviana);
+    //   (sin parte)    al abrir el cajón: el contenido (planes, deducibles, carencias, lo de antes y el historial).
+    // Las preexistencias y quiénes están en cada contrato, al desplegar ese plan (ContratoFicha). 204 si el paciente no está
+    // identificado; 503 si la base no responde.
+    [HttpGet]
+    public async Task<IActionResult> RecorridoContratos(Guid caseCode, string? parte = null)
+    {
+        { var a = await AccesoAsync(caseCode); if (!a.puede) return SinAcceso(a.dueno); }
+        if (_recorrido == null) return NoContent();
+        var ct = HttpContext.RequestAborted;
+        var caso = await _db.ProcessCase.AsNoTracking().Include(c => c.Notes).FirstOrDefaultAsync(c => c.CaseCode == caseCode, ct);
+        if (caso == null) return NotFound();
+        var ficha = LeerFicha(caso);
+        if (ficha?.PacienteNumero is not int persona) return NoContent();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(40));
+        try
+        {
+            int.TryParse(new string((ficha.NumeroContrato ?? "").Where(char.IsDigit).ToArray()), out var numero);
+            var resumen = parte == "resumen";
+            var r = await _recorrido.DeLaPersonaAsync(persona, FechaAtencionDelCaso(caso), (ficha.Region ?? "", ficha.Producto ?? "", numero), cts.Token, completo: !resumen);
+            if (r == null || r.Filas.Count == 0) return NoContent();
+            ViewData["ficha"] = ficha;
+            if (resumen)
+            {
+                ViewData["cuerpoUrl"] = Url.Action("RecorridoContratos", new { caseCode });
+                return PartialView("_RecorridoContratosResumen", r);
+            }
+            ViewData["fichaUrl"] = Url.Action("ContratoFicha", new { caseCode });
+            return PartialView("_RecorridoContratos", r);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "No se pudo leer el recorrido de contratos de {CaseCode}.", caseCode);
+            return StatusCode(503);
+        }
+    }
+
+    // GET /Studio/AuditoriaCasos/ContratoFicha?caseCode=&region=&producto=&numero= — la ficha de UNO de los contratos del
+    // recorrido para el paciente del caso (plan, deducible, carencias, preexistencias, beneficiarios), con lo que cambia frente al
+    // contrato del caso. Se pide al abrir esa fila. Solo contratos en los que el paciente está: otro contrato da 204.
+    // persona: la ficha del paciente en ese contrato, si es otra de su misma cédula (Armonix tiene a veces dos o más); el
+    // servidor comprueba que lo sea.
+    [HttpGet]
+    public async Task<IActionResult> ContratoFicha(Guid caseCode, string region, string producto, int numero, int? persona = null)
+    {
+        { var a = await AccesoAsync(caseCode); if (!a.puede) return SinAcceso(a.dueno); }
+        var ct = HttpContext.RequestAborted;
+        var caso = await _db.ProcessCase.AsNoTracking().Include(c => c.Notes).FirstOrDefaultAsync(c => c.CaseCode == caseCode, ct);
+        if (caso == null) return NotFound();
+        var fichaCaso = LeerFicha(caso);
+        if (fichaCaso?.PacienteNumero is not int pacienteCaso || numero <= 0) return NoContent();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(40));
+        try
+        {
+            var quien = persona ?? pacienteCaso;
+            if (quien != pacienteCaso && (_recorrido == null || !(await _recorrido.FichasDeLaMismaCedulaAsync(pacienteCaso, cts.Token)).Contains(quien)))
+                return NoContent();
+            var otra = await _ficha.ResolverAsync(null, numero.ToString(), producto, region, quien, cts.Token);
+            if (otra == null || otra.PacienteEsBeneficiario != true) return NoContent();
+            var atencion = FechaAtencionDelCaso(caso);
+            var esDelCasoPedido = numero.ToString() == new string((fichaCaso.NumeroContrato ?? "").Where(char.IsDigit).ToArray())
+                                  && string.Equals(producto, fichaCaso.Producto, StringComparison.OrdinalIgnoreCase)
+                                  && string.Equals(region, fichaCaso.Region, StringComparison.OrdinalIgnoreCase);
+            // Se compara contra el contrato del caso leído EN VIVO, como el otro: la ficha guardada puede ser de antes (sin el
+            // detalle de las preexistencias, o con preexistencias que ya cambiaron en Armonix).
+            if (!esDelCasoPedido && fichaCaso.NumeroContrato != null)
+                fichaCaso = await _ficha.ResolverAsync(null, fichaCaso.NumeroContrato, fichaCaso.Producto, fichaCaso.Region, pacienteCaso, cts.Token) ?? fichaCaso;
+            var esDelCaso = esDelCasoPedido;
+            return PartialView("_ContratoFicha", new app_ocr_ai_models.Services.Afiliado.ContratoFichaVm(
+                otra, esDelCaso ? null : fichaCaso, (atencion ?? DateTime.Today).Date, atencion != null, esDelCaso,
+                esDelCaso ? new List<string>() : app_ocr_ai_models.Services.Afiliado.RecorridoContratosService.Diferencias(otra, fichaCaso, (atencion ?? DateTime.Today).Date)));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "No se pudo leer la ficha del contrato {Producto} {Numero} de {CaseCode}.", producto, numero, caseCode);
+            return StatusCode(503);
+        }
+    }
+
+    /// <summary>La fecha de la atención según el dictamen (DatosCaso.FechaAtencion); null si todavía no hay dictamen o no la
+    /// trae. Acepta «28/08/2026», «2026-08-28» y texto alrededor («Atención del 28/08/2026»).</summary>
+    private static DateTime? FechaAtencionDelCaso(ProcessCase caso)
+    {
+        var nd = caso.Notes.Where(n => n.Title == NoteAuditoriaCasos).OrderByDescending(n => n.CreatedAt).FirstOrDefault();
+        if (nd == null || string.IsNullOrWhiteSpace(nd.Detail) || !nd.Detail.TrimStart().StartsWith('{')) return null;
+        try
+        {
+            var texto = JsonSerializer.Deserialize<AuditoriaCasoDto>(nd.Detail, JsonOpts)?.DatosCaso?.FechaAtencion;
+            return app_ocr_ai_models.Services.Afiliado.RecorridoContratosService.FechaDe(texto);
+        }
+        catch (JsonException) { return null; }
     }
 
     // GET /Studio/AuditoriaCasos/HistorialBusqueda?t= — el mismo historial en la pantalla Buscar, antes de abrir o auditar el
@@ -640,9 +744,9 @@ public sealed class AuditoriaCasosController : Controller
             List<string?>? textos = null;
             if (b.CaseCode is Guid cc0)
                 textos = await _db.DataFile.AsNoTracking().Where(d => d.CaseCode == cc0).Select(d => d.Text).ToListAsync(cts.Token);
-            var h = await ArmarHistorialAsync(b.Persona, b.Sobre, b.CaseCode, textos, cts.Token);
+            var h = await ArmarHistorialAsync(b.Persona, b.Sobre, b.CaseCode, textos, cts.Token, forzar: true);   // en vivo, como el caso
             return await VistaHistorialAsync(h, b.Persona, b.Paciente, b.Sobre, "audHist-" + t[..8],
-                                             Url.Action("LiquidacionPdf", new { h = t }), cts.Token, enBusqueda: true);
+                                             Url.Action("LiquidacionPdf", new { h = t }), cts.Token, enBusqueda: true, forzar: true);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -673,10 +777,10 @@ public sealed class AuditoriaCasosController : Controller
     /// Armonix web. La misma vista sirve al caso y a la búsqueda (enBusqueda: además, el resumen visible en la tarjeta).
     /// </summary>
     private async Task<IActionResult> VistaHistorialAsync(app_ocr_ai_models.Services.Sobres.HistorialPaciente? h, int? persona, string? paciente,
-        string? numeroSobre, string id, string? liqUrl, CancellationToken ct, bool enBusqueda = false)
+        string? numeroSobre, string id, string? liqUrl, CancellationToken ct, bool enBusqueda = false, bool forzar = false)
     {
         h ??= new app_ocr_ai_models.Services.Sobres.HistorialPaciente { Meses = app_ocr_ai_models.Services.Sobres.HistorialPacienteService.Meses, Hoy = DateTime.Today };
-        if (_liquidaciones != null) h.Liquidaciones = await _liquidaciones.DelSobreAsync(numeroSobre, ct);
+        if (_liquidaciones != null) h.Liquidaciones = await _liquidaciones.DelSobreAsync(numeroSobre, ct, forzar);
         var hayPaciente = persona != null;
         if (!hayPaciente && h.Liquidaciones.Count == 0) return NoContent();
         // Cada referencia «rec. 2133950379-1» abre la liquidación en el visor (solo si el paciente está identificado).
@@ -738,13 +842,13 @@ public sealed class AuditoriaCasosController : Controller
     /// El historial del paciente del caso: quién (la ficha), qué CIE-10 traen los documentos y qué facturas (para reconocer la
     /// misma factura ya liquidada en otra atención). Null si no hay servicio o el paciente no está identificado.
     /// </summary>
-    private async Task<app_ocr_ai_models.Services.Sobres.HistorialPaciente?> LeerHistorialAsync(ProcessCase caso, CancellationToken ct)
+    private async Task<app_ocr_ai_models.Services.Sobres.HistorialPaciente?> LeerHistorialAsync(ProcessCase caso, CancellationToken ct, bool forzar = false)
     {
         if (_historial == null || LeerFicha(caso)?.PacienteNumero is not int persona) return null;
         var textos = caso.DataFile is { Count: > 0 } cargados
             ? cargados.Select(d => d.Text).ToList()
             : await _db.DataFile.AsNoTracking().Where(d => d.CaseCode == caso.CaseCode).Select(d => d.Text).ToListAsync(ct);
-        return await ArmarHistorialAsync(persona, OcrPromptHelper.ExtractStringFromCaseContext(caso.Notes, "numeroSobre"), caso.CaseCode, textos, ct);
+        return await ArmarHistorialAsync(persona, OcrPromptHelper.ExtractStringFromCaseContext(caso.Notes, "numeroSobre"), caso.CaseCode, textos, ct, forzar);
     }
 
     /// <summary>
@@ -752,14 +856,14 @@ public sealed class AuditoriaCasosController : Controller
     /// declaró el afiliado en el ticket; las facturas del caso (si existe) para reconocer la misma factura ya liquidada.
     /// </summary>
     private async Task<app_ocr_ai_models.Services.Sobres.HistorialPaciente?> ArmarHistorialAsync(int persona, string? numeroSobre, Guid? caseCode,
-        IEnumerable<string?>? textos, CancellationToken ct)
+        IEnumerable<string?>? textos, CancellationToken ct, bool forzar = false)
     {
         if (_historial == null) return null;
         var cie = app_ocr_ai_models.Services.Sobres.HistorialPacienteService.Cie10DeTextos(textos ?? Array.Empty<string?>());
         cie = cie.Union(await _vinculo.DiagnosticosDeclaradosAsync(numeroSobre, ct)).Distinct().ToList();
         var facturas = _prestadores == null || caseCode is not Guid cc ? new List<app_ocr_ai_models.Services.Sobres.FacturaDelSobre>()
             : (await _prestadores.FacturasDelCasoAsync(cc, ct)).Select(f => new app_ocr_ai_models.Services.Sobres.FacturaDelSobre(f.Ruc, f.NumeroFactura)).ToList();
-        return await _historial.DelPacienteAsync(persona, numeroSobre, cie, facturas, ct);
+        return await _historial.DelPacienteAsync(persona, numeroSobre, cie, facturas, ct, forzar);
     }
 
     /// <summary>El historial del paciente para el modelo (dictamen y copiloto). Null si no hay o si la base no responde.</summary>
@@ -783,7 +887,13 @@ public sealed class AuditoriaCasosController : Controller
         if (caso == null) return NotFound();
         var numeroSobre = OcrPromptHelper.ExtractStringFromCaseContext(caso.Notes, "numeroSobre");
         var v = await _vinculo.ResolverAsync(numeroSobre, HttpContext.RequestAborted);
-        if (v != null) await GuardarVinculoAsync(caso, v, HttpContext.RequestAborted);
+        // Lo consultado se muestra aunque no se pueda guardar (la base no acepta la escritura, se cayó la conexión): guardar
+        // es para la próxima vez, no condición para ver el ticket.
+        if (v != null)
+        {
+            try { await GuardarVinculoAsync(caso, v, HttpContext.RequestAborted); }
+            catch (DbUpdateException ex) { _logger.LogWarning(ex, "No se pudo guardar el vínculo de Zendesk de {CaseCode}; se muestra igual.", caseCode); }
+        }
         return PartialView("_VinculoZendesk", new VinculoZendeskVM { CaseCode = caseCode, Vinculo = v ?? LeerVinculo(caso), Refrescado = v != null, EnVisor = true });
     }
 

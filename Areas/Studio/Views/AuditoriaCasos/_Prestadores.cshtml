@@ -120,6 +120,7 @@ else if (Model.Count > 0)
         </div>
     }
     <div id="@id" class="aud-prest" hidden>
+        <button type="button" class="aud-panel-cerrar" data-panel-cerrar title="Cerrar (Esc)" aria-label="Cerrar los prestadores"><i class="fa fa-times" aria-hidden="true"></i></button>
         @foreach (var p in facturaron) { Item(p); }
         @if (atendieron.Count > 0)
         {

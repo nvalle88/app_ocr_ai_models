@@ -338,6 +338,13 @@
                                 }
                             </select>
                         </div>
+                        @* La esquina derecha del paciente: el estado del contrato. *@
+                        <div class="aud-ficha-estado">
+                            @if (f.ContratoVigente == true)
+                            { <span class="aud-chip-ok"><i class="fa fa-file-text-o"></i> Contrato vigente</span> }
+                            else
+                            { <span class="aud-chip-bad"><i class="fa fa-ban"></i> Contrato NO vigente · @(f.EstadoContratoNombre ?? f.EstadoContrato)@(f.FechaFin != null ? " · fin " + f.FechaFin : "")</span> }
+                        </div>
                     </div>
                 }
                 else
@@ -361,50 +368,31 @@
                                 </select>
                             }
                         </div>
+                        @* La esquina derecha del paciente: el estado del contrato, el del paciente y su inclusión, uno encima del otro. *@
+                        <div class="aud-ficha-estado">
+                            @if (f.ContratoVigente == true)
+                            { <span class="aud-chip-ok"><i class="fa fa-file-text-o"></i> Contrato vigente</span> }
+                            else
+                            { <span class="aud-chip-bad"><i class="fa fa-ban"></i> Contrato NO vigente · @(f.EstadoContratoNombre ?? f.EstadoContrato)@(f.FechaFin != null ? " · fin " + f.FechaFin : "")</span> }
+                            @if (f.PacienteEsBeneficiario == false)
+                            { <span class="aud-chip-bad"><i class="fa fa-exclamation-triangle"></i> No es beneficiario de este contrato</span> }
+                            else if (f.PacienteVigente == false)
+                            { <span class="aud-chip-bad"><i class="fa fa-user-times"></i> Excluido desde @f.PacienteHasta</span> }
+                            @if (f.PacienteEsBeneficiario != false && !string.IsNullOrWhiteSpace(f.PacienteDesde))
+                            { <span class="aud-chip-info"><i class="fa fa-calendar-o"></i> Incluido desde @(DateTime.TryParse(f.PacienteDesde, out var inc) ? inc.ToString("dd/MM/yyyy") : f.PacienteDesde)</span> }
+                        </div>
                     </div>
                 }
-                <div class="aud-ficha-chips">
-                    @if (f.ContratoVigente == true)
-                    { <span class="aud-chip-ok"><i class="fa fa-file-text-o"></i> Contrato vigente</span> }
-                    else
-                    { <span class="aud-chip-bad"><i class="fa fa-ban"></i> Contrato NO vigente · @(f.EstadoContratoNombre ?? f.EstadoContrato)@(f.FechaFin != null ? " · fin " + f.FechaFin : "")</span> }
-                    @if (f.PacienteEsBeneficiario == false)
-                    { <span class="aud-chip-bad"><i class="fa fa-exclamation-triangle"></i> No es beneficiario de este contrato</span> }
-                    else if (f.PacienteVigente == false)
-                    { <span class="aud-chip-bad"><i class="fa fa-user-times"></i> Excluido desde @f.PacienteHasta</span> }
-                    @if (!f.PacientePorIdentificar && f.PacienteEsBeneficiario != false)
-                    {
-                        @await Html.PartialAsync("_CarenciasChips", f, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["pref"] = "aud" })
-                        <div class="aud-preex-slot" data-preex-slot="chip">@await Html.PartialAsync("_Preexistencias", f, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["pref"] = "aud", ["parte"] = "chip", ["id"] = "audPreex" })</div>
-                        @* Si la ficha quedó mal (Armonix falló, cambió algo), se vuelven a leer las preexistencias sin recargar el caso. *@
-                        <button type="button" class="aud-preex-reconsultar-btn" data-preex-reconsultar="@Url.Action("ActualizarFicha", new { caseCode = Model.CaseCode, forzar = true })"
-                                title="Volver a consultar las preexistencias en Armonix" aria-label="Volver a consultar las preexistencias en Armonix"><i class="fa fa-refresh" aria-hidden="true"></i></button>
-                        @if (!string.IsNullOrWhiteSpace(f.PacienteDesde))
-                        { <span class="aud-chip-muted"><i class="fa fa-calendar-o"></i> Incluido desde @f.PacienteDesde</span> }
-                    }
-                    @* Los prestadores que facturaron: se verifican en segundo plano (SRI, nuestra base, ARCSA, ACESS). *@
-                    <div class="aud-prest-slot" data-prest-slot="chip"></div>
-                    @* El historial del paciente en Armonix (12 meses), también si el sobre es nuevo: se pide en segundo plano. *@
-                    <div class="aud-hist-slot" data-hist-slot="chip"></div>
-                    @* lo que dice Zendesk de este sobre: se completa al refrescar *@
-                    <span class="aud-vf-chips" data-vf="chips">@await Html.PartialAsync("_VinculoFicha", Model.Vinculo, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["parte"] = "chips" })</span>
-                </div>
-                @if (!f.PacientePorIdentificar && f.PacienteEsBeneficiario != false)
-                {
-                    <div class="aud-preex-slot" data-preex-slot="panel">@await Html.PartialAsync("_Preexistencias", f, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["pref"] = "aud", ["parte"] = "panel", ["id"] = "audPreex" })</div>
-                    @* Ficha de antes de la v4: el detalle de las preexistencias se arma en segundo plano (no se espera a Armonix). *@
-                    @if (Model.FichaPorActualizar)
-                    { <div hidden data-ficha-actualizar="@Url.Action("ActualizarFicha", new { caseCode = Model.CaseCode })"></div> }
-                }
-                <div class="aud-prest-slot" data-prest-slot="panel"></div>
-                <div hidden data-prestadores-url="@Url.Action("VerificarPrestadores", new { caseCode = Model.CaseCode })"></div>
-                @* El historial del paciente: chip aquí, pestaña «Historial» a la izquierda y panel FLOTANTE (no ocupa esta columna).
-                   Si el sobre ya se liquidó, dentro va su reclamo con la factura de cada alcance. *@
-                <div hidden data-historial-url="@Url.Action("HistorialPaciente", new { caseCode = Model.CaseCode })" data-hist-chip="[data-hist-slot=chip]" data-hist-tab></div>
+                @* Arriba, dos columnas que cierran a la misma altura: el paciente y su contrato a la izquierda, los documentos del plan a
+                   la derecha. Abajo, a todo el ancho, los chips; y debajo de los chips, los detalles que se abren (uno bajo el otro). *@
                 <div class="aud-ficha-grid">
                     <div><label>Contrato</label><b>@f.NumeroContrato</b><small>@f.Producto · @f.Region · titular @f.TitularNombre</small></div>
                     <div><label>Plan</label><b>@(f.NombreComercial ?? f.NombrePlan ?? f.CodigoPlanInterno)</b><small>@f.CodigoPlanInterno v@(f.VersionPlan)@(f.PlanRegionCatalogo != null && !string.Equals(f.PlanRegionCatalogo, f.Region, StringComparison.OrdinalIgnoreCase) ? " · catálogo " + f.PlanRegionCatalogo : "")</small></div>
                     <div><label>Deducible</label><b>@(f.DeducibleMonto is decimal dd ? $"USD {dd:0.00}" : (f.Deducibles.Any() ? f.DeducibleNombre : "—"))</b><small>@(f.DeducibleMonto != null ? f.DeducibleNombre : "")</small></div>
+                    @if (!f.PacientePorIdentificar && f.PacienteEsBeneficiario != false)
+                    {
+                        @await Html.PartialAsync("_CarenciasFicha", f)
+                    }
                     <div class="aud-vf-anterior" data-vf="anterior">@await Html.PartialAsync("_VinculoFicha", Model.Vinculo, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["parte"] = "anterior" })</div>
                 </div>
 
@@ -450,6 +438,43 @@
                         }
                     </div>
                 </div>
+                <div class="aud-ficha-chips">
+                    @* El contrato, el paciente, su inclusión y las carencias van arriba; aquí, lo que se consulta y se abre. *@
+                    @* Todos los contratos del paciente («Contratos del paciente: 2 activos · 1 anulado»): lo pone aud-contratos.js. *@
+                    <div class="aud-rc-slot" data-rc-slot="chip"></div>
+                    @if (!f.PacientePorIdentificar && f.PacienteEsBeneficiario != false)
+                    {
+                        @* El chip y su «volver a consultar» son una sola pieza: el ↻ es el extremo derecho del chip. *@
+                        <div class="aud-preex-grupo">
+                            <div class="aud-preex-slot" data-preex-slot="chip">@await Html.PartialAsync("_Preexistencias", f, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["pref"] = "aud", ["parte"] = "chip", ["id"] = "audPreex" })</div>
+                            @* Si la ficha quedó mal (Armonix falló, cambió algo), se vuelven a leer las preexistencias sin recargar el caso. *@
+                            <button type="button" class="aud-preex-reconsultar-btn" data-preex-reconsultar="@Url.Action("ActualizarFicha", new { caseCode = Model.CaseCode, forzar = true })"
+                                    title="Volver a consultar las preexistencias en Armonix" aria-label="Volver a consultar las preexistencias en Armonix"><i class="fa fa-refresh" aria-hidden="true"></i></button>
+                        </div>
+                    }
+                    @* Los prestadores que facturaron: se verifican en segundo plano (SRI, nuestra base, ARCSA, ACESS). *@
+                    <div class="aud-prest-slot" data-prest-slot="chip"></div>
+                    @* El historial del paciente en Armonix (12 meses), también si el sobre es nuevo: se pide en segundo plano. *@
+                    <div class="aud-hist-slot" data-hist-slot="chip"></div>
+                    @* lo que dice Zendesk de este sobre: se completa al refrescar *@
+                    <span class="aud-vf-chips" data-vf="chips">@await Html.PartialAsync("_VinculoFicha", Model.Vinculo, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["parte"] = "chips" })</span>
+                </div>
+                @if (!f.PacientePorIdentificar && f.PacienteEsBeneficiario != false)
+                {
+                    <div class="aud-preex-slot" data-preex-slot="panel">@await Html.PartialAsync("_Preexistencias", f, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["pref"] = "aud", ["parte"] = "panel", ["id"] = "audPreex" })</div>
+                    @* Ficha de antes de la v4: el detalle de las preexistencias se arma en segundo plano (no se espera a Armonix). *@
+                    @if (Model.FichaPorActualizar)
+                    { <div hidden data-ficha-actualizar="@Url.Action("ActualizarFicha", new { caseCode = Model.CaseCode })"></div> }
+                }
+                <div class="aud-prest-slot" data-prest-slot="panel"></div>
+                <div hidden data-prestadores-url="@Url.Action("VerificarPrestadores", new { caseCode = Model.CaseCode })"></div>
+                @* El historial del paciente: chip aquí, pestaña «Historial» a la izquierda y panel FLOTANTE (no ocupa esta columna).
+                   Si el sobre ya se liquidó, dentro va su reclamo con la factura de cada alcance. *@
+                <div hidden data-historial-url="@Url.Action("HistorialPaciente", new { caseCode = Model.CaseCode })" data-hist-chip="[data-hist-slot=chip]" data-hist-tab></div>
+                @* Todos los contratos del paciente (titular o dependiente), con lo que lo cubría el día de la atención: en segundo plano. *@
+                @if (!f.PacientePorIdentificar)
+                { <div hidden data-recorrido-url="@Url.Action("RecorridoContratos", new { caseCode = Model.CaseCode })"></div> }
+
             </div>
         }
 
@@ -817,6 +842,7 @@
     <link rel="stylesheet" href="~/css/app/aud-preexistencias.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/app/aud-prestadores.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/app/aud-historial.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/aud-contratos.css" asp-append-version="true" />
     <style>
         /* ── Auditoría de Casos — workspace ── */
         .aud-top { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap; padding:4px 2px 14px; border-bottom:1px solid #e6e9ee; margin-bottom:16px; }
@@ -1147,31 +1173,45 @@
         /* Ficha del paciente */
         .aud-plan-cod { background:#eef2f8; color:#33507d; border-radius:6px; padding:0 6px; font-size:11px; font-weight:600; }
         .aud-rel { background:#e7eefb; color:#0043b8; border-radius:10px; padding:1px 8px; font-size:11px; font-weight:600; margin-left:6px; }
-        /* Ficha en DOS columnas: paciente + chips + contrato/plan a la izquierda; los documentos
-           vinculados a la derecha, en el espacio que antes quedaba en blanco junto al paciente. */
+        /* Ficha: arriba DOS columnas que cierran a la misma altura (paciente + contrato a la izquierda, documentos del plan a la
+           derecha); abajo, a todo el ancho, los chips; y debajo de los chips, los detalles que se abren, uno bajo el otro. */
         .aud-ficha { background:#fff; border:1px solid #e6e9ee; border-left:4px solid #002F87; border-radius:10px; padding:14px 16px; margin-bottom:14px; box-shadow:0 1px 2px rgba(16,24,40,.04);
-                     display:grid; grid-template-columns:minmax(0,1fr) minmax(280px,38%); gap:0 18px; align-items:start; }
-        .aud-ficha-pac { grid-column:1; display:flex; align-items:center; gap:12px; margin-bottom:12px; }
+                     display:grid; grid-template-columns:minmax(0,1fr) minmax(220px,27%); gap:0 18px; align-items:start; }
+        .aud-ficha-pac { grid-column:1; display:flex; align-items:flex-start; gap:12px; margin-bottom:12px; }
+        /* La esquina derecha del paciente: contrato vigente, si es beneficiario e incluido desde, uno encima del otro. */
+        .aud-ficha-estado { margin-left:auto; display:flex; flex-direction:column; align-items:flex-end; gap:5px; flex:none; }
+        .aud-ficha-estado span { border-radius:12px; padding:3px 10px; font-size:11.5px; font-weight:600; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
+        .aud-chip-info { background:#e7eefb; color:#0043b8; }
         .aud-ficha-pac-ico { width:40px; height:40px; border-radius:50%; background:#002F87; color:#fff; display:flex; align-items:center; justify-content:center; font-size:18px; flex:0 0 40px; }
         .aud-ficha-pac-id { display:flex; flex-direction:column; min-width:0; }
         .aud-ficha-pac-id label { font-size:10px; text-transform:uppercase; letter-spacing:.05em; color:#98a1af; }
         .aud-ficha-pac-id b { font-size:17px; color:#1f2733; line-height:1.15; }
         .aud-ficha-pac-id small { font-size:12px; color:#8a93a2; }
-        .aud-ficha-chips { grid-column:1; display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
+        .aud-ficha-chips { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:6px; margin:12px 0 10px; padding-top:12px; border-top:1px solid #f1f4f8; }
+        .aud-ficha .aud-preex, .aud-ficha .aud-prest { grid-column:1 / -1; margin:0 0 10px; position:relative; padding-right:36px; }
+        .aud-panel-cerrar { position:absolute; top:6px; right:6px; border:0; background:none; color:#8a93a2; border-radius:6px; padding:3px 7px; cursor:pointer; font-size:13px; line-height:1; }
+        .aud-panel-cerrar:hover { background:#e6ebf2; color:#1f2733; }
+        .aud-panel-cerrar:focus-visible { outline:2px solid #002F87; outline-offset:2px; }
         .aud-ficha-chips span { border-radius:12px; padding:3px 10px; font-size:11.5px; font-weight:600; display:inline-flex; align-items:center; gap:5px; }
         .aud-chip-ok { background:#e3f4e9; color:#127a3e; }
         .aud-chip-bad { background:#fbe6e5; color:#b4231f; }
         .aud-chip-warn { background:#fef3e0; color:#a15c00; }
         .aud-chip-muted { background:#eef2f8; color:#5b6472; }
-        .aud-ficha-grid { grid-column:1; display:grid; grid-template-columns:repeat(2,1fr); gap:10px 16px; padding-top:10px; border-top:1px solid #f1f4f8; }
-        @@media (min-width:1100px){ .aud-ficha-grid{ grid-template-columns:repeat(4,1fr); } }
+        .aud-ficha-grid { grid-column:1; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px 16px; padding-top:10px; border-top:1px solid #f1f4f8; }
+        /* Las carencias del contrato: una tablita (tipo · estado · desde/hasta y días), dos columnas de ancho. */
+        .aud-ficha-car { grid-column:span 2; display:flex; flex-direction:column; }
+        .aud-car-tabla { display:grid; grid-template-columns:auto auto minmax(0,1fr); gap:3px 10px; align-items:baseline; margin-top:2px; font-size:12.5px; }
+        .aud-car-tipo { color:#1f2733; font-weight:600; }
+        .aud-car-ok, .aud-car-bad, .aud-car-warn, .aud-car-muted { display:inline-flex; align-items:center; gap:4px; font-weight:600; white-space:nowrap; }
+        .aud-car-ok { color:#127a3e; } .aud-car-bad { color:#b4231f; } .aud-car-warn { color:#a15c00; } .aud-car-muted { color:#8a93a2; }
+        .aud-car-tabla small { font-size:11.5px; color:#8a93a2; }
         .aud-ficha-grid > div { display:flex; flex-direction:column; }
         .aud-ficha-grid label { font-size:10px; text-transform:uppercase; letter-spacing:.04em; color:#98a1af; }
         .aud-ficha-grid b { font-size:14px; color:#1f2733; line-height:1.2; }
         .aud-ficha-grid small { font-size:11px; color:#8a93a2; }
 
         /* Vinculación de documentos: control del auditor (ver / cambiar) */
-        .aud-vinc { grid-column:2; grid-row:1 / span 3; align-self:stretch; margin:0; padding:0 0 0 16px; border-left:1px solid #f1f4f8; }
+        .aud-vinc { grid-column:2; grid-row:1 / span 2; align-self:stretch; margin:0; padding:0 0 0 16px; border-left:1px solid #f1f4f8; }
         .aud-vinc-info label, .aud-vinc-cambiar label { font-size:10px; text-transform:uppercase; letter-spacing:.04em; color:#98a1af; display:block; margin-bottom:3px; }
         .aud-vinc-linea { display:flex; align-items:center; gap:8px; }
         .aud-vinc-linea b { font-size:14.5px; color:#1f2733; }
@@ -1191,6 +1231,7 @@
         .aud-dict { container-type: inline-size; }
         @@container (max-width: 640px) {
             .aud-ficha { grid-template-columns:1fr; }
+            .aud-ficha-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
             .aud-vinc { grid-column:1; grid-row:auto; border-left:0; border-top:1px solid #f1f4f8; padding:12px 0 0; margin-top:12px; }
         }
         .aud-vinc-cambiar label { color:#a15c00; font-weight:600; text-transform:none; letter-spacing:0; font-size:11.5px; }
@@ -1251,6 +1292,7 @@
     <script src="~/js/app/aud-preexistencias.js" asp-append-version="true"></script>
     <script src="~/js/app/aud-prestadores.js" asp-append-version="true"></script>
     <script src="~/js/app/aud-historial.js" asp-append-version="true"></script>
+    <script src="~/js/app/aud-contratos.js" asp-append-version="true"></script>
     <script>
         (function () {
             var visor = null;

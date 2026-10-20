@@ -209,3 +209,13 @@
 .hp-linea.is-mini .hp-linea-meses { margin-left: 72px; }
 .hp-linea.is-mini .hp-punto { width: 10px; height: 10px; margin: -5px 0 0 -5px; }
 
+/* El ↻ del chip de Liquidaciones: el extremo derecho del mismo chip (como en Preexistencias). Un <div>, no un <span>: así no le
+   aplica «.aud-ficha-chips span», que lo volvería otro chip. */
+.aud-hist-grupo { display: inline-flex; align-items: stretch; max-width: 100%; }
+.aud-ficha-chips .aud-hist-grupo > :first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.aud-hist-reconsultar-btn { border: 0; box-shadow: inset 1px 0 0 rgba(0, 0, 0, .08); background: #eef2f8; color: #5b6472; border-radius: 0 12px 12px 0;
+                            padding: 0 9px 0 7px; font-size: 11px; cursor: pointer; display: inline-grid; place-items: center; }
+.aud-hist-reconsultar-btn:hover { background: #e1e8f3; color: var(--st-blue); }
+.aud-hist-reconsultar-btn[aria-busy="true"] { color: var(--st-blue); cursor: progress; }
+.aud-hist-reconsultar-btn:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }
+

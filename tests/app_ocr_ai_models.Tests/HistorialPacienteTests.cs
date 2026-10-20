@@ -174,4 +174,19 @@ public class HistorialPacienteTests
         Assert.Equal("16-sep", HistorialPacienteService.Fecha(new DateTime(2026, 9, 16), Hoy));
         Assert.Equal("18-dic-25", HistorialPacienteService.Fecha(new DateTime(2025, 12, 18), Hoy));
     }
+
+    // Lo leído se guarda media hora para la pantalla, el dictamen y el chat: la clave lleva todo lo que cambia el resultado.
+    [Fact]
+    public void La_clave_de_lo_leido_no_depende_del_orden_pero_si_de_la_persona_y_el_sobre()
+    {
+        var f1 = new FacturaDelSobre("1790010937001", "001-002-000123");
+        var f2 = new FacturaDelSobre("0990004196001", "002-001-000456");
+        var a = HistorialPacienteService.ClaveHistorial(4534905, "NA-2992838", new[] { "K29", "D126" }, new[] { f1, f2 });
+        var b = HistorialPacienteService.ClaveHistorial(4534905, "na-2992838 ", new[] { "D126", "K29" }, new[] { f2, f1 });
+        Assert.Equal(a, b);
+        Assert.NotEqual(a, HistorialPacienteService.ClaveHistorial(4534906, "NA-2992838", new[] { "K29", "D126" }, new[] { f1, f2 }));
+        Assert.NotEqual(a, HistorialPacienteService.ClaveHistorial(4534905, "NA-2992839", new[] { "K29", "D126" }, new[] { f1, f2 }));
+        Assert.NotEqual(a, HistorialPacienteService.ClaveHistorial(4534905, "NA-2992838", new[] { "K29" }, new[] { f1, f2 }));
+    }
 }
+

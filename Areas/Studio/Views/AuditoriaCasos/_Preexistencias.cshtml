@@ -24,7 +24,7 @@
             @foreach (var px in lista)
             {
                 <span class="aud-preex-cod @(p)-chip-@ReglasPreexistencias.TonoDe(px, hoy)"
-                      title="@px.Codigo @px.Nombre — @ReglasPreexistencias.NombreTipo(px.Tipo): @ReglasPreexistencias.Detalle(px)">@px.Codigo</span>
+                      title="@px.Codigo.ToUpperInvariant() @px.Nombre — @ReglasPreexistencias.NombreTipo(px.Tipo): @ReglasPreexistencias.Detalle(px)">@px.Codigo.ToUpperInvariant()</span>
             }
             <i class="fa fa-chevron-down aud-preex-flecha" aria-hidden="true"></i>
         </button>
@@ -42,12 +42,13 @@ else if (lista is { Count: > 0 })
 {
     var unaFecha = lista.Select(x => x.Desde).Distinct().Count() == 1 ? lista[0].Desde : null;
     <div id="@id" class="aud-preex" hidden>
+        @if (p == "aud") { <button type="button" class="aud-panel-cerrar" data-panel-cerrar title="Cerrar (Esc)" aria-label="Cerrar las preexistencias"><i class="fa fa-times" aria-hidden="true"></i></button> }
         <ul class="aud-preex-lista">
             @foreach (var px in lista)
             {
                 var tono = ReglasPreexistencias.TonoDe(px, hoy);
                 <li class="aud-preex-fila">
-                    <b class="aud-preex-cod">@px.Codigo</b>
+                    <b class="aud-preex-cod">@px.Codigo.ToUpperInvariant()</b>
                     <span class="aud-preex-nom">@(px.Nombre ?? "—")@if (px.Congenita) { <small> · congénita</small> }@if (unaFecha == null && px.Desde != null) { <small> · registrada @ReglasPreexistencias.Fecha(px.Desde)</small> }</span>
                     <span class="aud-preex-tipo @(p)-chip-@tono">@ReglasPreexistencias.NombreTipo(px.Tipo)</span>
                     <span class="aud-preex-det@(px.NoSeCubre ? " is-bad" : "")">@ReglasPreexistencias.Detalle(px)</span>

@@ -1,0 +1,398 @@
+@using app_ocr_ai_models.Services.Afiliado
+@model RecorridoContratos
+@{
+    // Lo de adentro del cajón «Contratos del paciente», que se pide al abrirlo (el chip, la pestaña y el cajón vacío llegaron
+    // antes, con _RecorridoContratosResumen). Dos vistas:
+    //   · Cobertura: el día de la atención y qué planes lo cubrían; un plan por tarjeta (el del caso primero), con lo que no
+    //     coincide con el del caso marcado en ámbar; al desplegar una, sus preexistencias y quiénes están (_ContratoFicha);
+    //     y lo que tuvo antes, una línea por plan.
+    //   · Historial: una línea por plan, como un mapa de metro: empieza cuando entra y termina cuando sale; el día de la
+    //     atención cruza todas y marca las que lo cubrían.
+    // Cada plan se nombra como lo dice el auditor (el plan, o la empresa si es corporativo), con su código y versión al lado.
+    var r = Model;
+    var ficha = ViewData["ficha"] as FichaAfiliado;
+    var id = "audContratos";
+    var paciente = RecorridoContratosService.Nombre(ficha?.PacienteNombre) ?? "Paciente sin nombre";
+    string Iniciales(string nombre)
+    {
+        var p = nombre.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return p.Length == 0 ? "?" : p.Length == 1 ? p[0][..1] : $"{p[0][0]}{p[Math.Min(2, p.Length - 1)][0]}";
+    }
+    string F(DateTime? d) => d?.ToString("dd/MM/yyyy") ?? "—";
+    var esAt = r.ReferenciaEsAtencion;
+    var dia = r.Referencia;
+    var cubrian = r.Cubrian;
+    var n = cubrian.Count;
+    var salud = r.Filas.Where(f => f.Clase == "salud").ToList();
+    var filaCaso = r.Filas.FirstOrDefault(f => f.EsDelCaso);
+    var fichaUrl = ViewData["fichaUrl"] as string;
+    string UrlFicha(FilaRecorrido f) =>
+        $"{fichaUrl}&region={Uri.EscapeDataString(f.C.Region)}&producto={Uri.EscapeDataString(f.C.Producto)}&numero={f.C.Numero}{(f.OtraFicha ? $"&persona={f.C.Ficha}" : "")}";
+    // Un contrato de otra ficha de persona de la misma cédula: se dice cuál, y el nombre si no es el mismo del paciente.
+    string Clave(string? n) => System.Text.RegularExpressions.Regex.Replace((n ?? "").Trim().ToUpperInvariant(), @"\s+", " ");
+    string? OtraFicha(FilaRecorrido f) => !f.OtraFicha ? null
+        : $"otra ficha de Armonix: persona {f.C.Ficha}" + (Clave(f.C.FichaNombre) != Clave(ficha?.PacienteNombre) && !string.IsNullOrWhiteSpace(f.C.FichaNombre)
+            ? $", a nombre de {RecorridoContratosService.Nombre(f.C.FichaNombre)}" : "");
+    string Tid(FilaRecorrido f) => $"{id}-c-{r.Filas.IndexOf(f)}";
+    string Cuenta((string Estado, int Cuantos) e) => e.Estado switch
+    {
+        "Activo" => $"{e.Cuantos} activo{(e.Cuantos == 1 ? "" : "s")}",
+        "Anulado" => $"{e.Cuantos} anulado{(e.Cuantos == 1 ? "" : "s")}",
+        "Salió del contrato" => e.Cuantos == 1 ? "1 del que salió" : $"{e.Cuantos} de los que salió",
+        _ => $"{e.Cuantos} vencido{(e.Cuantos == 1 ? "" : "s")}"
+    };
+    string[] meses = { "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic" };
+    string[] diasSemana = { "domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado" };
+    string[] cuantos = { "ningún plan", "un plan", "dos planes", "tres planes", "cuatro planes", "cinco planes" };
+
+    // Quién es: desde cuándo es cliente y si tuvo cortes.
+    var primera = salud.Count > 0 ? salud.Min(f => f.Desde) : (DateTime?)null;
+    var cuandoCorto = esAt ? "El día de la atención" : "Hoy";
+    string historia = primera == null ? "Sin contratos de salud registrados."
+        : r.SinInterrupcionDesde == null ? $"Cliente desde el {F(primera)}. {cuandoCorto} no {(esAt ? "tenía" : "tiene")} cobertura de salud."
+        : r.SinInterrupcionDesde.Value.Date == primera.Value ? $"Cliente desde el {F(primera)}: {RecorridoContratosService.Duracion(primera.Value, dia)} con cobertura de salud, sin cortes."
+        : $"Cliente desde el {F(primera)}. Con cobertura de salud sin cortes desde el {F(r.SinInterrupcionDesde)} ({RecorridoContratosService.Duracion(r.SinInterrupcionDesde.Value, dia)})"
+          + (r.UltimoHueco is { } h ? $"; antes estuvo sin cobertura del {F(h.Desde)} al {F(h.Hasta)}." : ".");
+
+    // Las dos zonas de Cobertura: los de ese día y de hoy (y el del caso, esté como esté), y lo que tuvo antes.
+    var vigentes = salud.Where(f => f.Abierto || f.CubriaReferencia || f.EsDelCaso)
+                        .OrderBy(f => f.EsDelCaso ? 0 : 1).ThenByDescending(f => f.Desde).ToList();
+    var antes = r.Filas.Where(f => !vigentes.Contains(f)).OrderBy(f => f.Clase == "salud" ? 0 : 1).ThenByDescending(f => f.Hasta ?? r.Hoy).ToList();
+
+    // La carencia del plan para el paciente, contra el día que se mira.
+    (string Tono, string Valor, string Nota, bool Cumplida) Car(int? dias, DateTime? hasta) =>
+        dias == null ? ("nada", "Sin dato en el plan", "", true)
+        : dias == 0 ? ("ok", "Sin carencia", "", true)
+        : hasta <= dia ? ("ok", "Cumplida", $"desde el {F(hasta)}", true)
+        : ("aviso", esAt ? "No cumplida ese día" : "No cumplida hoy", $"se cumple el {F(hasta)}", false);
+    string Diasc(int? d) => d == null ? "sin dato" : d == 0 ? "sin carencia" : $"{d} días";
+    string Color(FilaRecorrido f) => f.EsDelCaso ? "c-caso" : f.Abierto ? "c-vig" : "c-fin";
+    (string Texto, string Tono) Estado(FilaRecorrido f) => f.Abierto ? ("Activo", "ok") : f.EstadoPaciente switch
+    {
+        "Anulado" => ($"Anulado el {F(f.Hasta)}", "mal"),
+        "Salió del contrato" => ($"Salió el {F(f.Hasta)}", "gris"),
+        _ => ($"Venció el {F(f.Hasta)}", "gris")
+    };
+    string Como(FilaRecorrido f) => f.EsTitular ? "como titular"
+        : $"como {f.Relacion.ToLowerInvariant()} del titular {RecorridoContratosService.Nombre(f.C.TitularNombre) ?? "(sin nombre)"}";
+    string PorQue(FilaRecorrido f) => f.EstadoPaciente switch
+    {
+        "Anulado" => f.C.Motivo is > 0 ? $"Se anuló el contrato: {RecorridoContratosService.Motivo(f.C.MotivoNombre)}." : "Se anuló el contrato.",
+        "Salió del contrato" => f.SigueSinEl ? $"El contrato siguió con otros beneficiarios hasta el {F(f.C.Fin)}." : "Lo excluyeron del contrato.",
+        _ => "Venció el contrato."
+    };
+    string NoCubria(FilaRecorrido f) =>
+        f.Desde > dia ? $"lo incluyeron el {F(f.Desde)}, {(f.Desde - dia).Days} día{((f.Desde - dia).Days == 1 ? "" : "s")} después {(esAt ? "de la atención" : "de hoy")}"
+        : !f.Abierto && f.Hasta <= dia ? $"{Estado(f).Texto.ToLowerInvariant()}, antes {(esAt ? "de la atención" : "de hoy")}"
+        : Estado(f).Texto.ToLowerInvariant();
+    string Acompanan(FilaRecorrido f)
+    {
+        var l = f.Acompanan.Select(a => RecorridoContratosService.NombreProducto(a)).Distinct().ToList();
+        return l.Count == 0 ? "" : l.Count == 1 ? l[0] : string.Join(", ", l.Take(l.Count - 1)) + " y " + l[^1];
+    }
+
+    // El historial: cada entrada y salida de un plan de salud, el día de la atención y hoy. El mismo día, primero lo que
+    // termina y después lo que empieza (una renovación: sale de uno y entra al otro, en la misma línea).
+    var hechos = new List<(DateTime Fecha, int Orden, string Tipo, FilaRecorrido? F)>();
+    foreach (var f in salud)
+    {
+        hechos.Add((f.Desde, 1, "entra", f));
+        if (!f.Abierto && f.Hasta != null) hechos.Add((f.Hasta.Value, f.Hasta.Value == f.Desde ? 1 : 0, "sale", f));
+    }
+    if (esAt) hechos.Add((dia, 2, "atencion", null));
+    hechos.Add((r.Hoy, 3, "hoy", null));
+    hechos = hechos.OrderBy(x => x.Fecha).ThenBy(x => x.Orden).ToList();
+    // Carriles: cada plan toma el primero libre al entrar y lo suelta al salir, como un mapa de metro.
+    var carril = new Dictionary<FilaRecorrido, int>();
+    var libres = new List<int>();
+    var usados = 0;
+    var lineas = new List<(DateTime Fecha, string Tipo, FilaRecorrido? F, Dictionary<FilaRecorrido, int> Activos)>();
+    foreach (var x in hechos)
+    {
+        if (x.Tipo == "entra")
+        {
+            libres.Sort();
+            int k;
+            if (libres.Count > 0) { k = libres[0]; libres.RemoveAt(0); } else k = usados++;
+            carril[x.F!] = k;
+        }
+        lineas.Add((x.Fecha, x.Tipo, x.F, new Dictionary<FilaRecorrido, int>(carril)));
+        if (x.Tipo == "sale" && carril.Remove(x.F!, out var libre)) libres.Add(libre);
+    }
+    var nCarriles = Math.Max(usados, 1);
+    int ALaVez(DateTime d) => salud.Count(x => x.Desde <= d && (x.Abierto || x.Hasta > d));
+}
+@{
+    // El código del plan y su versión: con eso se busca el anexo y se sabe qué coberturas rigen.
+    void Codigo(FilaRecorrido f, bool corto)
+    {
+        if (string.IsNullOrWhiteSpace(f.C.CodigoPlan)) return;
+        <span class="rc-cod" title="@(f.EsDeEmpresa ? $"Plan {f.Plan}" : "Código y versión del plan en Armonix")">@f.C.CodigoPlan<i>@(corto ? "v" : "versión ")@f.C.VersionPlan</i></span>
+    }
+    // El producto y el número de contrato, como los dice Armonix: «Individual · contrato IND 4318789». Armado como texto: una
+    // etiqueta en su propio renglón deja un espacio antes de la coma que la sigue.
+    Microsoft.AspNetCore.Html.IHtmlContent Ident(FilaRecorrido f)
+    {
+        string E(string? x) => System.Net.WebUtility.HtmlEncode(x ?? "");
+        return new Microsoft.AspNetCore.Html.HtmlString(
+            $"<span class=\"rc-ident\"><span title=\"Producto {E(f.C.Producto)}\">{E(f.Producto)}</span> · contrato {E(f.C.Producto)} {f.C.Numero}</span>");
+    }
+    // Un plan en una lista (el día de la atención, lo que sigue hoy): su color, nombre, código y versión, producto y contrato.
+    void Linea(FilaRecorrido f)
+    {
+        <i class="rc-sw @Color(f)" aria-hidden="true"></i><b>@f.NombreDelPlan</b>
+        Codigo(f, true);
+        if (f.EsDelCaso) { <em class="rc-tag">el del caso</em> }
+        @Ident(f)
+    }
+    void Dato(string etiqueta, string tono, string valor, string nota, string? dif)
+    {
+        <div class="rc-dato @(dif != null ? "is-dif" : "")">
+            <small>@etiqueta</small>
+            <b class="t-@tono">@valor</b>
+            @if (nota.Length > 0) { <span>@nota</span> }
+            @if (dif != null) { <span class="rc-dif"><i class="fa fa-exchange" aria-hidden="true"></i> en el del caso: @dif</span> }
+        </div>
+    }
+}
+@* ── Quién es el paciente ── *@
+<section class="rc-persona">
+    <span class="rc-avatar" aria-hidden="true">@Iniciales(paciente)</span>
+    <div class="rc-persona-txt">
+        <h4>@paciente</h4>
+        <p>Paciente del caso. @historia</p>
+        <p class="rc-conteo">@salud.Count contrato@(salud.Count == 1 ? "" : "s") de salud: @string.Join(", ", r.PorEstado.Select(Cuenta))</p>
+        @{ var queDoc = r.Busqueda == "cedula" ? "Su cédula" : r.Busqueda == "pasaporte" ? "Su pasaporte" : "Su documento"; }
+        @if (r.Busqueda == "por-nacer")
+        {
+            <p class="rc-fichas is-aviso"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> Es un beneficiario POR NACER: su documento es el del titular más un dígito y no es solo suyo, así que aquí van solo los contratos de esta ficha.</p>
+        }
+        else if (r.Busqueda == "derivado")
+        {
+            <p class="rc-fichas is-aviso"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> Su documento es una cédula más un dígito, como se registra a los por nacer: no es solo suyo, así que aquí van solo los contratos de esta ficha.</p>
+        }
+        else if (r.Busqueda == "sin-documento")
+        {
+            <p class="rc-fichas"><i class="fa fa-id-card-o" aria-hidden="true"></i> Su ficha no tiene un número de documento con el que buscar (vacío o de relleno): aquí van solo los contratos de esta ficha.</p>
+        }
+        else if (r.Busqueda == "relleno")
+        {
+            <p class="rc-fichas is-aviso"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> Su número de documento está en @r.FichasDeLaCedula fichas de persona de Armonix (un número compartido): aquí van solo los contratos de la ficha del caso.</p>
+        }
+        else if (r.FichasDeLaCedula > 1)
+        {
+            <p class="rc-fichas"><i class="fa fa-id-card-o" aria-hidden="true"></i> @queDoc está en @r.FichasDeLaCedula fichas de persona de Armonix: aquí van los contratos de @(r.FichasUsadas == r.FichasDeLaCedula ? "todas" : r.FichasUsadas == 1 ? "la única que tiene contratos" : $"las {r.FichasUsadas} que tienen contratos").</p>
+        }
+    </div>
+    <span class="rc-vistas" role="group" aria-label="Cómo verlos">
+        <button type="button" class="is-on" data-rc-vista="cobertura" aria-pressed="true"><i class="fa fa-id-card-o" aria-hidden="true"></i> Cobertura</button>
+        <button type="button" data-rc-vista="historial" aria-pressed="false"><i class="fa fa-code-fork" aria-hidden="true"></i> Historial</button>
+    </span>
+</section>
+
+<div class="rc-cob">
+    @* ── El día de la atención: la respuesta, primero ── *@
+    <section class="rc-dia @(n >= 2 ? "is-doble" : n == 0 ? "is-nada" : "")">
+        <div class="rc-hoja" aria-label="@F(dia)">
+            <span class="rc-hoja-mes">@meses[dia.Month - 1] @dia.Year</span>
+            <b>@dia.Day</b>
+            <span class="rc-hoja-dia">@diasSemana[(int)dia.DayOfWeek]</span>
+        </div>
+        <div class="rc-dia-txt">
+            <h4>@cuandoCorto @(n == 0 ? (esAt ? "no tenía ningún plan de salud activo" : "no tiene ningún plan de salud activo") : (esAt ? (n == 1 ? "lo cubría " : "lo cubrían ") : (n == 1 ? "lo cubre " : "lo cubren ")) + (n < cuantos.Length ? cuantos[n] : $"{n} planes"))</h4>
+            @if (n > 0)
+            {
+                <ul>
+                    @foreach (var f in cubrian.OrderBy(f => f.EsDelCaso ? 0 : 1).ThenByDescending(f => f.Desde))
+                    {
+                        <li>@{ Linea(f); }</li>
+                    }
+                </ul>
+            }
+            @if (filaCaso != null && !filaCaso.CubriaReferencia)
+            {
+                <p class="rc-dia-nota is-mal"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> El plan del caso, @filaCaso.NombreDelPlan, no lo @(esAt ? "cubría ese día" : "cubre hoy"): @NoCubria(filaCaso).</p>
+            }
+            @if (filaCaso == null && ficha?.NumeroContrato != null)
+            {
+                <p class="rc-dia-nota is-mal"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> El contrato del sobre (@ficha.NumeroContrato, @ficha.Producto) no está entre los contratos del paciente: revisar quién es el paciente o de qué contrato es el sobre.</p>
+            }
+            @if (n >= 2)
+            {
+                <p class="rc-dia-accion"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> Revisar que la misma atención no se reembolse por @(n == 2 ? "los dos" : "más de uno").@(cubrian.Any(f => f.C.Producto.ToUpperInvariant() is "ONC" or "CPO") ? " Uno de ellos es un plan oncológico." : "")</p>
+            }
+            @if (!esAt) { <p class="rc-dia-nota">El dictamen todavía no trae la fecha de la atención: se mira a hoy.</p> }
+        </div>
+    </section>
+
+    @* ── Sus planes: una tarjeta por plan, el del caso primero; al desplegarla, sus preexistencias y quiénes están ── *@
+    @if (vigentes.Count > 0)
+    {
+        <section class="rc-vigentes">
+            <h4 class="rc-zona">Sus planes vigentes <small>@vigentes.Count</small></h4>
+            @foreach (var f in vigentes)
+            {
+                var tid = Tid(f);
+                var est = Estado(f);
+                var ca = Car(f.C.DiasCarenciaAmb, f.CarenciaAmbHasta);
+                var ch = Car(f.C.DiasCarenciaHosp, f.CarenciaHospHasta);
+                var compara = filaCaso != null && !f.EsDelCaso && vigentes.Contains(filaCaso);
+                string? difDed = null, difAmb = null, difHosp = null;
+                if (compara)
+                {
+                    var cca = Car(filaCaso!.C.DiasCarenciaAmb, filaCaso.CarenciaAmbHasta);
+                    var cch = Car(filaCaso.C.DiasCarenciaHosp, filaCaso.CarenciaHospHasta);
+                    if ((f.Deducible ?? "") != (filaCaso.Deducible ?? "")) difDed = filaCaso.Deducible ?? "sin dato";
+                    if (ca.Cumplida != cca.Cumplida) difAmb = cca.Cumplida ? "cumplida" : "no cumplida";
+                    if (ch.Cumplida != cch.Cumplida) difHosp = cch.Cumplida ? "cumplida" : "no cumplida";
+                }
+                var abre = fichaUrl != null;
+                <article class="rc-plan @(f.EsDelCaso ? "is-caso" : "") @(abre ? "is-abre" : "")" id="@tid"
+                         tabindex="@(abre ? "0" : null)" role="@(abre ? "button" : null)" aria-expanded="@(abre ? "false" : null)"
+                         aria-controls="@(abre ? tid + "-det" : null)" data-rc-abrir="@(abre ? "1" : null)">
+                    @* El plan del caso se reconoce de un vistazo: la franja azul con el clip, arriba. *@
+                    @if (f.EsDelCaso) { <div class="rc-plan-caso"><i class="fa fa-thumb-tack" aria-hidden="true"></i> Contrato del caso <span>· el que analiza el dictamen</span></div> }
+                    <div class="rc-plan-cab">
+                        <span class="rc-plan-ico" aria-hidden="true"><i class="fa @f.Icono"></i></span>
+                        <div class="rc-plan-id">
+                            <h5>@f.NombreDelPlan</h5>
+                            <span><span class="rc-prod" title="Producto @f.C.Producto">@f.Producto</span>@{ Codigo(f, false); }</span>
+                        </div>
+                        <div class="rc-plan-est">
+                            <span class="rc-est t-@est.Tono">@if (f.Abierto) { <i class="fa fa-circle" aria-hidden="true"></i> }@est.Texto</span>
+                        </div>
+                    </div>
+                    <p class="rc-frase">
+                        @if (f.EsTitular) { <text>Titular del contrato.</text> }
+                        else { <text>@f.Relacion del titular, <b>@(RecorridoContratosService.Nombre(f.C.TitularNombre) ?? "(sin nombre)")</b>.</text> }
+                        En el contrato desde el @F(f.Desde)@(f.Abierto ? $"; renueva el {F(f.C.Fin)}" : $"; {est.Texto.ToLowerInvariant()}").
+                        @if (OtraFicha(f) is { } of) { <span class="rc-otra-ficha"><i class="fa fa-id-card-o" aria-hidden="true"></i> @of</span> }
+                        @if (f.FichasEnElContrato > 1) { <span class="rc-otra-ficha"><i class="fa fa-clone" aria-hidden="true"></i> en este contrato está con @f.FichasEnElContrato fichas de Armonix</span> }
+                    </p>
+                    <div class="rc-datos">
+                        @{ Dato("Deducible", "tinta", f.Deducible ?? "Sin dato en el plan", "", difDed); }
+                        @{ Dato("Carencia ambulatoria", ca.Tono, ca.Valor, ca.Nota, difAmb); }
+                        @{ Dato("Carencia hospitalaria", ch.Tono, ch.Valor, ch.Nota, difHosp); }
+                    </div>
+                    @if (f.C.CarenciasPropias > 0) { <p class="rc-nota-plan">Este contrato tiene @f.C.CarenciasPropias carencia@(f.C.CarenciasPropias == 1 ? "" : "s") propia@(f.C.CarenciasPropias == 1 ? "" : "s") del paciente, distinta@(f.C.CarenciasPropias == 1 ? "" : "s") de la del plan.</p> }
+                    @if (f.Acompanan.Count > 0) { <p class="rc-nota-plan">Con @Acompanan(f) de la misma empresa.</p> }
+                    @if (abre) { <div class="rc-plan-det" id="@(tid)-det" hidden><div data-rc-ficha-url="@UrlFicha(f)"></div></div> }
+                    <div class="rc-plan-pie">
+                        @if (abre) { <span class="rc-abre"><span data-rc-abre-txt>Ver preexistencias y quiénes están</span> <i class="fa fa-chevron-down" aria-hidden="true"></i></span> }
+                        <span class="rc-num">Contrato @f.C.Producto @f.C.Numero · @f.C.Region</span>
+                    </div>
+                </article>
+            }
+        </section>
+    }
+
+    @* ── Lo que tuvo antes: una línea por plan; al tocarla, su detalle ── *@
+    @if (antes.Count > 0)
+    {
+        <section class="rc-antes">
+            <h4 class="rc-zona">Lo que tuvo antes <small>@antes.Count</small></h4>
+            <ul>
+                @foreach (var f in antes)
+                {
+                    var tid = Tid(f);
+                    var est = Estado(f);
+                    var abre = f.Clase == "salud" && fichaUrl != null;
+                    <li class="rc-ant @(f.Clase == "servicio" ? "is-servicio" : "") @(abre ? "is-abre" : "")" id="@tid"
+                        tabindex="@(abre ? "0" : null)" role="@(abre ? "button" : null)" aria-expanded="@(abre ? "false" : null)"
+                        aria-controls="@(abre ? tid + "-det" : null)" data-rc-abrir="@(abre ? "1" : null)">
+                        <span class="rc-ant-anios">@f.Desde.Year – @(f.Hasta?.Year.ToString() ?? "hoy")</span>
+                        <span class="rc-plan-ico is-chico" aria-hidden="true"><i class="fa @f.Icono"></i></span>
+                        <span class="rc-ant-txt">
+                            <b>@f.NombreDelPlan @{ Codigo(f, true); }</b>
+                            <span>@Ident(f)@(f.Clase == "servicio" ? " (no es de salud)" : ""), @(Como(f)).@if (f.Clase == "salud" && !f.Abierto) { <text> @PorQue(f) Estuvo @RecorridoContratosService.Duracion(f.Desde, f.Hasta ?? r.Hoy).</text> }@if (f.Acompanan.Count > 0) { <text> Con @Acompanan(f) de la misma empresa.</text> }@if (OtraFicha(f) is { } ofa) { <span class="rc-otra-ficha"><i class="fa fa-id-card-o" aria-hidden="true"></i> @ofa</span> }@if (f.FichasEnElContrato > 1) { <span class="rc-otra-ficha"><i class="fa fa-clone" aria-hidden="true"></i> con @f.FichasEnElContrato fichas en este contrato</span> }</span>
+                        </span>
+                        <span class="rc-est t-@est.Tono">@(f.Abierto ? "Activo" : f.EstadoPaciente == "Salió del contrato" ? "Salió" : f.EstadoPaciente == "Anulado" ? "Anulado" : "Venció")</span>
+                        @if (abre)
+                        {
+                            <i class="fa fa-chevron-down rc-ant-abre" aria-hidden="true"></i>
+                            <div class="rc-ant-det" id="@(tid)-det" hidden>
+                                <dl class="rc-ant-datos">
+                                    <div><dt>Deducible</dt><dd>@(f.Deducible ?? "sin dato")</dd></div>
+                                    <div><dt>Carencia ambulatoria del plan</dt><dd>@Diasc(f.C.DiasCarenciaAmb)</dd></div>
+                                    <div><dt>Carencia hospitalaria del plan</dt><dd>@Diasc(f.C.DiasCarenciaHosp)</dd></div>
+                                    <div><dt>En el contrato</dt><dd>@F(f.Desde) al @F(f.Hasta)</dd></div>
+                                </dl>
+                                <div data-rc-ficha-url="@UrlFicha(f)"></div>
+                            </div>
+                        }
+                        else { <i aria-hidden="true"></i> }
+                    </li>
+                }
+            </ul>
+        </section>
+    }
+</div>
+
+@* ── Historial: una línea por plan, como un mapa de metro ── *@
+<div class="rc-hist" hidden>
+    <p class="rc-leyenda">
+        <span><i class="rc-sw c-caso" aria-hidden="true"></i> el plan del caso</span>
+        <span><i class="rc-sw c-vig" aria-hidden="true"></i> otro plan vigente</span>
+        <span><i class="rc-sw c-fin" aria-hidden="true"></i> un plan que ya terminó</span>
+        <span>Cada línea es un plan: empieza cuando entra y termina cuando sale.</span>
+    </p>
+    <ol class="rc-metro">
+        @foreach (var l in lineas)
+        {
+            var f = l.F;
+            <li class="rc-h is-@l.Tipo @(f != null ? Color(f) : "")">
+                <time datetime="@l.Fecha.ToString("yyyy-MM-dd")">@(l.Tipo == "hoy" ? "Hoy" : F(l.Fecha))</time>
+                <div class="rc-g" style="--n:@nCarriles" aria-hidden="true">
+                    @for (var k = 0; k < nCarriles; k++)
+                    {
+                        var en = l.Activos.FirstOrDefault(kv => kv.Value == k).Key;
+                        if (en == null) { <i class="rc-l"></i> continue; }
+                        var forma = l.Tipo == "hoy" ? "pasa-fin" : en == f ? (l.Tipo == "entra" ? "ini" : "fin") : "pasa";
+                        <i class="rc-l @forma @Color(en) @(l.Tipo == "atencion" && en.CubriaReferencia ? "marca" : "")"></i>
+                    }
+                </div>
+                <div class="rc-h-txt">
+                    @if (l.Tipo == "entra")
+                    {
+                        <b>Entra a <span class="rc-pn">@f!.NombreDelPlan</span>@{ Codigo(f, true); }@if (f.EsDelCaso) { <em class="rc-tag">el del caso</em> }</b>
+                        <span>@Ident(f), @(Como(f)).@if (OtraFicha(f) is { } ofh) { <span class="rc-otra-ficha"><i class="fa fa-id-card-o" aria-hidden="true"></i> @ofh</span> }</span>
+                        @if (f.Abierto && ALaVez(f.Desde) >= 2) { <span class="rc-h-nota">Desde aquí tiene @ALaVez(f.Desde) planes a la vez.</span> }
+                    }
+                    else if (l.Tipo == "sale")
+                    {
+                        var que = f!.EstadoPaciente == "Anulado" ? "Sale de" : f.EstadoPaciente == "Salió del contrato" ? "La excluyen de" : "Termina";
+                        <b>@que <span class="rc-pn">@f.NombreDelPlan</span>@{ Codigo(f, true); }@if (f.EsDelCaso) { <em class="rc-tag">el del caso</em> }</b>
+                        <span>@Ident(f). @PorQue(f) Estuvo @RecorridoContratosService.Duracion(f.Desde, f.Hasta ?? r.Hoy), desde el @F(f.Desde).</span>
+                    }
+                    else if (l.Tipo == "atencion")
+                    {
+                        <b>Atención de este caso</b>
+                        @if (n == 0) { <span>Ese día no tenía ningún plan de salud activo.</span> }
+                        else
+                        {
+                            <span>Ese día lo cubría@(n == 1 ? "" : "n"):</span>
+                            <ul class="rc-h-lista">
+                                @foreach (var c in cubrian.OrderBy(c => c.EsDelCaso ? 0 : 1).ThenByDescending(c => c.Desde))
+                                {
+                                    <li>@{ Linea(c); }</li>
+                                }
+                            </ul>
+                            @if (n >= 2) { <span class="rc-h-accion"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> Revisar que no se reembolse por más de uno.</span> }
+                        }
+                    }
+                    else
+                    {
+                        var siguen = salud.Where(x => x.Abierto).OrderBy(x => x.EsDelCaso ? 0 : 1).ThenByDescending(x => x.Desde).ToList();
+                        <b>@(siguen.Count == 0 ? "Hoy no tiene planes de salud vigentes" : $"Sigue en {(siguen.Count < cuantos.Length ? cuantos[siguen.Count] : $"{siguen.Count} planes")}:")</b>
+                        @if (siguen.Count > 0)
+                        {
+                            <ul class="rc-h-lista">
+                                @foreach (var x in siguen) { <li>@{ Linea(x); }</li> }
+                            </ul>
+                        }
+                    }
+                </div>
+            </li>
+        }
+    </ol>
+</div>

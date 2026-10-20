@@ -1,0 +1,59 @@
+@using app_ocr_ai_models.Services.Afiliado
+@model RecorridoContratos
+@{
+    // La primera parte de los contratos del paciente, al abrir el caso (consulta liviana): el chip de la ficha, el número de la
+    // pestaña lateral y el cajón vacío. Lo de adentro se pide al abrir el cajón (_RecorridoContratos) y lo de cada plan, al
+    // desplegarlo (_ContratoFicha). aud-contratos.js pone cada pieza en su lugar.
+    var r = Model;
+    var id = "audContratos";
+    string F(DateTime? d) => d?.ToString("dd/MM/yyyy") ?? "—";
+    var cubrian = r.Cubrian;
+    var n = cubrian.Count;
+    var esAt = r.ReferenciaEsAtencion;
+    var salud = r.Filas.Where(f => f.Clase == "salud").ToList();
+    var filaCaso = r.Filas.FirstOrDefault(f => f.EsDelCaso);
+    string Lista(IEnumerable<string> l) { var x = l.ToList(); return x.Count == 1 ? x[0] : string.Join(", ", x.Take(x.Count - 1)) + " y " + x[^1]; }
+    string Cuenta((string Estado, int Cuantos) e) => e.Estado switch
+    {
+        "Activo" => $"{e.Cuantos} activo{(e.Cuantos == 1 ? "" : "s")}",
+        "Anulado" => $"{e.Cuantos} anulado{(e.Cuantos == 1 ? "" : "s")}",
+        "Salió del contrato" => e.Cuantos == 1 ? "1 del que salió" : $"{e.Cuantos} de los que salió",
+        _ => $"{e.Cuantos} vencido{(e.Cuantos == 1 ? "" : "s")}"
+    };
+    var conteo = string.Join(" · ", r.PorEstado.Select(Cuenta));
+    var cuando = esAt ? $"El día de la atención ({F(r.Referencia)})" : "Hoy";
+    // Ámbar solo si hay algo que revisar: dos o más planes ese día, o el del caso no lo cubría.
+    string? aviso = n >= 2 ? $"{cuando} lo {(esAt ? "cubrían" : "cubren")} {n} planes de salud: {Lista(cubrian.Select(f => f.NombreDelPlan))}."
+                  : n == 1 && filaCaso != null && !filaCaso.CubriaReferencia ? $"{cuando} no lo {(esAt ? "cubría" : "cubre")} el plan del caso, sino {cubrian[0].NombreDelPlan}."
+                  : n == 0 ? $"{cuando} no {(esAt ? "tenía" : "tiene")} ningún plan de salud activo."
+                  : null;
+}
+<div data-rc="chip">
+    <button type="button" class="aud-rc-chip aud-chip-@(aviso != null ? "warn" : "muted")" data-hist-abrir="@id" aria-controls="@id" aria-expanded="false"
+            title="@((aviso != null ? aviso + " " : "") + "Activo: sigue en el contrato. Anulado: el contrato se anuló. Salió: lo excluyeron aunque el contrato siga con otros.")">
+        <i class="fa fa-files-o" aria-hidden="true"></i> Contratos del paciente: @conteo@if (n >= 2) { <b> · @(n == 2 ? "doble cobertura" : $"{n} planes a la vez") @(esAt ? "el día de la atención" : "hoy")</b> }
+        else if (n == 0) { <b> · sin plan de salud @(esAt ? "el día de la atención" : "hoy")</b> }
+        else if (filaCaso != null && !filaCaso.CubriaReferencia) { <b> · el plan del caso no lo cubría @(esAt ? "ese día" : "hoy")</b> }
+        <i class="fa fa-caret-right aud-rc-flecha" aria-hidden="true"></i>
+    </button>
+</div>
+
+<div data-rc="panel">
+    @* <div> y no <aside>: el tema de la app (SmartAdmin) les da fondo, ancho y posición a todos los aside. *@
+    <div class="hp hp-rc" id="@id" hidden role="dialog" aria-modal="false" aria-labelledby="@(id)-tit"
+         data-rc-total="@salud.Count" data-rc-aviso="@(aviso != null ? "1" : "0")" data-rc-conteo="@conteo" data-rc-cuerpo-url="@ViewData["cuerpoUrl"]">
+        <header class="hp-cab">
+            <span class="hp-cab-ico"><i class="fa fa-files-o" aria-hidden="true"></i></span>
+            <div class="hp-cab-txt">
+                <h3 id="@(id)-tit">Contratos del paciente</h3>
+                <small>Armonix, leído al abrir este panel</small>
+            </div>
+            <button type="button" class="hp-btn-ico" data-rc-reconsultar title="Volver a consultar en Armonix" aria-label="Volver a consultar en Armonix"><i class="fa fa-refresh" aria-hidden="true"></i></button>
+            <button type="button" class="hp-btn-ico" data-hist-ancho title="Más ancho / más angosto"><i class="fa fa-arrows-h" aria-hidden="true"></i></button>
+            <button type="button" class="hp-btn-ico" data-hist-cerrar title="Cerrar (Esc)" aria-label="Cerrar los contratos"><i class="fa fa-times" aria-hidden="true"></i></button>
+        </header>
+        <div class="hp-cuerpo" aria-live="polite">
+            <p class="rc-cargando"><i class="fa fa-spinner fa-spin" aria-hidden="true"></i> Leyendo en Armonix los planes del paciente…</p>
+        </div>
+    </div>
+</div>

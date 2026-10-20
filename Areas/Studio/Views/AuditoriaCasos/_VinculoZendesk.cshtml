@@ -10,7 +10,7 @@
     var v = Model.Vinculo;
     string Fecha(string? iso) => HoraEcuador.Texto(iso);
 
-    void Ticket(string titulo, TicketZendesk? t, bool abierto, string? porQue = null)
+    void Ticket(string titulo, TicketZendesk? t, bool abierto, string? porQue = null, string? error = null)
     {
         if (t == null) return;
         <details class="aud-zd-ticket" id="zd-t-@t.Id" open="@abierto">
@@ -26,7 +26,7 @@
             </summary>
             @if (t.Error != null)
             {
-                <div class="aud-zd-err"><i class="fa fa-exclamation-triangle"></i> @t.Error</div>
+                <div class="aud-zd-err"><i class="fa fa-exclamation-triangle"></i> @(error ?? t.Error)</div>
             }
             else
             {
@@ -176,7 +176,12 @@
                 @foreach (var t in v.ZendeskMencionados.OrderBy(t => DateTimeOffset.TryParse(t.Creado, out var c) ? c : DateTimeOffset.MaxValue))
                 {
                     var m = v.Mencionados.FirstOrDefault(x => x.Ticket == t.Id);
-                    Ticket($"{t.Tipo}{(string.IsNullOrWhiteSpace(t.Creado) ? "" : " · " + HoraEcuador.Texto(t.Creado, "dd/MM/yyyy"))}", t, false, m == null ? null : $"{m.Frase} — {m.Autor}, {Fecha(m.Cuando)}{(m.Publico ? "" : " · nota interna")}");
+                    // Un número nombrado en un comentario que Zendesk no conoce casi siempre está mal escrito (NA-2992838: «ticket
+                    // inicial 95974704», un dígito de más): se dice eso, no que «puede estar en la otra instancia».
+                    var noExiste = t.Error != null && t.Error.Contains("404")
+                        ? $"Este número no existe en Zendesk: revisa cómo quedó escrito{(m?.Autor != null ? $" en la nota de {m.Autor}{(m.Cuando != null ? $" ({HoraEcuador.Texto(m.Cuando, "dd/MM")})" : "")}" : " en el comentario")}."
+                        : null;
+                    Ticket($"{t.Tipo}{(string.IsNullOrWhiteSpace(t.Creado) ? "" : " · " + HoraEcuador.Texto(t.Creado, "dd/MM/yyyy"))}", t, false, m == null ? null : $"{m.Frase} — {m.Autor}, {Fecha(m.Cuando)}{(m.Publico ? "" : " · nota interna")}", noExiste);
                 }
             </section>
         }

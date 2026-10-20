@@ -1,0 +1,96 @@
+@using app_ocr_ai_models.Services.Afiliado
+@model ContratoFichaVm
+@{
+    // Lo que se pide a Armonix al desplegar UN plan del paciente: sus preexistencias en ese contrato (con lo que pasa con cada
+    // una) y quiénes están (si siguen o salieron). Plan, deducible y carencias ya están en la tarjeta. En un plan que no es el
+    // del caso, lo que no coincide con el del caso va en ámbar; si la familia es la misma, se dice en una línea.
+    var f = Model.Ficha;
+    var dia = Model.Dia;
+    var cuando = Model.DiaEsAtencion ? "ese día" : "hoy";
+    string F(string? iso) => DateTime.TryParse(iso, out var d) ? d.ToString("dd/MM/yyyy") : (iso ?? "—");
+    string Clave(string c) => RecorridoContratosService.Cie(c);
+    var contratoActivo = f.ContratoVigente == true;
+    var personas = f.Beneficiarios.OrderByDescending(b => b.EsTitular).ThenBy(b => b.CodigoRelacion).ToList();
+    var activos = personas.Count(b => b.VigenteHoy);
+    string Iniciales(string? n)
+    {
+        var p = (n ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return p.Length == 0 ? "?" : p.Length == 1 ? p[0][..1] : $"{p[0][0]}{p[Math.Min(2, p.Length - 1)][0]}";
+    }
+    (string Texto, string Tono) Cobertura(PreexistenciaFicha p)
+    {
+        var c = RecorridoContratosService.CoberturaPreexistencia(p, dia, cuando);
+        return (char.ToUpperInvariant(c.Texto[0]) + c.Texto[1..], c.Tono);
+    }
+
+    // Frente al del caso: qué preexistencias no están allá, cuáles faltan aquí, y si la familia es la misma. Solo en un contrato
+    // en el que el paciente sigue: en uno que terminó, o del que salió, la comparación no dice nada útil.
+    var caso = contratoActivo && f.PacienteVigente == true ? Model.Caso : null;
+    var pre = f.Preexistencias is { Count: > 0 } l ? l : new List<PreexistenciaFicha>();
+    var sueltas = pre.Count == 0 ? f.PacientePreexistencias.Select(Clave).Distinct().ToList() : new List<string>();
+    var delCaso = caso == null ? null
+        : (caso.Preexistencias ?? new()).Select(p => Clave(p.Codigo)).Concat(caso.PacientePreexistencias.Select(Clave)).ToHashSet();
+    var aqui = pre.Select(p => Clave(p.Codigo)).Concat(sueltas).ToHashSet();
+    var faltan = delCaso == null ? new List<(string Codigo, string? Nombre)>()
+        : delCaso.Where(k => !aqui.Contains(k)).OrderBy(k => k)
+                 .Select(k => (Codigo: k, Nombre: (caso!.Preexistencias ?? new()).FirstOrDefault(p => Clave(p.Codigo) == k)?.Nombre)).ToList();
+    var mismaFamilia = caso != null && caso.Beneficiarios.Count > 0
+        && caso.Beneficiarios.Select(b => (b.PersonaNumero, b.VigenteHoy)).OrderBy(x => x.PersonaNumero).SequenceEqual(personas.Select(b => (b.PersonaNumero, b.VigenteHoy)).OrderBy(x => x.PersonaNumero));
+}
+<div class="rc-ficha">
+    @* ── Las preexistencias del paciente en ESTE contrato, cada una con su nombre y lo que pasa con ella ── *@
+    <section class="rc-bloque">
+        <h6>Preexistencias del paciente en este plan</h6>
+        @if (pre.Count > 0)
+        {
+            <ul class="rc-pre">
+                @foreach (var p in pre)
+                {
+                    var c = Cobertura(p);
+                    var nueva = delCaso != null && !delCaso.Contains(Clave(p.Codigo));
+                    <li class="@(nueva ? "is-dif" : "")">
+                        <b>@Clave(p.Codigo)</b>
+                        <span class="rc-pre-nom">@(RecorridoContratosService.Nombre(p.Nombre) ?? "Sin nombre en el catálogo")<small>@RecorridoContratosService.TipoPreexistencia(p.Tipo)</small></span>
+                        <span class="rc-pre-que t-@(c.Tono.Length > 0 ? c.Tono : "gris")">@c.Texto</span>
+                        @if (nueva) { <span class="rc-dif"><i class="fa fa-exchange" aria-hidden="true"></i> no está en el del caso</span> }
+                    </li>
+                }
+            </ul>
+        }
+        else if (sueltas.Count > 0) { <p class="rc-vacio">@string.Join(" · ", sueltas)</p> }
+        else { <p class="rc-vacio">Ninguna registrada.</p> }
+        @if (faltan.Count > 0)
+        {
+            <p class="rc-falta"><i class="fa fa-exchange" aria-hidden="true"></i> No tiene @for (var i = 0; i < faltan.Count; i++) { <b>@faltan[i].Codigo</b>@(faltan[i].Nombre != null ? " " + RecorridoContratosService.Nombre(faltan[i].Nombre)!.ToLowerInvariant() : "")@(i < faltan.Count - 2 ? ", " : i == faltan.Count - 2 ? " ni " : "") }, que en el del caso sí está@(faltan.Count > 1 ? "n" : "").</p>
+        }
+    </section>
+
+    @* ── Quiénes están en el contrato: el titular primero; el paciente, marcado ── *@
+    <section class="rc-bloque">
+        <h6>Quiénes están <small>@activos de @personas.Count activo@(personas.Count == 1 ? "" : "s")@(contratoActivo ? "" : ": el contrato ya no está vigente")</small></h6>
+        @if (mismaFamilia)
+        {
+            <p class="rc-vacio"><i class="fa fa-check t-ok" aria-hidden="true"></i> Los mismos @personas.Count del plan del caso, cada uno en el mismo estado.</p>
+        }
+        else
+        {
+            <ul class="rc-fam">
+                @foreach (var b in personas)
+                {
+                    var esPaciente = b.PersonaNumero == f.PacienteNumero;
+                    var nombre = RecorridoContratosService.Nombre(b.Nombre) ?? "—";
+                    <li class="@(esPaciente ? "is-paciente" : "") @(b.VigenteHoy ? "" : "is-fuera")">
+                        <span class="rc-mini" aria-hidden="true">@Iniciales(nombre)</span>
+                        <span class="rc-fam-txt"><b>@nombre</b><small>@(b.EsTitular ? "Titular" : RecorridoContratosService.Nombre(b.Relacion) ?? "Dependiente")@(esPaciente ? " · paciente" : "") · desde el @F(b.FechaInclusion)</small></span>
+                        @if (b.VigenteHoy) { <em class="t-ok">Activo</em> }
+                        else { <em class="t-gris">@(contratoActivo ? "Salió el" : "Hasta el") @F(b.FechaExclusion)</em> }
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+    @if (!string.IsNullOrWhiteSpace(f.AnexoUrlOficial))
+    {
+        <a class="rc-anexo" href="@f.AnexoUrlOficial" target="_blank" rel="noopener"><i class="fa fa-file-pdf-o" aria-hidden="true"></i> Anexo oficial del plan (coberturas y topes)</a>
+    }
+</div>
