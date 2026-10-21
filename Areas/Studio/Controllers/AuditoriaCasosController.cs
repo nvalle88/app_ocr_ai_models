@@ -27,7 +27,7 @@ namespace app_ocr_ai_models.Areas.Studio.Controllers;
 /// <summary>Auditoría de casos de reembolso asistida por IA, con dictamen propio de 6 secciones.</summary>
 [Area("Studio")]
 [Authorize]
-public sealed class AuditoriaCasosController : Controller
+public sealed partial class AuditoriaCasosController : Controller
 {
     private const string ProcesoAuditoria = "AUDITORIA_MEDICINA";
     private const string AgenteAuditorCasos = "AGENTE_AUDITOR_CASOS";
@@ -1197,6 +1197,7 @@ public sealed class AuditoriaCasosController : Controller
         }
 
         await CargarRevisionAsync(vm, caso, revisar, HttpContext.RequestAborted);
+        vm.Carta = await ArmarCartaVmAsync(vm, caso);
         return View(vm);
     }
 

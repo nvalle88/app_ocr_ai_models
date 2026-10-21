@@ -226,6 +226,29 @@
   },
   "novedades": [
     {
+      "id": "caso-carta-al-cliente-2026-10-21",
+      "fecha": "2026-10-21",
+      "titulo": "Caso: la carta al cliente, redactada por Nexus (beta)",
+      "resumen": "Cuando la resolución es Negar o Pago parcial, debajo del dictamen aparece «Carta al cliente». Eliges si es la primera comunicación o la respuesta a una revisión y quién firma; Nexus redacta con la instrucción de Auditoría Médica, busca cada cita en los documentos y la deja guardada en el caso. Tú la copias a Zendesk.",
+      "pantalla": "/Studio/AuditoriaCasos/Caso",
+      "ir": null,
+      "irTexto": "Se muestra en el próximo caso negado o con pago parcial que abras.",
+      "requiere": ".ct-tarjeta",
+      "requiereTexto": "Este caso no tiene una negativa ni un pago parcial: la carta aparece solo en esos casos.",
+      "pasos": [
+        {
+          "el": ".ct-tarjeta",
+          "titulo": "Carta al cliente, debajo del dictamen",
+          "texto": "Aparece solo si la resolución es Negar o Pago parcial. Si cambiaste el veredicto en tu revisión, manda el tuyo."
+        },
+        {
+          "el": ".ct-tarjeta [data-carta-ir]",
+          "titulo": "Redactar, revisar y copiar",
+          "texto": "Nexus muestra primero lo que corrigió y lo que necesita que confirmes, y marca en verde cada cita que está en los documentos. Con tus respuestas, «Volver a redactar» ajusta la carta. Nexus no envía nada."
+        }
+      ]
+    },
+    {
       "id": "caso-ficha-ordenada-2026-10-20",
       "fecha": "2026-10-20",
       "titulo": "Caso: la ficha del paciente, ordenada",

@@ -68,7 +68,7 @@ public sealed class TableroConsumoVM
 
 public sealed class ConsumoClaudeService
 {
-    public const string ClaseDictamen = "dictamen", ClaseCopiloto = "copiloto", ClaseControl = "control", ClaseOtro = "otro";
+    public const string ClaseDictamen = "dictamen", ClaseCopiloto = "copiloto", ClaseControl = "control", ClaseCarta = "carta", ClaseOtro = "otro";
     private const string AgenteAuditor = "AGENTE_AUDITOR_CASOS";
 
     private readonly OCRDbContext _ocr;
@@ -91,6 +91,7 @@ public sealed class ConsumoClaudeService
                 s.ExecutionId, s.CaseCode, s.ModelCode, s.Status, s.StartDate,
                 Copiloto = s.RequestContent != null && s.RequestContent.StartsWith("[pregúntale-al-caso]"),
                 Control  = s.RequestContent != null && s.RequestContent.StartsWith(ColaCorridasControl.MarcaEjecucion),
+                Carta    = s.RequestContent != null && s.RequestContent.StartsWith(app_ocr_ai_models.Services.Auditoria.CartaCliente.MarcaEjecucion),
                 Usos           = s.Usage.Count(),
                 Entrada        = s.Usage.Sum(u => (long?)u.PromptTokens) ?? 0,
                 LecturaCache   = s.Usage.Sum(u => (long?)u.CacheReadTokens) ?? 0,
@@ -107,7 +108,7 @@ public sealed class ConsumoClaudeService
                          .Select(u => new { u.ExecutionId, u.Modelo }).ToListAsync(ct))
                 modeloDe[u.ExecutionId!.Value] = u.Modelo!;
         var ejecuciones = filas.Select(f => new EjecucionConsumo(f.ExecutionId, f.CaseCode, f.ModelCode,
-                f.ModelCode != AgenteAuditor ? ClaseOtro : f.Copiloto ? ClaseCopiloto : f.Control ? ClaseControl : ClaseDictamen,
+                f.Carta ? ClaseCarta : f.ModelCode != AgenteAuditor ? ClaseOtro : f.Copiloto ? ClaseCopiloto : f.Control ? ClaseControl : ClaseDictamen,
                 f.Status, f.StartDate, f.Usos, f.Entrada, f.LecturaCache, f.EscrituraCache, f.Salida, f.Consultas,
                 modeloDe.TryGetValue(f.ExecutionId, out var m) ? m : null))
             .ToList();

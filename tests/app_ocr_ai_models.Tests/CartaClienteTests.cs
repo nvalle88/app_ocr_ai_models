@@ -1,0 +1,282 @@
+using app_ocr_ai_models.Services.Afiliado;
+using app_ocr_ai_models.Services.Auditoria;
+using app_ocr_ai_models.Services.Calidad;
+using app_ocr_ai_models.Services.Documents;
+using Xunit;
+
+namespace app_ocr_ai_models.Tests;
+
+// =============================================================================
+// Carta al cliente: cuándo se ofrece, qué resolución comunica, cómo se lee lo que devuelve el modelo, qué citas están de
+// verdad en los documentos y qué reglas fijas de la instrucción de Auditoría Médica se comprueban sin leer la carta. Los
+// textos son del caso didáctico del informe de Auditoría Médica (19-oct-2026), no de un paciente.
+// =============================================================================
+public class CartaClienteTests
+{
+    private static RevisionDictamen Rev(string usuario, string veredicto, DateTime cuando, bool supervisor = false) =>
+        new() { Usuario = usuario, Nombre = usuario.ToUpperInvariant(), Veredicto = veredicto, FechaHora = cuando, EsSupervisor = supervisor };
+
+    private static PaginaDoc Hoja(int doc, int pagina, string texto) =>
+        new() { DataFileId = doc, Nombre = $"NA-123456-{doc}.pdf", Pagina = pagina, Norm = " " + CitasDocumentoService.Norm(texto) + " " };
+
+    [Theory]
+    [InlineData("Negado", false, true)]
+    [InlineData("negado", false, true)]
+    [InlineData("Pago parcial", true, true)]
+    [InlineData("Pago parcial", false, false)]   // solo el copago o el deducible: lo explica la liquidación
+    [InlineData("Aprobado", true, false)]
+    [InlineData("Devolución para solicitar documentación", true, false)]
+    [InlineData("Escalar", true, false)]
+    [InlineData(null, true, false)]
+    public void La_carta_se_ofrece_para_una_negativa_o_un_pago_parcial_que_niega_una_parte(string? veredicto, bool niegaUnaParte, bool aplica) =>
+        Assert.Equal(aplica, CartaCliente.Aplica(veredicto, niegaUnaParte));
+
+    [Theory]
+    [InlineData(true, null, null, "No aplica", true)]
+    [InlineData(null, true, null, null, true)]
+    [InlineData(null, null, false, null, true)]
+    [InlineData(null, null, true, "Consecuencia directa: M232", true)]
+    [InlineData(null, null, true, "Factor de riesgo", true)]
+    [InlineData(false, false, true, "No aplica", false)]
+    [InlineData(null, null, null, "Sin nexo con preexistencias", false)]
+    [InlineData(null, null, null, "", false)]
+    public void Un_pago_parcial_niega_una_parte_si_el_contrato_la_excluye(bool? exclusion, bool? carencia, bool? incluido, string? nexo, bool niega) =>
+        Assert.Equal(niega, CartaCliente.NiegaUnaParte(exclusion, carencia, incluido, nexo));
+
+    [Fact]
+    public void Manda_mi_revision_luego_la_del_supervisor_y_al_final_el_dictamen()
+    {
+        var t = new DateTime(2026, 10, 21, 10, 0, 0);
+        var otra = Rev("ana", "Aprobado", t);
+        var sup = Rev("sup", "Negado", t.AddHours(-1), supervisor: true);
+        var mia = Rev("yvalle", "Pago parcial", t.AddHours(-2));
+
+        Assert.Equal(("Pago parcial", "tu revisión"), CartaCliente.ResolucionEfectiva("Aprobado", mia, new[] { otra, sup, mia }));
+        // Sin la mía: el supervisor aunque haya revisado antes que otro.
+        Assert.Equal(("Negado", "la revisión de SUP"), CartaCliente.ResolucionEfectiva("Aprobado", null, new[] { otra, sup }));
+        Assert.Equal(("Aprobado", "la revisión de ANA"), CartaCliente.ResolucionEfectiva("Negado", null, new[] { otra }));
+        Assert.Equal(("Negado", "el dictamen"), CartaCliente.ResolucionEfectiva("Negado", null, null));
+    }
+
+    [Fact]
+    public void Lee_el_json_del_modelo_aunque_venga_entre_vallas_y_deja_fuera_lo_vacio()
+    {
+        var texto = "```json\n{\"correcciones\":[{\"antes\":\"VEris\",\"despues\":\"Veris\",\"porque\":\"nombre propio\"},{\"antes\":\"\",\"despues\":\"\"}]," +
+                    "\"preguntas\":[{\"pregunta\":\"¿Estimado o Estimada?\",\"porque\":\"el saludo\",\"opciones\":[\"Estimado\",\"Estimada\",\"\"]},{\"pregunta\":\" \"}]," +
+                    "\"avisos\":[\"No encontré un patrón exacto\",\"\"],\"carta\":\"Estimada María:\\r\\n\\r\\nPor medio de la presente…   \"}\n```";
+        var r = CartaCliente.Parsear(texto);
+        Assert.False(r.SinFormato);
+        Assert.Single(r.Correcciones);
+        Assert.Equal("Veris", r.Correcciones[0].Despues);
+        var p = Assert.Single(r.Preguntas);
+        Assert.Equal(new[] { "Estimado", "Estimada" }, p.Opciones);
+        Assert.Single(r.Avisos);
+        Assert.Equal("Estimada María:\n\nPor medio de la presente…", r.Carta);
+    }
+
+    [Fact]
+    public void Si_el_json_se_corta_rescata_la_carta_y_lo_avisa()
+    {
+        var r = CartaCliente.Parsear("{\"correcciones\":[],\"preguntas\":[],\"avisos\":[],\"carta\":\"Estimada María:\\n\\nLos gastos presentados corresponden a su hosp");
+        Assert.True(r.SinFormato);
+        Assert.StartsWith("Estimada María:\n\nLos gastos", r.Carta);
+        Assert.Contains(r.Avisos, a => a.Contains("se cortó"));
+    }
+
+    [Fact]
+    public void Sin_json_la_carta_es_el_texto_y_se_avisa()
+    {
+        var r = CartaCliente.Parsear("Estimada María:\n\nPor medio de la presente, lamentamos comunicarle…");
+        Assert.True(r.SinFormato);
+        Assert.StartsWith("Estimada María:", r.Carta);
+        Assert.NotEmpty(r.Avisos);
+    }
+
+    [Fact]
+    public void Una_cita_vale_si_esta_literal_en_una_hoja_sin_importar_tildes_ni_mayusculas()
+    {
+        var hojas = new[]
+        {
+            Hoja(10, 3, "ANTECEDENTES PERSONALES: Hipertensión desde hace 5 años, en tratamiento."),
+            Hoja(11, 7, "Diagnóstico: INFARTO CEREBRAL ISQUÉMICO. Plan: ..."),
+        };
+        var carta = "El 1 de noviembre de 2022, el médico registró \"hipertension desde hace 5 años\". " +
+                    "Luego registra “infarto cerebral isquémico” y «lesión isquémica aguda».";
+        var citas = CartaCliente.VerificarCitas(carta, hojas);
+        Assert.Equal(3, citas.Count);
+        Assert.True(citas[0].Encontrada);
+        Assert.Equal((10, 3), (citas[0].DataFileId!.Value, citas[0].Pagina!.Value));
+        Assert.Equal("\"hipertension desde hace 5 años\"", citas[0].Crudo);
+        Assert.True(citas[1].Encontrada);
+        Assert.Equal(7, citas[1].Pagina);
+        Assert.False(citas[2].Encontrada);   // no está en ningún documento: se avisa
+    }
+
+    [Fact]
+    public void Una_cita_con_puntos_suspensivos_vale_si_todos_sus_trozos_estan_en_la_misma_hoja()
+    {
+        var hojas = new[] { Hoja(1, 1, "Paciente con diabetes mellitus de 3 meses de evolución, controlada con dieta."), Hoja(1, 2, "controlada con dieta") };
+        Assert.True(CartaCliente.VerificarCitas("registra \"diabetes mellitus… controlada con dieta\"", hojas)[0].Encontrada);
+        // Un trozo en otra hoja no hace literal la cita.
+        var otra = new[] { Hoja(1, 1, "Paciente con diabetes mellitus de 3 meses"), Hoja(1, 2, "controlada con dieta") };
+        Assert.False(CartaCliente.VerificarCitas("registra \"diabetes mellitus… controlada con dieta\"", otra)[0].Encontrada);
+        // Solo una palabra suelta dentro de otra no cuenta: se busca por palabra entera.
+        Assert.False(CartaCliente.VerificarCitas("\"tension\"", new[] { Hoja(1, 1, "hipertension") })[0].Encontrada);
+    }
+
+    private const string Cierre = "Para cualquier consulta adicional, estamos para servirle a través de nuestros canales de atención:\n📱 WhatsApp: 099 037 6254\n📞 PBX: 602 0920";
+
+    [Fact]
+    public void Una_carta_que_cumple_las_reglas_fijas_no_tiene_avisos()
+    {
+        var carta = "Estimada María Alejandra Gómez López:\n\nPor medio de la presente, lamentamos comunicarle que su solicitud de reembolso NA-123456 ha sido negada.\n\n" +
+                    "El 1 de noviembre de 2022, durante una consulta médica en Veris, el médico registró \"hipertensión desde hace 5 años\".\n\n" +
+                    "De acuerdo con la cláusula de Preexistencias de su contrato…\n\n" + Cierre + "\n\nAtentamente,\nNéstor Valle\nAuditoría Médica – Reembolsos\nSaludsa";
+        Assert.Empty(CartaCliente.RevisarReglas(carta));
+    }
+
+    [Fact]
+    public void Avisa_lo_que_la_instruccion_no_permite()
+    {
+        var carta = "Estimada, María:\n\nEl 01/02/2026 se procesó su solicitud con el diagnóstico I10 por USD 120,50. Esto demuestra un error. Según la cláusula de Prexistencias… [XX]";
+        var avisos = CartaCliente.RevisarReglas(carta);
+        Assert.Contains(avisos, a => a.Contains("sin coma"));
+        Assert.Contains(avisos, a => a.Contains("01/02/2026"));
+        Assert.Contains(avisos, a => a.Contains("I10"));
+        Assert.Contains(avisos, a => a.Contains("monto"));
+        Assert.Contains(avisos, a => a.Contains("«error»"));
+        Assert.Contains(avisos, a => a.Contains("esto demuestra"));
+        Assert.Contains(avisos, a => a.Contains("Preexistencias"));
+        Assert.Contains(avisos, a => a.Contains("canales"));
+        Assert.Contains(avisos, a => a.Contains("[XX]"));
+    }
+
+    [Fact]
+    public void Los_canales_y_el_numero_de_solicitud_no_se_toman_por_montos_ni_codigos()
+    {
+        var carta = "Estimado Juan Pérez:\n\nSu solicitud NA-2868457 y su contrato anterior N.° 4036933.\n\n" + Cierre;
+        Assert.Empty(CartaCliente.RevisarReglas(carta));
+    }
+
+    [Fact]
+    public void Las_versiones_se_numeran_y_se_marca_la_copiada()
+    {
+        var versiones = CartaCliente.Leer(null);
+        CartaCliente.Agregar(versiones, new CartaVersion { Carta = "uno" });
+        var json = CartaCliente.Agregar(versiones, new CartaVersion { Carta = "dos" });
+        var leidas = CartaCliente.Leer(json);
+        Assert.Equal(new[] { 1, 2 }, leidas.Select(v => v.Numero));
+        var cuando = new DateTime(2026, 10, 21, 15, 43, 0, DateTimeKind.Utc);
+        Assert.True(CartaCliente.MarcarCopiada(leidas, 2, cuando));
+        Assert.Equal(cuando, leidas[1].Copiada);
+        Assert.False(CartaCliente.MarcarCopiada(leidas, 9, cuando));
+        Assert.Empty(CartaCliente.Leer("{no es json"));
+    }
+
+    [Fact]
+    public void La_marca_del_dictamen_viaja_como_texto_para_no_perder_cifras_en_el_navegador()
+    {
+        var ticks = new DateTime(2026, 10, 20, 19, 8, 41, 123, DateTimeKind.Utc).Ticks + 4567;   // 18 cifras
+        var json = CartaCliente.Agregar(new List<CartaVersion>(), new CartaVersion { DictamenTicks = ticks });
+        Assert.Contains($"\"DictamenTicks\":\"{ticks}\"", json);
+        Assert.Equal(ticks, CartaCliente.Leer(json)[0].DictamenTicks);
+        Assert.Equal(ticks, CartaCliente.Leer($"[{{\"DictamenTicks\":{ticks}}}]")[0].DictamenTicks);   // también como número
+    }
+
+    [Fact]
+    public void El_mensaje_lleva_lo_que_eligio_el_auditor_sus_respuestas_y_la_carta_anterior()
+    {
+        var e = new EntradaCarta("NA-123456", "Pago parcial", "tu revisión", CartaCliente.Revision, "Néstor Valle", CartaCliente.AreaPorDefecto, null,
+            new[] { new RespuestaAuditor { Pregunta = "¿Estimado o Estimada?", Respuesta = "Estimada" }, new RespuestaAuditor { Pregunta = "¿Otra?", Respuesta = " " } },
+            new CartaVersion { Numero = 2, Carta = "Estimada María:\n\nTexto anterior." },
+            "- Titular: X", "{\"recomendacion\":{}}", null, null, "- 06/03/2024 · Veris · laboratorio · dx E282", null, null, null, null,
+            "## Documentos del sobre\n### a.pdf — pág. 1\ntexto");
+        var m = CartaCliente.ArmarMensaje(e);
+        Assert.Contains("Respuesta a una solicitud de revisión", m);
+        Assert.Contains("Cobertura parcial (Pago parcial) — la resolución sale de tu revisión", m);
+        Assert.Contains("Número de solicitud de reembolso: NA-123456", m);
+        Assert.Contains("(sin nota)", m);
+        Assert.Contains("¿Estimado o Estimada? → Estimada", m);
+        Assert.DoesNotContain("¿Otra?", m);   // sin respuesta no se manda
+        Assert.Contains("Carta anterior (versión 2)", m);
+        Assert.DoesNotContain("## Revisión del auditor", m);   // sección vacía: no va
+        Assert.Contains("## Antecedentes en Armonix", m);
+        Assert.EndsWith("texto", m.TrimEnd());
+    }
+
+    [Fact]
+    public void Los_contratos_dicen_cual_es_el_del_caso_y_el_hueco_sin_cobertura()
+    {
+        static ContratoDePersona C(int numero, DateTime inicio, int estado = 1) =>
+            new("01", "IND", "Individual", numero, "STAR15LITE-70", 32, "Star15lite-70", estado, null, inicio, null, null, null,
+                1, null, null, false, 100, "TITULAR", 1, "Titular", 1, inicio, null);
+        var r = new RecorridoContratos
+        {
+            Filas =
+            {
+                new FilaRecorrido { C = C(4036933, new DateTime(2021, 7, 28), estado: 2), EsTitular = true, Desde = new DateTime(2021, 7, 28), Hasta = new DateTime(2024, 8, 28) },
+                new FilaRecorrido { C = C(5100200, new DateTime(2026, 4, 25)), EsTitular = true, Desde = new DateTime(2026, 4, 25), Abierto = true, EsDelCaso = true },
+            },
+            Referencia = new DateTime(2026, 7, 13), ReferenciaEsAtencion = true,
+            SinInterrupcionDesde = new DateTime(2026, 4, 25),
+            UltimoHueco = (new DateTime(2024, 8, 29), new DateTime(2026, 4, 24)),
+        };
+        var t = CartaCliente.TextoContratos(r)!;
+        var lineas = t.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Contains("5100200", lineas[0]);   // el más reciente primero
+        Assert.Contains("ES EL CONTRATO DEL CASO", lineas[0]);
+        Assert.Contains("4036933", lineas[1]);
+        Assert.Contains("hasta el 28/08/2024", lineas[1]);
+        Assert.Contains("sin interrupción desde el 25/04/2026 hasta el día de la atención (13/07/2026)", t);
+        Assert.Contains("del 29/08/2024 al 24/04/2026", t);
+        Assert.Null(CartaCliente.TextoContratos(null));
+    }
+
+    [Fact]
+    public void Los_antecedentes_van_por_contrato_y_en_orden_de_fecha_sin_montos()
+    {
+        // Como NA-2868457 (21-oct-2026): reclamos con E28 del contrato anterior 4036933; el contrato del caso es el 4524191.
+        static app_ocr_ai_models.Services.Sobres.ReclamoAntecedente R(int contrato, string fecha, string? sobre, string prestador, string concepto, params string[] dx) =>
+            new(1, "IND", contrato, 1, 0, sobre, DateTime.Parse(fecha), dx.ToList(), prestador, concepto);
+        var lista = new[]
+        {
+            R(4036933, "2024-03-12", "NA-1826476", "Farmacias Y Comisariatos De Medicinas S.A. Farcomed", "MEDICINA", "E282"),
+            R(4036933, "2024-03-06", "NA-1826459", "VERIS S.A.", "MISCELANEO LABORATORIO", "E282", "E559"),
+            R(4036933, "2022-09-17", null, "CENTRO MEDICO AMBULATORIO METROAMBULAT S.A.", "Visita en consultorio", "E282"),
+        };
+        var t = app_ocr_ai_models.Services.Sobres.HistorialPacienteService.TextoAntecedentes(lista, new[] { "E282", "K75" }, new DateTime(2026, 4, 25), 4524191)!;
+        Assert.Contains("categoría E28, K75, anteriores al 25/04/2026", t);
+        Assert.Contains("### Contrato IND N.° 4036933: 3 reclamo(s) entre el 17/09/2022 y el 12/03/2024", t);
+        Assert.DoesNotContain("(el contrato del caso)", t);
+        var lineas = t.Split('\n').Where(l => l.StartsWith("- ")).ToList();
+        Assert.StartsWith("- 17/09/2022 · atención en la red · CENTRO MEDICO", lineas[0]);   // el más antiguo primero
+        Assert.Contains("reembolso NA-1826459 · VERIS S.A. · MISCELANEO LABORATORIO · dx E282, E559", lineas[1]);
+        Assert.DoesNotContain("US$", t);
+        Assert.Null(app_ocr_ai_models.Services.Sobres.HistorialPacienteService.TextoAntecedentes(Array.Empty<app_ocr_ai_models.Services.Sobres.ReclamoAntecedente>(), new[] { "E282" }, DateTime.Today, null));
+    }
+
+    [Fact]
+    public void La_instruccion_de_Auditoria_Medica_va_al_agente_y_el_contrato_de_Nexus_queda_en_el_codigo()
+    {
+        Assert.StartsWith("# ROL", InstruccionCarta.Auditoria);
+        Assert.Contains("# PASO 2 — REVISIÓN DE LO QUE INGRESA EL AUDITOR", InstruccionCarta.Auditoria);
+        Assert.Contains("099 037 6254", InstruccionCarta.Auditoria);
+        Assert.DoesNotContain("# SALIDA EN NEXUS", InstruccionCarta.Auditoria);
+        // Lo que el código lee: el JSON con sus cuatro campos.
+        Assert.Contains("# SALIDA EN NEXUS", InstruccionCarta.Nexus);
+        foreach (var campo in new[] { "\"correcciones\"", "\"preguntas\"", "\"avisos\"", "\"carta\"" })
+            Assert.Contains(campo, InstruccionCarta.Nexus);
+        Assert.DoesNotContain("\n        ", InstruccionCarta.Auditoria + InstruccionCarta.Nexus);   // la sangría del literal no llega al modelo
+    }
+
+    private static string RaizDelProyecto([System.Runtime.CompilerServices.CallerFilePath] string aqui = "") =>
+        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(aqui)!, "..", ".."));
+
+    [Fact]
+    public void El_script_del_agente_lleva_la_misma_instruccion_que_el_codigo()
+    {
+        var sql = File.ReadAllText(Path.Combine(RaizDelProyecto(), "Data", "Migrations", "SQL", "Req047b_PROD_AgenteCartaCliente.sql")).Replace("\r\n", "\n");
+        Assert.Contains("N'" + InstruccionCarta.Auditoria.Replace("'", "''") + "'", sql);
+        Assert.Contains("'AGENTE_CARTA_CLIENTE'", sql);
+    }
+}

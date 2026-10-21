@@ -1,0 +1,447 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using app_ocr_ai_models.Services.Afiliado;
+using app_ocr_ai_models.Services.Calidad;
+using app_ocr_ai_models.Services.Documents;
+
+namespace app_ocr_ai_models.Services.Auditoria;
+
+// =============================================================================
+// Carta al cliente (cartas complejas de Auditoría Médica – Reembolsos). Cuando la resolución es Negar o Pago parcial,
+// el auditor pide la carta desde el caso: Nexus arma el bloque del caso (Armonix, dictamen, revisión, contratos del
+// paciente y documentos) y el modelo redacta con la instrucción de Freda Minarrieta (InstruccionCarta). Nexus no envía
+// nada: el auditor la copia y la pega en Zendesk.
+//
+// Cada versión queda en la nota «CartaCliente» del caso (un arreglo, como el chat en «ChatCaso»): quién la pidió, con
+// qué datos, lo que se corrigió, lo que se preguntó y si se copió. Sin tablas nuevas.
+// =============================================================================
+
+/// <summary>Una versión de la carta, tal como queda en la nota del caso.</summary>
+public sealed class CartaVersion
+{
+    public int Numero { get; set; }
+    public DateTime Fecha { get; set; }
+    public string? Usuario { get; set; }
+    public string? Nombre { get; set; }
+    /// <summary>primera (primera comunicación de la decisión) | revision (respuesta a una solicitud de revisión).</summary>
+    public string Tipo { get; set; } = CartaCliente.Primera;
+    /// <summary>La resolución que comunica («Negado», «Pago parcial») y de dónde salió («tu revisión», «el dictamen»).</summary>
+    public string? Resolucion { get; set; }
+    public string? FuenteResolucion { get; set; }
+    public string? FirmaNombre { get; set; }
+    public string? FirmaArea { get; set; }
+    public string? Nota { get; set; }
+    public List<RespuestaAuditor> Respuestas { get; set; } = new();
+    public List<CorreccionCarta> Correcciones { get; set; } = new();
+    public List<PreguntaCarta> Preguntas { get; set; } = new();
+    /// <summary>Lo que el modelo avisa y no es una pregunta (no hay patrón validado, una cláusula sin verificar).</summary>
+    public List<string> Avisos { get; set; } = new();
+    /// <summary>Lo que Nexus encontró en la carta contra las reglas fijas (fecha en números, un código CIE-10, un monto).</summary>
+    public List<string> Reglas { get; set; } = new();
+    /// <summary>Cada cita entre comillas de la carta y si está, literal, en los documentos del sobre.</summary>
+    public List<CitaCarta> Citas { get; set; } = new();
+    public string Carta { get; set; } = "";
+    /// <summary>La respuesta del modelo no vino en el formato pedido: la carta es el texto tal cual.</summary>
+    public bool SinFormato { get; set; }
+    public long? EjecucionId { get; set; }
+    /// <summary>El dictamen con que se redactó (CreatedAt.Ticks de su nota): si se regeneró después, la carta es de otro. Va como
+    /// texto: un número de 18 cifras pierde las últimas en JavaScript y toda carta parecería de otro dictamen.</summary>
+    [System.Text.Json.Serialization.JsonNumberHandling(System.Text.Json.Serialization.JsonNumberHandling.WriteAsString | System.Text.Json.Serialization.JsonNumberHandling.AllowReadingFromString)]
+    public long DictamenTicks { get; set; }
+    public string? Instruccion { get; set; }
+    public DateTime? Copiada { get; set; }
+}
+
+public sealed class CorreccionCarta
+{
+    public string? Antes { get; set; }
+    public string? Despues { get; set; }
+    public string? Porque { get; set; }
+}
+
+public sealed class PreguntaCarta
+{
+    public string? Pregunta { get; set; }
+    public string? Porque { get; set; }
+    public List<string> Opciones { get; set; } = new();
+}
+
+public sealed class RespuestaAuditor
+{
+    public string? Pregunta { get; set; }
+    public string? Respuesta { get; set; }
+}
+
+/// <summary>Una cita entre comillas de la carta. <see cref="Crudo"/> es el trozo exacto de la carta (con sus comillas).</summary>
+public sealed class CitaCarta
+{
+    public string Texto { get; set; } = "";
+    public string Crudo { get; set; } = "";
+    public bool Encontrada { get; set; }
+    public int? DataFileId { get; set; }
+    public string? Archivo { get; set; }
+    public int? Pagina { get; set; }
+    /// <summary>Lo que se resalta en el visor (normalizado como el visor).</summary>
+    public string? Evidencia { get; set; }
+}
+
+/// <summary>Lo que Nexus le pasa al modelo, ya armado en texto por quien llama.</summary>
+public sealed record EntradaCarta(
+    string? NumeroSobre, string Resolucion, string FuenteResolucion, string Tipo,
+    string FirmaNombre, string FirmaArea, string? Nota,
+    IReadOnlyList<RespuestaAuditor> Respuestas, CartaVersion? Anterior,
+    string? Ficha, string? Dictamen, string? Revision, string? Contratos, string? Antecedentes, string? Vinculo,
+    string? Prestadores, string? Liquidaciones, string? Historial, string Documentos);
+
+/// <summary>Lo que devolvió el modelo, leído.</summary>
+public sealed record RespuestaCarta(List<CorreccionCarta> Correcciones, List<PreguntaCarta> Preguntas, List<string> Avisos, string Carta, bool SinFormato);
+
+public static class CartaCliente
+{
+    public const string Nota = "CartaCliente";
+    public const string Primera = "primera";
+    public const string Revision = "revision";
+    public const string AreaPorDefecto = "Auditoría Médica – Reembolsos";
+    /// <summary>Así empieza RequestContent en StepExecution: el tablero de consumo la cuenta como carta, no como dictamen.</summary>
+    public const string MarcaEjecucion = "[carta-al-cliente]";
+
+    private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
+    private static readonly TimeSpan RxTiempo = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// La carta solo se ofrece cuando hay algo que explicar: una negativa, o un pago parcial en el que el dictamen niega una
+    /// parte por el contrato. Medido el 21-oct-2026 en 174 dictámenes de 30 días: 70 son «Pago parcial» y en 46 de ellos no
+    /// se niega nada (es el copago o el deducible, que explica la liquidación). Con esta regla la tarjeta sale en 57 (33 %).
+    /// </summary>
+    public static bool Aplica(string? veredicto, bool niegaUnaParte) => CatalogoRevision.Canonico(veredicto) switch
+    {
+        "Negado" => true,
+        "Pago parcial" => niegaUnaParte,
+        _ => false
+    };
+
+    /// <summary>
+    /// ¿El análisis contractual del dictamen niega una parte? Una exclusión o una carencia que aplica, una cobertura no
+    /// incluida, o un nexo con una preexistencia («Consecuencia directa», «Factor de riesgo»; no «No aplica» ni «Sin nexo»).
+    /// </summary>
+    public static bool NiegaUnaParte(bool? exclusion, bool? carencia, bool? incluido, string? tipoNexo)
+    {
+        if (exclusion == true || carencia == true || incluido == false) return true;
+        var n = CatalogoRevision.SinTildes(tipoNexo).Trim().ToLowerInvariant();
+        return n.Length > 0 && !n.StartsWith("no aplica") && !n.StartsWith("sin nexo") && !n.StartsWith("ninguno") && !n.StartsWith("no hay");
+    }
+
+    /// <summary>
+    /// La resolución que se comunica: la revisión de quien está en la sesión manda; si no revisó, la del supervisor (la más
+    /// reciente) y si no, la de cualquier otro; sin revisiones, la del dictamen.
+    /// </summary>
+    public static (string? Veredicto, string Fuente) ResolucionEfectiva(string? delDictamen, RevisionDictamen? mia, IEnumerable<RevisionDictamen>? deLaVigente)
+    {
+        if (mia != null && !string.IsNullOrWhiteSpace(mia.Veredicto)) return (CatalogoRevision.Canonico(mia.Veredicto), "tu revisión");
+        var otra = (deLaVigente ?? Enumerable.Empty<RevisionDictamen>())
+            .Where(r => !string.IsNullOrWhiteSpace(r.Veredicto))
+            .OrderByDescending(r => r.EsSupervisor).ThenByDescending(r => r.Modificado ?? r.FechaHora).FirstOrDefault();
+        if (otra != null) return (CatalogoRevision.Canonico(otra.Veredicto), $"la revisión de {otra.Nombre ?? otra.Usuario}");
+        return (CatalogoRevision.Canonico(delDictamen), "el dictamen");
+    }
+
+    /// <summary>Las versiones guardadas en la nota del caso (vacío si no hay o si la nota está dañada).</summary>
+    public static List<CartaVersion> Leer(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return new();
+        try { return JsonSerializer.Deserialize<List<CartaVersion>>(json, Json) ?? new(); }
+        catch (JsonException) { return new(); }
+    }
+
+    /// <summary>Agrega una versión con el número que le toca y devuelve la lista lista para guardar.</summary>
+    public static string Agregar(List<CartaVersion> versiones, CartaVersion nueva)
+    {
+        nueva.Numero = versiones.Count == 0 ? 1 : versiones.Max(v => v.Numero) + 1;
+        versiones.Add(nueva);
+        return JsonSerializer.Serialize(versiones);
+    }
+
+    /// <summary>Marca como copiada una versión. False si no existe.</summary>
+    public static bool MarcarCopiada(List<CartaVersion> versiones, int numero, DateTime cuando)
+    {
+        var v = versiones.FirstOrDefault(x => x.Numero == numero);
+        if (v == null) return false;
+        v.Copiada = cuando;
+        return true;
+    }
+
+    // ── El mensaje al modelo ─────────────────────────────────────────────────
+
+    public static string NombreTipo(string? tipo) => tipo == Revision
+        ? "Respuesta a una solicitud de revisión del cliente (Paso 3, B)"
+        : "Primera comunicación de la decisión (Paso 3, A)";
+
+    public static string NombreDecision(string? resolucion) => CatalogoRevision.Canonico(resolucion) == "Pago parcial"
+        ? "Cobertura parcial (Pago parcial)"
+        : "Negativa total (Negado)";
+
+    /// <summary>El bloque del caso que lee el modelo, en el orden del «Bloque para redactor» que propuso Auditoría Médica.</summary>
+    public static string ArmarMensaje(EntradaCarta e)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("## Lo que eligió el auditor");
+        sb.AppendLine($"- Tipo de comunicación: {NombreTipo(e.Tipo)}");
+        sb.AppendLine($"- Decisión a comunicar: {NombreDecision(e.Resolucion)} — la resolución sale de {e.FuenteResolucion}");
+        sb.AppendLine($"- Número de solicitud de reembolso: {(string.IsNullOrWhiteSpace(e.NumeroSobre) ? "[XX]" : e.NumeroSobre)}");
+        sb.AppendLine($"- Firma: {e.FirmaNombre} · {e.FirmaArea}");
+        sb.AppendLine($"- Nota del auditor para la carta: {(string.IsNullOrWhiteSpace(e.Nota) ? "(sin nota)" : e.Nota.Trim())}");
+        sb.AppendLine();
+
+        var respondidas = e.Respuestas.Where(r => !string.IsNullOrWhiteSpace(r.Respuesta)).ToList();
+        if (respondidas.Count > 0)
+        {
+            sb.AppendLine("## Respuestas del auditor a tus preguntas anteriores (no las repitas)");
+            foreach (var r in respondidas) sb.AppendLine($"- {r.Pregunta?.Trim()} → {r.Respuesta!.Trim()}");
+            sb.AppendLine();
+        }
+        if (e.Anterior != null && !string.IsNullOrWhiteSpace(e.Anterior.Carta))
+        {
+            sb.AppendLine($"## Carta anterior (versión {e.Anterior.Numero}): aplica el Paso 6, conserva lo que funciona");
+            sb.AppendLine(e.Anterior.Carta.Trim()).AppendLine();
+        }
+
+        void Seccion(string titulo, string? texto)
+        {
+            if (string.IsNullOrWhiteSpace(texto)) return;
+            sb.AppendLine(titulo).AppendLine(texto.TrimEnd()).AppendLine();
+        }
+        Seccion("## Datos del caso (Armonix: es la verdad)", e.Ficha);
+        Seccion("## Dictamen de Nexus (JSON). Su «bloqueRedactor» y su análisis son lo que ingresó el auditor (Paso 2)", e.Dictamen);
+        Seccion("## Revisión del auditor sobre el dictamen (manda sobre el dictamen)", e.Revision);
+        Seccion("## Contratos del paciente en Armonix (para el contrato anterior y la continuidad de cobertura)", e.Contratos);
+        Seccion("## Antecedentes en Armonix: reclamos del paciente con el mismo diagnóstico antes de entrar al contrato del caso", e.Antecedentes);
+        Seccion("## Sobre anterior y atención en Zendesk", e.Vinculo);
+        Seccion("## Prestadores del sobre", e.Prestadores);
+        Seccion("## Liquidaciones del sobre en Armonix (DATOS INTERNOS: montos y números no van en la carta)", e.Liquidaciones);
+        Seccion("## Historial del paciente en Armonix, 12 meses (DATOS INTERNOS: sirve para antecedentes y solicitudes anteriores)", e.Historial);
+        sb.Append(e.Documentos);
+        return sb.ToString();
+    }
+
+    /// <summary>Los contratos de salud del paciente, para el modelo: cuál es el del caso, desde y hasta cuándo, y los huecos.</summary>
+    public static string? TextoContratos(RecorridoContratos? r)
+    {
+        if (r == null || r.Filas.Count == 0) return null;
+        var salud = r.Filas.Where(f => f.Clase == "salud").OrderByDescending(f => f.Desde).ToList();
+        if (salud.Count == 0) return null;
+        static string F(DateTime d) => d.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+        var sb = new StringBuilder();
+        foreach (var f in salud)
+        {
+            sb.Append($"- {f.NombreDelPlan} ({f.TipoDePlan}), contrato N.° {f.C.Numero}: {f.PapelEnFrase}, desde el {F(f.Desde)}");
+            sb.Append(f.Hasta is DateTime h ? $" hasta el {F(h)}" : " y sigue");
+            sb.Append($" · {f.EstadoPaciente}");
+            if (f.ComoTermino is string t && t != f.EstadoPaciente) sb.Append($" ({t})");
+            if (f.C.ContratoAnterior is int ca && ca > 0) sb.Append($" · Armonix registra como contrato anterior el N.° {ca}");
+            if (f.EsDelCaso) sb.Append(" · ES EL CONTRATO DEL CASO");
+            sb.AppendLine();
+        }
+        var cuando = r.ReferenciaEsAtencion ? $"el día de la atención ({F(r.Referencia)})" : "hoy";
+        sb.AppendLine(r.SinInterrupcionDesde is DateTime si
+            ? $"- Cobertura de salud sin interrupción desde el {F(si)} hasta {cuando}."
+            : $"- {char.ToUpper(cuando[0])}{cuando[1..]} no tenía cobertura de salud.");
+        if (r.UltimoHueco is { } hueco)
+            sb.AppendLine($"- Último periodo sin cobertura de salud: del {F(hueco.Desde)} al {F(hueco.Hasta)} (un contrato anterior a ese hueco no tiene continuidad con el actual).");
+        return sb.ToString();
+    }
+
+    // ── La respuesta del modelo ──────────────────────────────────────────────
+
+    private sealed class SalidaModelo
+    {
+        public List<CorreccionCarta>? Correcciones { get; set; }
+        public List<PreguntaCarta>? Preguntas { get; set; }
+        public List<string>? Avisos { get; set; }
+        public string? Carta { get; set; }
+    }
+
+    /// <summary>
+    /// Lee el JSON del modelo. Si no vino en el formato pedido, la carta es el texto (sin las vallas de código); si se cortó a
+    /// mitad del JSON, se rescata lo que alcanzó a escribir de la carta.
+    /// </summary>
+    public static RespuestaCarta Parsear(string? texto)
+    {
+        texto = (texto ?? "").Trim();
+        var json = JsonDe(texto);
+        if (json != null)
+        {
+            try
+            {
+                var s = JsonSerializer.Deserialize<SalidaModelo>(json, Json);
+                if (s != null && !string.IsNullOrWhiteSpace(s.Carta))
+                    return new RespuestaCarta(
+                        (s.Correcciones ?? new()).Where(c => !string.IsNullOrWhiteSpace(c.Antes) || !string.IsNullOrWhiteSpace(c.Despues)).ToList(),
+                        (s.Preguntas ?? new()).Where(p => !string.IsNullOrWhiteSpace(p.Pregunta))
+                            .Select(p => { p.Opciones = (p.Opciones ?? new()).Where(o => !string.IsNullOrWhiteSpace(o)).Take(4).ToList(); return p; }).ToList(),
+                        (s.Avisos ?? new()).Where(a => !string.IsNullOrWhiteSpace(a)).ToList(),
+                        Limpiar(s.Carta), false);
+            }
+            catch (JsonException) { /* cae al rescate */ }
+        }
+        var rescatada = RescatarCarta(texto);
+        if (rescatada != null)
+            return new RespuestaCarta(new(), new(), new() { "La respuesta del modelo se cortó: revisa que la carta esté completa." }, Limpiar(rescatada), true);
+        var sinVallas = Regex.Replace(texto, @"^```\w*\s*|\s*```$", "", RegexOptions.None, RxTiempo);
+        return new RespuestaCarta(new(), new(), new() { "La respuesta del modelo no vino en el formato esperado: revisa la carta completa." }, Limpiar(sinVallas), true);
+    }
+
+    /// <summary>Saltos de línea uniformes y sin espacios al final de cada renglón.</summary>
+    private static string Limpiar(string carta) =>
+        string.Join("\n", carta.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').Select(l => l.TrimEnd())).Trim();
+
+    /// <summary>El primer objeto JSON completo del texto, o null.</summary>
+    private static string? JsonDe(string texto)
+    {
+        var start = texto.IndexOf('{');
+        if (start < 0) return null;
+        int depth = 0; var inStr = false; var escape = false;
+        for (var i = start; i < texto.Length; i++)
+        {
+            var c = texto[i];
+            if (inStr)
+            {
+                if (escape) escape = false;
+                else if (c == '\\') escape = true;
+                else if (c == '"') inStr = false;
+                continue;
+            }
+            if (c == '"') inStr = true;
+            else if (c == '{') depth++;
+            else if (c == '}' && --depth == 0) return texto.Substring(start, i - start + 1);
+        }
+        return null;
+    }
+
+    /// <summary>El texto del campo «carta» de un JSON cortado (sin cerrar).</summary>
+    private static string? RescatarCarta(string texto)
+    {
+        var m = Regex.Match(texto, "\"carta\"\\s*:\\s*\"", RegexOptions.None, RxTiempo);
+        if (!m.Success) return null;
+        var sb = new StringBuilder();
+        for (var i = m.Index + m.Length; i < texto.Length; i++)
+        {
+            var ch = texto[i];
+            if (ch == '"') break;
+            if (ch == '\\' && i + 1 < texto.Length)
+            {
+                var n = texto[++i];
+                if (n == 'n') sb.Append('\n');
+                else if (n == 't') sb.Append(' ');
+                else if (n == 'r') { }
+                else if (n == 'u' && i + 4 < texto.Length && int.TryParse(texto.AsSpan(i + 1, 4), NumberStyles.HexNumber, null, out var cp))
+                { sb.Append((char)cp); i += 4; }
+                else sb.Append(n);
+                continue;
+            }
+            sb.Append(ch);
+        }
+        var r = sb.ToString().Trim();
+        return r.Length == 0 ? null : r;
+    }
+
+    // ── Lo que Nexus revisa en la carta antes de mostrarla ───────────────────
+
+    // Una cita entre comillas: rectas, tipográficas o angulares. Hasta 600 caracteres: más es un párrafo, no una cita.
+    private static readonly Regex RxCita = new("\"([^\"\\n]{2,600})\"|“([^”\\n]{2,600})”|«([^»\\n]{2,600})»", RegexOptions.Compiled, RxTiempo);
+    private static readonly Regex RxPuntos = new(@"\.{3}|…", RegexOptions.Compiled, RxTiempo);
+
+    /// <summary>
+    /// Cada cita entre comillas de la carta, buscada LITERAL en el texto de los documentos del sobre (normalizado como el
+    /// visor: sin tildes ni puntuación). Una cita con «…» vale si todos sus trozos están en la misma hoja. La que no aparece se
+    /// avisa: la instrucción exige citas literales, nunca paráfrasis.
+    /// </summary>
+    public static List<CitaCarta> VerificarCitas(string? carta, IReadOnlyList<PaginaDoc> paginas)
+    {
+        var res = new List<CitaCarta>();
+        if (string.IsNullOrWhiteSpace(carta)) return res;
+        foreach (Match m in RxCita.Matches(carta))
+        {
+            var texto = (m.Groups[1].Success ? m.Groups[1] : m.Groups[2].Success ? m.Groups[2] : m.Groups[3]).Value.Trim();
+            if (texto.Length == 0 || res.Any(c => c.Crudo == m.Value)) continue;
+            var trozos = RxPuntos.Split(texto).Select(CitasDocumentoService.Norm).Where(t => t.Length > 0).ToList();
+            var cita = new CitaCarta { Texto = texto, Crudo = m.Value };
+            if (trozos.Count > 0)
+            {
+                var hoja = paginas.FirstOrDefault(p => trozos.All(t => p.Norm.Contains(" " + t + " ", StringComparison.Ordinal)));
+                if (hoja != null)
+                {
+                    cita.Encontrada = true;
+                    cita.DataFileId = hoja.DataFileId;
+                    cita.Archivo = hoja.Nombre;
+                    cita.Pagina = hoja.Pagina;
+                    cita.Evidencia = trozos.OrderByDescending(t => t.Length).First();
+                }
+            }
+            res.Add(cita);
+        }
+        return res;
+    }
+
+    private static readonly Regex RxFechaNumeros = new(@"\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b", RegexOptions.Compiled, RxTiempo);
+    private static readonly Regex RxCie10 = new(@"\b[A-TV-Z]\d{2}(?:\.\d{1,2})?\b", RegexOptions.Compiled, RxTiempo);
+    private static readonly Regex RxMonto = new(@"(?:US\$|USD|\$)\s?\d|\b\d{1,3}(?:[.,]\d{3})*[.,]\d{2}\b", RegexOptions.Compiled, RxTiempo);
+    private static readonly Regex RxProhibidas = new(@"\b(errores|error|procesad[oa]s?|procesó)\b", RegexOptions.Compiled | RegexOptions.IgnoreCase, RxTiempo);
+    private static readonly Regex RxAcusatorias = new(@"\b(esto confirma|esto demuestra|queda demostrado|se demuestra|queda comprobado)\b", RegexOptions.Compiled | RegexOptions.IgnoreCase, RxTiempo);
+
+    /// <summary>
+    /// Las reglas fijas de la instrucción que se pueden comprobar sin leer la carta: saludo, fechas en letras, sin códigos
+    /// CIE-10 ni montos, sin «error» ni «procesado», sin frases acusatorias, la cláusula bien escrita, los canales y los datos
+    /// por completar. Lo que encuentra se le muestra al auditor; la carta no se cambia.
+    /// </summary>
+    public static List<string> RevisarReglas(string? carta)
+    {
+        var avisos = new List<string>();
+        if (string.IsNullOrWhiteSpace(carta)) return avisos;
+        var saludo = carta.TrimStart().Split('\n')[0].Trim();
+        if (Regex.IsMatch(saludo, @"^Estimad[oa]\s*,", RegexOptions.None, RxTiempo))
+            avisos.Add("El saludo lleva coma después de «Estimado» o «Estimada»: va sin coma.");
+        if (Regex.IsMatch(saludo, @"\b(señor|señora|sr\.|sra\.)", RegexOptions.IgnoreCase, RxTiempo))
+            avisos.Add("El saludo dice «señor» o «señora»: va solo el nombre completo.");
+        if (saludo.StartsWith("Estimad", StringComparison.OrdinalIgnoreCase) && !saludo.EndsWith(':'))
+            avisos.Add("El saludo termina con dos puntos.");
+
+        // Hasta tres de cada cosa, sin repetir: «01/02/2026», «3/4/2025».
+        void Todas(Regex rx, Func<string, string> aviso, bool minusculas = false)
+        {
+            var vistos = rx.Matches(carta).Select(m => minusculas ? m.Value.Trim().ToLowerInvariant() : m.Value.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase).Take(3).ToList();
+            if (vistos.Count > 0) avisos.Add(aviso(string.Join(", ", vistos.Select(v => $"«{v}»"))));
+        }
+        Todas(RxFechaNumeros, v => $"Hay fechas en números ({v}): en la carta van en letras.");
+        Todas(RxCie10, v => $"Aparece un código ({v}): los códigos CIE-10 y CPT no van en la carta.");
+        Todas(RxMonto, v => $"Aparece un monto ({v}): los montos no van en el cuerpo de la carta.");
+        Todas(RxProhibidas, v => $"La carta usa {v}: no se usan con el cliente.", minusculas: true);
+        Todas(RxAcusatorias, v => $"Frase acusatoria ({v}): usa conectores de fecha → hecho.", minusculas: true);
+        if (Regex.IsMatch(carta, @"\bPrexistencia", RegexOptions.IgnoreCase, RxTiempo))
+            avisos.Add("«Prexistencias» está mal escrito: es «Preexistencias».");
+        if (!carta.Contains("099 037 6254") || !carta.Contains("602 0920"))
+            avisos.Add("Faltan los canales de atención (WhatsApp 099 037 6254 y PBX 602 0920).");
+        if (carta.Contains("[XX]") || carta.Contains("[xx]"))
+            avisos.Add("Quedan datos por completar ([XX]).");
+        return avisos;
+    }
+
+    /// <summary>«VALLE RABELO NESTOR» → «Valle Rabelo Nestor»: el nombre del ingreso, en minúsculas con inicial mayúscula. El orden
+    /// natural y las tildes los propone el modelo en sus correcciones (no se adivinan aquí).</summary>
+    public static string? NombrePropio(string? nombre)
+    {
+        if (string.IsNullOrWhiteSpace(nombre)) return null;
+        var es = CultureInfo.GetCultureInfo("es-EC");
+        return es.TextInfo.ToTitleCase(Regex.Replace(nombre.Trim(), @"\s+", " ", RegexOptions.None, RxTiempo).ToLower(es));
+    }
+
+    /// <summary>Una fecha de Armonix (yyyy-MM-dd) como la lee el auditor (dd/MM/yyyy); lo que no se reconoce, tal cual.</summary>
+    public static string? Fecha(string? valor)
+    {
+        if (string.IsNullOrWhiteSpace(valor)) return null;
+        return DateTime.TryParseExact(valor.Trim(), new[] { "yyyy-MM-dd", "yyyy-MM-ddTHH:mm:ss", "dd/MM/yyyy" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
+            ? d.ToString("dd/MM/yyyy") : valor.Trim();
+    }
+}

@@ -184,6 +184,9 @@ public sealed class AuditoriaCasoViewModel
 
     /// <summary>La lista de soportes del panel izquierdo: en el orden del sobre, con lo que trae cada hoja.</summary>
     public List<SoporteVm> Soportes { get; set; } = new();
+
+    /// <summary>La carta al cliente: solo si la resolución que se comunica es Negar o Pago parcial.</summary>
+    public CartaClienteVm? Carta { get; set; }
 }
 
 /// <summary>Un soporte del sobre en la lista: nombre original, sus hojas y si lo cita el dictamen.</summary>

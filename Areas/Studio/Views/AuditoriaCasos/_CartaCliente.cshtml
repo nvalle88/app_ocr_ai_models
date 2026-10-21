@@ -1,0 +1,155 @@
+@using app_ocr_ai_models.Services.Auditoria
+@model AuditoriaCasoViewModel
+@{
+    // La carta al cliente: la tarjeta va debajo del dictamen (parte «tarjeta») y el panel lateral al final de la página
+    // (parte «panel»). El panel lo abre y cierra aud-historial.js (como Contratos y Liquidaciones); lo de adentro, aud-carta.js.
+    var c = Model.Carta!;
+    var parte = ViewData["parte"] as string;
+    var ultima = c.Ultima;
+    var parcial = c.Resolucion == "Pago parcial";
+    string Hora(DateTime utc) => app_ocr_ai_models.Services.HoraEcuador.DeUtc(utc).ToString("dd/MM/yyyy HH:mm");
+    string? Fecha(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+    var docBase = Url.Action("DownloadCaseDocument", "Nexus", new { area = "", caseCode = Model.CaseCode });
+}
+@if (parte == "tarjeta")
+{
+    <div class="ct-tarjeta">
+        <span class="ct-tarjeta-ico" aria-hidden="true"><i class="fa fa-envelope-o"></i></span>
+        <div class="ct-tarjeta-txt">
+            <h3>Carta al cliente <span class="ct-beta" title="En prueba: si algo de la carta no está bien, avísalo">Beta</span></h3>
+            <p>Resolución: <b>@c.Resolucion</b>, según @c.Fuente. Nexus prepara la carta con los datos del caso; tú la revisas, la copias y la pegas en Zendesk.</p>
+            @if (ultima != null)
+            {
+                <p class="ct-tarjeta-ultima">
+                    <i class="fa fa-history" aria-hidden="true"></i>
+                    Última carta: @Hora(ultima.Fecha), por @(ultima.Nombre ?? ultima.Usuario)@(c.Versiones.Count > 1 ? $" · versión {ultima.Numero} de {c.Versiones.Count}" : "")
+                    @if (ultima.Copiada is DateTime cp) { <span> · copiada el @Hora(cp)</span> }
+                    @if (ultima.DictamenTicks != c.DictamenTicks) { <b class="ct-tarjeta-vieja"> · es de un dictamen anterior</b> }
+                </p>
+            }
+        </div>
+        <button type="button" class="ct-btn ct-btn-pri" data-hist-abrir="audCarta" aria-controls="audCarta" aria-expanded="false"
+                data-carta-ir="@(ultima != null ? "resultado" : "datos")">
+            <i class="fa @(ultima != null ? "fa-envelope-open-o" : "fa-magic")" aria-hidden="true"></i> @(ultima != null ? "Ver la carta" : "Redactar carta")
+        </button>
+    </div>
+}
+else
+{
+    <div class="hp hp-carta" id="audCarta" hidden role="dialog" aria-modal="false" aria-labelledby="audCarta-tit"
+         data-carta-url="@Url.Action("RedactarCarta")" data-copiada-url="@Url.Action("CartaCopiada")" data-guardar-url="@Url.Action("GuardarCarta")" data-case="@Model.CaseCode"
+         data-dictamen="@c.DictamenTicks" data-doc-base="@docBase">
+        <header class="hp-cab">
+            <span class="hp-cab-ico"><i class="fa fa-envelope-o" aria-hidden="true"></i></span>
+            <div class="hp-cab-txt">
+                <h3 id="audCarta-tit">Carta al cliente · @Model.NumeroSobre <span class="ct-beta">Beta</span></h3>
+                <small>Con la instrucción de Auditoría Médica – Reembolsos · Nexus no envía nada</small>
+            </div>
+            <button type="button" class="hp-btn-ico" data-hist-ancho title="Más ancho / más angosto"><i class="fa fa-arrows-h" aria-hidden="true"></i></button>
+            <button type="button" class="hp-btn-ico" data-hist-cerrar title="Cerrar (Esc)" aria-label="Cerrar la carta"><i class="fa fa-times" aria-hidden="true"></i></button>
+        </header>
+        <div class="hp-cuerpo ct-cuerpo">
+            <ol class="ct-pasos" aria-label="Pasos">
+                <li data-ct-paso="1"><b>1</b> Datos</li>
+                <li data-ct-paso="2"><b>2</b> Revisión</li>
+                <li data-ct-paso="3"><b>3</b> Carta</li>
+            </ol>
+
+            @* ── 1. Lo que Nexus no puede saber, y lo que toma del caso ── *@
+            <section class="ct-seccion" data-carta-vista="datos">
+                <div class="ct-bloque">
+                    <h4>Antes de redactar <small>solo lo que Nexus no puede saber</small></h4>
+                    <fieldset class="ct-campo">
+                        <legend>Tipo de comunicación</legend>
+                        <div class="ct-opciones">
+                            <label class="ct-op">
+                                <input type="radio" name="ctTipo" value="@CartaCliente.Primera" checked="@(c.Tipo != CartaCliente.Revision)" />
+                                <span><b>Primera comunicación de la decisión</b>
+                                    <small>@(parcial ? "«Por medio de la presente, le informamos que su solicitud de reembolso… fue cubierta de manera parcial.»"
+                                                     : "«Por medio de la presente, lamentamos comunicarle que su solicitud de reembolso… ha sido negada.»")</small></span>
+                            </label>
+                            <label class="ct-op">
+                                <input type="radio" name="ctTipo" value="@CartaCliente.Revision" checked="@(c.Tipo == CartaCliente.Revision)" />
+                                <span><b>Respuesta a una solicitud de revisión del cliente</b>
+                                    <small>@(parcial ? "«En atención a su solicitud de revisión…»" : "«En atención a su solicitud de revisión, ratificamos la negativa…»")</small></span>
+                            </label>
+                        </div>
+                    </fieldset>
+                    <div class="ct-campo">
+                        <span class="ct-campo-tit">Firma</span>
+                        <div class="ct-dos">
+                            <label class="ct-entrada"><small>Nombre</small><input type="text" id="ctFirmaNombre" maxlength="120" value="@c.FirmaNombre" autocomplete="name" /></label>
+                            <label class="ct-entrada"><small>Área</small><input type="text" id="ctFirmaArea" maxlength="120" value="@c.FirmaArea" /></label>
+                        </div>
+                    </div>
+                    <div class="ct-campo">
+                        <label class="ct-campo-tit" for="ctNota">Nota para la carta <small>opcional</small></label>
+                        <textarea id="ctNota" rows="2" maxlength="2000" placeholder="Algo que la carta deba decir y que no esté en el dictamen">@ultima?.Nota</textarea>
+                    </div>
+                </div>
+
+                <div class="ct-bloque">
+                    <h4><i class="fa fa-database" aria-hidden="true"></i> Lo que Nexus toma del caso <small>se revisa, no se escribe</small></h4>
+                    <dl class="ct-toma">
+                        <div><dt>Titular</dt><dd>@(c.Titular ?? "—")</dd></div>
+                        <div><dt>Paciente</dt><dd>@(c.Paciente == null ? "sin identificar" : c.PacienteEsTitular ? "el titular" : $"{c.Paciente} ({c.Parentesco})")</dd></div>
+                        <div class="ct-ancho"><dt>Contrato</dt><dd>@(c.Contrato ?? "—")</dd></div>
+                        <div><dt>Inicio del contrato</dt><dd>@(c.InicioContrato ?? "—")</dd></div>
+                        <div><dt>Inclusión del paciente</dt><dd>@(c.InclusionPaciente ?? "—")</dd></div>
+                        <div class="ct-ancho"><dt>Solicitud actual</dt>
+                            <dd>@(string.Join(" · ", new[] { Fecha(c.FechaAtencion) is string fa ? "atención del " + fa : null, c.Diagnostico, c.Procedimiento }.Where(x => !string.IsNullOrWhiteSpace(x))) is var sol && sol.Length > 0 ? sol : "—")</dd></div>
+                        <div class="ct-ancho"><dt>Motivo</dt><dd>@(c.Motivo ?? "—")</dd></div>
+                        @if (c.ElementosClave.Count > 0)
+                        {
+                            <div class="ct-ancho"><dt>Elementos clave del dictamen</dt>
+                                <dd><ul class="ct-lista">@foreach (var e in c.ElementosClave) { <li>@e</li> }</ul></dd></div>
+                        }
+                        @if (c.Citados.Count > 0)
+                        {
+                            <div class="ct-ancho"><dt>Documentos que cita el dictamen</dt>
+                                <dd class="ct-citados">
+                                    @foreach (var d in c.Citados)
+                                    {
+                                        <button type="button" class="ct-doc js-verfuente" data-url="@(docBase)&fileId=@d.DataFileId&inline=true" data-nombre="@d.Nombre"
+                                                data-pagina="@d.Pagina" data-evid="@d.Evidencia" data-file-id="@d.DataFileId" title="Ver en Soportes: @d.Nombre">
+                                            <i class="fa fa-search-plus" aria-hidden="true"></i> @d.Etiqueta · hoja @d.Pagina
+                                        </button>
+                                    }
+                                </dd></div>
+                        }
+                        <div class="ct-ancho"><dt>Antecedentes</dt>
+                            <dd>Nexus busca en Armonix lo que el paciente ya reclamó con este diagnóstico antes de entrar al contrato (todas sus fichas y contratos), y sus contratos anteriores con los huecos sin cobertura.</dd></div>
+                        <div class="ct-ancho"><dt>Documentos del sobre</dt>
+                            <dd>@c.Documentos documento@(c.Documentos == 1 ? "" : "s") · @c.Hojas hoja@(c.Hojas == 1 ? "" : "s"): la carta cita de su texto, y Nexus busca cada cita en ellos.</dd></div>
+                    </dl>
+                    @if (!c.TieneFormatos)
+                    {
+                        <p class="ct-falta"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> Los formatos de cartas y el manual de macros todavía no están en Nexus: la carta se redacta con las reglas generales de la instrucción.</p>
+                    }
+                    @if (c.AgenteDePrueba)
+                    {
+                        <p class="ct-falta"><i class="fa fa-flask" aria-hidden="true"></i> Copia local: el agente AGENTE_CARTA_CLIENTE no está en la base y se usa la instrucción del código.</p>
+                    }
+                </div>
+
+                <p class="ct-error" role="alert" data-carta-error></p>
+                <div class="ct-pie">
+                    <p>La carta y lo que se corrigió quedan guardados en el caso. Redactarla tarda alrededor de un minuto.</p>
+                    <button type="button" class="ct-btn ct-btn-pri" data-carta-redactar><i class="fa fa-magic" aria-hidden="true"></i> Redactar carta</button>
+                </div>
+            </section>
+
+            @* ── Mientras el modelo redacta ── *@
+            <section class="ct-seccion ct-redactando" data-carta-vista="redactando" hidden>
+                <span class="ct-gira" aria-hidden="true"></span>
+                <p class="ct-redactando-tit" role="status">Redactando la carta</p>
+                <p class="ct-redactando-reloj" data-carta-reloj></p>
+                <p class="ct-redactando-nota">Puedes cerrar este panel y seguir revisando el caso: la carta aparece aquí cuando esté lista.</p>
+            </section>
+
+            @* ── 2 y 3. Lo que se corrigió, lo que pregunta, lo que Nexus revisó y la carta (lo pinta aud-carta.js) ── *@
+            <section class="ct-seccion" data-carta-vista="resultado" hidden></section>
+        </div>
+    </div>
+    <script type="application/json" id="audCartaVersiones">@Html.Raw(System.Text.Json.JsonSerializer.Serialize(c.Versiones, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)).Replace("</", "<\\/"))</script>
+}

@@ -1,0 +1,161 @@
+/* Carta al cliente: la tarjeta bajo el dictamen y su panel lateral (el .hp de aud-historial.css). Colores: tokens --st-*
+   (studio.css). El color dice algo: azul = la acción, verde = está en los documentos o ya se hizo, ámbar = revísalo. */
+
+/* ── La tarjeta, debajo del dictamen ── */
+.ct-tarjeta { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 4px 14px; align-items: center; margin: 0 0 14px;
+              background: #fff; border: 1px solid color-mix(in srgb, var(--st-blue) 22%, var(--st-line)); border-left: 4px solid var(--st-blue);
+              border-radius: 10px; padding: 14px 16px; }
+.ct-tarjeta-ico { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-size: 17px;
+                  background: color-mix(in srgb, var(--st-accent) 10%, #fff); color: var(--st-blue); }
+.ct-tarjeta h3 { margin: 0; font-size: 15px; font-weight: 700; color: var(--st-ink); }
+.ct-tarjeta p { margin: 2px 0 0; font-size: 12.5px; color: var(--st-muted); line-height: 1.45; }
+.ct-tarjeta p b { color: var(--st-ink); }
+.ct-tarjeta .ct-tarjeta-ultima { margin-top: 6px; color: var(--st-ink); font-size: 12px; }
+.ct-tarjeta-ultima .fa { color: var(--st-muted); margin-right: 3px; }
+.ct-tarjeta-vieja { color: var(--st-warn); }
+.ct-beta { display: inline-block; vertical-align: 2px; margin-left: 6px; padding: 1px 7px; border-radius: 6px; font-size: 10.5px; font-weight: 700;
+           color: var(--st-blue); background: color-mix(in srgb, var(--st-accent) 12%, #fff); border: 1px solid color-mix(in srgb, var(--st-accent) 30%, transparent); }
+@media (max-width: 640px) { .ct-tarjeta { grid-template-columns: 40px minmax(0, 1fr); } .ct-tarjeta > .ct-btn { grid-column: 1 / -1; justify-self: start; } }
+
+.ct-btn { border: 1px solid transparent; border-radius: 9px; padding: 8px 15px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer;
+          display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; text-decoration: none; }
+.ct-btn-pri { background: var(--st-blue); color: #fff; }
+.ct-btn-pri:hover { background: var(--st-blue-2, var(--st-blue)); color: #fff; }
+.ct-btn-sec { background: #fff; color: var(--st-blue); border-color: color-mix(in srgb, var(--st-blue) 35%, var(--st-line)); }
+.ct-btn-sec:hover { border-color: var(--st-blue); }
+.ct-btn-sm { padding: 6px 11px; font-size: 12px; }
+.ct-btn:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }
+.ct-btn[disabled] { opacity: .55; cursor: default; }
+
+/* ── El panel ── */
+.ct-cuerpo { background: var(--st-bg-soft); display: flex; flex-direction: column; gap: 12px; }
+.ct-seccion { display: flex; flex-direction: column; gap: 12px; }
+.ct-seccion[hidden] { display: none; }
+
+.ct-pasos { display: flex; align-items: center; gap: 6px; list-style: none; margin: 0; padding: 0; font-size: 12px; color: var(--st-muted); }
+.ct-pasos li { display: inline-flex; align-items: center; gap: 6px; }
+.ct-pasos li + li::before { content: ""; width: 22px; height: 1px; background: var(--st-line); margin-right: 2px; }
+.ct-pasos b { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; background: #fff; border: 1px solid var(--st-line); }
+.ct-pasos li.is-on { color: var(--st-ink); font-weight: 700; }
+.ct-pasos li.is-on b { background: var(--st-blue); border-color: var(--st-blue); color: #fff; }
+.ct-pasos li.is-hecho b { background: var(--st-ok); border-color: var(--st-ok); color: #fff; }
+
+.ct-bloque { background: #fff; border: 1px solid var(--st-line); border-radius: 12px; padding: 14px 16px; }
+.ct-bloque h4 { margin: 0 0 10px; font-size: 13px; font-weight: 700; color: var(--st-ink); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ct-bloque h4 small { font-weight: 400; color: var(--st-muted); font-size: 12px; }
+.ct-bloque h4 .fa { color: var(--st-muted); }
+
+/* Paso 1: lo que pregunta */
+.ct-campo { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 6px 14px; align-items: start; padding: 8px 0; margin: 0; border: 0; min-width: 0; }
+.ct-campo + .ct-campo { border-top: 1px solid var(--st-line); }
+.ct-campo > legend, .ct-campo-tit { float: left; font-size: 12px; color: var(--st-muted); padding: 7px 0 0; margin: 0; font-weight: 400; border: 0; width: auto; }
+.ct-campo-tit small { display: block; font-size: 11px; }
+fieldset.ct-campo { display: block; }
+fieldset.ct-campo > legend { width: 150px; margin-right: 14px; }
+fieldset.ct-campo > .ct-opciones { margin-left: 164px; }
+.ct-opciones { display: grid; gap: 6px; }
+.ct-op { display: flex; gap: 9px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--st-line); border-radius: 8px; font-size: 12.5px;
+         font-weight: 400; margin: 0; cursor: pointer; background: #fff; }
+.ct-op:has(input:checked) { border-color: var(--st-blue); background: color-mix(in srgb, var(--st-accent) 6%, #fff); }
+.ct-op input { margin: 2px 0 0; accent-color: var(--st-blue); }
+.ct-op b { display: block; color: var(--st-ink); }
+.ct-op small { color: var(--st-muted); font-size: 11.5px; }
+.ct-dos { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ct-entrada { display: block; border: 1px solid #cfd7e3; border-radius: 8px; padding: 5px 10px; margin: 0; background: #fff; font-weight: 400; }
+.ct-entrada:focus-within { border-color: var(--st-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--st-accent) 18%, transparent); }
+.ct-entrada small { display: block; font-size: 10.5px; color: var(--st-muted); }
+.ct-entrada input { width: 100%; border: 0; outline: 0; padding: 1px 0; font: inherit; font-size: 13px; color: var(--st-ink); background: transparent; }
+.ct-campo textarea { width: 100%; border: 1px solid #cfd7e3; border-radius: 8px; padding: 7px 10px; font: inherit; font-size: 13px; color: var(--st-ink); resize: vertical; }
+.ct-campo textarea:focus { outline: 0; border-color: var(--st-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--st-accent) 18%, transparent); }
+
+/* Lo que Nexus toma del caso */
+.ct-toma { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; margin: 0; }
+.ct-toma > div { min-width: 0; }
+.ct-toma .ct-ancho { grid-column: 1 / -1; }
+.ct-toma dt { font-size: 11px; font-weight: 400; color: var(--st-muted); }
+.ct-toma dd { margin: 1px 0 0; font-size: 12.5px; color: var(--st-ink); line-height: 1.45; }
+.ct-lista { margin: 2px 0 0; padding-left: 18px; }
+.ct-lista li + li { margin-top: 2px; }
+.ct-citados { display: flex; flex-wrap: wrap; gap: 6px; }
+.ct-doc { border: 1px solid var(--st-line); border-radius: 8px; background: #fff; padding: 3px 9px; font: inherit; font-size: 11.5px; font-weight: 600; color: var(--st-blue); cursor: pointer; }
+.ct-doc:hover { border-color: var(--st-blue); }
+.ct-falta { margin: 12px 0 0; padding: 7px 10px; border-radius: 8px; font-size: 12px; font-weight: 600; line-height: 1.45;
+            background: color-mix(in srgb, var(--st-warn) 8%, #fff); box-shadow: inset 3px 0 0 var(--st-warn); color: var(--st-warn); }
+.ct-pie { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.ct-pie p { margin: 0; font-size: 11.5px; color: var(--st-muted); max-width: 520px; }
+.ct-error { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--st-err); }
+.ct-error:empty { display: none; }
+
+/* Mientras redacta: al centro, en letra chica */
+.ct-redactando { align-items: center; text-align: center; padding: 48px 16px; }
+.ct-gira { width: 34px; height: 34px; border-radius: 50%; border: 3px solid var(--st-line); border-top-color: var(--st-blue); animation: ct-gira 1s linear infinite; }
+@keyframes ct-gira { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ct-gira { animation-duration: 3s; } }
+.ct-redactando p { margin: 0; }
+.ct-redactando-tit { font-size: 14px; font-weight: 700; color: var(--st-ink); }
+.ct-redactando-reloj { font-size: 12px; color: var(--st-muted); font-variant-numeric: tabular-nums; min-height: 1em; }
+.ct-redactando-nota { font-size: 11.5px; color: var(--st-muted); max-width: 380px; }
+
+/* Resultado: la barra de la versión y sus acciones */
+.ct-barra { display: flex; justify-content: space-between; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
+.ct-version { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--st-muted); }
+.ct-version b { color: var(--st-ink); }
+.ct-nav { width: 26px; height: 26px; border: 1px solid var(--st-line); border-radius: 7px; background: #fff; color: var(--st-muted); cursor: pointer; display: grid; place-items: center; }
+.ct-nav:hover:not([disabled]) { color: var(--st-blue); border-color: var(--st-blue); }
+.ct-nav[disabled] { opacity: .4; cursor: default; }
+.ct-acciones { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* Lo que se corrigió */
+.ct-cambios { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.ct-cambios li { display: grid; grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr); gap: 4px 8px; align-items: baseline; padding: 6px 8px; border-radius: 8px; background: var(--st-bg-soft); font-size: 12.5px; }
+.ct-cambios del { color: var(--st-err); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--st-err) 50%, transparent); }
+.ct-cambios ins { color: var(--st-ok); text-decoration: none; font-weight: 700; }
+.ct-cambios .fa { color: var(--st-muted); font-size: 11px; }
+.ct-cambios small { grid-column: 1 / -1; color: var(--st-muted); font-size: 11.5px; }
+
+/* Lo que pregunta */
+.ct-pregunta { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; padding: 10px 12px; border-radius: 10px;
+               background: color-mix(in srgb, var(--st-warn) 7%, #fff); border: 1px solid color-mix(in srgb, var(--st-warn) 28%, transparent); }
+.ct-pregunta + .ct-pregunta { margin-top: 8px; }
+.ct-pregunta > .fa { color: var(--st-warn); margin-top: 2px; }
+.ct-pregunta b { display: block; font-size: 12.5px; color: var(--st-ink); }
+.ct-pregunta-porque { display: block; font-size: 12px; color: var(--st-muted); margin-top: 2px; }
+.ct-resp { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.ct-chip { border: 1px solid color-mix(in srgb, var(--st-warn) 45%, transparent); background: #fff; border-radius: 14px; padding: 4px 11px; font: inherit;
+           font-size: 12px; font-weight: 700; color: var(--st-warn); cursor: pointer; }
+.ct-chip[aria-pressed="true"] { background: var(--st-warn); color: #fff; border-color: var(--st-warn); }
+.ct-chip:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }
+.ct-otra { flex: 1 1 180px; min-width: 0; border: 1px solid color-mix(in srgb, var(--st-warn) 35%, transparent); border-radius: 14px; padding: 4px 11px;
+           font: inherit; font-size: 12px; color: var(--st-ink); background: #fff; }
+.ct-otra:focus { outline: 0; border-color: var(--st-blue); }
+.ct-respondidas { margin: 10px 0 0; font-size: 12px; color: var(--st-ink); display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
+
+/* Lo que Nexus revisó */
+.ct-revisado { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; font-size: 12.5px; }
+.ct-revisado li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; align-items: baseline; color: var(--st-ink); line-height: 1.45; }
+.ct-revisado .is-ok .fa { color: var(--st-ok); }
+.ct-revisado .is-warn .fa { color: var(--st-warn); }
+.ct-revisado .is-info .fa { color: var(--st-muted); }
+.ct-revisado a { color: var(--st-accent); font-weight: 600; }
+
+/* La carta, como una hoja */
+.ct-papel { background: #fff; border: 1px solid var(--st-line); border-radius: 6px; padding: 26px 30px; font-size: 13.5px; line-height: 1.6; color: var(--st-ink); }
+.ct-papel p { margin: 0; }
+.ct-papel p + p { margin-top: 11px; }
+.ct-cita { border-radius: 3px; padding: 0 2px; text-decoration: none; color: inherit; }
+a.ct-cita.is-ok { background: color-mix(in srgb, var(--st-ok) 12%, #fff); box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--st-ok) 45%, transparent); }
+a.ct-cita.is-ok:hover, a.ct-cita.is-ok:focus-visible { background: color-mix(in srgb, var(--st-ok) 22%, #fff); color: inherit; text-decoration: none; outline: none; }
+mark.ct-cita.is-mal { background: color-mix(in srgb, var(--st-warn) 16%, #fff); box-shadow: inset 0 -2px 0 var(--st-warn); }
+.ct-papel-pie { display: flex; justify-content: space-between; align-items: center; gap: 8px 12px; flex-wrap: wrap; font-size: 12px; color: var(--st-muted); }
+.ct-papel-pie .fa { margin-right: 4px; }
+.ct-papel-pie .is-ok .fa { color: var(--st-ok); }
+.ct-papel-pie .is-warn { color: var(--st-warn); font-weight: 600; }
+.hp-senal .ct-btn { margin-top: 8px; }
+
+@media (max-width: 900px) {
+    .ct-campo { grid-template-columns: minmax(0, 1fr); }
+    .ct-campo > legend, .ct-campo-tit { float: none; padding: 0; }
+    fieldset.ct-campo > .ct-opciones { margin-left: 0; }
+    .ct-dos, .ct-toma { grid-template-columns: minmax(0, 1fr); }
+    .ct-papel { padding: 18px 16px; }
+}

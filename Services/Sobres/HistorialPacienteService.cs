@@ -12,6 +12,10 @@ public sealed record FilaHistorial(long Reclamo, int Alcance, string? Sobre, Dat
                                    string? DxLinea, string? Concepto, string? Prestador, string? Factura, decimal NoCubiertoLinea, string? Motivo,
                                    string? EstadoNombre = null);
 
+/// <summary>Un reclamo anterior del paciente con el diagnóstico del sobre, de cualquier ficha y contrato (antecedente para la carta).</summary>
+public sealed record ReclamoAntecedente(int Persona, string Producto, int Contrato, long Reclamo, int Alcance, string? Sobre, DateTime Fecha,
+                                        List<string> Dx, string? Prestador, string? Concepto);
+
 /// <summary>La factura de un alcance en Lr22, con su clave de acceso (de ella sale el RUC del emisor).</summary>
 public sealed record FacturaArmonix(long Reclamo, int Alcance, string Factura, string? Clave);
 
@@ -317,6 +321,89 @@ WHERE r.PersonaNumero = @persona AND r.FechaIncurrencia >= @desde AND r.EstadoRe
         $"{a.Fecha:dd/MM/yyyy} · {(a.Sobre != null ? "sobre " + a.Sobre : "en la red")} · reclamo {a.Reclamo}-{a.Alcance} · {a.Prestador} · {a.Concepto}" +
         $"{(a.Facturas.Count > 0 ? " · factura " + string.Join(", ", a.Facturas) : "")} · dx {string.Join(", ", a.Diagnosticos)} · " +
         $"presentado US$ {Dinero(a.Presentado)}, pagado US$ {Dinero(a.Pagado)} ({a.Estado})";
+
+    // ── Antecedentes para la carta al cliente ────────────────────────────────────────────────
+    // La carta de una preexistencia no declarada se apoya en lo que el paciente ya reclamó con ese diagnóstico ANTES de entrar al
+    // contrato actual, a menudo en un contrato anterior sin continuidad (regla 23 de Auditoría Médica). Eso no está en los 12 meses
+    // del historial: NA-2868457 tenía 13 reclamos con E28 en el contrato anterior, de sep-2022 a jun-2024, y la carta validada los
+    // cita. Aquí: todas las fichas del documento del paciente, todos sus contratos, sin límite de meses, solo por el diagnóstico.
+
+    /// <summary>Máximo de reclamos que se le pasan al modelo como antecedente (los más recientes).</summary>
+    public const int MaxAntecedentes = 40;
+
+    private const string ConsultaAntecedentes = @"
+SELECT TOP (@max) r.PersonaNumero, RTRIM(r.CodigoProducto), r.ContratoNumero, r.NumeroReclamo, r.NumeroAlcance,
+       NULLIF(LTRIM(RTRIM(r.NumeroSobre)), ''), r.FechaIncurrencia,
+       RTRIM(r.CodigoDiagnostico), RTRIM(r.CodigoDiagnostico2), RTRIM(r.CodigoDiagnostico3), d.NombrePrestador, p.NombreEspanol
+FROM Salud.dbo.Lr02Reclamos r WITH (NOLOCK)
+OUTER APPLY (SELECT TOP 1 x.NombrePrestador, x.NumeroProcedimiento FROM Salud.dbo.Lr04DetalleReclamo x WITH (NOLOCK)
+             WHERE x.PersonaNumero = r.PersonaNumero AND x.NumeroReclamo = r.NumeroReclamo AND x.NumeroAlcance = r.NumeroAlcance
+             ORDER BY x.NumeroLineaDetalle) d
+LEFT JOIN Salud.dbo.Lr05Procedimientos p WITH (NOLOCK) ON p.NumeroProcedimiento = d.NumeroProcedimiento
+WHERE r.PersonaNumero IN ({personas}) AND r.FechaIncurrencia < @antes AND r.EstadoReclamo NOT IN (2, 201)
+  AND (LEFT(r.CodigoDiagnostico, 3) IN ({cats}) OR LEFT(r.CodigoDiagnostico2, 3) IN ({cats}) OR LEFT(r.CodigoDiagnostico3, 3) IN ({cats}))
+ORDER BY r.FechaIncurrencia DESC, r.NumeroReclamo DESC, r.NumeroAlcance DESC;";
+
+    /// <summary>
+    /// Los reclamos de esas fichas con un diagnóstico de la misma categoría (tres caracteres) que los del sobre, anteriores a
+    /// <paramref name="antesDe"/> (la inclusión del paciente en el contrato del caso). Null si no hay conexión. Solo lee.
+    /// </summary>
+    public async Task<List<ReclamoAntecedente>?> AntecedentesAsync(IReadOnlyCollection<int> personas, IReadOnlyCollection<string> cie10,
+                                                                    DateTime antesDe, CancellationToken ct)
+    {
+        var cs = _config.GetConnectionString("SaludReclamos");
+        if (string.IsNullOrWhiteSpace(cs)) return null;
+        var cats = cie10.Select(Cie10).Where(c => c != null).Select(c => c![..3]).Distinct().Take(10).ToList();
+        var pers = personas.Distinct().Take(10).ToList();
+        if (cats.Count == 0 || pers.Count == 0) return new();
+        var res = new List<ReclamoAntecedente>();
+        await using var cn = new SqlConnection(cs);
+        await cn.OpenAsync(ct);
+        await using var cmd = cn.CreateCommand();
+        cmd.CommandTimeout = 30;
+        cmd.CommandText = ConsultaAntecedentes
+            .Replace("{personas}", string.Join(",", pers.Select((_, i) => "@p" + i)))
+            .Replace("{cats}", string.Join(",", cats.Select((_, i) => "@c" + i)));
+        cmd.Parameters.Add(new SqlParameter("@max", System.Data.SqlDbType.Int) { Value = MaxAntecedentes });
+        cmd.Parameters.Add(new SqlParameter("@antes", System.Data.SqlDbType.DateTime) { Value = antesDe.Date });
+        for (var i = 0; i < pers.Count; i++) cmd.Parameters.Add(new SqlParameter("@p" + i, System.Data.SqlDbType.Int) { Value = pers[i] });
+        for (var i = 0; i < cats.Count; i++) cmd.Parameters.Add(new SqlParameter("@c" + i, System.Data.SqlDbType.VarChar, 3) { Value = cats[i] });
+        await using var rd = await cmd.ExecuteReaderAsync(ct);
+        static string? Txt(SqlDataReader r, int i) => r.IsDBNull(i) ? null : Convert.ToString(r.GetValue(i), CultureInfo.InvariantCulture)?.Trim();
+        while (await rd.ReadAsync(ct))
+            res.Add(new ReclamoAntecedente(Convert.ToInt32(rd.GetValue(0)), Txt(rd, 1) ?? "", rd.IsDBNull(2) ? 0 : Convert.ToInt32(rd.GetValue(2)),
+                Convert.ToInt64(rd.GetValue(3)), Convert.ToInt32(rd.GetValue(4)), Txt(rd, 5), Convert.ToDateTime(rd.GetValue(6)).Date,
+                new[] { Txt(rd, 7), Txt(rd, 8), Txt(rd, 9) }.Select(Cie10).Where(c => c != null).Select(c => c!).Distinct().ToList(),
+                Txt(rd, 10), Txt(rd, 11)));
+        return res;
+    }
+
+    /// <summary>
+    /// Los antecedentes para el modelo, por contrato: cada reclamo con su fecha, prestador, concepto y diagnósticos. Null si no
+    /// hay. Sin montos ni estados: la carta no dice si se pagaron («se gestionaron solicitudes de reembolso a su nombre»).
+    /// </summary>
+    public static string? TextoAntecedentes(IReadOnlyList<ReclamoAntecedente>? lista, IReadOnlyCollection<string> cie10, DateTime antesDe,
+                                            int? contratoDelCaso)
+    {
+        if (lista == null || lista.Count == 0) return null;
+        static string F(DateTime d) => d.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+        var sb = new StringBuilder();
+        var cats = cie10.Select(Cie10).Where(c => c != null).Select(c => c![..3]).Distinct().OrderBy(c => c).ToList();
+        sb.AppendLine($"Reclamos del paciente en Armonix con diagnósticos de la categoría {string.Join(", ", cats)}, anteriores al {F(antesDe)} " +
+                      "(su inclusión en el contrato del caso), de todas sus fichas y contratos. Son registros de solicitudes gestionadas a su nombre: " +
+                      "fecha de la atención, prestador, concepto y diagnóstico. Sirven de evidencia con fecha (reglas 22 a 24).");
+        foreach (var g in lista.GroupBy(a => (a.Producto, a.Contrato)).OrderByDescending(g => g.Max(a => a.Fecha)))
+        {
+            var orden = g.OrderBy(a => a.Fecha).ToList();
+            sb.AppendLine($"### Contrato {g.Key.Producto} N.° {g.Key.Contrato}{(g.Key.Contrato == contratoDelCaso ? " (el contrato del caso)" : "")}: " +
+                          $"{orden.Count} reclamo(s) entre el {F(orden[0].Fecha)} y el {F(orden[^1].Fecha)}");
+            foreach (var a in orden)
+                sb.AppendLine($"- {F(a.Fecha)} · {(a.Sobre != null ? "reembolso " + a.Sobre : "atención en la red")} · {Corto(a.Prestador, 60)} · " +
+                              $"{Corto(a.Concepto, 70)} · dx {string.Join(", ", a.Dx)}");
+        }
+        if (lista.Count >= MaxAntecedentes) sb.AppendLine($"- (se muestran los {MaxAntecedentes} más recientes; hay más)");
+        return sb.ToString().TrimEnd();
+    }
 
     // ── Utilidades (públicas para las pruebas y la vista) ────────────────────────────────────
 

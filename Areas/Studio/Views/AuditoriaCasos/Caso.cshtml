@@ -732,6 +732,12 @@
                 </div>
             }
 
+            @if (Model.Carta != null)
+            {
+                @* La carta al cliente: para una negativa o un pago parcial que niega una parte (manda la revisión del auditor). *@
+                @await Html.PartialAsync("_CartaCliente", Model, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["parte"] = "tarjeta" })
+            }
+
             @if (revisable)
             {
                 // El veredicto es la sección «Recomendación»: igual al de la IA = de acuerdo.
@@ -801,6 +807,12 @@
     </button>
 </div>
 
+@if (Model.Carta != null)
+{
+    @* El panel de la carta va fuera de las columnas: es flotante, como Contratos y Liquidaciones. *@
+    @await Html.PartialAsync("_CartaCliente", Model, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["parte"] = "panel" })
+}
+
 @* ══ "Pregúntale al caso": el copiloto del auditor. Cada afirmación contractual
      vuelve con su cita clickeable que abre el PDF en la página exacta. ══ *@
 <button type="button" class="aud-chat-btn" id="audChatBtn">
@@ -843,6 +855,7 @@
     <link rel="stylesheet" href="~/css/app/aud-prestadores.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/app/aud-historial.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/app/aud-contratos.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/aud-carta.css" asp-append-version="true" />
     <style>
         /* ── Auditoría de Casos — workspace ── */
         .aud-top { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap; padding:4px 2px 14px; border-bottom:1px solid #e6e9ee; margin-bottom:16px; }
@@ -1293,6 +1306,7 @@
     <script src="~/js/app/aud-prestadores.js" asp-append-version="true"></script>
     <script src="~/js/app/aud-historial.js" asp-append-version="true"></script>
     <script src="~/js/app/aud-contratos.js" asp-append-version="true"></script>
+    <script src="~/js/app/aud-carta.js" asp-append-version="true"></script>
     <script>
         (function () {
             var visor = null;
