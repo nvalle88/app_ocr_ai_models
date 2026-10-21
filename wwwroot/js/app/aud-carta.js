@@ -109,7 +109,11 @@
         var t = document.querySelector('.ct-tarjeta');
         if (!t) return;
         var b = t.querySelector('[data-carta-ir]');
-        if (b) { b.setAttribute('data-carta-ir', 'resultado'); b.lastChild.textContent = ' Ver la carta'; b.querySelector('.fa').className = 'fa fa-envelope-open-o'; }
+        if (b) {
+            b.setAttribute('data-carta-ir', 'resultado');
+            var etiqueta = b.querySelector('[data-carta-etiqueta]'); if (etiqueta) etiqueta.textContent = 'Ver la carta';
+            b.querySelector('.fa').className = 'fa fa-envelope-open-o';
+        }
         var u = t.querySelector('.ct-tarjeta-ultima');
         if (!u) { u = el('p', 'ct-tarjeta-ultima'); t.querySelector('.ct-tarjeta-txt').appendChild(u); }
         u.textContent = '';

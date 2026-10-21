@@ -16,7 +16,7 @@
     <div class="ct-tarjeta">
         <span class="ct-tarjeta-ico" aria-hidden="true"><i class="fa fa-envelope-o"></i></span>
         <div class="ct-tarjeta-txt">
-            <h3>Carta al cliente <span class="ct-beta" title="En prueba: si algo de la carta no está bien, avísalo">Beta</span></h3>
+            <h3>Carta al cliente</h3>
             <p>Resolución: <b>@c.Resolucion</b>, según @c.Fuente. Nexus prepara la carta con los datos del caso; tú la revisas, la copias y la pegas en Zendesk.</p>
             @if (ultima != null)
             {
@@ -28,10 +28,17 @@
                 </p>
             }
         </div>
-        <button type="button" class="ct-btn ct-btn-pri" data-hist-abrir="audCarta" aria-controls="audCarta" aria-expanded="false"
-                data-carta-ir="@(ultima != null ? "resultado" : "datos")">
-            <i class="fa @(ultima != null ? "fa-envelope-open-o" : "fa-magic")" aria-hidden="true"></i> @(ultima != null ? "Ver la carta" : "Redactar carta")
-        </button>
+        @* La carta está en etapa de pruebas: el botón lo dice, para que nadie la pegue sin revisarla. *@
+        <div class="ct-tarjeta-acc">
+            <button type="button" class="ct-btn ct-btn-pri" data-hist-abrir="audCarta" aria-controls="audCarta" aria-expanded="false"
+                    data-carta-ir="@(ultima != null ? "resultado" : "datos")"
+                    title="En etapa de pruebas: revisa cada carta antes de pegarla en Zendesk y avisa si algo no está bien">
+                <i class="fa @(ultima != null ? "fa-envelope-open-o" : "fa-magic")" aria-hidden="true"></i>
+                <span data-carta-etiqueta>@(ultima != null ? "Ver la carta" : "Redactar carta")</span>
+                <span class="ct-btn-beta">Beta</span>
+            </button>
+            <small class="ct-tarjeta-pruebas"><i class="fa fa-flask" aria-hidden="true"></i> En etapa de pruebas</small>
+        </div>
     </div>
 }
 else
