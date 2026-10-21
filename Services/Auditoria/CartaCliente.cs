@@ -112,8 +112,10 @@ public static class CartaCliente
 
     /// <summary>
     /// La carta solo se ofrece cuando hay algo que explicar: una negativa, o un pago parcial en el que el dictamen niega una
-    /// parte por el contrato. Medido el 21-oct-2026 en 174 dictámenes de 30 días: 70 son «Pago parcial» y en 46 de ellos no
-    /// se niega nada (es el copago o el deducible, que explica la liquidación). Con esta regla la tarjeta sale en 57 (33 %).
+    /// parte, por el contrato o porque una parte no es pertinente. Medido el 21-oct-2026 en 177 dictámenes de 30 días: de los
+    /// pagos parciales, los que solo aplican porcentaje, deducible o nivel del prestador (lo explica la liquidación) quedan
+    /// fuera; con esta regla la tarjeta sale en 70 (40 %). La primera versión solo miraba el contrato y dejaba fuera los
+    /// «Pertinente parcialmente» (NA-3005511: un medicamento sin sustento y la nutrición sobre el tope).
     /// </summary>
     public static bool Aplica(string? veredicto, bool niegaUnaParte) => CatalogoRevision.Canonico(veredicto) switch
     {
@@ -123,12 +125,15 @@ public static class CartaCliente
     };
 
     /// <summary>
-    /// ¿El análisis contractual del dictamen niega una parte? Una exclusión o una carencia que aplica, una cobertura no
-    /// incluida, o un nexo con una preexistencia («Consecuencia directa», «Factor de riesgo»; no «No aplica» ni «Sin nexo»).
+    /// ¿El dictamen niega una parte? Por el contrato: una exclusión o una carencia que aplica, una cobertura no incluida, o un
+    /// nexo con una preexistencia («Consecuencia directa», «Factor de riesgo»; no «No aplica» ni «Sin nexo»). O por la
+    /// pertinencia: todo lo que no sea «Pertinente» a secas («Pertinente parcialmente», «No pertinente», «No determinable…»).
     /// </summary>
-    public static bool NiegaUnaParte(bool? exclusion, bool? carencia, bool? incluido, string? tipoNexo)
+    public static bool NiegaUnaParte(bool? exclusion, bool? carencia, bool? incluido, string? tipoNexo, string? pertinencia = null)
     {
         if (exclusion == true || carencia == true || incluido == false) return true;
+        var p = CatalogoRevision.SinTildes(pertinencia).Trim().TrimEnd('.').ToLowerInvariant();
+        if (p.Length > 0 && p != "pertinente") return true;
         var n = CatalogoRevision.SinTildes(tipoNexo).Trim().ToLowerInvariant();
         return n.Length > 0 && !n.StartsWith("no aplica") && !n.StartsWith("sin nexo") && !n.StartsWith("ninguno") && !n.StartsWith("no hay");
     }

@@ -32,16 +32,21 @@ public class CartaClienteTests
         Assert.Equal(aplica, CartaCliente.Aplica(veredicto, niegaUnaParte));
 
     [Theory]
-    [InlineData(true, null, null, "No aplica", true)]
-    [InlineData(null, true, null, null, true)]
-    [InlineData(null, null, false, null, true)]
-    [InlineData(null, null, true, "Consecuencia directa: M232", true)]
-    [InlineData(null, null, true, "Factor de riesgo", true)]
-    [InlineData(false, false, true, "No aplica", false)]
-    [InlineData(null, null, null, "Sin nexo con preexistencias", false)]
-    [InlineData(null, null, null, "", false)]
-    public void Un_pago_parcial_niega_una_parte_si_el_contrato_la_excluye(bool? exclusion, bool? carencia, bool? incluido, string? nexo, bool niega) =>
-        Assert.Equal(niega, CartaCliente.NiegaUnaParte(exclusion, carencia, incluido, nexo));
+    [InlineData(true, null, null, "No aplica", "Pertinente", true)]
+    [InlineData(null, true, null, null, null, true)]
+    [InlineData(null, null, false, null, null, true)]
+    [InlineData(null, null, true, "Consecuencia directa: M232", "Pertinente", true)]
+    [InlineData(null, null, true, "Factor de riesgo", null, true)]
+    // NA-3005511: nada negado por el contrato, pero un medicamento sin sustento y la nutrición sobre el tope.
+    [InlineData(false, false, true, "No aplica", "Pertinente parcialmente", true)]
+    [InlineData(false, false, true, "No aplica", "No determinable con la documentación actual", true)]
+    [InlineData(false, false, true, "No aplica", "Pertinente", false)]   // solo porcentaje, deducible o nivel
+    [InlineData(false, false, true, "No aplica", "pertinente.", false)]
+    [InlineData(null, null, null, "Sin nexo con preexistencias", null, false)]
+    [InlineData(null, null, null, "", "", false)]
+    public void Un_pago_parcial_niega_una_parte_por_el_contrato_o_por_la_pertinencia(bool? exclusion, bool? carencia, bool? incluido, string? nexo,
+                                                                                 string? pertinencia, bool niega) =>
+        Assert.Equal(niega, CartaCliente.NiegaUnaParte(exclusion, carencia, incluido, nexo, pertinencia));
 
     [Fact]
     public void Manda_mi_revision_luego_la_del_supervisor_y_al_final_el_dictamen()

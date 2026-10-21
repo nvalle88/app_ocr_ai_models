@@ -57,10 +57,12 @@ public sealed partial class AuditoriaCasosController
             : $"{a.Code} v{a.VersionNumber} ({a.ModifiedDate:yyyy-MM-dd HH:mm} UTC){(vinculados.Count > 0 ? " + " + string.Join(", ", vinculados) : "")} · {InstruccionCarta.VersionNexus}";
     }
 
-    /// <summary>¿El dictamen niega una parte por el contrato? (exclusión, carencia, cobertura no incluida o nexo con una preexistencia).</summary>
+    /// <summary>¿El dictamen niega una parte? Por el contrato (exclusión, carencia, cobertura no incluida, nexo con una
+    /// preexistencia) o porque una parte no es pertinente.</summary>
     private static bool NiegaUnaParte(AuditoriaCasoDto d) =>
         CartaCliente.NiegaUnaParte(d.AnalisisContractual?.Exclusiones?.Aplica, d.AnalisisContractual?.Carencias?.Aplica,
-                                   d.AnalisisContractual?.Cobertura?.Incluido, d.AnalisisContractual?.Preexistencias?.TipoNexo);
+                                   d.AnalisisContractual?.Cobertura?.Incluido, d.AnalisisContractual?.Preexistencias?.TipoNexo,
+                                   d.AnalisisClinico?.Pertinencia);
 
     /// <summary>La tarjeta y el panel de la carta. Null si no hay dictamen, si no hay nada que explicar o si el agente no está.</summary>
     private async Task<CartaClienteVm?> ArmarCartaVmAsync(AuditoriaCasoViewModel vm, ProcessCase caso)
