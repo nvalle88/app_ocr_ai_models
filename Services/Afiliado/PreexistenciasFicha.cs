@@ -34,6 +34,9 @@ public sealed class PreexistenciaFicha
     /// <summary>Segundo escalón de las preexistencias del plan (PRX02): desde cuándo y hasta cuánto.</summary>
     public string? Tope2Desde { get; set; }
     public decimal? Tope2 { get; set; }
+    /// <summary>El lado del cuerpo que se fijó en la visación: DER | IZQ | BIL (los valores de Armonix); null = sin lado.
+    /// Sale de salud.dbo.Cl07DiagnosticosNoCubiertosAdicional (salud34), no de Cl07: ver <see cref="ReglasPreexistencias.AplicaPorLado"/>.</summary>
+    public string? Lado { get; set; }
 }
 
 /// <summary>Las reglas con que Armonix decide si una preexistencia se cubre y desde cuándo.</summary>
@@ -96,6 +99,40 @@ public static class ReglasPreexistencias
             }
         }
         return p;
+    }
+
+    // ── Lateralidad ──────────────────────────────────────────────────────────
+    // Armonix guarda el lado de la preexistencia aparte, en salud.dbo.Cl07DiagnosticosNoCubiertosAdicional (salud34), por
+    // contrato, persona y diagnóstico: lo fija la visación. Medido el 23-oct-2026: 25.366 con lado (DER 9.881, IZQ 8.703, BIL
+    // 6.756, casi todas desde 2024), y unas 26 escritas con la palabra entera («DERECHA»). Al liquidar, Armonix compara ese
+    // lado con el que el liquidador marca en cada diagnóstico del reclamo (LiquidacionUtils.ControlLateralidad).
+
+    /// <summary>«DER», «Derecha», «derecho» → «DER»; «IZQ…» → «IZQ»; «BIL…» → «BIL»; vacío, «-» u otra cosa → null.</summary>
+    public static string? NormalizarLado(string? valor)
+    {
+        var v = (valor ?? "").Trim().ToUpperInvariant();
+        return v.StartsWith("DER") ? "DER" : v.StartsWith("IZQ") ? "IZQ" : v.StartsWith("BIL") ? "BIL" : null;
+    }
+
+    /// <summary>«lado derecho», «lado izquierdo», «bilateral»; null sin lado.</summary>
+    public static string? NombreLado(string? lado) => NormalizarLado(lado) switch
+    {
+        "DER" => "lado derecho",
+        "IZQ" => "lado izquierdo",
+        "BIL" => "bilateral",
+        _ => null
+    };
+
+    /// <summary>
+    /// La regla de Armonix al liquidar (LiquidacionUtils.ControlLateralidad): la preexistencia aplica, salvo que las dos
+    /// tengan lado, ninguna sea bilateral y los lados sean distintos. Sin lado en alguna de las dos, aplica.
+    /// </summary>
+    public static bool AplicaPorLado(string? ladoPreexistencia, string? ladoAtencion)
+    {
+        var p = NormalizarLado(ladoPreexistencia);
+        var a = NormalizarLado(ladoAtencion);
+        if (p == null || a == null || p == "BIL" || a == "BIL") return true;
+        return p == a;
     }
 
     public static string NombreTipo(int tipo) => tipo switch
@@ -170,7 +207,12 @@ public static class ReglasPreexistencias
         sb.AppendLine("- Preexistencias VIGENTES del paciente en Armonix (CIE-10). Compara el diagnóstico facturado con cada una por código "
                       + "y por sus 3 primeros caracteres (Armonix también empareja por la cabecera del diagnóstico):");
         foreach (var p in lista)
-            sb.AppendLine($"  · {p.Codigo}{(p.Nombre != null ? " " + p.Nombre : "")} — {NombreTipo(p.Tipo).ToUpperInvariant()}{(p.Congenita ? " (congénita)" : "")}: {Detalle(p)}.");
+            sb.AppendLine($"  · {p.Codigo}{(p.Nombre != null ? " " + p.Nombre : "")}{(NombreLado(p.Lado) is string lado ? $" ({lado.ToUpperInvariant()})" : "")} — " +
+                          $"{NombreTipo(p.Tipo).ToUpperInvariant()}{(p.Congenita ? " (congénita)" : "")}: {Detalle(p)}.");
+        if (lista.Any(p => NormalizarLado(p.Lado) != null))
+            sb.AppendLine("- LATERALIDAD (regla de Armonix al liquidar): una preexistencia con lado NO aplica si la atención es del lado " +
+                          "contrario (lado derecho frente a lado izquierdo). Si una de las dos es bilateral, o si la atención no dice el lado, " +
+                          "aplica. Lee el lado de la atención en los documentos del sobre («rodilla izquierda», «ojo derecho») y dilo.");
         return sb.ToString().TrimEnd();
     }
 

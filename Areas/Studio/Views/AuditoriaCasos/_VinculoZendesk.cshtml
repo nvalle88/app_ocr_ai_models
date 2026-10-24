@@ -82,7 +82,7 @@
             }
             @if (!string.IsNullOrEmpty(t.Url))
             {
-                <a class="aud-zd-link" href="@t.Url" target="_blank" rel="noopener"><i class="fa fa-external-link"></i> Abrir en Zendesk</a>
+                <div class="aud-zd-acc">@app_ocr_ai_models.Services.EnlacesSistemas.Boton(app_ocr_ai_models.Services.EnlacesSistemas.TicketZendesk(t.Url, t.Id))</div>
             }
         </details>
     }

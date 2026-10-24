@@ -429,6 +429,7 @@ public sealed class FichaAfiliadoService
                     System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var incP) ? incP : null;
                 ficha.Preexistencias = filasCl07
                     .Select(x => ReglasPreexistencias.Armar(x, coberturas, ficha.CarenciasContrato, inclusionPac)).ToList();
+                if (ficha.Preexistencias.Count > 0) await PonerLadosAsync(ficha, contrato, pac, ct);
             }
         }
         catch (Exception ex)
@@ -439,6 +440,44 @@ public sealed class FichaAfiliadoService
 
         await EnlazarAnexoAsync(ficha, ct);
         return ficha;
+    }
+
+    /// <summary>
+    /// El lado de cada preexistencia (derecha, izquierda, bilateral). Armonix no lo guarda en Cl07 sino en
+    /// salud.dbo.Cl07DiagnosticosNoCubiertosAdicional, en salud34 (en SQLCORPROD la tabla está vacía y sin la columna). Se lee
+    /// con la cadena de la app hacia salud34 (la del crédito de farmacia, base Saludsa) y el nombre de tres partes: el usuario
+    /// de la app la lee (probado el 23-oct-2026). Si no responde, la ficha queda sin lado; nada más falla.
+    /// </summary>
+    private async Task PonerLadosAsync(FichaAfiliado ficha, int contrato, int persona, CancellationToken ct)
+    {
+        var cs = _config.GetConnectionString("SaludsaCreditoFarmacia");
+        if (string.IsNullOrWhiteSpace(cs) || ficha.Preexistencias == null) return;
+        try
+        {
+            await using var cn = new SqlConnection(cs);
+            await cn.OpenAsync(ct);
+            await using var cmd = new SqlCommand(
+                @"SELECT LTRIM(RTRIM(CodigoDiagnostico)), LTRIM(RTRIM(Lateralidad))
+                  FROM salud.dbo.Cl07DiagnosticosNoCubiertosAdicional WITH (NOLOCK)
+                  WHERE Region = @reg AND CodigoProducto = @prod AND ContratoNumero = @c AND PersonaNumero = @p
+                    AND LTRIM(RTRIM(ISNULL(Lateralidad, ''))) NOT IN ('', '-')", cn) { CommandTimeout = 15 };
+            // VARCHAR, como las columnas: un NVARCHAR anula el índice (ver AddWithValue en los otros comandos).
+            cmd.Parameters.Add(new SqlParameter("@reg", System.Data.SqlDbType.VarChar, 16) { Value = (object?)ficha.Region ?? DBNull.Value });
+            cmd.Parameters.Add(new SqlParameter("@prod", System.Data.SqlDbType.VarChar, 4) { Value = (object?)ficha.Producto ?? DBNull.Value });
+            cmd.Parameters.Add(new SqlParameter("@c", System.Data.SqlDbType.Int) { Value = contrato });
+            cmd.Parameters.Add(new SqlParameter("@p", System.Data.SqlDbType.Int) { Value = persona });
+            var lados = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            await using (var r = await cmd.ExecuteReaderAsync(ct))
+                while (await r.ReadAsync(ct))
+                    if (!r.IsDBNull(0) && ReglasPreexistencias.NormalizarLado(r.IsDBNull(1) ? null : r.GetString(1)) is string lado)
+                        lados[r.GetString(0)] = lado;
+            foreach (var p in ficha.Preexistencias)
+                p.Lado = lados.TryGetValue(p.Codigo, out var l) ? l : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _log.LogWarning(ex, "No se pudo leer la lateralidad de las preexistencias del contrato {Contrato}, persona {Persona}.", contrato, persona);
+        }
     }
 
     private static async Task<(string? nombre, string? cedula)> LeerPersonaAsync(SqlConnection cn, int personaNumero, CancellationToken ct)
@@ -529,7 +568,7 @@ public sealed class FichaAfiliadoService
 public sealed class FichaAfiliado
 {
     /// <summary>Esquema de la ficha guardada; una versión menor se re-resuelve al abrir el caso.</summary>
-    public int FichaVersion { get; set; } = 5;   // v5: preexistencias sin el filtro de fecha fin (v4 escondía las de fecha fin pasada) · v4: con tipo y carencia, sin anuladas · v3: amb/hosp + Cl23
+    public int FichaVersion { get; set; } = 6;   // v6: el lado de cada preexistencia (salud34) · v5: preexistencias sin el filtro de fecha fin (v4 escondía las de fecha fin pasada) · v4: con tipo y carencia, sin anuladas · v3: amb/hosp + Cl23
 
     // Contrato
     public string? NumeroContrato { get; set; }

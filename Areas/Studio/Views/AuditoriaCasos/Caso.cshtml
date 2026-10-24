@@ -453,6 +453,11 @@
                         </div>
                     }
                     @* Los prestadores que facturaron: se verifican en segundo plano (SRI, nuestra base, ARCSA, ACESS). *@
+                    @* La declaración de salud del contrato y su visación (tablas de salud34): se pide en segundo plano (aud-visacion.js). *@
+                    @if (!f.PacientePorIdentificar && f.PacienteEsBeneficiario != false)
+                    {
+                        <div class="aud-visa-slot" data-visa-slot="chip"></div>
+                    }
                     <div class="aud-prest-slot" data-prest-slot="chip"></div>
                     @* El historial del paciente en Armonix (12 meses), también si el sobre es nuevo: se pide en segundo plano. *@
                     <div class="aud-hist-slot" data-hist-slot="chip"></div>
@@ -462,6 +467,7 @@
                 @if (!f.PacientePorIdentificar && f.PacienteEsBeneficiario != false)
                 {
                     <div class="aud-preex-slot" data-preex-slot="panel">@await Html.PartialAsync("_Preexistencias", f, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["pref"] = "aud", ["parte"] = "panel", ["id"] = "audPreex" })</div>
+                    <div hidden data-visacion-url="@Url.Action("Visacion", new { caseCode = Model.CaseCode })"></div>
                     @* Ficha de antes de la v4: el detalle de las preexistencias se arma en segundo plano (no se espera a Armonix). *@
                     @if (Model.FichaPorActualizar)
                     { <div hidden data-ficha-actualizar="@Url.Action("ActualizarFicha", new { caseCode = Model.CaseCode })"></div> }
@@ -1304,9 +1310,11 @@
     <script src="~/js/app/st-pdf-viewer.js" asp-append-version="true"></script>
     <script src="~/js/app/aud-preexistencias.js" asp-append-version="true"></script>
     <script src="~/js/app/aud-prestadores.js" asp-append-version="true"></script>
+    <script src="~/js/app/st-enlaces.js" asp-append-version="true"></script>
     <script src="~/js/app/aud-historial.js" asp-append-version="true"></script>
     <script src="~/js/app/aud-contratos.js" asp-append-version="true"></script>
     <script src="~/js/app/aud-carta.js" asp-append-version="true"></script>
+    <script src="~/js/app/aud-visacion.js" asp-append-version="true"></script>
     <script>
         (function () {
             var visor = null;

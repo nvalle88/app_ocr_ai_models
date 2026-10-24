@@ -177,7 +177,7 @@ public sealed partial class AuditoriaCasosController
                                             .Concat(d.BloqueRedactor?.ElementosClave ?? new()).Where(t => !string.IsNullOrWhiteSpace(t)));
         var entrada = new EntradaCarta(
             vm.NumeroSobre, veredicto!, fuente, tipo, firma!, area, nota, respuestas, anterior,
-            TextoFichaParaCarta(ficha),
+            TextoFichaParaCarta(ficha) + "\n" + await TextoDeclaracionAsync(caso, ct),
             Recortar(notaDictamen.Detail, 12_000),
             TextoRevisionParaCarta(cal),
             await TextoContratosParaCartaAsync(caso, ficha, ct),

@@ -49,11 +49,11 @@
             }
             @if (conTicket)
             {
-                <a class="hp-acc-btn" href="@tk.Url" target="_blank" rel="noopener" data-ventana="zendesk" title="Abrir el ticket #@tk.Ticket en Zendesk"><i class="fa fa-ticket" aria-hidden="true"></i> Zendesk</a>
+                @app_ocr_ai_models.Services.EnlacesSistemas.Boton(app_ocr_ai_models.Services.EnlacesSistemas.TicketZendesk(tk.Url, tk.Ticket, sobre != null ? "sobre " + sobre : null))
             }
             @if (sobre != null && armonixSobre != null)
             {
-                <a class="hp-acc-btn" href="@armonixSobre.Replace("{sobre}", sobre)" target="_blank" rel="noopener" data-ventana="armonix" title="Ver los documentos del sobre @sobre en Armonix"><i class="fa fa-folder-open-o" aria-hidden="true"></i> Armonix</a>
+                @app_ocr_ai_models.Services.EnlacesSistemas.Boton(app_ocr_ai_models.Services.EnlacesSistemas.SobreArmonix(armonixSobre.Replace("{sobre}", sobre), sobre))
             }
         </div>
     }

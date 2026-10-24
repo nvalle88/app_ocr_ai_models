@@ -113,4 +113,46 @@ public class PreexistenciasFichaTests
         Assert.Contains("L70 Acne — HALLAZGO: No se cubre", t);
         Assert.Contains("3 primeros caracteres", t);
     }
+
+    // ── Lateralidad: salud.dbo.Cl07DiagnosticosNoCubiertosAdicional guarda DER, IZQ, BIL (y unas pocas con la palabra entera).
+
+    [Theory]
+    [InlineData("DER", "DER")]
+    [InlineData("Derecha", "DER")]
+    [InlineData(" izq ", "IZQ")]
+    [InlineData("IZQUIERDA", "IZQ")]
+    [InlineData("BIL", "BIL")]
+    [InlineData("BILATERAL", "BIL")]
+    [InlineData("-", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void El_lado_se_lee_como_lo_guarda_Armonix(string? valor, string? lado) => Assert.Equal(lado, NormalizarLado(valor));
+
+    // La regla de Armonix al liquidar (LiquidacionUtils.ControlLateralidad).
+    [Theory]
+    [InlineData("DER", "IZQ", false)]   // rodilla derecha declarada, atención de la izquierda: no aplica
+    [InlineData("IZQ", "DER", false)]
+    [InlineData("DER", "DER", true)]
+    [InlineData("DER", "BIL", true)]
+    [InlineData("BIL", "IZQ", true)]
+    [InlineData("DER", null, true)]     // la atención no dice el lado: aplica
+    [InlineData(null, "IZQ", true)]     // la preexistencia no tiene lado: aplica
+    [InlineData("DERECHA", "izq", false)]
+    public void Una_preexistencia_con_lado_no_aplica_al_lado_contrario(string? preexistencia, string? atencion, bool aplica) =>
+        Assert.Equal(aplica, AplicaPorLado(preexistencia, atencion));
+
+    [Fact]
+    public void El_modelo_recibe_el_lado_y_la_regla_solo_si_alguna_preexistencia_lo_tiene()
+    {
+        var rodilla = Armar(Fila("M232", 1, nombre: "TRASTORNO DE MENISCO"), PlanEsenS, SinCl23, Inclusion);
+        rodilla.Lado = "DER";
+        var t = TextoParaModelo(new[] { rodilla })!;
+        Assert.Contains("M232 Trastorno de menisco (LADO DERECHO) — DECLARADA", t);
+        Assert.Contains("LATERALIDAD (regla de Armonix al liquidar)", t);
+
+        var sinLado = TextoParaModelo(new[] { Armar(Fila("E11", 1), PlanEsenS, SinCl23, Inclusion) })!;
+        Assert.DoesNotContain("LATERALIDAD", sinLado);
+        Assert.Equal("bilateral", NombreLado("BIL"));
+        Assert.Null(NombreLado("-"));
+    }
 }

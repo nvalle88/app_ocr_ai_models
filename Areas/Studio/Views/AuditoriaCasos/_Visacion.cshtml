@@ -1,0 +1,250 @@
+@using System.Text.RegularExpressions
+@using Microsoft.AspNetCore.Html
+@using app_ocr_ai_models.Areas.Studio.Models
+@using app_ocr_ai_models.Services.Afiliado
+@model VisacionVM
+@{
+    // El formulario de visaciones del contrato: lo que el cliente declaró al contratar, de las tablas (formulario digital) o del
+    // PDF firmado del ticket de visación (formulario viejo). Va en un cajón lateral, como Contratos y Liquidaciones (el mismo .hp
+    // de aud-historial.js), y se lee como ellos: arriba la respuesta con su fecha (la hoja de calendario) y la declaración
+    // firmada; abajo una tarjeta por persona, el paciente primero (franja azul, como «el plan del caso»), con cada «sí» en un
+    // recuadro ámbar y el resto de sus respuestas dichas. No se esconde a nadie. Los documentos se abren en el visor del caso.
+    var v = Model.Vista;
+    var t = Model.Ticket;
+    var id = "audVisacion";
+    var (chipTexto, chipTono) = Model.Chip;
+    string F(DateTime d) => DeclaracionSaludService.F(d);
+    string DocUrl(TicketVisacionLeido tk, DocumentoVisacion d) =>
+        Url.Action("AdjuntoVisacion", "AuditoriaCasos", new { area = "Studio", caseCode = Model.CaseCode, ticket = tk.Ticket, adjunto = d.Id })!;
+    // El visor decide PDF o imagen por la extensión.
+    string NombreVisor(DocumentoVisacion d) => System.IO.Path.HasExtension(d.Nombre) ? d.Nombre
+        : d.Nombre + ((d.Tipo ?? "").StartsWith("image/") ? ".jpg" : ".pdf");
+    bool SeVe(DocumentoVisacion d) => d.Forma != "otro" || (d.Tipo ?? "").StartsWith("application/pdf") || d.Nombre.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
+    // El lado del cuerpo, resaltado dentro de lo declarado.
+    IHtmlContent Detalle(string? s)
+    {
+        var enc = System.Text.Encodings.Web.HtmlEncoder.Default.Encode(s ?? "");
+        return new HtmlString(Regex.Replace(enc, @"(?i)\b(derech[oa]s?|derch[oa]|izquierd[oa]s?|bilateral(es)?|ambos (ojos|lados|o&#xED;dos|o&#237;dos))\b",
+                                            "<mark class=\"vs-lado\">$1</mark>", RegexOptions.None, TimeSpan.FromSeconds(1)));
+    }
+    string Lista(IEnumerable<string> l) { var x = l.ToList(); return x.Count <= 1 ? string.Join("", x) : string.Join(", ", x.Take(x.Count - 1)) + " y " + x[^1]; }
+    string Preg(IEnumerable<FilaVista> f) => VistaDeclaracion.Nombrar(f);
+    string[] meses = { "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic" };
+    string[] dias = { "domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado" };
+    var docsForm = t?.Documentos.Where(d => d.EsDelFormulario).Take(2).ToList() ?? new List<DocumentoVisacion>();
+    var docsOtros = t?.Documentos.Except(docsForm).ToList() ?? new List<DocumentoVisacion>();
+    var notaPrincipal = t?.Notas.LastOrDefault();
+    var visa = Model.VisacionPaciente;
+
+    // La respuesta, en una frase, y lo que la acompaña.
+    var n = v?.Personas.Count ?? 0;
+    var otrosSi = v?.OtrosQueDeclararon ?? new List<PersonaVista>();
+    string titular, sub, tonoHero;
+    if (v == null) { titular = "La declaración está en el documento"; sub = "Su texto no se pudo leer (puede ser un escaneo): ábrela para verla."; tonoHero = ""; }
+    else if (!v.PacienteEncontrado) { titular = "El paciente no está en esta declaración"; sub = $"Es de {(n == 1 ? "una persona" : $"{n} personas")}; el paciente pudo incluirse después."; tonoHero = "is-warn"; }
+    else
+    {
+        var si = v.ConClase(0, ClaseRespuesta.Si);
+        titular = si.Count == 0 ? "El paciente no declaró nada" : $"El paciente declaró en {si.Count} pregunta{(si.Count == 1 ? "" : "s")}";
+        sub = si.Count == 0 ? "" : char.ToUpper(Preg(si)[0]) + Preg(si)[1..] + ". ";
+        sub += n == 1 ? "Es la única persona de la declaración."
+             : otrosSi.Count == 0 ? $"Declaración de {n} personas: nadie más declaró nada."
+             : $"Declaración de {n} personas. También declar{(otrosSi.Count == 1 ? "ó" : "aron")}: {Lista(otrosSi.Select(p => p.Parentesco.ToLowerInvariant()))}.";
+        tonoHero = si.Count > 0 ? "is-si" : otrosSi.Count > 0 ? "is-warn" : "";
+    }
+}
+<div data-visa="chip">
+    @* Como Contratos y Liquidaciones: el chip abre el cajón lateral (aud-historial.js); su pestaña la pone aud-visacion.js. *@
+    <button type="button" class="aud-visa-chip aud-chip-@chipTono" data-hist-abrir="@id" aria-controls="@id" aria-expanded="false"
+            title="Formulario de visaciones: lo que el cliente declaró al contratar · clic para verlo">
+        <i class="fa fa-file-text-o" aria-hidden="true"></i> @chipTexto
+        <i class="fa fa-caret-right aud-visa-flecha" aria-hidden="true"></i>
+    </button>
+</div>
+<div data-visa="panel">
+    @* <div> y no <aside>: el tema de la app (SmartAdmin) les da fondo, ancho y posición a todos los aside. *@
+    <div class="hp hp-visa" id="@id" hidden role="dialog" aria-modal="false" aria-labelledby="@(id)-tit"
+         data-visa-si="@(v?.PacienteSi ?? 0)" data-visa-aviso="@(v != null && (!v.PacienteEncontrado || (v.PacienteSi == 0 && v.AlguienDeclaro)) ? "1" : "0")" data-visa-chip="@chipTexto">
+        <header class="hp-cab">
+            <span class="hp-cab-ico"><i class="fa fa-file-text-o" aria-hidden="true"></i></span>
+            <div class="hp-cab-txt">
+                <h3 id="@(id)-tit">Formulario de visaciones</h3>
+                <small>@Model.Contrato · @(v?.Fuente == "tablas" ? $"{v.Tipo?.ToLowerInvariant() ?? "formulario"} · formulario digital" : "PDF firmado del ticket de visación")</small>
+            </div>
+            <button type="button" class="hp-btn-ico" data-visa-reconsultar title="Volver a consultar las tablas y Zendesk" aria-label="Volver a consultar el formulario de visaciones"><i class="fa fa-refresh" aria-hidden="true"></i></button>
+            <button type="button" class="hp-btn-ico" data-hist-ancho title="Más ancho / más angosto"><i class="fa fa-arrows-h" aria-hidden="true"></i></button>
+            <button type="button" class="hp-btn-ico" data-hist-cerrar title="Cerrar (Esc)" aria-label="Cerrar el formulario de visaciones"><i class="fa fa-times" aria-hidden="true"></i></button>
+        </header>
+        <div class="hp-cuerpo aud-visa" aria-live="polite">
+
+            @* ── La respuesta, primero ── *@
+            <section class="vs-hero @tonoHero">
+                @if ((v?.Fecha ?? t?.Creado) is DateTime fd)
+                {
+                    <div class="vs-hoja" aria-label="Declaración del @F(fd)">
+                        <span class="vs-hoja-mes">@meses[fd.Month - 1] @fd.Year</span>
+                        <b>@fd.Day</b>
+                        <span class="vs-hoja-dia">@dias[(int)fd.DayOfWeek]</span>
+                    </div>
+                }
+                <div class="vs-hero-txt">
+                    <h4>@titular</h4>
+                    @if (sub.Length > 0) { <p>@sub</p> }
+                    <p class="vs-estados">
+                        @if (visa != null)
+                        {
+                            var visado = visa.Visar && visa.Codigo != "VS00";
+                            <span class="vs-pill @(visado ? "is-ok" : "")" title="@DeclaracionSaludService.TextoVisacion(visa)"><i class="fa @(visado ? "fa-check-circle" : "fa-minus-circle")" aria-hidden="true"></i> @(visado ? "visado" : "no se mandó a visar")@if (visa.Fecha is DateTime fvi) { <text> el @F(fvi)</text> }</span>
+                        }
+                        else if (t is { Concluida: true })
+                        {
+                            <span class="vs-pill is-ok"><i class="fa fa-check-circle" aria-hidden="true"></i> @("visación concluida")@if (t.ConcluidaEl is DateTime fc) { <text> el @F(fc)</text> }</span>
+                        }
+                        else if (t?.Tipo == "No se envió a visar")
+                        {
+                            <span class="vs-pill"><i class="fa fa-minus-circle" aria-hidden="true"></i> no se envió a visar</span>
+                        }
+                    </p>
+                </div>
+                @if (t != null && docsForm.Count > 0)
+                {
+                    <div class="vs-hero-docs">
+                        @foreach (var d in docsForm)
+                        {
+                            <button type="button" class="vs-doc js-verfuente" data-url="@DocUrl(t, d)" data-nombre="@NombreVisor(d)" title="Abrir en el visor: @d.Titulo">
+                                <span class="vs-portada" data-visa-portada="@DocUrl(t, d)"><i class="fa fa-file-pdf-o" aria-hidden="true"></i></span>
+                                <small>@d.Titulo.Replace("Formulario de declaración de preexistencias", "Declaración").Replace("Información médica de importancia", "Información médica").Replace("Declaración de preexistencias", "Declaración")</small>
+                            </button>
+                        }
+                    </div>
+                }
+            </section>
+
+            @* ── Una tarjeta por persona, el paciente primero ── *@
+            @if (v != null)
+            {
+                foreach (var i in v.OrdenTarjetas)
+                {
+                    var p = v.Personas[i];
+                    var si = v.ConClase(i, ClaseRespuesta.Si);
+                    var no = v.ConClase(i, ClaseRespuesta.No);
+                    var blanco = v.ConClase(i, ClaseRespuesta.EnBlanco);
+                    var sinLeer = v.ConClase(i, ClaseRespuesta.SinRespuesta);
+                    var vp = p.Persona is int np ? Model.Visaciones.FirstOrDefault(x => x.Persona == np) : null;
+                    var nombre = p.Nombre ?? p.Parentesco;
+                    // Quien no declaró nada y respondió todo: una sola línea, completa.
+                    if (!p.EsPaciente && si.Count == 0 && blanco.Count == 0 && sinLeer.Count == 0 && (vp == null || vp.Hallazgos.Count == 0))
+                    {
+                        <div class="vs-persona is-simple">
+                            <span class="vs-av" aria-hidden="true">@p.Iniciales</span>
+                            <div class="vs-quien"><b>@nombre</b>@if (p.Nombre != null) { <span> · @p.Parentesco</span> }</div>
+                            <span class="vs-est">no declaró nada · «no» a las @no.Count</span>
+                        </div>
+                        continue;
+                    }
+                    <article class="vs-persona@(p.EsPaciente ? " is-paciente" : "")">
+                        @if (p.EsPaciente) { <div class="vs-tira"><i class="fa fa-user" aria-hidden="true"></i> Paciente del caso</div> }
+                        <div class="vs-cab">
+                            <span class="vs-av" aria-hidden="true">@p.Iniciales</span>
+                            <div class="vs-quien"><b>@nombre</b>@if (p.Nombre != null) { <span>@p.Parentesco</span> }</div>
+                            <span class="vs-est @(si.Count > 0 ? "is-si" : "")">@(si.Count > 0 ? $"declaró en {si.Count}" : "no declaró nada")</span>
+                        </div>
+                        @foreach (var f in si)
+                        {
+                            <div class="vs-dato" title="@f.Texto">
+                                <small>@f.Corta</small>
+                                <span>@Detalle(f.Celdas[i].Detalle)</span>
+                            </div>
+                        }
+                        <p class="vs-resto">
+                            @if (no.Count > 0)
+                            {
+                                if (p.EsPaciente)
+                                {
+                                    <span>Respondió <b>«no»@(no.Count == v.Filas.Count ? $" a las {no.Count} preguntas" : "")</b>: @Preg(no).</span>
+                                }
+                                else
+                                {
+                                    <span>«No» a @(si.Count > 0 ? "las otras" : "las") @no.Count.</span>
+                                }
+                            }
+                            @if (blanco.Count > 0) { <span class="is-blanco">En blanco: @Preg(blanco).</span> }
+                            @if (sinLeer.Count > 0) { <span class="is-blanco">No se pudo leer: @Preg(sinLeer) (está en el documento).</span> }
+                        </p>
+                        @if (vp != null && !p.EsPaciente || vp != null && visa == null)
+                        {
+                            <p class="vs-resto"><span>@DeclaracionSaludService.TextoVisacion(vp!)@if (vp!.Fecha is DateTime fvp) { <text> (@F(fvp))</text> }.</span></p>
+                        }
+                        @if (vp != null)
+                        {
+                            foreach (var h in vp.Hallazgos)
+                            {
+                                <p class="vs-hallazgo"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> Hallazgo de la visación: @(h.Cie10 ?? "sin código") — @(h.Motivo ?? h.Codigo)</p>
+                            }
+                        }
+                    </article>
+                }
+                foreach (var f in v.Filas.Where(x => x.SinDueno != null))
+                {
+                    <p class="vs-sindueno"><b>@f.Corta:</b> @Detalle(f.SinDueno) <small>(no se pudo saber de quién es)</small></p>
+                }
+                if (v.TieneListaDeCasillas)
+                {
+                    <p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> La lista de enfermedades con casillas solo se ve en el documento.</p>
+                }
+            }
+
+            @* ── Lo que escribió quien visó y los demás documentos del ticket ── *@
+            @if (notaPrincipal != null)
+            {
+                <blockquote class="vs-nota">
+                    <small>@(notaPrincipal.Autor ?? "Quien visó") · @F(notaPrincipal.Cuando)</small>
+                    <span>«@notaPrincipal.Texto»</span>
+                </blockquote>
+                @if (t!.Notas.Count > 1)
+                {
+                    <details class="vs-notas">
+                        <summary>@(t.Notas.Count - 1) mensaje@(t.Notas.Count == 2 ? "" : "s") más del ticket</summary>
+                        <ol>
+                            @foreach (var nt in t.Notas.Take(t.Notas.Count - 1).Reverse())
+                            {
+                                <li><small>@(nt.Autor ?? "—") · @F(nt.Cuando)</small>@nt.Texto</li>
+                            }
+                        </ol>
+                    </details>
+                }
+            }
+            @if (t != null && docsOtros.Count > 0)
+            {
+                <div class="vs-adjs">
+                    <span class="vs-adjs-tit">Otros documentos del ticket</span>
+                    @foreach (var d in docsOtros)
+                    {
+                        if (SeVe(d))
+                        {
+                            <button type="button" class="vs-adj js-verfuente" data-url="@DocUrl(t, d)" data-nombre="@NombreVisor(d)" title="@d.Nombre"><i class="fa @(d.Forma == "imagen" ? "fa-file-image-o" : "fa-file-pdf-o")" aria-hidden="true"></i> @System.IO.Path.GetFileNameWithoutExtension(d.Nombre)</button>
+                        }
+                        else
+                        {
+                            <a class="vs-adj" href="@DocUrl(t, d)" download title="Descargar · @d.Nombre"><i class="fa fa-download" aria-hidden="true"></i> @System.IO.Path.GetFileNameWithoutExtension(d.Nombre)</a>
+                        }
+                    }
+                </div>
+            }
+            @foreach (var o in Model.OtrosTickets)
+            {
+                <div class="vs-adjs">
+                    <span class="vs-adjs-tit">Otro ticket de visación: @o.Tipo.ToLowerInvariant() · @F(o.Creado)</span>
+                    @foreach (var d in o.Documentos.Where(SeVe))
+                    {
+                        <button type="button" class="vs-adj js-verfuente" data-url="@DocUrl(o, d)" data-nombre="@NombreVisor(d)" title="@d.Nombre"><i class="fa fa-file-pdf-o" aria-hidden="true"></i> @(d.Titulo is { Length: > 0 } ti ? ti : System.IO.Path.GetFileNameWithoutExtension(d.Nombre))</button>
+                    }
+                </div>
+            }
+            @if (Model.ZendeskNoRespondio)
+            {
+                <p class="vs-aviso"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> Zendesk no respondió: faltan los documentos del ticket. Vuelve a consultar con el ↻.</p>
+            }
+        </div>
+    </div>
+</div>

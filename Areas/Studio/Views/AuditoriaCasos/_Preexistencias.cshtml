@@ -23,8 +23,9 @@
             <i class="fa fa-heartbeat"></i> Preexistencias:
             @foreach (var px in lista)
             {
+                var lado = ReglasPreexistencias.NombreLado(px.Lado);
                 <span class="aud-preex-cod @(p)-chip-@ReglasPreexistencias.TonoDe(px, hoy)"
-                      title="@px.Codigo.ToUpperInvariant() @px.Nombre — @ReglasPreexistencias.NombreTipo(px.Tipo): @ReglasPreexistencias.Detalle(px)">@px.Codigo.ToUpperInvariant()</span>
+                      title="@px.Codigo.ToUpperInvariant() @px.Nombre@(lado != null ? $" ({lado})" : "") — @ReglasPreexistencias.NombreTipo(px.Tipo): @ReglasPreexistencias.Detalle(px)">@px.Codigo.ToUpperInvariant()@if (lado != null) { <small class="aud-preex-lado-mini">@(px.Lado == "BIL" ? "bilat." : px.Lado == "DER" ? "der." : "izq.")</small> }</span>
             }
             <i class="fa fa-chevron-down aud-preex-flecha" aria-hidden="true"></i>
         </button>
@@ -49,7 +50,7 @@ else if (lista is { Count: > 0 })
                 var tono = ReglasPreexistencias.TonoDe(px, hoy);
                 <li class="aud-preex-fila">
                     <b class="aud-preex-cod">@px.Codigo.ToUpperInvariant()</b>
-                    <span class="aud-preex-nom">@(px.Nombre ?? "—")@if (px.Congenita) { <small> · congénita</small> }@if (unaFecha == null && px.Desde != null) { <small> · registrada @ReglasPreexistencias.Fecha(px.Desde)</small> }</span>
+                    <span class="aud-preex-nom">@(px.Nombre ?? "—")@if (ReglasPreexistencias.NombreLado(px.Lado) is string ladoFila) { <b class="aud-preex-lado"> · @ladoFila</b> }@if (px.Congenita) { <small> · congénita</small> }@if (unaFecha == null && px.Desde != null) { <small> · registrada @ReglasPreexistencias.Fecha(px.Desde)</small> }</span>
                     <span class="aud-preex-tipo @(p)-chip-@tono">@ReglasPreexistencias.NombreTipo(px.Tipo)</span>
                     <span class="aud-preex-det@(px.NoSeCubre ? " is-bad" : "")">@ReglasPreexistencias.Detalle(px)</span>
                 </li>
@@ -58,6 +59,7 @@ else if (lista is { Count: > 0 })
         <p class="aud-preex-nota">
             @if (unaFecha != null) { <text>Registradas en Armonix el @ReglasPreexistencias.Fecha(unaFecha). </text> }
             Hallazgo: lo encontró Salud, no lo declaró el afiliado; Armonix no lo liquida.
+            @if (lista.Any(x => ReglasPreexistencias.NombreLado(x.Lado) != null)) { <text>Con lado: no aplica a una atención del lado contrario (bilateral aplica a los dos).</text> }
             @if (!string.IsNullOrWhiteSpace(Model.PacienteDesde)) { <text>La carencia se cuenta desde la inclusión (@ReglasPreexistencias.Fecha(Model.PacienteDesde)).</text> }
         </p>
     </div>

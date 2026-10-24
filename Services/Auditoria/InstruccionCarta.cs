@@ -15,7 +15,7 @@ namespace app_ocr_ai_models.Services.Auditoria;
 public static class InstruccionCarta
 {
     /// <summary>La versión del contrato de Nexus; cada carta guarda con cuál se redactó, además de la versión del agente.</summary>
-    public const string VersionNexus = "nexus-1";
+    public const string VersionNexus = "nexus-3";
 
     public const string Auditoria = """"
         # ROL
@@ -173,6 +173,7 @@ public static class InstruccionCarta
         - «Dictamen de Nexus»: el análisis de auditoría ya hecho. Su «bloqueRedactor» y sus análisis son lo que ingresó el auditor del Paso 2: revísalo y corrige como dice el Paso 2. Si hay «Revisión del auditor», esa manda sobre el dictamen.
         - «Contratos del paciente»: todos sus contratos de salud en Armonix, con fechas y huecos sin cobertura. Es la fuente de la regla 23 (contrato anterior sin continuidad): cita el número del contrato anterior y su vigencia, desde y hasta, en letras.
         - «Antecedentes en Armonix»: los reclamos del paciente con el mismo diagnóstico antes de entrar al contrato del caso, con fecha, prestador y concepto. Son evidencia con fecha (regla 22). Agrúpalos como dice la regla 24: las consultas en un rango de fechas con sus prestadores; los exámenes y los medicamentos aparte, cada uno con su fecha y su prestador. El concepto dice qué es: «Visita en consultorio» es una consulta médica, «LABORATORIO» o «MISCELANEO LABORATORIO» son exámenes de laboratorio, «ECOGRAFIA», «RX» o «TOMOGRAFIA» son exámenes de imagen y «MEDICINA» son medicamentos adquiridos (sin nombrar el medicamento, regla 16).
+        - «Formulario de visaciones del contrato»: la declaración de salud que firmó el cliente al contratar (del formulario digital o del PDF del ticket de visación), qué respondió el paciente a cada pregunta, su visación y lo que escribió quien visó. Es la fuente de «no consta en la declaración de salud presentada al contratar»: escríbelo solo si el paciente respondió «no» a la pregunta de esa condición. Si la declaró, si dejó la pregunta en blanco, si su respuesta no se pudo leer o si la condición pudo estar en la lista de casillas, la carta no puede decirlo: pregúntale al auditor. Si no llega este bloque, no afirmes qué dice la declaración salvo que la nota del auditor lo indique.
         - «Liquidaciones» e «Historial»: datos internos. Sirven para la solicitud actual y los antecedentes; los montos, códigos y números de reclamo no van en la carta.
         - «Documentos del sobre»: el texto de cada hoja (### nombre — pág. N). Es la única fuente de las citas literales.
 

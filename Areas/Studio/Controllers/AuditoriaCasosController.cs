@@ -65,9 +65,13 @@ public sealed partial class AuditoriaCasosController : Controller
         app_ocr_ai_models.Services.Sobres.LiquidacionesReclamoService? liquidaciones = null,
         app_ocr_ai_models.Services.Sobres.HistorialPacienteService? historial = null,
         app_ocr_ai_models.Services.Sobres.LiquidacionPdfService? liquidacionPdf = null,
-        app_ocr_ai_models.Services.Afiliado.RecorridoContratosService? recorrido = null)
+        app_ocr_ai_models.Services.Afiliado.RecorridoContratosService? recorrido = null,
+        app_ocr_ai_models.Services.Afiliado.DeclaracionSaludService? declaracion = null,
+        app_ocr_ai_models.Services.Afiliado.VisacionZendeskService? visacionZendesk = null)
     {
         _recorrido = recorrido;
+        _declaracion = declaracion;
+        _visacionZendesk = visacionZendesk;
         _liquidacionPdf = liquidacionPdf;
         _generaciones = generaciones;
         _liquidaciones = liquidaciones;
@@ -101,6 +105,10 @@ public sealed partial class AuditoriaCasosController : Controller
     private readonly app_ocr_ai_models.Services.Sobres.LiquidacionPdfService? _liquidacionPdf;
     /// <summary>El recorrido de contratos del paciente en Armonix. Null en pruebas.</summary>
     private readonly app_ocr_ai_models.Services.Afiliado.RecorridoContratosService? _recorrido;
+    /// <summary>La declaración de salud del contrato y su visación (tablas de salud34). Null en pruebas.</summary>
+    private readonly app_ocr_ai_models.Services.Afiliado.DeclaracionSaludService? _declaracion;
+    /// <summary>El ticket de visación del contrato en Zendesk, leído (declaración en PDF, documentos, notas). Null en pruebas.</summary>
+    private readonly app_ocr_ai_models.Services.Afiliado.VisacionZendeskService? _visacionZendesk;
 
     // ── Quién ve qué caso ───────────────────────────────────────────────────
     // Con el ingreso por usuario de Salud, cada auditor ve sus casos (los que cargó o le
@@ -791,7 +799,7 @@ public sealed partial class AuditoriaCasosController : Controller
         if (sobres.Count > 0) h.Tickets = await _vinculo.TicketsDeSobresAsync(sobres, ct);
         var armonixWeb = (HttpContext.RequestServices.GetRequiredService<IConfiguration>()["Saludsa:BaseUrls:ArmonixWeb"] ?? "").TrimEnd('/');
         if (hayPaciente && armonixWeb.Length > 0)
-            h.ArmonixSobre = $"{armonixWeb}/#/liquidacion/visorArchivosRespaldo/2/{{sobre}}/{persona}";
+            h.ArmonixSobre = app_ocr_ai_models.Services.EnlacesSistemas.ArmonixSobre(armonixWeb, "{sobre}", persona!.Value);   // la vista pone el sobre
         ViewData["tickets"] = h.Tickets;
         ViewData["armonixSobre"] = h.ArmonixSobre;
         ViewData["histId"] = id;
@@ -916,15 +924,35 @@ public sealed partial class AuditoriaCasosController : Controller
     {
         var r = await _vinculo.AbrirAdjuntoAsync(numeroSobre, ticket, adjunto, HttpContext.RequestAborted);
         if (r == null) return NotFound("El adjunto no corresponde a este sobre o ya no está en Zendesk.");
-        var (resp, tipo, nombre) = r.Value;
+        return await ServirAdjuntoAsync(r.Value, HttpContext.RequestAborted);
+    }
+
+    /// <summary>Lo que se abre en el navegador dentro de Nexus: PDF e imágenes. Lo demás se descarga.</summary>
+    private static readonly HashSet<string> TiposEnLinea = new(StringComparer.OrdinalIgnoreCase)
+    { "application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/tiff" };
+
+    /// <summary>
+    /// Sirve un adjunto de Zendesk. Lo subió un tercero (el afiliado, un ejecutivo): un HTML o un SVG servido «inline» desde el
+    /// dominio de Nexus correría su código con la sesión del auditor. Por eso solo PDF e imágenes van en línea, con su tipo; el
+    /// resto se descarga como binario, siempre sin que el navegador adivine el tipo (nosniff) y, salvo el PDF, en una caja sin scripts.
+    /// </summary>
+    private async Task<IActionResult> ServirAdjuntoAsync((HttpResponseMessage Respuesta, string Tipo, string Nombre) adj, CancellationToken ct)
+    {
+        var (resp, tipo, nombre) = adj;
         HttpContext.Response.RegisterForDispose(resp);
+        var limpio = (tipo ?? "").Split(';')[0].Trim();
+        var enLinea = TiposEnLinea.Contains(limpio);
         // Nombre con tildes ("historia clínica.pdf"): un header crudo con no-ASCII tumba la
         // respuesta; así va filename (escapado) + filename* (UTF-8).
-        var cd = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue("inline");
+        var cd = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue(enLinea ? "inline" : "attachment");
         cd.SetHttpFileName(nombre);
         Response.Headers["Content-Disposition"] = cd.ToString();
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        // El visor de PDF de Chrome no abre bajo sandbox (el de Nexus lee los bytes con fetch y no lo nota, pero «abrir en otra
+        // pestaña» sí): el PDF va sin él; con su tipo y nosniff no corre código en el dominio de Nexus.
+        if (limpio != "application/pdf") Response.Headers["Content-Security-Policy"] = "sandbox";
         Response.Headers["Cache-Control"] = "private, max-age=1800";   // reabrirlo no vuelve a Zendesk
-        return File(await resp.Content.ReadAsStreamAsync(HttpContext.RequestAborted), tipo);
+        return File(await resp.Content.ReadAsStreamAsync(ct), enLinea ? limpio : "application/octet-stream");
     }
 
     /// <summary>Guarda el vínculo + Zendesk en la Note 'VinculoSobre' (con el caso Nexus del anterior, si existe).</summary>
@@ -1059,7 +1087,7 @@ public sealed partial class AuditoriaCasosController : Controller
         vm.Ficha = LeerFicha(caso);
         // De antes de la v4, o v4 guardada sin el detalle porque Armonix falló a medias: se completa en segundo plano.
         vm.FichaPorActualizar = vm.Ficha is { } fa && !fa.PacientePorIdentificar && fa.PacienteEsBeneficiario != false
-                                && (fa.FichaVersion < 5 || fa.Preexistencias == null);   // v5: la v4 escondía preexistencias por la fecha fin
+                                && (fa.FichaVersion < 6 || fa.Preexistencias == null);   // v6: con el lado de cada preexistencia · v5: la v4 escondía preexistencias por la fecha fin
         vm.Vinculo = LeerVinculo(caso);   // lo guardado; la pantalla lo refresca en segundo plano
 
         // Las hojas del sobre con su texto: para la lista de Soportes (qué trae cada hoja) y, si hay
@@ -1837,9 +1865,9 @@ public sealed partial class AuditoriaCasosController : Controller
             try { await ResolverYGuardarFichaAsync(caso, ct); }
             catch (Exception ex) { _logger.LogWarning(ex, "[REQ-046k] No se pudo resolver la ficha antes de generar {CaseCode}.", caseCode); }
         }
-        // Ficha de antes de la v5: escondía las preexistencias con «fecha fin» pasada. Se completan ANTES de analizar,
+        // Ficha de antes de la v6 (sin el lado de cada preexistencia; la v4 escondía las de «fecha fin» pasada). Se completan ANTES de analizar,
         // para que el dictamen no vuelva a salir sin ellas aunque nadie haya abierto el caso desde el arreglo.
-        if (LeerFicha(caso) is { FichaVersion: < 5, PacienteNumero: not null, PacientePorIdentificar: false } fv && fv.PacienteEsBeneficiario != false)
+        if (LeerFicha(caso) is { FichaVersion: < 6, PacienteNumero: not null, PacientePorIdentificar: false } fv && fv.PacienteEsBeneficiario != false)
         {
             await Paso(0, "Actualizando las preexistencias del paciente en Armonix");
             try { await RefrescarPreexistenciasAsync(caso, fv, ct); }
@@ -1962,6 +1990,10 @@ public sealed partial class AuditoriaCasosController : Controller
         // Si el sobre ya se liquidó: su reclamo con la factura de cada alcance (mismo reclamo ≠ duplicado; duplicado = misma factura).
         var ctxLiquidaciones = await TextoLiquidacionesAsync(caso, ct);
         if (ctxLiquidaciones != null) sb.AppendLine(ctxLiquidaciones).AppendLine();
+
+        // Lo que el cliente declaró al contratar y su visación: para preexistencias, es lo que se compara.
+        var ctxDeclaracion = await TextoDeclaracionAsync(caso, ct);
+        if (ctxDeclaracion != null) sb.AppendLine(ctxDeclaracion).AppendLine();
 
         // El historial del paciente (12 meses): mismo diagnóstico, lo que ya se le negó y los avisos de reglas fijas. También si el sobre es nuevo.
         await Paso(0, "Revisando las liquidaciones del paciente en Armonix");
@@ -2250,6 +2282,8 @@ public sealed partial class AuditoriaCasosController : Controller
             if (ctxL != null) sb.AppendLine(ctxL).AppendLine();
             var ctxH = await TextoHistorialAsync(caso, HttpContext.RequestAborted);
             if (ctxH != null) sb.AppendLine(ctxH).AppendLine();
+            var ctxD = await TextoDeclaracionAsync(caso, HttpContext.RequestAborted);
+            if (ctxD != null) sb.AppendLine(ctxD).AppendLine();
         }
 
         var dictamen = caso.Notes.Where(n => n.Title == NoteAuditoriaCasos)
@@ -2701,7 +2735,7 @@ public sealed partial class AuditoriaCasosController : Controller
         // Respuestas: 200 = chip y detalle nuevos · 503 = Armonix no respondió (la pantalla ofrece «Reintentar») ·
         // 409 = la ficha ya no es del mismo paciente o contrato (recargar el caso) · 204 = nada que mostrar.
         // forzar: el auditor pidió volver a consultar (botón junto al chip), aunque la ficha ya tenga su detalle.
-        if (forzar || f.FichaVersion < 5 || f.Preexistencias == null)
+        if (forzar || f.FichaVersion < 6 || f.Preexistencias == null)
         {
             var estado = await RefrescarPreexistenciasAsync(caso, f, HttpContext.RequestAborted);
             if (estado != 200) return StatusCode(estado);
@@ -2742,7 +2776,7 @@ public sealed partial class AuditoriaCasosController : Controller
             return 409;
         f.Preexistencias = nueva.Preexistencias;
         f.PacientePreexistencias = nueva.PacientePreexistencias;   // sin las anuladas
-        f.FichaVersion = 5;
+        f.FichaVersion = 6;
         var nota = caso.Notes.First(n => n.Title == NoteFichaAfiliado);
         nota.Detail = JsonSerializer.Serialize(f);
         // Lo leído de Armonix se muestra aunque no se pueda guardar; la próxima apertura lo vuelve a intentar.

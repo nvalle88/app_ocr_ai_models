@@ -226,6 +226,30 @@
   },
   "novedades": [
     {
+      "id": "caso-declaracion-y-lado-2026-10-23",
+      "fecha": "2026-10-23",
+      "titulo": "Caso: el formulario de visaciones del contrato y el lado de cada preexistencia",
+      "resumen": "Un chip nuevo, «Formulario de visaciones», abre un cajón, como Contratos y Liquidaciones, con lo que el cliente declaró al contratar (del formulario digital o del PDF firmado del ticket de visación, sin ir a Zendesk): una tarjeta por persona, el paciente primero, con lo que declaró y lo que respondió que no; la declaración firmada para abrirla en el visor y lo que escribió quien visó. Las preexistencias muestran su lado (derecho, izquierdo o bilateral): no aplican a una atención del lado contrario.",
+      "pantalla": "/Studio/AuditoriaCasos/Caso",
+      "ir": null,
+      "irTexto": "Se muestra en el próximo caso que abras.",
+      "requiere": ".aud-visa-slot",
+      "requiereTexto": "Este caso no tiene al paciente identificado.",
+      "pasos": [
+        {
+          "el": "[data-visa-slot=\"chip\"] .aud-visa-chip",
+          "esperar": 8000,
+          "titulo": "El formulario de visaciones",
+          "texto": "Lo que declaró el paciente al contratar. Abre un cajón (también con la pestaña «Visación» de la izquierda): arriba la fecha y la respuesta, y la declaración firmada para abrirla en el visor; abajo una tarjeta por persona, el paciente primero, con cada «sí» en ámbar. Sirve también para contratos de antes de julio de 2025: se lee del PDF del ticket."
+        },
+        {
+          "el": ".aud-preex-chip[aria-controls=\"audPreex\"]",
+          "titulo": "El lado de cada preexistencia",
+          "texto": "Si la preexistencia tiene lado, va junto al código («C50 der.»). Como en Armonix, no aplica a una atención del lado contrario; si es bilateral, aplica a los dos."
+        }
+      ]
+    },
+    {
       "id": "caso-carta-al-cliente-2026-10-21",
       "fecha": "2026-10-21",
       "titulo": "Caso: la carta al cliente, redactada por Nexus (beta)",

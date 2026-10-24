@@ -197,18 +197,7 @@
         if (abierto) { cerrar(abierto); e.stopPropagation(); }
     }, true);
 
-    // Los enlaces a Zendesk y a Armonix se abren en una PESTAÑA del mismo navegador (no en una ventana emergente sin barra,
-    // que parecía otro navegador), una por sistema: el siguiente clic reusa esa pestaña en lugar de abrir otra. Con Ctrl o
-    // Shift, o si el navegador bloquea la apertura, queda el comportamiento normal del enlace (target=_blank).
-    document.addEventListener('click', function (e) {
-        var a = e.target.closest ? e.target.closest('a[data-ventana]') : null;
-        if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
-        var w = window.open(a.href, 'nexus-' + a.getAttribute('data-ventana'));
-        if (!w) return;
-        e.preventDefault();
-        try { w.opener = null; } catch (x) { /* otra página: ya no hay vínculo */ }
-        try { w.focus(); } catch (x) { /* nada */ }
-    });
+    // Los enlaces a Zendesk y a Armonix (a[data-ventana]) los abre st-enlaces.js, el estándar de toda la app.
 
     var MENSAJES = {
         cargando: { tono: 'muted', icono: 'fa-spinner fa-spin', texto: 'Revisando las liquidaciones del paciente…' },

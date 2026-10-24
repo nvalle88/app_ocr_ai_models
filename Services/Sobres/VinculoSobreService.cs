@@ -183,6 +183,20 @@ public sealed class VinculoSobreService
             }
         }
 
+        return await AbrirAdjuntoDelTicketAsync(ticket, adjunto, ct);
+    }
+
+    /// <summary>Guarda la dirección de un adjunto ya leído: abrirlo después no vuelve a consultar el ticket.</summary>
+    public void RecordarAdjunto(long ticket, long adjunto, string url, string? tipo, string? nombre) =>
+        _cache.Set(ClaveAdjunto(ticket, adjunto), (url, tipo, nombre), VidaCache);
+
+    /// <summary>
+    /// Abre un adjunto que esté EN ese ticket, pasando por el servidor (el token no sale al navegador). Quien lo llama ya
+    /// comprobó que el ticket le corresponde (el del sobre, o el de visación del contrato del caso). Null si no está.
+    /// </summary>
+    public async Task<(HttpResponseMessage Respuesta, string Tipo, string Nombre)?> AbrirAdjuntoDelTicketAsync(
+        long ticket, long adjunto, CancellationToken ct = default)
+    {
         var (token, raiz) = await _zendesk.ObtenerAsync(ParametrosZendesk.Reembolso, ct);
         var cli = _http.CreateClient();
         cli.Timeout = TimeSpan.FromSeconds(60);
@@ -345,6 +359,92 @@ public sealed class VinculoSobreService
         }
     }
 
+    /// <summary>Un ticket de visación del contrato en Zendesk.</summary>
+    public sealed record TicketVisacion(long Ticket, string Asunto, DateTime Creado, string Url);
+
+    // Los ids del formulario «Visaciones 2.0» y de sus campos. Valen los de la tabla de parámetros de Zendesk (de ahí toma
+    // api-contrato el formulario al crear el ticket); estos, medidos en Zendesk el 23-oct-2026, solo si falta la fila.
+    public const long FormularioVisaciones = 1900000228947;
+    public const long CampoContrato = 360021839771;
+    public const long CampoProducto = 360021839331;
+
+    /// <summary>
+    /// Los tickets de visación de un contrato en Zendesk, del más nuevo al más viejo: los del formulario «Visaciones 2.0» con ese
+    /// número en su campo de contrato. El número del ticket no queda en ninguna tabla, y los tickets son anteriores a las tablas
+    /// del formulario (que empiezan en jul-2025): los hay desde 2022, con la declaración en PDF.
+    /// <para>Por el campo y no por el asunto ni por la cédula (medido el 23-oct-2026 con 60 casos de Nexus): el asunto colaba
+    /// solicitudes de inclusión de otros formularios y, en un contrato con muchos tickets, dejaba la visación fuera de la primera
+    /// página; la cédula del titular traía también las visaciones de sus otros contratos (23 de 62 tickets).</para>
+    /// Null si Zendesk no respondió; vacío si no hay. Se guarda 30 min.
+    /// </summary>
+    public async Task<List<TicketVisacion>?> TicketsDeVisacionAsync(string producto, int contrato, CancellationToken ct = default, bool forzar = false)
+    {
+        if (contrato <= 0) return new();
+        var clave = $"zd-visa:v2:{producto.Trim().ToUpperInvariant()}|{contrato}";
+        if (!forzar && _cache.TryGetValue(clave, out List<TicketVisacion>? guardado) && guardado != null) return guardado;
+        try
+        {
+            var (token, raiz) = await _zendesk.ObtenerAsync(ParametrosZendesk.Reembolso, ct);
+            var formulario = await _zendesk.IdAsync("FormularioIdFormularioVisacionZenDesk", FormularioVisaciones, ct);
+            var campoContrato = await _zendesk.IdAsync("NumeroContratoIdGenericoZenDesk", CampoContrato, ct);
+            var campoProducto = await _zendesk.IdAsync("ProductoIdGenericoZenDesk", CampoProducto, ct);
+            using var cli = _http.CreateClient();
+            cli.Timeout = TimeSpan.FromSeconds(20);
+            cli.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Bearer " + token);
+            cli.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/json");
+            var q = Uri.EscapeDataString($"type:ticket ticket_form_id:{formulario} custom_field_{campoContrato}:{contrato}");
+            var r = await cli.GetAsync($"{raiz}/api/v2/search.json?query={q}&sort_by=created_at&sort_order=desc&per_page=100", ct);
+            if (!r.IsSuccessStatusCode)
+            {
+                _log.LogWarning("Zendesk respondió {Estado} al buscar la visación del contrato {Contrato}.", (int)r.StatusCode, contrato);
+                return null;
+            }
+            using var d = JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+            var res = TicketsDeVisacion(d.RootElement, raiz, producto, contrato, formulario, campoContrato, campoProducto);
+            _cache.Set(clave, res, TimeSpan.FromMinutes(30));
+            return res;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _log.LogWarning(ex, "No se pudo buscar en Zendesk la visación del contrato {Contrato}.", contrato);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// De la respuesta de la búsqueda, los tickets que de verdad son la visación de ESE contrato: del formulario, con el número
+    /// exacto en el campo de contrato y, si el ticket dice el producto, del mismo producto (los más viejos no lo traen).
+    /// </summary>
+    public static List<TicketVisacion> TicketsDeVisacion(JsonElement respuesta, string raiz, string producto, int contrato,
+        long formulario = FormularioVisaciones, long campoContrato = CampoContrato, long campoProducto = CampoProducto)
+    {
+        var res = new List<TicketVisacion>();
+        if (!respuesta.TryGetProperty("results", out var rs) || rs.ValueKind != JsonValueKind.Array) return res;
+        var numero = contrato.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        foreach (var t in rs.EnumerateArray())
+        {
+            if (!t.TryGetProperty("id", out var i) || !i.TryGetInt64(out var id) || res.Any(x => x.Ticket == id)) continue;
+            var form = t.TryGetProperty("ticket_form_id", out var f) && f.ValueKind == JsonValueKind.Number ? f.GetInt64() : 0;
+            if (form != formulario || CampoDelTicket(t, campoContrato) != numero) continue;
+            var prod = CampoDelTicket(t, campoProducto);
+            if (prod.Length > 0 && !prod.Equals(producto.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
+            var asunto = t.TryGetProperty("subject", out var s) ? (s.GetString() ?? "").Trim() : "";
+            var creado = t.TryGetProperty("created_at", out var c) && c.TryGetDateTime(out var dt) ? dt : DateTime.MinValue;
+            res.Add(new TicketVisacion(id, asunto, creado, app_ocr_ai_models.Services.EnlacesSistemas.ZendeskTicket(raiz, id)));
+        }
+        return res.OrderByDescending(x => x.Creado).ToList();
+    }
+
+    /// <summary>El valor de un campo propio del ticket, como texto ("" si no lo tiene).</summary>
+    private static string CampoDelTicket(JsonElement ticket, long campo)
+    {
+        if (!ticket.TryGetProperty("custom_fields", out var cf) || cf.ValueKind != JsonValueKind.Array) return "";
+        foreach (var c in cf.EnumerateArray())
+            if (c.TryGetProperty("id", out var i) && i.TryGetInt64(out var n) && n == campo && c.TryGetProperty("value", out var v))
+                return v.ValueKind switch { JsonValueKind.String => (v.GetString() ?? "").Trim(), JsonValueKind.Number => v.GetRawText(), _ => "" };
+        return "";
+    }
+
     /// <summary>
     /// El ticket de Zendesk de varios sobres (broker), con su enlace: para el historial del paciente, donde cada sobre
     /// anterior lleva su ticket. Una sola consulta. Vacío si el broker no responde.
@@ -371,7 +471,7 @@ public sealed class VinculoSobreService
                 if (!r.IsDBNull(1) && r.GetValue(0)?.ToString()?.Trim() is { Length: > 0 } sobre && !res.ContainsKey(sobre))
                 {
                     var t = Convert.ToInt64(r.GetValue(1));
-                    res[sobre] = (t, $"{raiz}/agent/tickets/{t}");
+                    res[sobre] = (t, app_ocr_ai_models.Services.EnlacesSistemas.ZendeskTicket(raiz, t));
                 }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -462,7 +562,7 @@ public sealed class VinculoSobreService
         try
         {
             var (token, raiz) = await _zendesk.ObtenerAsync(ParametrosZendesk.Reembolso, ct);
-            tz.Url = $"{raiz}/agent/tickets/{ticket}";
+            tz.Url = app_ocr_ai_models.Services.EnlacesSistemas.ZendeskTicket(raiz, ticket);
             using var cli = _http.CreateClient();
             cli.Timeout = TimeSpan.FromSeconds(30);
             cli.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Bearer " + token);

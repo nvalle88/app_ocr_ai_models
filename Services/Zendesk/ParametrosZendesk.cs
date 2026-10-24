@@ -75,6 +75,23 @@ public sealed class ParametrosZendesk
         return (token!, raiz);
     }
 
+    /// <summary>
+    /// Un id de Zendesk (formulario o campo) de la misma tabla. Si la fila falta o no es un número, el de respaldo: el id que
+    /// se midió en Zendesk.
+    /// </summary>
+    public async Task<long> IdAsync(string codigo, long respaldo, CancellationToken ct = default)
+    {
+        try
+        {
+            if (long.TryParse((await ValorAsync(codigo, ct))?.Trim(), out var id) && id > 0) return id;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "[Zendesk] No se pudo leer el parámetro '{Codigo}'; se usa {Respaldo}.", codigo, respaldo);
+        }
+        return respaldo;
+    }
+
     private async Task<string?> ValorAsync(string codigo, CancellationToken ct)
     {
         if (_cache.TryGetValue(codigo, out var guardado)) return guardado;

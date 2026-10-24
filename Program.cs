@@ -131,6 +131,9 @@ namespace app_ocr_ai_models
             builder.Services.AddScoped<app_ocr_ai_models.Services.Sobres.HistorialPacienteService>();
             // Todos los contratos del paciente (titular o dependiente) y lo que lo cubría el día de la atención. Solo lee.
             builder.Services.AddScoped<app_ocr_ai_models.Services.Afiliado.RecorridoContratosService>();
+            builder.Services.AddScoped<app_ocr_ai_models.Services.Afiliado.DeclaracionSaludService>();
+            // El ticket de visación del contrato en Zendesk, leído para verlo en Nexus (PDF con PdfPig: sin OCR). Solo lee.
+            builder.Services.AddScoped<app_ocr_ai_models.Services.Afiliado.VisacionZendeskService>();
             builder.Services.AddScoped<app_ocr_ai_models.Services.Sobres.LiquidacionPdfService>();
             builder.Services.AddScoped<app_ocr_ai_models.Services.Documents.CitasDocumentoService>();
 

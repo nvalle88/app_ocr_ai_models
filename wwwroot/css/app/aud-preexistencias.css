@@ -21,6 +21,102 @@
 .aud-preex-fila { display: grid; grid-template-columns: 52px minmax(0, 1.1fr) auto minmax(0, 2fr); gap: 4px 10px; align-items: center;
                   font-size: 12.5px; color: var(--st-ink); }
 .aud-preex-nom small { color: var(--st-muted); }
+/* El lado de la preexistencia (derecha, izquierda, bilateral): en el chip, junto al código; en el detalle, junto al nombre. */
+.aud-preex-cod .aud-preex-lado-mini { margin-left: 3px; font-size: 10px; font-weight: 600; opacity: .85; }
+.aud-preex-lado { font-weight: 700; color: var(--st-ink); }
+
+/* El formulario de visaciones del contrato: lo que el cliente declaró al contratar (tablas o PDF firmado del ticket de visación).
+   Va en un cajón lateral y se lee como Contratos: arriba la respuesta con la hoja de calendario de la declaración y la
+   declaración firmada en miniatura (se abre en el visor del caso); abajo una tarjeta por persona, el paciente primero con la
+   franja azul, cada «sí» en un recuadro ámbar y el resto de sus respuestas dichas. Tokens: --st-* (studio.css), --rc-*
+   (aud-contratos.css) y --zd-* (auditoria-zendesk.css), los mismos que usa Contratos. */
+.aud-visa-slot { display: contents; }
+.aud-visa-chip { border: 0; border-radius: 12px; padding: 3px 10px; font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer;
+                 display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; max-width: 100%; text-align: left; }
+.aud-visa-chip:hover { filter: brightness(.96); text-decoration: underline; text-underline-offset: 2px; }
+.aud-visa-chip:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }
+.aud-visa-chip.aud-chip-warn { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--zd-ambar) 60%, #fff); }
+.aud-visa-flecha { font-size: 10px; opacity: .75; }
+/* La pestaña lateral «Visación»: el número de preguntas donde el paciente dijo «sí», en ámbar. */
+.aud-reopen-visa { position: relative; }
+.aud-reopen-visa .aud-visa-badge { position: absolute; top: -7px; right: -7px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px;
+                                   writing-mode: horizontal-tb; font-size: 11px; line-height: 19px; text-align: center; font-weight: 700;
+                                   background: var(--zd-ambar); color: var(--st-ink); box-shadow: 0 0 0 2px #fff; font-variant-numeric: tabular-nums; }
+.hp-visa [hidden] { display: none !important; }
+.hp-visa .hp-cuerpo { display: grid; gap: 10px; align-content: start; }
+
+/* ── La respuesta, primero: la hoja de calendario, la frase y la declaración firmada ── */
+.vs-hero { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 12px 14px;
+           border-radius: 12px; background: var(--rc-neutro); }
+.vs-hero.is-si { background: var(--rc-ambar-fondo); box-shadow: inset 4px 0 0 var(--rc-ambar); }
+.vs-hero.is-warn { background: var(--rc-ambar-fondo); box-shadow: inset 4px 0 0 var(--rc-ambar); }
+.vs-hoja { border-radius: 10px; overflow: hidden; text-align: center; background: #fff; border: 1px solid var(--st-line); }
+.vs-hoja-mes { display: block; padding: 2px 0; background: var(--st-blue); color: #fff; font-size: 11px; font-weight: 700; }
+.vs-hoja b { display: block; font-size: 24px; line-height: 1.25; color: var(--st-ink); font-variant-numeric: tabular-nums; }
+.vs-hoja-dia { display: block; padding-bottom: 3px; font-size: 10.5px; color: var(--st-muted); }
+.vs-hero-txt h4 { margin: 0; font-size: 16.5px; font-weight: 700; line-height: 1.25; color: var(--st-ink); }
+.vs-hero.is-si .vs-hero-txt h4, .vs-hero.is-warn .vs-hero-txt h4 { color: var(--rc-ambar-texto); }
+.vs-hero-txt p { margin: 3px 0 0; font-size: 12.5px; color: #3d4656; }
+.vs-estados:empty { display: none; }
+.vs-pill { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 1px 9px; font-size: 11.5px; font-weight: 600;
+           background: #fff; color: #5b6472; box-shadow: inset 0 0 0 1px var(--st-line); }
+.vs-pill.is-ok { color: var(--st-ok); }
+.vs-hero-docs { display: flex; gap: 8px; }
+.vs-doc { display: grid; justify-items: center; gap: 3px; padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }
+.vs-doc small { font-size: 10.5px; font-weight: 700; color: var(--rc-azul-medio); }
+.vs-doc:hover .vs-portada { border-color: var(--rc-azul-medio); }
+.vs-doc:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; border-radius: 4px; }
+.vs-portada { width: 46px; height: 60px; border: 1px solid var(--st-line); border-radius: 4px; background: #fff center / cover no-repeat;
+              display: grid; place-items: center; color: var(--st-muted); font-size: 18px; }
+.vs-portada.is-lista .fa { display: none; }
+
+/* ── Una tarjeta por persona: el paciente con la franja azul (como «el plan del caso» en Contratos) ── */
+.vs-persona { background: #fff; border: 1px solid var(--st-line); border-radius: 12px; padding: 10px 14px 12px; }
+.vs-persona.is-paciente { border: 2px solid var(--st-blue); background: color-mix(in srgb, var(--st-blue) 3%, #fff); padding-top: 0; }
+.vs-tira { margin: 0 -14px 10px; padding: 5px 14px; border-radius: 9px 9px 0 0; background: var(--st-blue); color: #fff; font-size: 12px; font-weight: 700; }
+.vs-tira .fa { margin-right: 4px; }
+.vs-cab, .vs-persona.is-simple { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.vs-persona.is-simple { padding: 8px 14px; }
+.vs-av { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--rc-circulo); color: var(--st-blue);
+         font-size: 12.5px; font-weight: 700; }
+.vs-persona.is-paciente .vs-av { background: var(--st-blue); color: #fff; }
+.vs-quien { min-width: 0; }
+.vs-quien b { display: block; font-size: 14px; color: var(--st-ink); line-height: 1.25; }
+.vs-quien span { font-size: 12px; color: var(--st-muted); }
+.vs-persona.is-simple .vs-quien b { display: inline; font-size: 13px; }
+.vs-est { font-size: 11.5px; font-weight: 700; color: var(--st-muted); white-space: nowrap; }
+.vs-est.is-si { border-radius: 999px; padding: 2px 10px; background: var(--rc-ambar-fondo); color: var(--rc-ambar-texto); }
+.vs-dato { margin: 8px 0 0 46px; padding: 7px 10px; border-radius: 8px; background: var(--rc-ambar-fondo); box-shadow: inset 3px 0 0 var(--rc-ambar); }
+.vs-dato small { display: block; font-size: 11px; font-weight: 700; color: var(--rc-ambar-texto); }
+.vs-dato span { font-size: 13px; color: var(--st-ink); line-height: 1.45; }
+.vs-lado { background: var(--zd-azul-fondo); color: var(--zd-azul); border-radius: 3px; padding: 0 3px; font-weight: 700; }
+.vs-resto { margin: 8px 0 0 46px; font-size: 12px; line-height: 1.5; color: var(--st-muted); }
+.vs-resto:empty { display: none; }
+.vs-resto span + span::before { content: " · "; }
+.vs-resto b { color: var(--st-ink); }
+.vs-resto .is-blanco { color: var(--rc-ambar-texto); }
+.vs-hallazgo { margin: 6px 0 0 46px; font-size: 12px; font-weight: 700; color: var(--rc-ambar-texto); }
+.vs-sindueno { margin: 0; font-size: 12px; color: var(--st-muted); font-style: italic; }
+.vs-aviso { margin: 0; font-size: 11.5px; color: var(--st-muted); }
+
+/* ── Quien visó y los demás documentos ── */
+.vs-nota { margin: 0; padding: 2px 0 2px 12px; border-left: 3px solid var(--rc-azul-medio); font-size: 12.5px; line-height: 1.45; color: var(--st-ink); }
+.vs-nota small { display: block; font-size: 11px; color: var(--st-muted); }
+.vs-notas { font-size: 12px; }
+.vs-notas summary { cursor: pointer; color: var(--rc-azul-medio); font-weight: 700; }
+.vs-notas ol { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 6px; color: #3d4656; }
+.vs-notas small { display: block; color: var(--st-muted); }
+.vs-adjs { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.vs-adjs-tit { font-size: 11.5px; font-weight: 700; color: var(--st-muted); margin-right: 2px; }
+.vs-adj { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 9px; border: 1px solid var(--st-line); border-radius: 999px;
+          background: #fff; font: inherit; font-size: 11.5px; color: #3d4656; cursor: pointer; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vs-adj:hover { border-color: var(--rc-azul-medio); color: var(--st-blue); }
+
+@media (max-width: 640px) {
+    .vs-hero { grid-template-columns: 56px minmax(0, 1fr); }
+    .vs-hero-docs { grid-column: 1 / -1; }
+    .vs-dato, .vs-resto, .vs-hallazgo { margin-left: 0; }
+}
 .aud-preex-tipo { justify-self: start; border-radius: 12px; padding: 2px 8px; font-size: 11px; font-weight: 600; white-space: nowrap; }
 .aud-preex-det.is-bad { color: var(--st-err); font-weight: 600; }
 .aud-preex-nota { margin: 8px 0 0; font-size: 11.5px; color: var(--st-muted); }
