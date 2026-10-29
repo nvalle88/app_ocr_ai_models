@@ -419,6 +419,39 @@ public sealed class ArmonixDocumentProvider : IDocumentSourceProvider
         };
     }
 
+    /// <summary>
+    /// Agrega al caso UN documento que ya se bajó (un soporte de un sobre anterior): lo mismo que la importación del sobre — OCR
+    /// por hoja, el archivo al blob y su <see cref="DataFile"/> con sus páginas. Si el OCR falla, sube solo el archivo (sin texto).
+    /// <paramref name="extension"/> con punto («.pdf»). Devuelve el Id del DataFile.
+    /// </summary>
+    public async Task<int> AgregarArchivoAlCasoAsync(byte[] bytes, string fileName, string extension, ProcessCase caso, OCRDbContext db, CancellationToken ct = default)
+    {
+        string fileUrl, ocrText;
+        List<PaginaOcr> paginasOcr = new();
+        try
+        {
+            var ocrRes = await _ingest.ProcessFileDetailedAsync(new OcrFile { FileName = fileName, Content = Convert.ToBase64String(bytes), Extension = extension }).ConfigureAwait(false);
+            fileUrl = ocrRes.Url; ocrText = ocrRes.Text; paginasOcr = ocrRes.Paginas;
+        }
+        catch (Exception ocrEx)
+        {
+            _logger.LogWarning(ocrEx, "OCR falló para {Archivo}; se sube solo el archivo.", fileName);
+            using var ms = new MemoryStream(bytes);
+            fileUrl = await _ingest.UploadFileAsync(ms, extension).ConfigureAwait(false);
+            ocrText = string.Empty;
+        }
+        var dataFile = new DataFile { IsFileUri = true, FileUri = fileUrl, Text = ocrText, CaseCode = caso.CaseCode, CreatedDate = DateTime.UtcNow, OriginalName = fileName };
+        db.DataFile.Add(dataFile);
+        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+        var paginas = OcrPaginaPersistencia.Materializar(dataFile.Id, paginasOcr);
+        if (paginas.Count > 0)
+        {
+            db.DataFilePage.AddRange(paginas);
+            await db.SaveChangesAsync(ct).ConfigureAwait(false);
+        }
+        return dataFile.Id;
+    }
+
     // ── ImportarDocumentos SIN OCR (rápido) — solo descarga + blob ─────────
 
     /// <summary>

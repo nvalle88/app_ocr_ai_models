@@ -1,12 +1,13 @@
 @using System.Globalization
+@using app_ocr_ai_models.Services
 @using app_ocr_ai_models.Services.Sobres
 @model DocumentosPrevios
 @{
-    // Los soportes que el paciente envió en sus sobres de los últimos 90 días: un chip en la ficha y un cajón lateral, como
-    // Contratos, Liquidaciones y el formulario de visaciones (el mismo .hp de aud-historial.js). Una tarjeta por sobre (los del
-    // mismo diagnóstico primero) con sus soportes, que se abren en el visor del caso desde M-Files; las facturas no se muestran.
-    // Los del mismo diagnóstico llevan miniatura; los demás, solo su ícono (no se bajan decenas de PDF al abrir). Lo pide
-    // aud-docprevios.js en segundo plano.
+    // Los soportes que el paciente envió en sus sobres de los últimos 12 meses (todas sus fichas de la misma cédula): un chip en la
+    // ficha y un cajón lateral, como Contratos, Liquidaciones y el formulario de visaciones (el mismo .hp de aud-historial.js).
+    // Arriba, «Buscar en reembolsos anteriores» el documento que falta; debajo, los sobres agrupados frente a los diagnósticos de
+    // este: el mismo (ámbar), uno relacionado (azul) y los demás (gris, cerrados). Cada soporte se llama como en M-Files, con su
+    // miniatura, y se abre en el visor del caso; las facturas no se muestran. Lo pide aud-docprevios.js en segundo plano.
     var id = "audDocPrev";
     var caseCode = ViewData["caseCode"];
     var d = Model;
@@ -16,12 +17,70 @@
     string[] meses = { "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic" };
     string DocUrl(SobrePrevio s, SoportePrevio p) =>
         Url.Action("SoportePrevio", "AuditoriaCasos", new { area = "Studio", caseCode, sobre = s.NumeroSobre, n = p.Posicion })!;
+    string Hace(int dias) => dias < 45 ? $"hace {dias} días" : $"hace {Math.Round(dias / 30.4)} meses";
     var chip = $"Sobres anteriores: {n} soporte{(n == 1 ? "" : "s")} en {d.Sobres.Count} sobre{(d.Sobres.Count == 1 ? "" : "s")}" + (mismo > 0 ? $" · {mismo} del mismo diagnóstico" : "");
     var tono = mismo > 0 ? "warn" : "muted";
+    var dxCaso = d.DxDelCaso.Take(4).Select(d.NombreDx).ToList();
+    var gruposCaso = d.DxDelCaso.Select(c => d.GrupoDx.GetValueOrDefault(c)).Where(g => g != null).Distinct().Select(g => DocumentosPreviosService.Oracion(g!)).ToList();
+    var dondeSeBusco = $"los últimos {d.Meses} meses" + (d.Fichas > 1 ? $" · sus {d.Fichas} fichas de Armonix" : "");
+    // El ticket de Zendesk de cada sobre (broker): para abrirlo si se quiere ver la conversación con el cliente.
+    var tickets = ViewData["tickets"] as Dictionary<string, (long Ticket, string Url)> ?? new();
+    // Las búsquedas guardadas en el caso (nota «BusquedasSoportesPrevios»).
+    var busquedas = ViewData["busquedas"] as List<BusquedaGuardada> ?? new();
+    string Recorte(string t, int max) => t.Length <= max ? t : t[..max].TrimEnd() + "…";
+    // Quién buscó: sin el dominio («SALUDSA\yvalle» → «yvalle»; un correo, hasta la arroba).
+    string Quien(string u) => u.Split('\\').Last().Split('@')[0];
+
+    // Una tarjeta por sobre: su fecha, número, estado, diagnóstico (con su nombre) y sus soportes con miniatura.
+    void Sobre(SobrePrevio s)
+    {
+        <article class="vs-persona dp-sobre is-@s.Grupo">
+            <div class="vs-cab">
+                <div class="dp-fecha" aria-label="Enviado el @F(s.Enviado)"><span>@meses[s.Enviado.Month - 1]</span><b>@s.Enviado.Day</b></div>
+                <div class="vs-quien">
+                    <b>@s.NumeroSobre</b>
+                    <span>enviado el @F(s.Enviado)@(s.Estado != null ? $" · {s.Estado}" : "")@(s.Facturas > 0 ? $" · {s.Facturas} factura{(s.Facturas == 1 ? "" : "s")} (no se muestran)" : "")</span>
+                </div>
+                <span class="dp-cab-der">
+                    <span class="dp-vig@(s.Vigente ? " is-vigente" : "")" title="@(s.Vigente ? $"Enviado hace {s.Dias} días: dentro de los {d.Dias} días de vigencia" : $"Enviado hace {s.Dias} días: más de {d.Dias}, puede no valer")">@(s.Vigente ? "vigente" : Hace(s.Dias))</span>
+                    @if (tickets.TryGetValue(s.NumeroSobre, out var tk)) { @EnlacesSistemas.Boton(EnlacesSistemas.TicketZendesk(tk.Url, tk.Ticket, $"sobre {s.NumeroSobre}")) }
+                </span>
+            </div>
+            @if (s.Diagnosticos.Count > 0 || s.DiagnosticoCliente != null)
+            {
+                <p class="vs-resto">
+                    @if (s.Diagnosticos.Count > 0) { <span>Diagnóstico: @string.Join(", ", s.Diagnosticos.Take(4).Select(d.NombreDx))</span> }
+                    @if (s.DiagnosticoCliente != null && s.Diagnosticos.Count == 0) { <span>El cliente escribió: «@(s.DiagnosticoCliente.Length > 160 ? s.DiagnosticoCliente[..160] + "…" : s.DiagnosticoCliente)»</span> }
+                </p>
+            }
+            <div class="dp-docs">
+                @foreach (var p in s.Soportes)
+                {
+                    // Se llama como en M-Files («NA-2968072-Sierra-IND-4089310-3»); si M-Files no respondió, el sobre y el número.
+                    var url = DocUrl(s, p);
+                    var ext = p.Extension.Length > 0 ? p.Extension : "pdf";
+                    var titulo = p.Nombre ?? $"{s.NumeroSobre} · documento {p.Posicion}";
+                    var nombreVisor = $"{p.Nombre ?? $"{s.NumeroSobre}-{p.Posicion}"}.{ext}";
+                    <button type="button" class="dp-doc js-verfuente" data-url="@url" data-nombre="@nombreVisor" title="Abrir en el visor: @titulo">
+                        @* La miniatura de cada documento (PDF o foto), pintada cuando se ve en el cajón: aud-docprevios.js. *@
+                        @if (p.EsPdf) { <span class="vs-portada" data-dp-portada="@url"><i class="fa fa-file-pdf-o" aria-hidden="true"></i></span> }
+                        else if (p.EsFoto) { <span class="vs-portada" data-dp-foto="@url"><i class="fa fa-file-image-o" aria-hidden="true"></i></span> }
+                        else { <span class="vs-portada"><i class="fa fa-file-o" aria-hidden="true"></i></span> }
+                        <span class="dp-doc-txt">
+                            <b>@titulo</b>
+                            <small>@(p.EsPdf ? "PDF" : p.EsFoto ? "Foto" : ext.ToUpperInvariant())</small>
+                        </span>
+                    </button>
+                }
+            </div>
+        </article>
+    }
+
+    int Docs(IEnumerable<SobrePrevio> l) => l.Sum(s => s.Soportes.Count);
 }
 <div data-docprev="chip">
     <button type="button" class="aud-visa-chip aud-chip-@tono" data-hist-abrir="@id" aria-controls="@id" aria-expanded="false"
-            title="Los documentos que el paciente ya envió en los últimos @d.Dias días (sin las facturas) · clic para verlos">
+            title="Los documentos que el paciente ya envió en @dondeSeBusco (sin las facturas) · clic para verlos y buscar el que falta">
         <i class="fa fa-folder-open-o" aria-hidden="true"></i> @chip
         <i class="fa fa-caret-right aud-visa-flecha" aria-hidden="true"></i>
     </button>
@@ -29,12 +88,14 @@
 <div data-docprev="panel">
     @* <div> y no <aside>: el tema de la app (SmartAdmin) les da fondo, ancho y posición a todos los aside. *@
     <div class="hp hp-visa hp-docprev" id="@id" hidden role="dialog" aria-modal="false" aria-labelledby="@(id)-tit"
-         data-docprev-total="@n" data-docprev-mismo="@mismo" data-docprev-chip="@chip">
+         data-docprev-total="@n" data-docprev-mismo="@mismo" data-docprev-chip="@chip"
+         data-docprev-case="@caseCode" data-docprev-buscar-url="@Url.Action("BuscarSoportePrevio", "AuditoriaCasos", new { area = "Studio" })"
+         data-docprev-agregar-url="@Url.Action("AgregarSoportePrevio", "AuditoriaCasos", new { area = "Studio" })">
         <header class="hp-cab">
             <span class="hp-cab-ico"><i class="fa fa-folder-open-o" aria-hidden="true"></i></span>
             <div class="hp-cab-txt">
                 <h3 id="@(id)-tit">Documentos de sobres anteriores</h3>
-                <small>Lo que el paciente envió en los últimos @d.Dias días, sin las facturas · M-Files</small>
+                <small>@n documento@(n == 1 ? "" : "s") en @d.Sobres.Count sobre@(d.Sobres.Count == 1 ? "" : "s") · @dondeSeBusco · sin las facturas</small>
             </div>
             <button type="button" class="hp-btn-ico" data-docprev-reconsultar title="Volver a consultar" aria-label="Volver a consultar los sobres anteriores"><i class="fa fa-refresh" aria-hidden="true"></i></button>
             <button type="button" class="hp-btn-ico" data-hist-ancho title="Más ancho / más angosto"><i class="fa fa-arrows-h" aria-hidden="true"></i></button>
@@ -42,56 +103,74 @@
         </header>
         <div class="hp-cuerpo aud-visa" aria-live="polite">
 
-            @* ── La respuesta, primero ── *@
-            <section class="vs-hero @(mismo > 0 ? "is-warn" : "")">
-                <div class="dp-cuenta" aria-hidden="true"><b>@n</b><span>soporte@(n == 1 ? "" : "s")</span></div>
-                <div class="vs-hero-txt">
-                    <h4>@(mismo > 0 ? $"{mismo} sobre{(mismo == 1 ? "" : "s")} del mismo diagnóstico en los últimos {d.Dias} días" : $"Llegaron en {d.Sobres.Count} sobre{(d.Sobres.Count == 1 ? "" : "s")} de los últimos {d.Dias} días")</h4>
-                    <p>Antes de pedir una historia clínica, una receta, una orden o un informe, mira si ya está aquí.</p>
+            @* ── Buscar el que falta ── *@
+            @* Marca uno o varios (o escribe el tuyo) y pulsa «Buscar»: no se busca nada antes. Busca por palabras; la IA, solo si se pide. *@
+            <section class="dp-buscar" aria-label="Buscar documentos en los reembolsos anteriores">
+                <h4>¿Faltan documentos? Búscalos en sus reembolsos anteriores</h4>
+                <p class="dp-buscar-ayuda">Marca uno o varios, o escribe el que necesitas, y pulsa <b>Buscar</b>: busca por las palabras de cada documento. Si no convence, la IA los lee y dice cuál es cada uno.</p>
+                <div class="dp-atajos" data-dp-pedidos role="group" aria-label="Documentos a buscar">
+                    <button type="button" data-dp-q="Historia clínica" aria-pressed="false">Historia clínica</button>
+                    <button type="button" data-dp-q="Receta" aria-pressed="false">Receta</button>
+                    <button type="button" data-dp-q="Orden o pedido de examen" aria-pressed="false">Orden</button>
+                    <button type="button" data-dp-q="Informe o resultado de examen" aria-pressed="false">Informe o resultado</button>
+                    <button type="button" data-dp-q="Epicrisis" aria-pressed="false">Epicrisis</button>
                 </div>
-            </section>
-
-            @* ── Una tarjeta por sobre, los del mismo diagnóstico primero ── *@
-            @foreach (var s in d.Sobres)
-            {
-                <article class="vs-persona dp-sobre@(s.MismoDx ? " is-mismo" : "")">
-                    <div class="vs-cab">
-                        <div class="dp-fecha" aria-label="Enviado el @F(s.Enviado)"><span>@meses[s.Enviado.Month - 1]</span><b>@s.Enviado.Day</b></div>
-                        <div class="vs-quien">
-                            <b>@s.NumeroSobre</b>
-                            <span>enviado el @F(s.Enviado)@(s.Estado != null ? $" · {s.Estado}" : "")@(s.Facturas > 0 ? $" · {s.Facturas} factura{(s.Facturas == 1 ? "" : "s")} (no se muestran)" : "")</span>
-                        </div>
-                        @if (s.MismoDx) { <span class="vs-est is-si">mismo diagnóstico</span> }
-                    </div>
-                    @if (s.Diagnosticos.Count > 0 || s.DiagnosticoCliente != null)
-                    {
-                        <p class="vs-resto">
-                            @if (s.Diagnosticos.Count > 0) { <span>Diagnóstico: @string.Join(", ", s.Diagnosticos.Take(4))</span> }
-                            @if (s.DiagnosticoCliente != null) { <span>El cliente escribió: «@(s.DiagnosticoCliente.Length > 160 ? s.DiagnosticoCliente[..160] + "…" : s.DiagnosticoCliente)»</span> }
-                        </p>
-                    }
-                    <div class="dp-docs">
-                        @foreach (var p in s.Soportes)
+                <form class="dp-buscar-form" data-dp-form>
+                    <input type="text" class="dp-buscar-q" placeholder="Otro: por ejemplo, historia clínica de gastroenterología" aria-label="Otro documento a buscar" maxlength="300" autocomplete="off" />
+                    <button type="button" class="dp-buscar-mas" data-dp-mas title="Agregarlo a la lista"><i class="fa fa-plus" aria-hidden="true"></i> Agregar</button>
+                    <button type="submit" class="dp-buscar-btn" data-dp-buscar-btn disabled><i class="fa fa-search" aria-hidden="true"></i> Buscar</button>
+                    <button type="button" class="dp-limpiar-btn" data-dp-limpiar hidden title="Quitar lo marcado y el resultado de la pantalla (la búsqueda queda guardada en el caso)"><i class="fa fa-eraser" aria-hidden="true"></i> Limpiar</button>
+                </form>
+                <div class="dp-resultados" data-dp-resultados></div>
+                @* Las búsquedas hechas en este caso, guardadas (la más nueva primero): limpiar la pantalla no las borra. *@
+                <details class="dp-guardadas" data-dp-guardadas hidden="@(busquedas.Count == 0 ? "hidden" : null)">
+                    <summary>Búsquedas guardadas de este caso (<span data-dp-guardadas-n>@busquedas.Count</span>)</summary>
+                    <div class="dp-guardadas-lista" data-dp-guardadas-lista>
+                        @foreach (var g in busquedas)
                         {
-                            var url = DocUrl(s, p);
-                            var nombre = $"{s.NumeroSobre} soporte {p.Posicion}.{(p.Extension.Length > 0 ? p.Extension : "pdf")}";
-                            var esImagen = p.Extension is "jpg" or "png" or "gif" or "webp" or "bmp";
-                            <button type="button" class="vs-doc js-verfuente" data-url="@url" data-nombre="@nombre" title="Abrir en el visor: soporte @p.Posicion del @s.NumeroSobre">
-                                @if (s.MismoDx && p.EsPdf)
-                                {
-                                    <span class="vs-portada" data-visa-portada="@url"><i class="fa fa-file-pdf-o" aria-hidden="true"></i></span>
-                                }
-                                else
-                                {
-                                    <span class="vs-portada"><i class="fa @(esImagen ? "fa-file-image-o" : "fa-file-pdf-o")" aria-hidden="true"></i></span>
-                                }
-                                <small>Soporte @p.Posicion</small>
-                            </button>
+                            var con = g.Pedidos.Count(p => p.Hallazgos.Count > 0);
+                            <details class="dp-guardada">
+                                <summary>
+                                    <b>@g.FechaUtc.AddHours(-5).ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture)</b>
+                                    @if (g.Usuario.Length > 0) { <text>· @Quien(g.Usuario)</text> }
+                                    · @(g.ConIa ? "con IA" : "por palabras")
+                                    · «@Recorte(string.Join(" · ", g.Pedidos.Select(p => p.Texto)), 90)»
+                                    · @con de @g.Pedidos.Count con algo
+                                </summary>
+                                @await Html.PartialAsync("_DocumentosPreviosBusqueda", DocumentosPreviosService.DeGuardada(g), new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["soloVer"] = true })
+                            </details>
                         }
                     </div>
-                </article>
+                </details>
+            </section>
+
+            @* ── Los sobres, agrupados frente a los diagnósticos de este ── *@
+            @if (d.DelGrupo("mismo").Any())
+            {
+                var l = d.DelGrupo("mismo").ToList();
+                <section class="dp-grupo is-mismo">
+                    <h4 class="dp-grupo-tit">Mismo diagnóstico @if (dxCaso.Count > 0) { <span>· @string.Join(", ", dxCaso)</span> } <small>@l.Count sobre@(l.Count == 1 ? "" : "s") · @Docs(l) documento@(Docs(l) == 1 ? "" : "s")</small></h4>
+                    @foreach (var s in l) { Sobre(s); }
+                </section>
             }
-            <p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> Se muestran los soportes de los últimos @d.Dias días: es la vigencia que se usa por ahora para todo documento.</p>
+            @if (d.DelGrupo("relacionado").Any())
+            {
+                var l = d.DelGrupo("relacionado").ToList();
+                <section class="dp-grupo is-relacionado">
+                    <h4 class="dp-grupo-tit">Diagnóstico relacionado @if (gruposCaso.Count > 0) { <span>· @string.Join(", ", gruposCaso)</span> } <small>@l.Count sobre@(l.Count == 1 ? "" : "s") · @Docs(l) documento@(Docs(l) == 1 ? "" : "s")</small></h4>
+                    @foreach (var s in l) { Sobre(s); }
+                </section>
+            }
+            @if (d.DelGrupo("otro").Any())
+            {
+                var l = d.DelGrupo("otro").ToList();
+                var abierto = !d.Sobres.Any(s => s.Grupo != "otro");   // si no hay del mismo ni relacionado, abierto
+                <details class="dp-grupo is-otro" open="@(abierto ? "open" : null)">
+                    <summary class="dp-grupo-tit">Otros diagnósticos <small>@l.Count sobre@(l.Count == 1 ? "" : "s") · @Docs(l) documento@(Docs(l) == 1 ? "" : "s")</small></summary>
+                    @foreach (var s in l) { Sobre(s); }
+                </details>
+            }
+            <p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> Se buscan los sobres de @dondeSeBusco. «Vigente» es enviado hace @d.Dias días o menos: es la vigencia que se usa por ahora para todo documento.</p>
         </div>
     </div>
 </div>

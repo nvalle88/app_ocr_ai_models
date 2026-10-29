@@ -64,10 +64,161 @@ public class DocumentosPreviosTests
     {
         var d = DocumentosPreviosService.ConHistorial(Dos(), new List<AtencionPrevia> { new() { Sobre = "NA-2990001", Diagnosticos = { "E119" }, MismoDx = { "E119" } } });
         var t = DocumentosPreviosService.TextoParaModelo(d)!;
-        Assert.Contains("## Soportes que el paciente envió en sus sobres de los últimos 90 días", t);
+        Assert.Contains("## Soportes que el paciente envió en sus sobres de los últimos 12 meses", t);
         Assert.Contains("- NA-2990001 del 15/08/2026: 2 soportes · MISMO diagnóstico que este sobre · el cliente escribió: «control de diabetes».", t);
         Assert.Contains("NO pidas la devolución por ese documento", t);
         Assert.Null(DocumentosPreviosService.TextoParaModelo(new DocumentosPrevios()));
         Assert.Null(DocumentosPreviosService.TextoParaModelo(null));
+    }
+
+    [Fact]
+    public void En_MFiles_el_soporte_se_halla_por_su_posicion_con_o_sin_extension()
+    {
+        // Como los devuelve M-Files (28-oct-2026): sin extensión y en cualquier orden.
+        var nombres = new[] { "NA-2968072-Sierra-IND-4089310-3", "NA-2968072-Sierra-IND-4089310-11", "NA-2968072-Sierra-IND-4089310-1" };
+        Assert.Equal("NA-2968072-Sierra-IND-4089310-1", DocumentosPreviosService.NombreEnMFiles(nombres, 1));
+        Assert.Equal("NA-2968072-Sierra-IND-4089310-11", DocumentosPreviosService.NombreEnMFiles(nombres, 11));
+        Assert.Null(DocumentosPreviosService.NombreEnMFiles(nombres, 2));
+        Assert.Equal("NA-1-Costa-COR-9-2.pdf", DocumentosPreviosService.NombreEnMFiles(new[] { "NA-1-Costa-COR-9-2.pdf" }, 2));
+    }
+
+    [Fact]
+    public void Los_sobres_se_agrupan_por_el_mismo_diagnostico_uno_relacionado_y_los_demas()
+    {
+        // El caso es por gastritis (K297). Un sobre anterior por gastritis (mismo), otro por reflujo (K21: mismo grupo relacionado de
+        // Armonix, «enfermedades del esófago, estómago y duodeno») y otro por una gripe (otro). El de reflujo no está en Armonix
+        // todavía: su diagnóstico sale de lo que escribió el cliente.
+        var d = new DocumentosPrevios
+        {
+            Referencia = new DateTime(2026, 10, 20), Dias = 90,
+            Sobres =
+            {
+                new SobrePrevio { NumeroSobre = "NA-1", Enviado = new DateTime(2026, 3, 1), Soportes = { new SoportePrevio { Posicion = 1, Extension = "pdf" } } },
+                new SobrePrevio { NumeroSobre = "NA-2", Enviado = new DateTime(2026, 9, 1), DiagnosticoCliente = "K21.9 - reflujo", Soportes = { new SoportePrevio { Posicion = 2, Extension = "jpg" } } },
+                new SobrePrevio { NumeroSobre = "NA-3", Enviado = new DateTime(2026, 10, 1), Soportes = { new SoportePrevio { Posicion = 1, Extension = "pdf" } } },
+            },
+        };
+        var atenciones = new List<AtencionPrevia>
+        {
+            new() { Sobre = "NA-1", Diagnosticos = { "K295" } },
+            new() { Sobre = "NA-3", Diagnosticos = { "J069" } },
+        };
+        var grupos = new Dictionary<string, string> { ["K297"] = "ESOFAGO, ESTOMAGO Y DUODENO", ["K295"] = "ESOFAGO, ESTOMAGO Y DUODENO", ["K219"] = "ESOFAGO, ESTOMAGO Y DUODENO", ["J069"] = "VIAS RESPIRATORIAS" };
+        var r = DocumentosPreviosService.ConHistorial(d, atenciones, new[] { "K297" }, grupos);
+        Assert.Equal(new[] { ("NA-1", "mismo"), ("NA-2", "relacionado"), ("NA-3", "otro") }, r.Sobres.Select(s => (s.NumeroSobre, s.Grupo)));
+        Assert.Equal(new[] { "K219" }, r.Sobres[1].Diagnosticos);
+        Assert.False(r.Sobres[0].Vigente);   // 233 días: más de 90
+        Assert.True(r.Sobres[2].Vigente);
+        Assert.Equal(1, r.SobresMismoDx);
+        var t = DocumentosPreviosService.TextoParaModelo(r)!;
+        Assert.Contains("NA-1 del 01/03/2026: 1 soporte · MISMO diagnóstico que este sobre · hace 233 días (más de 90: puede no valer).", t);
+        Assert.Contains("NA-2 del 01/09/2026: 1 soporte · diagnóstico RELACIONADO (K219)", t);
+    }
+
+    [Fact]
+    public void Los_codigos_del_cliente_se_leen_de_lo_que_escribio()
+    {
+        Assert.Equal(new[] { "N760", "N811" }, DocumentosPreviosService.CodigosDe("N760 - VAGINITIS AGUDA, N811 - CISTOCELE"));
+        Assert.Equal(new[] { "K219", "E11" }, DocumentosPreviosService.CodigosDe("reflujo k21.9 y diabetes E11"));
+        Assert.Empty(DocumentosPreviosService.CodigosDe("control de diabetes"));
+        Assert.Empty(DocumentosPreviosService.CodigosDe(null));
+    }
+
+    [Fact]
+    public void El_documento_que_falta_se_reconoce_por_su_tipo_y_sus_palabras()
+    {
+        // Como los escribe el dictamen (medido el 29-oct-2026 en 182 dictámenes reales).
+        var falta = "Historia clínica / informe de la consulta de gastroenterología que sustente el cuadro clínico";
+        Assert.Equal(new[] { "Historia clínica", "Informe o resultado" }, DocumentosPreviosService.TiposBuscados(falta));
+        Assert.Equal(new[] { "gastroenterologia" }, DocumentosPreviosService.PalabrasClave(falta));
+        Assert.True(DocumentosPreviosService.PideDocumento("Pedido/receta médica que respalde los colirios de Pharmacys"));
+        Assert.True(DocumentosPreviosService.PideDocumento("Epicrisis / historia clínica del ingreso"));
+        Assert.False(DocumentosPreviosService.PideDocumento("Aclaración de por qué la liquidación pertenece a otro contrato"));
+        Assert.False(DocumentosPreviosService.PideDocumento("Aclaración de la técnica real aplicada: el pedido indica ACUPUNTURA pero el informe describe electroterapia"));
+        Assert.True(DocumentosPreviosService.PideDocumento("Evaluación/historia clínica de base que justifique 20 sesiones para cervicalgia"));
+        // Qué es un documento, por su texto.
+        Assert.Equal("Historia clínica", DocumentosPreviosService.TipoDe("HISTORIA CLINICA\nMotivo de consulta: dolor epigástrico\nExamen físico: abdomen blando"));
+        Assert.Equal("Receta", DocumentosPreviosService.TipoDe("Rp. Omeprazol 20 mg tomar 1 cada 12 horas vía oral por 30 días"));
+        Assert.Equal("Informe o resultado", DocumentosPreviosService.TipoDe("INFORME DE ENDOSCOPIA DIGESTIVA ALTA. Hallazgos: gastritis eritematosa. Conclusión:"));
+        Assert.Equal("Documento", DocumentosPreviosService.TipoDe("Comprobante de pago"));
+    }
+
+    // Tres documentos ya leídos de dos sobres: una historia clínica de fisiatría, una receta y una factura (no sirve para nada).
+    private static LecturaPrevia Leidos()
+    {
+        var s1 = new SobrePrevio { NumeroSobre = "NA-1", Enviado = new DateTime(2026, 9, 1), Grupo = "mismo", Dias = 30 };
+        var s2 = new SobrePrevio { NumeroSobre = "NA-2", Enviado = new DateTime(2026, 5, 1), Grupo = "otro", Dias = 150 };
+        var c = new List<CandidatoPrevio>
+        {
+            new("D1", s1, new SoportePrevio { Posicion = 1, Extension = "jpg" }, "Historia clínica", "HISTORIA CLINICA FISIATRIA\nMotivo de consulta: cervicalgia de 3 meses\nExamen físico: contractura"),
+            new("D2", s1, new SoportePrevio { Posicion = 2, Extension = "pdf" }, "Receta", "Rp. Diclofenaco 50 mg tomar 1 cada 12 horas"),
+            new("D3", s2, new SoportePrevio { Posicion = 1, Extension = "pdf" }, "Documento", "Comprobante de pago 001-002"),
+        };
+        return new LecturaPrevia { Candidatos = c, Revisados = 3, Sobres = 2 };
+    }
+
+    [Fact]
+    public void Varios_pedidos_a_la_vez_cada_uno_con_lo_suyo_por_reglas()
+    {
+        var b = DocumentosPreviosService.PorReglas(Leidos(), new[] { "Historia clínica de base que justifique 20 sesiones para cervicalgia", "Receta", "Orden o pedido de examen" });
+        Assert.False(b.ConIa);
+        Assert.Equal(3, b.Pedidos.Count);
+        Assert.Equal("NA-1", b.Pedidos[0].Hallazgos.Single().Sobre.NumeroSobre);
+        Assert.True(b.Pedidos[0].Hallazgos[0].Coincide);   // historia clínica y dice «cervicalgia»
+        Assert.Equal("Receta", b.Pedidos[1].Hallazgos.Single().Tipo);
+        Assert.Empty(b.Pedidos[2].Hallazgos);               // no hay orden: se dice que no está
+        // A la IA van primero los que más se acercan por reglas.
+        Assert.Equal(new[] { "D1", "D2" }, DocumentosPreviosService.ParaIa(Leidos(), new[] { "Historia clínica de cervicalgia", "Receta" }, 2).Select(c => c.Id));
+    }
+
+    [Fact]
+    public void La_respuesta_de_la_IA_se_lee_y_no_se_le_cree_un_documento_que_no_se_le_dio()
+    {
+        var l = Leidos();
+        var pedidos = new[] { "Historia clínica de cervicalgia", "Orden de resonancia" };
+        var r = DocumentosPreviosService.ConIa(l, pedidos, l.Candidatos, """
+            Aquí va: {"pedidos":[{"n":1,"documentos":[{"id":"D1","nivel":"coincide","porque":"Historia clínica de fisiatría por cervicalgia"},
+                                                        {"id":"D9","nivel":"coincide","porque":"inventado"}]},
+                                  {"n":2,"documentos":[]}]}
+            """)!;
+        Assert.True(r.ConIa);
+        Assert.Equal("NA-1", r.Pedidos[0].Hallazgos.Single().Sobre.NumeroSobre);   // D9 no existe: se ignora
+        Assert.Equal("Historia clínica de fisiatría por cervicalgia", r.Pedidos[0].Hallazgos[0].Porque);
+        Assert.Empty(r.Pedidos[1].Hallazgos);
+        Assert.Null(DocumentosPreviosService.ConIa(l, pedidos, l.Candidatos, "no sé"));   // sin JSON: van las reglas
+        var m = DocumentosPreviosService.MensajeIa(pedidos, l.Candidatos);
+        Assert.Contains("1. Historia clínica de cervicalgia", m);
+        Assert.Contains("### D1 · sobre NA-1 del 01/09/2026 · MISMO diagnóstico que este reembolso · foto · parece: Historia clínica", m);
+    }
+
+    [Fact]
+    public void La_busqueda_se_guarda_en_la_nota_del_caso_y_vuelve_igual()
+    {
+        var b = DocumentosPreviosService.PorReglas(Leidos(), new[] { "Historia clínica de cervicalgia", "Orden o pedido de examen" });
+        var g = DocumentosPreviosService.ParaGuardar(b, @"SALUDSA\yvalle", new DateTime(2026, 10, 29, 15, 0, 0, DateTimeKind.Utc));
+        var json = DocumentosPreviosService.AgregarGuardada(null, g);
+        Assert.Contains("\"usuario\"", json);   // camelCase, como el resto de notas
+
+        var leida = DocumentosPreviosService.LeerGuardadas(json).Single();
+        var otra = DocumentosPreviosService.DeGuardada(leida);
+        Assert.Equal(b.Revisados, otra.Revisados);
+        Assert.Equal(new[] { "Historia clínica de cervicalgia", "Orden o pedido de examen" }, otra.Pedidos.Select(p => p.Texto));
+        var h = otra.Pedidos[0].Hallazgos.Single();
+        Assert.Equal(("NA-1", true, "mismo"), (h.Sobre.NumeroSobre, h.Coincide, h.Sobre.Grupo));
+        Assert.Equal(b.Pedidos[0].Hallazgos[0].Soporte.Posicion, h.Soporte.Posicion);
+        Assert.Empty(otra.Pedidos[1].Hallazgos);   // lo que no se encontró también queda: es la base para pedírselo al cliente
+    }
+
+    [Fact]
+    public void Las_busquedas_guardadas_van_la_mas_nueva_primero_y_con_tope()
+    {
+        string? json = null;
+        for (var i = 0; i < DocumentosPreviosService.MaxBusquedasGuardadas + 5; i++)
+            json = DocumentosPreviosService.AgregarGuardada(json, new BusquedaGuardada { FechaUtc = new DateTime(2026, 10, 1).AddHours(i), Pedidos = { new PedidoGuardado { Texto = $"p{i}" } } });
+        var l = DocumentosPreviosService.LeerGuardadas(json);
+        Assert.Equal(DocumentosPreviosService.MaxBusquedasGuardadas, l.Count);
+        Assert.Equal($"p{DocumentosPreviosService.MaxBusquedasGuardadas + 4}", l[0].Pedidos[0].Texto);
+        Assert.Empty(DocumentosPreviosService.LeerGuardadas("esto no es json"));   // una nota dañada no rompe el cajón
+        Assert.Empty(DocumentosPreviosService.LeerGuardadas(null));
     }
 }

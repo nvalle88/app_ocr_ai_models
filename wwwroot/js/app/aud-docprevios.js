@@ -1,4 +1,5 @@
-// Los documentos de los sobres anteriores del paciente (sus soportes de los últimos 90 días). Se piden EN SEGUNDO PLANO al abrir
+// Los documentos de los sobres anteriores del paciente (sus soportes de 12 meses, agrupados por diagnóstico, y «Buscar en
+// reembolsos anteriores» el que falta, también desde el «Falta: …» del dictamen). Se piden EN SEGUNDO PLANO al abrir
 // el caso ([data-docprevios-url]) y llegan como Contratos, Liquidaciones y el formulario de visaciones: el chip en la ficha
 // ([data-docprev-slot=chip]), el cajón al <body> y su pestaña «Anteriores» a la izquierda. El cajón es el mismo .hp de
 // aud-historial.js. El ↻ (chip y cajón) vuelve a leer sin lo guardado; si falla, «Reintentar». Si no hay nada, no se muestra.
@@ -68,16 +69,31 @@
         tabs.appendChild(b);
     }
 
+    // La miniatura de cada documento: de un PDF, su primera hoja (StPdfViewer la deja en su caché y abrirlo después es
+    // inmediato); de una foto, la foto. Cada una se pide cuando se ve en el cajón (no todas de golpe a M-Files). Si no se puede
+    // pintar (una foto HEIC, M-Files no respondió), queda el ícono.
+    function pintar(el) {
+        if (el.getAttribute('data-hecha')) return;
+        el.setAttribute('data-hecha', '1');
+        var listo = function (src) { el.style.backgroundImage = 'url("' + src + '")'; el.classList.add('is-lista'); };
+        var foto = el.getAttribute('data-dp-foto');
+        if (foto) {
+            var img = new Image();
+            img.onload = function () { listo(foto); };
+            img.src = foto;
+            return;
+        }
+        if (window.StPdfViewer && StPdfViewer.portada)
+            StPdfViewer.portada(el.getAttribute('data-dp-portada'), 96).then(function (src) { if (src) listo(src); });
+    }
     function portadas(hp) {
-        if (!hp || hp.hidden || !window.StPdfViewer || !StPdfViewer.portada) return;
-        hp.querySelectorAll('[data-visa-portada]:not([data-hecha])').forEach(function (el) {
-            el.setAttribute('data-hecha', '1');
-            StPdfViewer.portada(el.getAttribute('data-visa-portada'), 96).then(function (img) {
-                if (!img) return;
-                el.style.backgroundImage = 'url("' + img + '")';
-                el.classList.add('is-lista');
-            });
-        });
+        if (!hp || hp.hidden) return;
+        var pendientes = hp.querySelectorAll('[data-dp-portada]:not([data-hecha]), [data-dp-foto]:not([data-hecha])');
+        if (!window.IntersectionObserver) { pendientes.forEach(pintar); return; }
+        if (!hp._dpVer) hp._dpVer = new IntersectionObserver(function (vistas) {
+            vistas.forEach(function (v) { if (v.isIntersecting) { hp._dpVer.unobserve(v.target); pintar(v.target); } });
+        }, { rootMargin: '200px 0px' });
+        pendientes.forEach(function (el) { hp._dpVer.observe(el); });
     }
     function vigilar(hp) {
         if (!window.MutationObserver || hp.dataset.vigilado) return;
@@ -89,7 +105,8 @@
         var lugar = document.querySelector('[data-docprev-slot="chip"]');
         if (!lugar || !url) return;
         if (boton) {
-            if (boton.getAttribute('aria-busy') === 'true') return;
+            var abierto = document.getElementById(ID);
+            if (boton.getAttribute('aria-busy') === 'true' || (abierto && abierto.getAttribute('aria-busy') === 'true')) return;
             boton.setAttribute('aria-busy', 'true');
             var g = boton.querySelector('.fa'); if (g) g.classList.add('fa-spin');
         } else { lugar.innerHTML = ''; estado(lugar, 'cargando'); }
@@ -128,9 +145,275 @@
             });
     }
 
+    // ── Buscar en reembolsos anteriores: uno o varios documentos que faltan. Se marcan (atajos, los propios o los «Falta: …» del
+    //    dictamen) y SOLO se busca al pulsar «Buscar». El servidor lee cada documento una vez (la primera búsqueda tarda; las
+    //    siguientes, no) y busca por sus palabras; la IA, solo si el auditor la pide sobre ese resultado. Cada hallazgo se
+    //    abre desde su miniatura y se puede agregar al caso ──
+    function token() { var t = document.querySelector('input[name=__RequestVerificationToken]'); return t ? t.value : ''; }
+    function aviso(lugar, texto, clase) {
+        lugar.innerHTML = '';
+        var p = document.createElement('p');
+        p.className = clase; p.setAttribute('role', 'status');
+        if (clase === 'dp-res-cargando') { var i = document.createElement('i'); i.className = 'fa fa-spinner fa-spin'; i.setAttribute('aria-hidden', 'true'); p.appendChild(i); p.appendChild(document.createTextNode(' ')); }
+        p.appendChild(document.createTextNode(texto));
+        lugar.appendChild(p);
+    }
+    function marcados(hp) {
+        return Array.prototype.map.call(hp.querySelectorAll('[data-dp-pedidos] [data-dp-q][aria-pressed="true"]'), function (b) { return b.getAttribute('data-dp-q'); });
+    }
+    function buscando(hp) { return hp.getAttribute('aria-busy') === 'true'; }
+    // «Buscar» dice cuántos van y se habilita con algo marcado o escrito; mientras busca, dice «Buscando…» y no se puede pulsar.
+    // «Limpiar» aparece cuando hay algo que limpiar: lo marcado, lo escrito o un resultado.
+    function refrescar(hp) {
+        var btn = hp.querySelector('[data-dp-buscar-btn]');
+        var limpiar = hp.querySelector('[data-dp-limpiar]');
+        var input = hp.querySelector('.dp-buscar-q');
+        var ocupado = buscando(hp);
+        var n = marcados(hp).length;
+        var escrito = !!(input && input.value.trim());
+        if (btn) {
+            btn.disabled = ocupado || (n === 0 && !escrito);
+            var ico = btn.querySelector('.fa'); if (ico) ico.className = 'fa ' + (ocupado ? 'fa-spinner fa-spin' : 'fa-search');
+            btn.lastChild.textContent = ocupado ? ' Buscando…' : n > 1 ? ' Buscar ' + n : ' Buscar';
+        }
+        if (limpiar) limpiar.hidden = ocupado || (n === 0 && !escrito && !hp.querySelector('[data-dp-resultados] > *'));
+    }
+    // Mientras busca no se toca nada de la búsqueda (los atajos, el campo, «Agregar», «Buscar con IA», ↻): así no se busca dos veces
+    // ni se cambia lo que se está buscando.
+    function bloquear(hp, si) {
+        if (si) hp.setAttribute('aria-busy', 'true'); else hp.removeAttribute('aria-busy');
+        var sec = hp.querySelector('.dp-buscar'); if (sec) sec.classList.toggle('is-buscando', si);
+        hp.querySelectorAll('[data-dp-pedidos] [data-dp-q], .dp-buscar-q, [data-dp-mas], [data-dp-ia], [data-docprev-reconsultar]').forEach(function (el) { el.disabled = si; });
+        refrescar(hp);
+    }
+    // Un pedido propio (lo que escribió el auditor o un «Falta: …» del dictamen): un atajo más, marcado, que se quita al desmarcarlo.
+    function agregarPropio(hp, texto) {
+        texto = (texto || '').trim();
+        var lista = hp.querySelector('[data-dp-pedidos]');
+        if (!texto || !lista) return;
+        var ya = Array.prototype.filter.call(lista.querySelectorAll('[data-dp-q]'), function (b) { return b.getAttribute('data-dp-q').toLowerCase() === texto.toLowerCase(); })[0];
+        if (ya) { ya.setAttribute('aria-pressed', 'true'); refrescar(hp); return; }
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'is-propio'; b.setAttribute('data-dp-q', texto); b.setAttribute('aria-pressed', 'true');
+        b.title = 'Quitar de la búsqueda';
+        b.appendChild(document.createTextNode(texto.length > 70 ? texto.slice(0, 70) + '…' : texto));
+        var x = document.createElement('i'); x.className = 'fa fa-times'; x.setAttribute('aria-hidden', 'true');
+        b.appendChild(document.createTextNode(' ')); b.appendChild(x);
+        lista.appendChild(b);
+        refrescar(hp);
+    }
+
+    // El avance: qué se busca, en qué va y cuánto lleva, con «Cancelar». El servidor no avisa cuántos documentos lleva leídos:
+    // lo que se ve es la etapa y el tiempo, no un porcentaje inventado.
+    function progreso(res, pedidos, conIa, cancelar) {
+        res.innerHTML = '';
+        var caja = document.createElement('div');
+        caja.className = 'dp-progreso' + (conIa ? ' is-ia' : '');
+        var barra = document.createElement('div'); barra.className = 'dp-progreso-barra'; barra.setAttribute('aria-hidden', 'true');
+        barra.appendChild(document.createElement('span'));
+        var que = document.createElement('p'); que.className = 'dp-progreso-que';
+        var b = document.createElement('b');
+        b.textContent = (conIa ? 'Buscando con IA ' : 'Buscando ') + (pedidos.length === 1 ? '1 documento' : pedidos.length + ' documentos') + ': ';
+        que.appendChild(b); que.appendChild(document.createTextNode(pedidos.join(' · ')));
+        var paso = document.createElement('p'); paso.className = 'dp-progreso-paso'; paso.setAttribute('role', 'status');
+        var pie = document.createElement('p'); pie.className = 'dp-progreso-pie';
+        var seg = document.createElement('span'); seg.className = 'dp-progreso-seg'; seg.setAttribute('aria-hidden', 'true');
+        var c = document.createElement('button'); c.type = 'button'; c.className = 'dp-cancelar'; c.textContent = 'Cancelar';
+        c.addEventListener('click', function () { c.disabled = true; c.textContent = 'Cancelando…'; cancelar(); });
+        pie.appendChild(seg); pie.appendChild(c);
+        caja.appendChild(barra); caja.appendChild(que); caja.appendChild(paso); caja.appendChild(pie);
+        res.appendChild(caja);
+        var etapas = conIa
+            ? ['La IA está leyendo los documentos de sus sobres…', 'La IA está decidiendo cuál sirve para cada documento que buscas…']
+            : ['Leyendo los documentos de sus sobres…', 'La primera vez tarda hasta un minuto: cada documento se lee una sola vez y queda guardado para las siguientes búsquedas.'];
+        var t0 = Date.now(), etapa = -1;
+        function tic() {
+            var s = Math.floor((Date.now() - t0) / 1000);
+            seg.textContent = s + ' s';
+            var e = s < 6 ? 0 : 1;
+            if (e !== etapa) { etapa = e; paso.textContent = etapas[e]; }
+        }
+        tic();
+        var id = setInterval(tic, 1000);
+        return { parar: function () { clearInterval(id); } };
+    }
+
+    // Pasa el resultado en pantalla a «Búsquedas guardadas» (cerrado, el más nuevo arriba): limpiar o volver a buscar no lo pierde.
+    // En la base ya quedó al buscar; si no se pudo guardar (la app local no escribe), se ve aquí hasta que se cierre la ficha.
+    function archivar(hp) {
+        var res = hp.querySelector('[data-dp-resultados]');
+        if (!res) return;
+        var r = res.querySelector('[data-dp-res]');
+        var caja = hp.querySelector('[data-dp-guardadas]');
+        var lista = hp.querySelector('[data-dp-guardadas-lista]');
+        if (r && caja && lista) {
+            var d = document.createElement('details'); d.className = 'dp-guardada';
+            var s = document.createElement('summary');
+            var f = document.createElement('b'); f.textContent = r.getAttribute('data-dp-fecha') || '';
+            s.appendChild(f); s.appendChild(document.createTextNode(' · ' + (r.getAttribute('data-dp-resumen') || '')));
+            if (r.getAttribute('data-dp-guardada') !== '1') {
+                var no = document.createElement('span'); no.className = 'dp-guardada-no'; no.textContent = ' · no se guardó en el caso';
+                s.appendChild(no);
+            }
+            d.appendChild(s);
+            ['data-dp-res', 'data-dp-guardada', 'data-dp-fecha', 'data-dp-resumen'].forEach(function (a) { r.removeAttribute(a); });
+            r.querySelectorAll('.dp-ia, .dp-res-guardada').forEach(function (x) { x.remove(); });
+            d.appendChild(r);
+            lista.insertBefore(d, lista.firstChild);
+            var n = caja.querySelector('[data-dp-guardadas-n]'); if (n) n.textContent = String(lista.querySelectorAll('.dp-guardada').length);
+            caja.hidden = false;
+        }
+        res.innerHTML = '';
+    }
+    // «Limpiar»: la búsqueda vuelve a como al abrir (nada marcado, sin lo escrito ni los propios) y el resultado pasa a «Búsquedas guardadas».
+    function limpiar(hp) {
+        if (buscando(hp)) return;
+        archivar(hp);
+        hp.querySelectorAll('[data-dp-pedidos] [data-dp-q]').forEach(function (b) { if (b.classList.contains('is-propio')) b.remove(); else b.setAttribute('aria-pressed', 'false'); });
+        var input = hp.querySelector('.dp-buscar-q'); if (input) input.value = '';
+        hp._ultimos = null;
+        refrescar(hp);
+        var primero = hp.querySelector('[data-dp-pedidos] [data-dp-q]'); if (primero) primero.focus();
+    }
+
+    // conIa: repetir con la IA la última búsqueda (por palabras), los mismos pedidos. Si ya hay una en curso, no hace nada.
+    function buscar(hp, conIa) {
+        if (buscando(hp)) return;
+        var res = hp.querySelector('[data-dp-resultados]');
+        var input = hp.querySelector('.dp-buscar-q');
+        if (!conIa && input && input.value.trim()) { agregarPropio(hp, input.value); input.value = ''; }
+        var pedidos = conIa ? (hp._ultimos || []) : marcados(hp);
+        if (!res || pedidos.length === 0) return;
+        hp._ultimos = pedidos;
+        archivar(hp);
+        bloquear(hp, true);
+        var ctl = window.AbortController ? new AbortController() : null;
+        var cancelado = false;
+        var avance = progreso(res, pedidos, conIa, function () { cancelado = true; if (ctl) ctl.abort(); });
+        var reloj = ctl ? setTimeout(function () { ctl.abort(); }, 120000) : null;
+        fetch(hp.getAttribute('data-docprev-buscar-url'), {
+            method: 'POST', credentials: 'same-origin', signal: ctl ? ctl.signal : undefined,
+            headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': token(), 'X-Requested-With': 'XMLHttpRequest' },
+            body: JSON.stringify({ caseCode: hp.getAttribute('data-docprev-case'), pedidos: pedidos, conIa: !!conIa })
+        }).then(function (r) {
+            if (r.redirected) throw 'sesion';
+            if (r.status === 204) return '';
+            if (r.status !== 200) throw 'fallo';
+            return r.text();
+        }).then(function (html) {
+            avance.parar();
+            if (!html) { aviso(res, 'No hay sobres anteriores con documentos.', 'dp-res-nada'); return; }
+            res.innerHTML = html;
+            portadas(hp);
+        }).catch(function (e) {
+            avance.parar();
+            aviso(res, cancelado ? 'Búsqueda cancelada.'
+                     : e === 'sesion' ? 'Tu sesión venció: recarga la página.'
+                     : 'No se pudo buscar: vuelve a intentar (lo ya leído queda guardado).', 'dp-res-nada');
+        }).finally(function () {
+            if (reloj) clearTimeout(reloj);
+            bloquear(hp, false);
+        });
+    }
+
+    // «Agregar al caso»: trae el documento a los del caso (con su OCR). Al terminar, el botón dice que ya está.
+    function agregar(hp, boton) {
+        if (boton.getAttribute('aria-busy') === 'true') return;
+        boton.setAttribute('aria-busy', 'true');
+        var txt = boton.lastChild; var antes = txt.textContent; txt.textContent = ' Agregando…';
+        fetch(hp.getAttribute('data-docprev-agregar-url'), {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': token(), 'X-Requested-With': 'XMLHttpRequest' },
+            body: JSON.stringify({ caseCode: hp.getAttribute('data-docprev-case'), sobre: boton.getAttribute('data-sobre'), n: parseInt(boton.getAttribute('data-n'), 10) })
+        }).then(function (r) { if (r.redirected) throw 'sesion'; return r.json(); })
+          .then(function (j) {
+              var nota = document.createElement('span');
+              nota.className = j.ok ? 'dp-hit-agregado' : 'dp-hit-error';
+              nota.textContent = j.ok ? (j.mensaje || 'Agregado al caso.') : (j.error || 'No se pudo agregar.');
+              if (j.ok) boton.replaceWith(nota);
+              else { txt.textContent = antes; boton.removeAttribute('aria-busy'); (boton.parentNode.querySelector('.dp-hit-error') || boton.parentNode.appendChild(nota)).textContent = nota.textContent; }
+          }).catch(function (e) {
+              txt.textContent = antes; boton.removeAttribute('aria-busy');
+              var n = boton.parentNode.querySelector('.dp-hit-error') || boton.parentNode.appendChild(document.createElement('span'));
+              n.className = 'dp-hit-error'; n.textContent = e === 'sesion' ? 'Tu sesión venció: recarga la página.' : 'No se pudo agregar: vuelve a intentar.';
+          });
+    }
+
+    // Desde el «Falta: …» del dictamen: abre el cajón con los marcados como pedidos y busca. Si el cajón todavía no llegó, espera.
+    function nota(boton, texto) {
+        var n = boton.parentNode.querySelector('.aud-falta-nota') || document.createElement('span');
+        n.className = 'aud-falta-nota'; n.textContent = texto;
+        boton.parentNode.appendChild(n);
+    }
+    function buscarDesdeDictamen(boton, pedidos, intentos) {
+        var hp = document.getElementById(ID);
+        if (!hp) {
+            var lugar = document.querySelector('[data-docprev-slot="chip"]');
+            var cargando = lugar && lugar.querySelector('.aud-visa-estado-carga .fa-spin');
+            if (cargando && intentos < 30) { setTimeout(function () { buscarDesdeDictamen(boton, pedidos, intentos + 1); }, 1000); return; }
+            // No llegó el cajón: o no hay sobres con documentos, o no se pudieron leer (el chip lo dice, con «Reintentar»).
+            var fallo = lugar && lugar.querySelector('.aud-hist-reintentar');
+            nota(boton, fallo ? ' No se pudieron leer los sobres anteriores: usa «Reintentar» en su chip y vuelve a buscar.'
+                              : ' El paciente no tiene sobres anteriores con documentos en los últimos 12 meses.');
+            return;
+        }
+        var abrir = function () { if (hp.hidden) { var abre = document.querySelector('[data-hist-abrir="' + ID + '"]'); if (abre) abre.click(); } };
+        // Ya hay una búsqueda en curso: no se cambia lo que se está buscando.
+        if (buscando(hp)) { abrir(); nota(boton, ' Ya hay una búsqueda en curso: espera a que termine.'); return; }
+        var vieja = boton.parentNode.querySelector('.aud-falta-nota'); if (vieja) vieja.remove();
+        // Lo marcado en el dictamen reemplaza lo que hubiera marcado en el cajón.
+        hp.querySelectorAll('[data-dp-pedidos] [data-dp-q]').forEach(function (b) { if (b.classList.contains('is-propio')) b.remove(); else b.setAttribute('aria-pressed', 'false'); });
+        pedidos.forEach(function (p) { agregarPropio(hp, p); });
+        abrir();
+        var cuerpo = hp.querySelector('.hp-cuerpo'); if (cuerpo) cuerpo.scrollTop = 0;
+        buscar(hp);
+    }
+
     document.addEventListener('click', function (e) {
-        var b = e.target.closest ? e.target.closest('.hp-docprev [data-docprev-reconsultar]') : null;
-        if (b) cargar(true, b);
+        if (!e.target.closest) return;
+        var b = e.target.closest('.hp-docprev [data-docprev-reconsultar]');
+        if (b) { if (!buscando(b.closest('.hp-docprev'))) cargar(true, b); return; }
+        var hp = e.target.closest('.hp-docprev');
+        var atajo = e.target.closest('.hp-docprev [data-dp-pedidos] [data-dp-q]');
+        if (atajo) {
+            // Marcar o desmarcar: no busca. Un pedido propio desmarcado se quita.
+            if (buscando(hp)) return;
+            var si = atajo.getAttribute('aria-pressed') !== 'true';
+            if (!si && atajo.classList.contains('is-propio')) atajo.remove(); else atajo.setAttribute('aria-pressed', si ? 'true' : 'false');
+            refrescar(hp); return;
+        }
+        if (e.target.closest('.hp-docprev [data-dp-mas]')) {
+            var input = hp.querySelector('.dp-buscar-q');
+            if (input && !buscando(hp)) { agregarPropio(hp, input.value); input.value = ''; input.focus(); }
+            return;
+        }
+        if (e.target.closest('.hp-docprev [data-dp-limpiar]')) { limpiar(hp); return; }
+        var ag = e.target.closest('.hp-docprev [data-dp-agregar]');
+        if (ag) { agregar(hp, ag); return; }
+        if (e.target.closest('.hp-docprev [data-dp-ia]')) { buscar(hp, true); return; }
+        var faltas = e.target.closest('[data-dp-buscar-faltas]');
+        if (faltas) {
+            var caja = faltas.closest('[data-dp-faltas]');
+            var lista = Array.prototype.map.call(caja.querySelectorAll('[data-dp-falta]:checked'), function (c) { return c.getAttribute('data-dp-falta'); });
+            if (lista.length === 0) {
+                var n = caja.querySelector('.aud-falta-nota') || caja.appendChild(document.createElement('span'));
+                n.className = 'aud-falta-nota'; n.textContent = ' Marca al menos uno.';
+                return;
+            }
+            buscarDesdeDictamen(faltas, lista, 0);
+        }
+    });
+    // «Buscar» (o Enter en el campo): solo aquí se busca.
+    document.addEventListener('submit', function (e) {
+        var f = e.target.closest ? e.target.closest('.hp-docprev [data-dp-form]') : null;
+        if (!f) return;
+        e.preventDefault();
+        buscar(f.closest('.hp-docprev'));
+    });
+    // Escribir en el campo habilita «Buscar» (y «Limpiar») aunque no se haya marcado nada.
+    document.addEventListener('input', function (e) {
+        var i = e.target.closest ? e.target.closest('.hp-docprev .dp-buscar-q') : null;
+        if (i) refrescar(i.closest('.hp-docprev'));
     });
 
     document.addEventListener('DOMContentLoaded', function () {

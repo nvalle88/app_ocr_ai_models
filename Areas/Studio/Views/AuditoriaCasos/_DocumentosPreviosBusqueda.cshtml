@@ -1,0 +1,93 @@
+@using System.Globalization
+@using app_ocr_ai_models.Services
+@using app_ocr_ai_models.Services.Sobres
+@model BusquedaPrevia
+@{
+    // El resultado de «Buscar en reembolsos anteriores»: un bloque por cada documento que se buscó, con los que lo cumplen
+    // («coincide») o pueden servir y por qué (el renglón del documento, si fue por palabras; lo que dijo la IA, si se le pidió). Si
+    // no hay, se dice que no está: es la base para pedírselo al cliente. Cada documento se abre en el visor con un clic en su
+    // miniatura, dice su sobre, su fecha y su ticket de Zendesk, y se puede agregar al caso. Si fue por palabras, debajo se
+    // ofrece «Buscar con IA». La misma vista pinta las búsquedas guardadas del caso («soloVer»: sin «Buscar con IA»).
+    var b = Model;
+    var soloVer = ViewData["soloVer"] is true;
+    // Recién hecha: si quedó guardada en el caso (nota «BusquedasSoportesPrevios»); null en las guardadas.
+    var guardada = soloVer ? null : ViewData["guardada"] as bool?;
+    var ahora = DateTime.UtcNow.AddHours(-5);
+    // Quién buscó, sin el dominio ni la arroba: la recién hecha la pasa a «Búsquedas guardadas» con el mismo renglón que el servidor.
+    var quien = (User.Identity?.Name ?? "").Split('\\').Last().Split('@')[0];
+    var buscados = string.Join(" · ", b.Pedidos.Select(x => x.Texto));
+    if (buscados.Length > 90) buscados = buscados[..90].TrimEnd() + "…";
+    var resumen = $"{(quien.Length > 0 ? quien + " · " : "")}{(b.ConIa ? "con IA" : "por palabras")} · «{buscados}» · {b.Pedidos.Count(x => x.Hallazgos.Count > 0)} de {b.Pedidos.Count} con algo";
+    var caseCode = ViewData["caseCode"];
+    var yaEnElCaso = ViewData["yaEnElCaso"] as HashSet<string> ?? new HashSet<string>();
+    var tickets = ViewData["tickets"] as Dictionary<string, (long Ticket, string Url)> ?? new();
+    string F(DateTime f) => f.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+    string Hace(int dias) => dias < 45 ? $"hace {dias} días" : $"hace {Math.Round(dias / 30.4)} meses";
+    var conAlgo = b.Pedidos.Count(p => p.Hallazgos.Count > 0);
+}
+@* Recién hecha: lo que aud-docprevios.js necesita para pasarla a «Búsquedas guardadas» al limpiar (Razor omite los null). *@
+<div class="dp-res" data-dp-res="@(soloVer ? null : "1")" data-dp-guardada="@(soloVer ? null : guardada == true ? "1" : "0")"
+     data-dp-fecha="@(soloVer ? null : ahora.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture))" data-dp-resumen="@(soloVer ? null : resumen)">
+    <p class="dp-res-cab">
+        <span>Revisé @b.Revisados documento@(b.Revisados == 1 ? "" : "s") de @b.Sobres sobre@(b.Sobres == 1 ? "" : "s")@(b.SinTexto > 0 ? $" · {b.SinTexto} no se pudieron leer" : "")@(b.Pendientes > 0 ? $" · {b.Pendientes} más viejos sin revisar" : "")
+        · <b>@conAlgo de @b.Pedidos.Count con algo</b></span>
+        <span class="dp-modo@(b.ConIa ? " is-ia" : "")">@(b.ConIa ? "con IA" : "por palabras")</span>
+    </p>
+    @if (b.AvisoIa != null) { <p class="dp-res-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> @b.AvisoIa</p> }
+    @if (guardada == true) { <p class="dp-res-guardada"><i class="fa fa-check" aria-hidden="true"></i> Guardada en el caso: al limpiar la pantalla, queda en «Búsquedas guardadas».</p> }
+    else if (guardada == false) { <p class="dp-res-guardada is-no"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> No se guardó en el caso (falló la base). Si cierras la ficha, esta búsqueda se pierde.</p> }
+    @for (var i = 0; i < b.Pedidos.Count; i++)
+    {
+        var p = b.Pedidos[i];
+        var hay = p.Hallazgos.Any(h => h.Coincide);
+        <section class="dp-pedido@(hay ? " is-hay" : p.Hallazgos.Count > 0 ? " is-parcial" : " is-nada")">
+            <h5><span class="dp-pedido-n">@(i + 1)</span> @p.Texto</h5>
+            @if (p.Hallazgos.Count == 0)
+            {
+                <p class="dp-res-nada"><i class="fa fa-times-circle" aria-hidden="true"></i> No está en sus reembolsos de los últimos @DocumentosPreviosService.MesesBusqueda meses@(b.SinTexto > 0 ? " (entre los que se pudieron leer)" : "")@(b.ConIa ? "" : " por sus palabras"). @(b.ConIa ? "Se le puede pedir al cliente." : "")</p>
+            }
+            @foreach (var h in p.Hallazgos)
+            {
+                var url = Url.Action("SoportePrevio", "AuditoriaCasos", new { area = "Studio", caseCode, sobre = h.Sobre.NumeroSobre, n = h.Soporte.Posicion })!;
+                var ext = h.Soporte.Extension.Length > 0 ? h.Soporte.Extension : "pdf";
+                var archivo = (h.Soporte.Nombre ?? $"{h.Sobre.NumeroSobre}-{h.Soporte.Posicion}") + "." + ext;
+                <div class="dp-hit@(h.Coincide ? " is-coincide" : "")">
+                    @* La miniatura abre el documento en el visor del caso. *@
+                    <button type="button" class="dp-hit-abrir js-verfuente" data-url="@url" data-nombre="@archivo" title="Abrir @(h.Soporte.Nombre ?? "el documento") en el visor">
+                        @if (h.Soporte.EsPdf) { <span class="vs-portada" data-dp-portada="@url"><i class="fa fa-file-pdf-o" aria-hidden="true"></i></span> }
+                        else if (h.Soporte.EsFoto) { <span class="vs-portada" data-dp-foto="@url"><i class="fa fa-file-image-o" aria-hidden="true"></i></span> }
+                        else { <span class="vs-portada"><i class="fa fa-file-o" aria-hidden="true"></i></span> }
+                        <small>abrir</small>
+                    </button>
+                    <div class="dp-hit-txt">
+                        <span><b>@h.Tipo</b> <span class="dp-hit-tag@(h.Coincide ? " is-coincide" : "")">@(h.Coincide ? "coincide" : "puede servir")</span>@if (h.Sobre.Grupo == "mismo") { <span class="dp-hit-tag is-mismo">mismo diagnóstico</span> }</span>
+                        @if (h.Porque != null) { <q>@h.Porque</q> }
+                        <span class="dp-hit-meta">
+                            <b>@h.Sobre.NumeroSobre</b>
+                            <span>enviado el @F(h.Sobre.Enviado) · @(h.Sobre.Vigente ? "vigente" : Hace(h.Sobre.Dias))</span>
+                            @if (tickets.TryGetValue(h.Sobre.NumeroSobre, out var tk)) { @EnlacesSistemas.Boton(EnlacesSistemas.TicketZendesk(tk.Url, tk.Ticket, $"sobre {h.Sobre.NumeroSobre}")) }
+                        </span>
+                        @if (h.Soporte.Nombre != null) { <small class="dp-hit-mf">@h.Soporte.Nombre</small> }
+                    </div>
+                    <div class="dp-hit-acciones">
+                        @if (yaEnElCaso.Contains(archivo))
+                        {
+                            <span class="dp-hit-agregado"><i class="fa fa-check" aria-hidden="true"></i> Ya está en el caso</span>
+                        }
+                        else
+                        {
+                            <button type="button" class="dp-hit-agregar" data-dp-agregar data-sobre="@h.Sobre.NumeroSobre" data-n="@h.Soporte.Posicion"><i class="fa fa-plus" aria-hidden="true"></i> Agregar al caso</button>
+                        }
+                    </div>
+                </div>
+            }
+        </section>
+    }
+    @if (!soloVer && !b.ConIa && b.Revisados > b.SinTexto)
+    {
+        <div class="dp-ia">
+            <span>¿No convence? La IA lee los documentos y dice cuál es cada uno y por qué.</span>
+            <button type="button" class="dp-ia-btn" data-dp-ia><i class="fa fa-magic" aria-hidden="true"></i> Buscar con IA</button>
+        </div>
+    }
+</div>

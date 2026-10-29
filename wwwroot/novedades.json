@@ -226,6 +226,31 @@
   },
   "novedades": [
     {
+      "id": "caso-documentos-de-sobres-anteriores-2026-10-29",
+      "fecha": "2026-10-29",
+      "titulo": "Caso: los documentos que el paciente ya envió, y buscar ahí el que falta",
+      "resumen": "Un chip nuevo en la ficha, «Sobres anteriores», abre los documentos que el paciente envió en sus reembolsos de los últimos 12 meses (sin las facturas), agrupados por diagnóstico: el mismo del caso, uno relacionado y los demás. Cada uno con su miniatura, su sobre, su fecha y su ticket de Zendesk. Si falta un documento, se busca ahí por sus palabras (o con IA, si se pide), se agrega al caso con un clic y la búsqueda queda guardada en el caso.",
+      "pantalla": "/Studio/AuditoriaCasos/Caso",
+      "ir": null,
+      "irTexto": "Se muestra en el próximo caso que abras.",
+      "requiere": "[data-docprev-slot]",
+      "requiereTexto": "Este caso no tiene al paciente identificado.",
+      "pasos": [
+        {
+          "el": "[data-docprev-slot=\"chip\"] .aud-visa-chip",
+          "esperar": 10000,
+          "titulo": "Lo que ya envió antes",
+          "texto": "El chip dice cuántos documentos envió el paciente en sus reembolsos de los últimos 12 meses y cuántos son del mismo diagnóstico. En el cajón van agrupados: mismo diagnóstico, relacionado y los demás. Un clic en la miniatura abre el documento; el ticket abre la conversación en Zendesk."
+        },
+        {
+          "el": "[data-dp-buscar-faltas]",
+          "esperar": 3000,
+          "titulo": "¿Falta un documento? Búscalo ahí",
+          "texto": "Marca lo que pide el dictamen y pulsa «Buscar los marcados en reembolsos anteriores», o márcalo en el cajón y pulsa «Buscar». Busca por las palabras de cada documento; si no convence, «Buscar con IA». Lo que sirva se agrega al caso con un clic, y cada búsqueda queda guardada en el caso: «Limpiar» la quita de la pantalla, no de la base."
+        }
+      ]
+    },
+    {
       "id": "caso-visacion-del-caso-y-otros-contratos-2026-10-28",
       "fecha": "2026-10-28",
       "titulo": "Caso: la declaración del contrato del caso, arriba, y las de otros contratos, debajo",

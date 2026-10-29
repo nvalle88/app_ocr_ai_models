@@ -460,7 +460,7 @@
                     @if (!f.PacientePorIdentificar && f.PacienteEsBeneficiario != false)
                     {
                         <div class="aud-visa-slot" data-visa-slot="chip"></div>
-                        @* Los soportes que el paciente ya envió en sus sobres de los últimos 90 días (broker + M-Files): aud-docprevios.js. *@
+                        @* Los soportes que el paciente ya envió en sus sobres de los últimos 12 meses (broker + M-Files): aud-docprevios.js. *@
                         if (docPrevios) { <div class="aud-visa-slot" data-docprev-slot="chip"></div> }
                     }
                     <div class="aud-prest-slot" data-prest-slot="chip"></div>
@@ -616,7 +616,32 @@
                         <div><label>Diagnóstico</label><span>@(d.DatosCaso.Diagnostico ?? "—")</span></div>
                         <div><label>Procedimiento</label><span>@(d.DatosCaso.Procedimiento ?? "—")</span></div>
                     </div>
-                    @if (d.DatosCaso.InformacionFaltante.Any())
+                    @if (d.DatosCaso.InformacionFaltante.Any() && docPrevios)
+                    {
+                        @* Los documentos que faltan (historia clínica, receta, orden, informe…) se marcan y se buscan juntos en los sobres
+                           anteriores, solo al pulsar el botón. Las aclaraciones y verificaciones no llevan casilla. *@
+                        var docsQueFaltan = d.DatosCaso.InformacionFaltante.Count(app_ocr_ai_models.Services.Sobres.DocumentosPreviosService.PideDocumento);
+                        <div class="aud-falta is-lista" data-dp-faltas><i class="fa fa-exclamation-circle"></i> Falta:
+                            <ul>
+                                @foreach (var falta in d.DatosCaso.InformacionFaltante)
+                                {
+                                    if (app_ocr_ai_models.Services.Sobres.DocumentosPreviosService.PideDocumento(falta))
+                                    {
+                                        <li><label class="aud-falta-marca"><input type="checkbox" checked data-dp-falta="@falta" /> @falta</label></li>
+                                    }
+                                    else
+                                    {
+                                        <li>@falta</li>
+                                    }
+                                }
+                            </ul>
+                            @if (docsQueFaltan > 0)
+                            {
+                                <button type="button" class="aud-falta-buscar" data-dp-buscar-faltas><i class="fa fa-search" aria-hidden="true"></i> Buscar los marcados en reembolsos anteriores</button>
+                            }
+                        </div>
+                    }
+                    else if (d.DatosCaso.InformacionFaltante.Any())
                     {
                         <div class="aud-falta"><i class="fa fa-exclamation-circle"></i> Falta: @string.Join(" · ", d.DatosCaso.InformacionFaltante)</div>
                     }
