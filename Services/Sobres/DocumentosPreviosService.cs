@@ -98,6 +98,8 @@ public sealed class LecturaPrevia
     public int SinTexto { get; init; }
     /// <summary>Documentos que no se revisaron (más de <see cref="DocumentosPreviosService.MaxDocumentosBusqueda"/>).</summary>
     public int Pendientes { get; init; }
+    /// <summary>El nombre de cada diagnóstico de los sobres (catálogo de Armonix): una búsqueda por diagnóstico también los mira.</summary>
+    public Dictionary<string, string> NombresDx { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>Un documento de un sobre anterior que puede ser el que falta.</summary>
@@ -516,12 +518,72 @@ public sealed class DocumentosPreviosService
         "actualizado", "firmado", "sellado", "especialista", "tratante", "indique", "diagnostico", "principal", "evolucion", "solicitado",
         "solicitud", "constancia", "nota", "solo", "consta", "epicrisis", "ingreso", "criterio", "manejo", "ambulatorio", "prescripcion",
         "donde", "desde", "hasta", "sobre", "segun", "falta", "examen", "examenes", "estudio", "certificado", "paciente", "atencion",
+        "fecha", "favor", "ultimo", "ultima", "anterior", "anteriores", "reembolso", "reembolsos",
     };
 
-    /// <summary>Las palabras clave de una búsqueda (especialidad, examen, medicamento…), sin acentos y en minúsculas.</summary>
-    public static List<string> PalabrasClave(string consulta) =>
-        Regex.Split(SinAcentos(consulta), @"[^a-z]+", RegexOptions.None, TimeSpan.FromSeconds(1))
-             .Where(w => w.Length >= 5 && !Relleno.Contains(w)).Distinct().Take(8).ToList();
+    // Palabras cortas (3 y 4 letras) que no dicen nada: el resto de las cortas sí cuentan (siglas como HTA, IVU, EPOC; «asma»).
+    private static readonly HashSet<string> Cortas = new(StringComparer.Ordinal)
+    {
+        "que", "del", "los", "las", "por", "con", "una", "uno", "unos", "unas", "sus", "les", "mas", "sin", "son", "fue", "hay", "ser",
+        "ver", "dar", "dia", "dias", "mes", "ano", "anos", "para", "como", "esta", "este", "esto", "esos", "esas", "pero", "cada", "todo",
+        "toda", "otro", "otra", "algo", "bien", "caso", "hoja", "base", "tipo", "dato", "cual", "sea", "debe", "solo", "nota", "dra",
+        "med", "doc", "foto", "pdf", "cie", "cod", "num", "nro", "vez", "tras", "ante", "bajo", "hace", "han", "muy", "tan", "dos",
+        "tres", "seis", "ocho", "diez", "mil", "pide", "haya", "sido", "ella", "alta", "dela", "alas",
+    };
+    // Un código CIE-10 de la búsqueda, ya sin punto y en minúsculas («M54.2» → «m542»).
+    private static readonly Regex ClaveCie = new(@"^[a-z]\d{2}[0-9x]{0,2}$", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+
+    /// <summary>
+    /// Las palabras clave de una búsqueda, sin acentos y en minúsculas, en este orden: sus números de 4 cifras o más (el de una receta,
+    /// una orden o una factura: «0038380», sin los ceros de adelante), sus códigos CIE-10 («M54», «M54.2»), sus palabras
+    /// (especialidad, examen, medicamento…) y sus siglas o palabras cortas («HTA», «DM2», «asma»).
+    /// </summary>
+    public static List<string> PalabrasClave(string consulta)
+    {
+        var cie = Cie10.Matches(SinAcentos(consulta).ToUpperInvariant()).ToList();
+        var plano = SinAcentos(Cie10.Replace(consulta.ToUpperInvariant(), " "));
+        var fichas = Regex.Matches(plano, @"[a-z0-9]+", RegexOptions.None, TimeSpan.FromSeconds(1)).Select(m => m.Value).ToList();
+        var numeros = fichas.Where(f => f.Length >= 4 && f.All(char.IsDigit)).Select(f => f.TrimStart('0')).Where(n => n.Length >= 3);
+        var codigos = cie.Select(m => (m.Groups[1].Value + m.Groups[2].Value).ToLowerInvariant());
+        var palabras = fichas.Where(f => f.Length >= 5 && f.All(char.IsLetter) && !Relleno.Contains(f));
+        var cortas = fichas.Where(f => char.IsLetter(f[0]) && !f.All(char.IsDigit) && f.Length >= 3 && (f.Length <= 4 || f.Any(char.IsDigit)) && !Cortas.Contains(f));
+        return numeros.Concat(codigos).Concat(palabras).Concat(cortas).Distinct().Take(8).ToList();
+    }
+
+    /// <summary>
+    /// ¿Está la palabra clave en el texto (sin acentos)?
+    /// · Un número, entero y sin los ceros de adelante: «38380» encuentra «N°0038380», no «1003838012».
+    /// · Un código CIE-10, como código: «m54» encuentra «M54», «M542» y «M54.2»; «m542», solo el suyo.
+    /// · Una palabra, por su raíz (sus 5 primeras letras): «cervical» encuentra «cervicalgia».
+    /// · Una sigla o palabra corta, entera: «asma» no encuentra «plasma»; «hta», no «htal».
+    /// </summary>
+    public static bool Aparece(string plano, string clave)
+    {
+        if (clave.All(char.IsDigit))
+            return Regex.Matches(plano, @"\d+", RegexOptions.None, TimeSpan.FromSeconds(1)).Any(m => m.Value.TrimStart('0') == clave);
+        if (ClaveCie.IsMatch(clave))
+            return Cie10.Matches(plano.ToUpperInvariant()).Any(m => (m.Groups[1].Value + m.Groups[2].Value).StartsWith(clave, StringComparison.OrdinalIgnoreCase));
+        if (clave.Length >= 5 && clave.All(char.IsLetter))
+            return plano.Contains(clave[..5], StringComparison.Ordinal);
+        return Regex.IsMatch(plano, $@"\b{Regex.Escape(clave)}\b", RegexOptions.None, TimeSpan.FromSeconds(1));
+    }
+
+    /// <summary>
+    /// El diagnóstico del sobre, para buscar también ahí: sus códigos con su nombre del catálogo y lo que escribió el cliente. Así
+    /// «M54» o «cervicalgia» encuentran los documentos de un sobre por cervicalgia aunque el documento no lo escriba.
+    /// </summary>
+    private static string DxDelSobre(LecturaPrevia l, SobrePrevio s) =>
+        SinAcentos(string.Join(" ", s.Diagnosticos.Select(c => c + " " + l.NombresDx.GetValueOrDefault(c, ""))) + " " + s.DiagnosticoCliente);
+
+    /// <summary>Por qué salió un documento solo por su sobre: el diagnóstico buscado («Sobre por cervicalgia (M542)») o, si salió
+    /// por lo que escribió el cliente, eso.</summary>
+    private static string PorSuSobre(LecturaPrevia l, SobrePrevio s, List<string> claves)
+    {
+        string Nombre(string c) => l.NombresDx.TryGetValue(c, out var n) && n.Length > 0 ? $"{Oracion(n)} ({c})" : c;
+        var buscados = s.Diagnosticos.Where(c => claves.Any(k => Aparece(SinAcentos(c + " " + l.NombresDx.GetValueOrDefault(c, "")), k))).ToList();
+        return buscados.Count > 0 ? "Sobre por " + string.Join(", ", buscados.Take(3).Select(Nombre))
+             : $"El cliente escribió: «{Recortar(Limpio(s.DiagnosticoCliente ?? ""), 140)}»";
+    }
 
     /// <summary>
     /// Lee los soportes de los sobres anteriores para una búsqueda: hasta <see cref="MaxDocumentosBusqueda"/> (los grupos más
@@ -552,22 +614,26 @@ public sealed class DocumentosPreviosService
         return new LecturaPrevia
         {
             Candidatos = candidatos, Revisados = revisar.Count, Sobres = revisar.Select(x => x.Sobre.NumeroSobre).Distinct().Count(),
-            SinTexto = revisar.Count - candidatos.Count, Pendientes = todos.Count - revisar.Count,
+            SinTexto = revisar.Count - candidatos.Count, Pendientes = todos.Count - revisar.Count, NombresDx = d.NombresDx,
         };
     }
 
-    /// <summary>Qué tan cerca está un documento leído de un pedido, por reglas: su tipo, las palabras del pedido en su texto y su
-    /// sobre (mismo diagnóstico, vigente). Útil: del tipo pedido, o (si el pedido no nombra tipo) con alguna de sus palabras.</summary>
-    private static (int Puntos, bool Util, bool Coincide, List<string> Aciertos) Puntaje(CandidatoPrevio c, List<string> tipos, List<string> claves)
+    /// <summary>Qué tan cerca está un documento leído de un pedido, por reglas: su tipo, las palabras del pedido en su texto (2 puntos
+    /// cada una) o solo en el diagnóstico de su sobre (1) y su sobre (mismo diagnóstico, vigente). Útil: del tipo pedido, o (si el
+    /// pedido no nombra tipo) con alguna de sus palabras.</summary>
+    private static (int Puntos, bool Util, bool Coincide, List<string> EnTexto, bool PorSobre) Puntaje(LecturaPrevia l, CandidatoPrevio c, List<string> tipos, List<string> claves)
     {
         var plano = SinAcentos(c.Texto);
-        var aciertos = claves.Where(k => plano.Contains(k[..Math.Min(5, k.Length)], StringComparison.Ordinal)).ToList();
+        var enTexto = claves.Where(k => Aparece(plano, k)).ToList();
+        var dx = claves.Count > enTexto.Count ? DxDelSobre(l, c.Sobre) : "";
+        var enSobre = claves.Except(enTexto).Count(k => Aparece(dx, k));
+        var aciertos = enTexto.Count + enSobre;
         var delTipo = tipos.Contains(c.Tipo);
         var mencionaTipo = !delTipo && tipos.Any(t => TiposDocumento.First(x => x.Tipo == t).Patron.IsMatch(c.Texto));
-        var puntos = (delTipo ? 4 : mencionaTipo ? 1 : 0) + 2 * aciertos.Count
+        var puntos = (delTipo ? 4 : mencionaTipo ? 1 : 0) + 2 * enTexto.Count + enSobre
                      + (c.Sobre.Grupo == "mismo" ? 2 : c.Sobre.Grupo == "relacionado" ? 1 : 0) + (c.Sobre.Vigente ? 1 : 0);
-        var util = tipos.Count == 0 ? aciertos.Count > 0 : delTipo || (mencionaTipo && aciertos.Count > 0);
-        return (puntos, util, (tipos.Count == 0 || delTipo) && (claves.Count == 0 || aciertos.Count > 0), aciertos);
+        var util = tipos.Count == 0 ? aciertos > 0 : delTipo || (mencionaTipo && aciertos > 0);
+        return (puntos, util, (tipos.Count == 0 || delTipo) && (claves.Count == 0 || aciertos > 0), enTexto, enTexto.Count == 0 && enSobre > 0);
     }
 
     /// <summary>La búsqueda sin IA: por reglas sobre el texto de cada documento, para cada pedido (hasta 6 por pedido).</summary>
@@ -580,12 +646,14 @@ public sealed class DocumentosPreviosService
             return new PedidoPrevio
             {
                 Texto = p,
-                Hallazgos = l.Candidatos.Select(c => (c, r: Puntaje(c, tipos, claves))).Where(x => x.r.Util)
-                    .OrderByDescending(x => x.r.Coincide).ThenByDescending(x => x.r.Puntos).ThenByDescending(x => x.c.Sobre.Enviado).Take(6)
+                Hallazgos = l.Candidatos.Select(c => (c, r: Puntaje(l, c, tipos, claves))).Where(x => x.r.Util)
+                    // Primero los que lo cumplen y, entre ellos, los que lo dicen en su texto antes que los que solo lo tienen en su sobre.
+                    .OrderByDescending(x => x.r.Coincide).ThenBy(x => x.r.PorSobre).ThenByDescending(x => x.r.Puntos).ThenByDescending(x => x.c.Sobre.Enviado).Take(6)
                     .Select(x => new HallazgoPrevio
                     {
                         Sobre = x.c.Sobre, Soporte = x.c.Soporte, Tipo = x.c.Tipo, Puntos = x.r.Puntos, Coincide = x.r.Coincide,
-                        Porque = Extracto(x.c.Texto, x.r.Aciertos.Count > 0 ? x.r.Aciertos : null, tipos),
+                        // El renglón que lo delató; si lo que se buscó está solo en el diagnóstico de su sobre, ese diagnóstico.
+                        Porque = x.r.PorSobre ? PorSuSobre(l, x.c.Sobre, claves) : Extracto(x.c.Texto, x.r.EnTexto.Count > 0 ? x.r.EnTexto : null, tipos),
                     }).ToList(),
             };
         }).ToList(),
@@ -596,7 +664,7 @@ public sealed class DocumentosPreviosService
     public static List<CandidatoPrevio> ParaIa(LecturaPrevia l, IReadOnlyList<string> pedidos, int max = 20)
     {
         var reglas = pedidos.Select(p => (Tipos: TiposBuscados(p), Claves: PalabrasClave(p))).ToList();
-        return l.Candidatos.Select(c => (c, p: reglas.Max(r => Puntaje(c, r.Tipos, r.Claves).Puntos)))
+        return l.Candidatos.Select(c => (c, p: reglas.Max(r => Puntaje(l, c, r.Tipos, r.Claves).Puntos)))
             .OrderByDescending(x => x.p).ThenBy(x => x.c.Sobre.Grupo switch { "mismo" => 0, "relacionado" => 1, _ => 2 }).ThenByDescending(x => x.c.Sobre.Enviado)
             .Take(max).Select(x => x.c).ToList();
     }
@@ -679,7 +747,7 @@ public sealed class DocumentosPreviosService
     {
         var renglones = texto.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         string? r = null;
-        if (claves != null) r = renglones.FirstOrDefault(l => claves.Any(k => SinAcentos(l).Contains(k[..Math.Min(5, k.Length)], StringComparison.Ordinal)));
+        if (claves != null) r = renglones.FirstOrDefault(l => claves.Any(k => Aparece(SinAcentos(l), k)));
         r ??= renglones.FirstOrDefault(l => tipos.Any(t => TiposDocumento.First(x => x.Tipo == t).Patron.IsMatch(l)));
         r ??= renglones.FirstOrDefault(l => l.Length > 20);
         return r == null ? null : Recortar(Limpio(r), 180);

@@ -192,6 +192,58 @@ public class DocumentosPreviosTests
     }
 
     [Fact]
+    public void Un_numero_se_busca_entero_aunque_lleve_ceros_delante()
+    {
+        // La receta N°0038380 estaba en un sobre anterior y por palabras no salía: los números se descartaban (29-oct-2026).
+        Assert.Equal(new[] { "38380" }, DocumentosPreviosService.PalabrasClave("0038380"));
+        Assert.Equal(new[] { "38380", "gastroenterologia" }, DocumentosPreviosService.PalabrasClave("Receta N° 0038380 de gastroenterología, 20 mg"));
+        var s = new SobrePrevio { NumeroSobre = "NA-7", Enviado = new DateTime(2026, 1, 13), Grupo = "relacionado", Dias = 280 };
+        var l = new LecturaPrevia
+        {
+            Candidatos = new List<CandidatoPrevio>
+            {
+                new("D1", s, new SoportePrevio { Posicion = 1, Extension = "pdf" }, "Receta", "Dr. Pérez\nINDICACIONES\nN°0038380\nFECHA: QUITO, 19 DE DICIEMBRE 2025"),
+                new("D2", s, new SoportePrevio { Posicion = 2, Extension = "pdf" }, "Documento", "Factura 001-002-1003838012"),
+                new("D3", s, new SoportePrevio { Posicion = 3, Extension = "pdf" }, "Receta", "Rp. N° 0038381"),
+            },
+            Revisados = 3, Sobres = 1,
+        };
+        var h = DocumentosPreviosService.PorReglas(l, new[] { "0038380" }).Pedidos.Single().Hallazgos.Single();
+        Assert.Equal((1, true, "N°0038380"), (h.Soporte.Posicion, h.Coincide, h.Porque));
+        Assert.Equal(1, DocumentosPreviosService.PorReglas(l, new[] { "Receta 38380" }).Pedidos[0].Hallazgos.Count(x => x.Coincide));
+    }
+
+    [Fact]
+    public void Un_diagnostico_corto_se_busca_por_su_codigo_su_sigla_y_el_diagnostico_del_sobre()
+    {
+        Assert.Equal(new[] { "m542", "hta", "asma", "dm2" }, DocumentosPreviosService.PalabrasClave("M54.2 HTA asma para la DM2"));
+        Assert.True(DocumentosPreviosService.Aparece("dx: m54.2 cervicalgia", "m54"));     // la categoría encuentra sus subcategorías
+        Assert.True(DocumentosPreviosService.Aparece("dx: m542", "m542"));
+        Assert.False(DocumentosPreviosService.Aparece("dx: m45 espondilitis", "m54"));
+        Assert.True(DocumentosPreviosService.Aparece("paciente con hta controlada", "hta"));
+        Assert.False(DocumentosPreviosService.Aparece("plasma rico en plaquetas", "asma"));   // una sigla, entera
+
+        var s1 = new SobrePrevio { NumeroSobre = "NA-8", Enviado = new DateTime(2026, 9, 23), Grupo = "mismo", Dias = 20, Diagnosticos = { "M542" } };
+        var s2 = new SobrePrevio { NumeroSobre = "NA-9", Enviado = new DateTime(2026, 6, 4), Grupo = "otro", Dias = 130, Diagnosticos = { "M45" } };
+        var l = new LecturaPrevia
+        {
+            Candidatos = new List<CandidatoPrevio>
+            {
+                new("D1", s1, new SoportePrevio { Posicion = 2 }, "Historia clínica", "HISTORIA CLINICA\nMotivo de consulta: dolor de cuello"),
+                new("D2", s2, new SoportePrevio { Posicion = 1 }, "Receta", "Rp. Diagnóstico: ESPONDILITIS ANQUILOSANTE (M45)"),
+            },
+            Revisados = 2, Sobres = 2, NombresDx = new(StringComparer.OrdinalIgnoreCase) { ["M542"] = "CERVICALGIA" },
+        };
+        // El documento no dice «M54» ni «cervicalgia», pero su sobre es por cervicalgia: sale, y dice por qué.
+        var porCodigo = DocumentosPreviosService.PorReglas(l, new[] { "M54" }).Pedidos[0].Hallazgos.Single();
+        Assert.Equal(("NA-8", "Sobre por Cervicalgia (M542)"), (porCodigo.Sobre.NumeroSobre, porCodigo.Porque));
+        Assert.Equal("NA-8", DocumentosPreviosService.PorReglas(l, new[] { "cervicalgia" }).Pedidos[0].Hallazgos.Single().Sobre.NumeroSobre);
+        // El código escrito en el documento: el renglón que lo dice.
+        var m45 = DocumentosPreviosService.PorReglas(l, new[] { "M45" }).Pedidos[0].Hallazgos.Single();
+        Assert.Equal(("NA-9", "Rp. Diagnóstico: ESPONDILITIS ANQUILOSANTE (M45)"), (m45.Sobre.NumeroSobre, m45.Porque));
+    }
+
+    [Fact]
     public void La_busqueda_se_guarda_en_la_nota_del_caso_y_vuelve_igual()
     {
         var b = DocumentosPreviosService.PorReglas(Leidos(), new[] { "Historia clínica de cervicalgia", "Orden o pedido de examen" });
