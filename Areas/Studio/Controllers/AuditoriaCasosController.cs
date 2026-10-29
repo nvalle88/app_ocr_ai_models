@@ -67,8 +67,10 @@ public sealed partial class AuditoriaCasosController : Controller
         app_ocr_ai_models.Services.Sobres.LiquidacionPdfService? liquidacionPdf = null,
         app_ocr_ai_models.Services.Afiliado.RecorridoContratosService? recorrido = null,
         app_ocr_ai_models.Services.Afiliado.DeclaracionSaludService? declaracion = null,
-        app_ocr_ai_models.Services.Afiliado.VisacionZendeskService? visacionZendesk = null)
+        app_ocr_ai_models.Services.Afiliado.VisacionZendeskService? visacionZendesk = null,
+        app_ocr_ai_models.Services.Sobres.DocumentosPreviosService? documentosPrevios = null)
     {
+        _documentosPrevios = documentosPrevios;
         _recorrido = recorrido;
         _declaracion = declaracion;
         _visacionZendesk = visacionZendesk;
@@ -109,6 +111,8 @@ public sealed partial class AuditoriaCasosController : Controller
     private readonly app_ocr_ai_models.Services.Afiliado.DeclaracionSaludService? _declaracion;
     /// <summary>El ticket de visación del contrato en Zendesk, leído (declaración en PDF, documentos, notas). Null en pruebas.</summary>
     private readonly app_ocr_ai_models.Services.Afiliado.VisacionZendeskService? _visacionZendesk;
+    /// <summary>Los soportes de los sobres anteriores del paciente (broker + M-Files). Null en pruebas.</summary>
+    private readonly app_ocr_ai_models.Services.Sobres.DocumentosPreviosService? _documentosPrevios;
 
     // ── Quién ve qué caso ───────────────────────────────────────────────────
     // Con el ingreso por usuario de Salud, cada auditor ve sus casos (los que cargó o le
@@ -925,6 +929,24 @@ public sealed partial class AuditoriaCasosController : Controller
         var r = await _vinculo.AbrirAdjuntoAsync(numeroSobre, ticket, adjunto, HttpContext.RequestAborted);
         if (r == null) return NotFound("El adjunto no corresponde a este sobre o ya no está en Zendesk.");
         return await ServirAdjuntoAsync(r.Value, HttpContext.RequestAborted);
+    }
+
+    /// <summary>Un archivo ya leído (de M-Files) con las mismas reglas que un adjunto de Zendesk; el tipo sale de su extensión.</summary>
+    private IActionResult ServirArchivo(byte[] bytes, string nombre)
+    {
+        var tipo = System.IO.Path.GetExtension(nombre).TrimStart('.').ToLowerInvariant() switch
+        {
+            "pdf" => "application/pdf", "jpg" or "jpeg" => "image/jpeg", "png" => "image/png", "gif" => "image/gif",
+            "webp" => "image/webp", "bmp" => "image/bmp", "tif" or "tiff" => "image/tiff", _ => "application/octet-stream"
+        };
+        var enLinea = TiposEnLinea.Contains(tipo);
+        var cd = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue(enLinea ? "inline" : "attachment");
+        cd.SetHttpFileName(nombre);
+        Response.Headers["Content-Disposition"] = cd.ToString();
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        if (tipo != "application/pdf") Response.Headers["Content-Security-Policy"] = "sandbox";
+        Response.Headers["Cache-Control"] = "private, max-age=1800";
+        return File(bytes, enLinea ? tipo : "application/octet-stream");
     }
 
     /// <summary>Lo que se abre en el navegador dentro de Nexus: PDF e imágenes. Lo demás se descarga.</summary>
@@ -1995,6 +2017,10 @@ public sealed partial class AuditoriaCasosController : Controller
         var ctxDeclaracion = await TextoDeclaracionAsync(caso, ct);
         if (ctxDeclaracion != null) sb.AppendLine(ctxDeclaracion).AppendLine();
 
+        // Los soportes que el paciente ya envió en sus sobres de los últimos 90 días: no se pide devolver lo que ya llegó.
+        var ctxPrevios = await TextoDocumentosPreviosAsync(caso, ct);
+        if (ctxPrevios != null) sb.AppendLine(ctxPrevios).AppendLine();
+
         // El historial del paciente (12 meses): mismo diagnóstico, lo que ya se le negó y los avisos de reglas fijas. También si el sobre es nuevo.
         await Paso(0, "Revisando las liquidaciones del paciente en Armonix");
         var ctxHistorial = await TextoHistorialAsync(caso, ct);
@@ -2284,6 +2310,8 @@ public sealed partial class AuditoriaCasosController : Controller
             if (ctxH != null) sb.AppendLine(ctxH).AppendLine();
             var ctxD = await TextoDeclaracionAsync(caso, HttpContext.RequestAborted);
             if (ctxD != null) sb.AppendLine(ctxD).AppendLine();
+            var ctxDocPrev = await TextoDocumentosPreviosAsync(caso, HttpContext.RequestAborted);
+            if (ctxDocPrev != null) sb.AppendLine(ctxDocPrev).AppendLine();
         }
 
         var dictamen = caso.Notes.Where(n => n.Title == NoteAuditoriaCasos)

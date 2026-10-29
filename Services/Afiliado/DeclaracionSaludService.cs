@@ -264,6 +264,7 @@ public sealed class DeclaracionSaludService
             var cuando = vistaPdf.Fecha is DateTime d ? " · " + F(d) : "";
             if (!vistaPdf.PacienteEncontrado) return ($"{NombreChip}: el paciente no está en la declaración{cuando}", "warn");
             var n = vistaPdf.PacienteSi;
+            if (n == 0 && vistaPdf.PacienteEnBlanco) return ($"{NombreChip}: detalle en blanco{cuando}", "muted");
             return (n == 0 ? $"{NombreChip}: no declaró nada{cuando}" : $"{NombreChip}: declaró en {n} pregunta{(n == 1 ? "" : "s")}{cuando}", "muted");
         }
         if (tablas is { TieneFormulario: true }) return Chip(tablas, paciente);
@@ -324,10 +325,12 @@ public sealed class DeclaracionSaludService
     /// El ticket de visación de Zendesk para el modelo: qué es, si se concluyó, la declaración leída del PDF (si es el
     /// formulario viejo) y lo que escribió quien visó. <paramref name="vista"/>: la declaración del PDF, ya con el paciente.
     /// </summary>
-    public static string TextoZendeskParaModelo(TicketVisacionLeido t, VistaDeclaracion? vista)
+    public static string TextoZendeskParaModelo(TicketVisacionLeido t, VistaDeclaracion? vista, string? deOtroContrato = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"- Ticket de visación de Zendesk del {F(t.Creado)} ({t.Tipo.ToLowerInvariant()}){(t.Concluida ? $"; visación concluida{(t.ConcluidaEl is DateTime c ? $" el {F(c)}" : "")}" : "")}.");
+        if (deOtroContrato != null)
+            sb.AppendLine($"- OJO: este ticket es de {deOtroContrato}, no del contrato del caso: es lo que el paciente declaró ahí, no prueba lo que declaró en este contrato (pero lo que declaró ahí sí lo sabía).");
         if (vista != null)
         {
             sb.AppendLine("- Declaración de salud firmada por el cliente (PDF del ticket):");

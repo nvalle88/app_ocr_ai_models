@@ -293,6 +293,24 @@ public sealed class ArmonixDocumentProvider : IDocumentSourceProvider
             .ToList();
     }
 
+    /// <summary>
+    /// Un archivo de M-Files por su nombre (el que da la búsqueda del sobre), sin OCR: para verlo en el visor. Null si M-Files
+    /// no lo devuelve. Quien lo llama ya comprobó que el sobre y el archivo le corresponden.
+    /// </summary>
+    public async Task<byte[]?> DescargarArchivoAsync(string nombreArchivo, CancellationToken ct = default)
+    {
+        try
+        {
+            var b64 = await DescargarDocumentoMFilesAsync(nombreArchivo, ct).ConfigureAwait(false);
+            return string.IsNullOrWhiteSpace(b64) ? null : Convert.FromBase64String(b64);
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.LogWarning(ex, "M-Files no devolvió {Archivo}.", nombreArchivo);
+            return null;
+        }
+    }
+
     // ── ImportarDocumentos — M-Files /Archivos/Descarga → OCR → DataFile ──
 
     /// <inheritdoc />

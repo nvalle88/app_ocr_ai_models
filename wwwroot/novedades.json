@@ -226,6 +226,31 @@
   },
   "novedades": [
     {
+      "id": "caso-visacion-del-caso-y-otros-contratos-2026-10-28",
+      "fecha": "2026-10-28",
+      "titulo": "Caso: la declaración del contrato del caso, arriba, y las de otros contratos, debajo",
+      "resumen": "El cajón «Formulario de visaciones» muestra arriba, en azul, la declaración del contrato del caso, o dice que ese contrato no tiene una. Debajo, en gris y por fecha de firma, las que el paciente firmó en otros contratos suyos, cada una con su contrato y cómo se relaciona con el del caso; si una dice algo que la del caso no dice, se marca. «Contratos del paciente» se abre en el Historial.",
+      "pantalla": "/Studio/AuditoriaCasos/Caso",
+      "ir": null,
+      "irTexto": "Se muestra en el próximo caso que abras.",
+      "requiere": ".aud-visa-slot",
+      "requiereTexto": "Este caso no tiene al paciente identificado.",
+      "pasos": [
+        {
+          "el": "[data-visa-slot=\"chip\"] .aud-visa-chip",
+          "esperar": 8000,
+          "titulo": "Primero, la del contrato del caso",
+          "texto": "El chip dice lo que declaró el paciente en el contrato del caso y cuántas firmó en otros contratos. En el cajón, la del caso va arriba, en azul; si ese contrato no tiene, lo dice. Debajo, en gris, las de otros contratos, con su fecha y cómo se relacionan con el del caso. «La del caso no lo dice» marca algo que declaró en otro contrato y no en este."
+        },
+        {
+          "el": ".aud-reopen-contratos",
+          "esperar": 6000,
+          "titulo": "Contratos, en el Historial",
+          "texto": "El cajón de los contratos del paciente se abre en el Historial: una línea por plan, desde que entró hasta que salió. «Cobertura» sigue en el botón de al lado."
+        }
+      ]
+    },
+    {
       "id": "caso-declaracion-y-lado-2026-10-23",
       "fecha": "2026-10-23",
       "titulo": "Caso: el formulario de visaciones del contrato y el lado de cada preexistencia",

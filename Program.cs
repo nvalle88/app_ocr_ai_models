@@ -134,6 +134,10 @@ namespace app_ocr_ai_models
             builder.Services.AddScoped<app_ocr_ai_models.Services.Afiliado.DeclaracionSaludService>();
             // El ticket de visación del contrato en Zendesk, leído para verlo en Nexus (PDF con PdfPig: sin OCR). Solo lee.
             builder.Services.AddScoped<app_ocr_ai_models.Services.Afiliado.VisacionZendeskService>();
+            // Los soportes que el paciente envió en sus sobres de los últimos 90 días (broker + M-Files, sin OCR). Solo lee. Con su
+            // interruptor: sin registrar, el controlador lo recibe null y no se muestra ni se le dice nada al modelo.
+            if (app_ocr_ai_models.Services.Sobres.DocumentosPreviosService.Habilitado(builder.Configuration))
+                builder.Services.AddScoped<app_ocr_ai_models.Services.Sobres.DocumentosPreviosService>();
             builder.Services.AddScoped<app_ocr_ai_models.Services.Sobres.LiquidacionPdfService>();
             builder.Services.AddScoped<app_ocr_ai_models.Services.Documents.CitasDocumentoService>();
 

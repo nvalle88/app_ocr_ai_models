@@ -2,7 +2,7 @@
 @model RecorridoContratos
 @{
     // Lo de adentro del cajón «Contratos del paciente», que se pide al abrirlo (el chip, la pestaña y el cajón vacío llegaron
-    // antes, con _RecorridoContratosResumen). Dos vistas:
+    // antes, con _RecorridoContratosResumen). Dos vistas; se abre en el Historial:
     //   · Cobertura: el día de la atención y qué planes lo cubrían; un plan por tarjeta (el del caso primero), con lo que no
     //     coincide con el del caso marcado en ámbar; al desplegar una, sus preexistencias y quiénes están (_ContratoFicha);
     //     y lo que tuvo antes, una línea por plan.
@@ -185,12 +185,12 @@
         }
     </div>
     <span class="rc-vistas" role="group" aria-label="Cómo verlos">
-        <button type="button" class="is-on" data-rc-vista="cobertura" aria-pressed="true"><i class="fa fa-id-card-o" aria-hidden="true"></i> Cobertura</button>
-        <button type="button" data-rc-vista="historial" aria-pressed="false"><i class="fa fa-code-fork" aria-hidden="true"></i> Historial</button>
+        <button type="button" data-rc-vista="cobertura" aria-pressed="false"><i class="fa fa-id-card-o" aria-hidden="true"></i> Cobertura</button>
+        <button type="button" class="is-on" data-rc-vista="historial" aria-pressed="true"><i class="fa fa-code-fork" aria-hidden="true"></i> Historial</button>
     </span>
 </section>
 
-<div class="rc-cob">
+<div class="rc-cob" hidden>
     @* ── El día de la atención: la respuesta, primero ── *@
     <section class="rc-dia @(n >= 2 ? "is-doble" : n == 0 ? "is-nada" : "")">
         <div class="rc-hoja" aria-label="@F(dia)">
@@ -329,7 +329,7 @@
 </div>
 
 @* ── Historial: una línea por plan, como un mapa de metro ── *@
-<div class="rc-hist" hidden>
+<div class="rc-hist">
     <p class="rc-leyenda">
         <span><i class="rc-sw c-caso" aria-hidden="true"></i> el plan del caso</span>
         <span><i class="rc-sw c-vig" aria-hidden="true"></i> otro plan vigente</span>

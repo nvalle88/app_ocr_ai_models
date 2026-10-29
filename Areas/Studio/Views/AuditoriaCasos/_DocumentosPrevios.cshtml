@@ -1,0 +1,97 @@
+@using System.Globalization
+@using app_ocr_ai_models.Services.Sobres
+@model DocumentosPrevios
+@{
+    // Los soportes que el paciente envió en sus sobres de los últimos 90 días: un chip en la ficha y un cajón lateral, como
+    // Contratos, Liquidaciones y el formulario de visaciones (el mismo .hp de aud-historial.js). Una tarjeta por sobre (los del
+    // mismo diagnóstico primero) con sus soportes, que se abren en el visor del caso desde M-Files; las facturas no se muestran.
+    // Los del mismo diagnóstico llevan miniatura; los demás, solo su ícono (no se bajan decenas de PDF al abrir). Lo pide
+    // aud-docprevios.js en segundo plano.
+    var id = "audDocPrev";
+    var caseCode = ViewData["caseCode"];
+    var d = Model;
+    var n = d.Soportes;
+    var mismo = d.SobresMismoDx;
+    string F(DateTime f) => f.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+    string[] meses = { "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic" };
+    string DocUrl(SobrePrevio s, SoportePrevio p) =>
+        Url.Action("SoportePrevio", "AuditoriaCasos", new { area = "Studio", caseCode, sobre = s.NumeroSobre, n = p.Posicion })!;
+    var chip = $"Sobres anteriores: {n} soporte{(n == 1 ? "" : "s")} en {d.Sobres.Count} sobre{(d.Sobres.Count == 1 ? "" : "s")}" + (mismo > 0 ? $" · {mismo} del mismo diagnóstico" : "");
+    var tono = mismo > 0 ? "warn" : "muted";
+}
+<div data-docprev="chip">
+    <button type="button" class="aud-visa-chip aud-chip-@tono" data-hist-abrir="@id" aria-controls="@id" aria-expanded="false"
+            title="Los documentos que el paciente ya envió en los últimos @d.Dias días (sin las facturas) · clic para verlos">
+        <i class="fa fa-folder-open-o" aria-hidden="true"></i> @chip
+        <i class="fa fa-caret-right aud-visa-flecha" aria-hidden="true"></i>
+    </button>
+</div>
+<div data-docprev="panel">
+    @* <div> y no <aside>: el tema de la app (SmartAdmin) les da fondo, ancho y posición a todos los aside. *@
+    <div class="hp hp-visa hp-docprev" id="@id" hidden role="dialog" aria-modal="false" aria-labelledby="@(id)-tit"
+         data-docprev-total="@n" data-docprev-mismo="@mismo" data-docprev-chip="@chip">
+        <header class="hp-cab">
+            <span class="hp-cab-ico"><i class="fa fa-folder-open-o" aria-hidden="true"></i></span>
+            <div class="hp-cab-txt">
+                <h3 id="@(id)-tit">Documentos de sobres anteriores</h3>
+                <small>Lo que el paciente envió en los últimos @d.Dias días, sin las facturas · M-Files</small>
+            </div>
+            <button type="button" class="hp-btn-ico" data-docprev-reconsultar title="Volver a consultar" aria-label="Volver a consultar los sobres anteriores"><i class="fa fa-refresh" aria-hidden="true"></i></button>
+            <button type="button" class="hp-btn-ico" data-hist-ancho title="Más ancho / más angosto"><i class="fa fa-arrows-h" aria-hidden="true"></i></button>
+            <button type="button" class="hp-btn-ico" data-hist-cerrar title="Cerrar (Esc)" aria-label="Cerrar los documentos de sobres anteriores"><i class="fa fa-times" aria-hidden="true"></i></button>
+        </header>
+        <div class="hp-cuerpo aud-visa" aria-live="polite">
+
+            @* ── La respuesta, primero ── *@
+            <section class="vs-hero @(mismo > 0 ? "is-warn" : "")">
+                <div class="dp-cuenta" aria-hidden="true"><b>@n</b><span>soporte@(n == 1 ? "" : "s")</span></div>
+                <div class="vs-hero-txt">
+                    <h4>@(mismo > 0 ? $"{mismo} sobre{(mismo == 1 ? "" : "s")} del mismo diagnóstico en los últimos {d.Dias} días" : $"Llegaron en {d.Sobres.Count} sobre{(d.Sobres.Count == 1 ? "" : "s")} de los últimos {d.Dias} días")</h4>
+                    <p>Antes de pedir una historia clínica, una receta, una orden o un informe, mira si ya está aquí.</p>
+                </div>
+            </section>
+
+            @* ── Una tarjeta por sobre, los del mismo diagnóstico primero ── *@
+            @foreach (var s in d.Sobres)
+            {
+                <article class="vs-persona dp-sobre@(s.MismoDx ? " is-mismo" : "")">
+                    <div class="vs-cab">
+                        <div class="dp-fecha" aria-label="Enviado el @F(s.Enviado)"><span>@meses[s.Enviado.Month - 1]</span><b>@s.Enviado.Day</b></div>
+                        <div class="vs-quien">
+                            <b>@s.NumeroSobre</b>
+                            <span>enviado el @F(s.Enviado)@(s.Estado != null ? $" · {s.Estado}" : "")@(s.Facturas > 0 ? $" · {s.Facturas} factura{(s.Facturas == 1 ? "" : "s")} (no se muestran)" : "")</span>
+                        </div>
+                        @if (s.MismoDx) { <span class="vs-est is-si">mismo diagnóstico</span> }
+                    </div>
+                    @if (s.Diagnosticos.Count > 0 || s.DiagnosticoCliente != null)
+                    {
+                        <p class="vs-resto">
+                            @if (s.Diagnosticos.Count > 0) { <span>Diagnóstico: @string.Join(", ", s.Diagnosticos.Take(4))</span> }
+                            @if (s.DiagnosticoCliente != null) { <span>El cliente escribió: «@(s.DiagnosticoCliente.Length > 160 ? s.DiagnosticoCliente[..160] + "…" : s.DiagnosticoCliente)»</span> }
+                        </p>
+                    }
+                    <div class="dp-docs">
+                        @foreach (var p in s.Soportes)
+                        {
+                            var url = DocUrl(s, p);
+                            var nombre = $"{s.NumeroSobre} soporte {p.Posicion}.{(p.Extension.Length > 0 ? p.Extension : "pdf")}";
+                            var esImagen = p.Extension is "jpg" or "png" or "gif" or "webp" or "bmp";
+                            <button type="button" class="vs-doc js-verfuente" data-url="@url" data-nombre="@nombre" title="Abrir en el visor: soporte @p.Posicion del @s.NumeroSobre">
+                                @if (s.MismoDx && p.EsPdf)
+                                {
+                                    <span class="vs-portada" data-visa-portada="@url"><i class="fa fa-file-pdf-o" aria-hidden="true"></i></span>
+                                }
+                                else
+                                {
+                                    <span class="vs-portada"><i class="fa @(esImagen ? "fa-file-image-o" : "fa-file-pdf-o")" aria-hidden="true"></i></span>
+                                }
+                                <small>Soporte @p.Posicion</small>
+                            </button>
+                        }
+                    </div>
+                </article>
+            }
+            <p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> Se muestran los soportes de los últimos @d.Dias días: es la vigencia que se usa por ahora para todo documento.</p>
+        </div>
+    </div>
+</div>

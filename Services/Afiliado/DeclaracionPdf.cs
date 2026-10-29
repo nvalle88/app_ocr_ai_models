@@ -78,7 +78,7 @@ public static class LectorDeclaracionPdf
                 double? y = null;
                 void Cerrar()
                 {
-                    var t = string.Join(" ", renglon.OrderBy(x => x.BoundingBox.Left).Select(x => x.Text)).Trim();
+                    var t = Traducir(string.Join(" ", renglon.OrderBy(x => x.BoundingBox.Left).Select(x => x.Text))).Trim();
                     if (t.Length > 0) res.Add(new LineaPdf(hoja.Number, t));
                 }
                 foreach (var w in palabras)
@@ -98,11 +98,57 @@ public static class LectorDeclaracionPdf
         return res;
     }
 
-    /// <summary>preexistencias | informacion | nuevo | escaneado | otro.</summary>
+    // Algunos PDF del formulario viejo traen lo IMPRESO (preguntas, cabecera) con una fuente que guarda el número de cada letra
+    // dentro de la fuente y no la letra: «&RQWUDWR\x03GH» es «Contrato de». Es el orden estándar de las fuentes TrueType
+    // (Macintosh): el 3 es el espacio, del 3 al 97 son los ASCII corridos en 29, y del 98 en adelante las letras con tilde. Lo
+    // que escribe el cliente (nombres, respuestas) viene normal en el mismo PDF. Medido el 28-oct-2026: 2 de 196 PDF.
+    private const string MacDesde98 =
+        "ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø¿¡¬√ƒ≈∆«»… ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄¤‹›ﬁﬂ‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔÒÚÛÙ";
+
+    /// <summary>
+    /// Lo escrito con esa fuente, traducido a letras. Se traduce palabra por palabra, solo la que trae el espacio de la fuente
+    /// (el carácter 3, que un texto normal nunca trae): en el mismo renglón puede ir una pregunta impresa con la fuente corrida y
+    /// el nombre que escribió el cliente, normal, que no se toca.
+    /// </summary>
+    public static string Traducir(string linea)
+    {
+        if (linea.IndexOf('') < 0) return linea;
+        var palabras = linea.Split(' ');
+        for (var i = 0; i < palabras.Length; i++)
+        {
+            if (palabras[i].IndexOf('') < 0) continue;
+            var sb = new StringBuilder(palabras[i].Length);
+            foreach (var ch in palabras[i])
+            {
+                int c = ch;
+                sb.Append(c >= 3 && c <= 97 ? (char)(c + 29)
+                        : c >= 98 && c - 98 < MacDesde98.Length ? MacDesde98[c - 98]
+                        : ch);
+            }
+            palabras[i] = sb.ToString();
+        }
+        return string.Join(' ', palabras);
+    }
+
+    /// <summary>
+    /// El texto no se puede leer (otra fuente sin tabla de letras): demasiados caracteres que no son letras, números ni la
+    /// puntuación de un formulario. Entonces el PDF se muestra pero no se lee.
+    /// </summary>
+    public static bool Ilegible(string texto)
+    {
+        if (texto.Length < 200) return false;
+        var raros = texto.Count(ch => char.IsControl(ch) && ch != '\n' || ch >= '' && ch <= '' || ch == '�'
+                                      || !(char.IsLetterOrDigit(ch) || char.IsWhiteSpace(ch) || "¿?¡!.,;:()-/%°ºª«»\"'_#&+*=@$".IndexOf(ch) >= 0)
+                                      || char.IsLetter(ch) && ch > 'ɏ');
+        return raros > texto.Length * 0.08;
+    }
+
+    /// <summary>preexistencias | informacion | nuevo | escaneado | ilegible | otro.</summary>
     public static string Forma(IReadOnlyList<LineaPdf> lineas)
     {
         var texto = string.Join("\n", lineas.Select(l => l.Texto));
         if (texto.Length < 200) return "escaneado";
+        if (Ilegible(texto)) return "ilegible";
         if (lineas.Any(l => l.Texto.Contains("DETALLE:", StringComparison.Ordinal)))
             return texto.Contains("Declaración de Preexistencias de Titular", StringComparison.OrdinalIgnoreCase) ? "preexistencias"
                  : texto.Contains("consulta médica", StringComparison.OrdinalIgnoreCase) ? "informacion" : "otro";
@@ -210,7 +256,8 @@ public static class LectorDeclaracionPdf
         return res;
     }
 
-    private static readonly Regex Pregunta = new(@"^\s*(\d{1,2})\s*[-.]+\s*(\S.*)$|^\s*([A-H])\s*\.\s*-\s*(\S.*)$", RegexOptions.Compiled, Reloj);
+    // «1 -. ¿…?», «A .- …» y, en las líneas traducidas de la fuente corrida (que pierden el «.-»), «B   Parálisis…».
+    private static readonly Regex Pregunta = new(@"^\s*(\d{1,2})\s*[-.]+\s*(\S.*)$|^\s*([A-H])\s*\.\s*-\s*(\S.*)$|^\s*([A-H])\s{2,}(\S.*)$", RegexOptions.Compiled, Reloj);
     private static readonly Regex Fin = new(@"^(El Usuario certifica|Autorizo|AUTORIZACI[OÓ]N PARA ACCEDER|.*expresamente para que|.*Versi[oó]n:|¿?\s*Cu[aá]l de las siguientes enferm)", RegexOptions.Compiled | RegexOptions.IgnoreCase, Reloj);
     private static readonly Regex Casillas = new(@"Cu[aá]l de las siguientes enferm", RegexOptions.Compiled | RegexOptions.IgnoreCase, Reloj);
 
@@ -219,8 +266,11 @@ public static class LectorDeclaracionPdf
     {
         var m = Pregunta.Match(l);
         if (!m.Success) return false;
-        return l.Contains('¿') || l.Contains('?') || m.Groups[3].Success || Regex.IsMatch(l, @"^\s*\d{1,2}\s*-\s*\.", RegexOptions.None, Reloj);
+        return l.Contains('¿') || l.Contains('?') || m.Groups[3].Success || m.Groups[5].Success || Regex.IsMatch(l, @"^\s*\d{1,2}\s*-\s*\.", RegexOptions.None, Reloj);
     }
+
+    /// <summary>Una pregunta sin su número («¿Acudió usted…?»): en la fuente corrida el número se pierde al traducir.</summary>
+    private static bool EsPreguntaSinNumero(string l) => l.TrimStart().StartsWith('¿') && l.Contains('?') && !Casillas.IsMatch(l);
 
     /// <summary>Las preguntas del PDF con lo que respondió cada persona.</summary>
     public static List<PreguntaDeclarada> Preguntas(IReadOnlyList<LineaPdf> lineas, IReadOnlyList<PersonaDeclarada> personas, string documento)
@@ -228,19 +278,28 @@ public static class LectorDeclaracionPdf
         var bloques = new List<(string Clave, StringBuilder Texto, List<string> Detalle)>();
         (string Clave, StringBuilder Texto, List<string> Detalle)? cur = null;
         var enDetalle = false;
+        var siguiente = 1;   // el número de la próxima pregunta, para la que llega sin él
         foreach (var linea in lineas)
         {
             var l = linea.Texto;
-            if (EsPregunta(l))
+            var conNumero = EsPregunta(l);
+            if (conNumero || EsPreguntaSinNumero(l))
             {
                 if (cur is { } c0) bloques.Add(c0);
                 var m = Pregunta.Match(l);
-                var txt = (m.Groups[2].Success ? m.Groups[2].Value : m.Groups[4].Value).Trim();
+                string clave, txt;
+                if (conNumero)
+                {
+                    clave = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[3].Success ? m.Groups[3].Value : m.Groups[5].Value;
+                    txt = (m.Groups[2].Success ? m.Groups[2].Value : m.Groups[4].Success ? m.Groups[4].Value : m.Groups[6].Value).Trim();
+                    if (int.TryParse(clave, out var nro)) siguiente = nro + 1;
+                }
+                else { clave = (siguiente++).ToString(CultureInfo.InvariantCulture); txt = l.Trim(); }
                 var corte = txt.IndexOf("DETALLE:", StringComparison.Ordinal);
                 enDetalle = corte >= 0;
                 var detalle = new List<string>();
                 if (corte >= 0 && txt[(corte + 8)..].Trim() is { Length: > 0 } resto) detalle.Add(resto);
-                cur = (m.Groups[1].Success ? m.Groups[1].Value : m.Groups[3].Value, new StringBuilder(corte >= 0 ? txt[..corte].Trim() : txt), detalle);
+                cur = (clave, new StringBuilder(corte >= 0 ? txt[..corte].Trim() : txt), detalle);
                 continue;
             }
             if (cur is not { } c) continue;

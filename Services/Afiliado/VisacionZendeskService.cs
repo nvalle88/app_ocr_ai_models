@@ -41,6 +41,8 @@ public sealed class TicketVisacionLeido
     public DateTime Creado { get; set; }
     /// <summary>Visación | Inclusión de beneficiario | No se envió a visar.</summary>
     public string Tipo { get; set; } = "Visación";
+    /// <summary>El contrato que dice el ticket (vacío si no lo dice): puede ser otro contrato del paciente.</summary>
+    public string? ContratoDelTicket { get; set; }
     public List<DocumentoVisacion> Documentos { get; set; } = new();
     /// <summary>Lo que escribió alguien (no las plantillas del proceso), del más viejo al más nuevo.</summary>
     public List<NotaVisacion> Notas { get; set; } = new();
@@ -68,8 +70,9 @@ public sealed class VisacionZendeskService
     }
 
     /// <summary>
-    /// Los tickets de visación del contrato, leídos (hasta 3, del más nuevo). <paramref name="nombresDelContrato"/>: los
-    /// beneficiarios en Armonix, por si el PDF no trae la cabecera. Null si Zendesk no respondió; vacío si no hay ticket.
+    /// Los tickets de visación del contrato, leídos (hasta 3, del más nuevo). Los de otros contratos del paciente van aparte
+    /// (<see cref="DeOtrosContratosAsync"/>). <paramref name="nombresDelContrato"/>: los beneficiarios en Armonix, por si el PDF
+    /// no trae la cabecera. Null si Zendesk no respondió; vacío si no hay ticket.
     /// </summary>
     public async Task<List<TicketVisacionLeido>?> DelContratoAsync(string producto, int contrato, IReadOnlyList<string>? nombresDelContrato,
                                                                  CancellationToken ct, bool forzar = false)
@@ -79,6 +82,26 @@ public sealed class VisacionZendeskService
         var leidos = await Task.WhenAll(tickets.Take(3).Select(t => LeerAsync(t, nombresDelContrato, ct, forzar)));
         if (leidos.Any(l => l == null)) return null;
         return leidos.Select(l => l!).OrderByDescending(l => l.Creado).ToList();
+    }
+
+    /// <summary>Cuántas declaraciones de otros contratos se leen (las más nuevas); las demás se cuentan.</summary>
+    public const int MaxOtrosContratos = 4;
+
+    /// <summary>
+    /// Las declaraciones del paciente en OTROS contratos: los tickets de visación con su cédula que no son del contrato del caso
+    /// (incluidos los que no dicen su contrato), leídos hasta <see cref="MaxOtrosContratos"/>, de la más nueva. Total: cuántos
+    /// hay. Vacío si no tiene cédula o no hay; null si Zendesk no respondió.
+    /// </summary>
+    public async Task<(List<TicketVisacionLeido> Leidos, int Total)?> DeOtrosContratosAsync(string? cedulaPaciente, int contratoCaso,
+                                                                                           CancellationToken ct, bool forzar = false)
+    {
+        if (string.IsNullOrWhiteSpace(cedulaPaciente)) return (new(), 0);
+        var tickets = await _vinculo.TicketsDeVisacionPorCedulaAsync(cedulaPaciente, ct, forzar);
+        if (tickets == null) return null;
+        var caso = contratoCaso.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var otros = tickets.Where(t => t.Contrato != caso).OrderByDescending(t => t.Creado).ToList();
+        var leidos = await Task.WhenAll(otros.Take(MaxOtrosContratos).Select(t => LeerAsync(t, null, ct, forzar)));
+        return (leidos.Where(l => l != null).Select(l => l!).ToList(), otros.Count);
     }
 
     private static readonly Regex Plantilla = new(
@@ -106,7 +129,7 @@ public sealed class VisacionZendeskService
                 _log.LogWarning("Zendesk respondió {Estado} al leer el ticket de visación {Ticket}.", (int)r.StatusCode, t.Ticket);
                 return null;
             }
-            var leido = new TicketVisacionLeido { Ticket = t.Ticket, Asunto = t.Asunto, Creado = t.Creado, Tipo = TipoDe(t.Asunto) };
+            var leido = new TicketVisacionLeido { Ticket = t.Ticket, Asunto = t.Asunto, Creado = t.Creado, Tipo = TipoDe(t.Asunto), ContratoDelTicket = t.Contrato };
             var pdfs = new List<(DocumentoVisacion Doc, string Url)>();
             using (var d = JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct)))
             {
@@ -120,6 +143,7 @@ public sealed class VisacionZendeskService
                         var cuando = c.TryGetProperty("created_at", out var f) && f.TryGetDateTime(out var dt) ? dt : t.Creado;
                         var texto = Limpiar(c.TryGetProperty("plain_body", out var pb) ? pb.GetString() : null);
                         if (Cierre.IsMatch(texto)) { leido.Concluida = true; leido.ConcluidaEl = cuando; }
+                        texto = SinFirma(texto);
                         if (texto.Length >= 25 && !Plantilla.IsMatch(texto))
                             leido.Notas.Add(new NotaVisacion
                             {
@@ -190,5 +214,27 @@ public sealed class VisacionZendeskService
         t = Regex.Replace(t, @"[ \t]+", " ", RegexOptions.None, TimeSpan.FromSeconds(1));
         t = Regex.Replace(t, @"\s*\n\s*", "\n", RegexOptions.None, TimeSpan.FromSeconds(1));
         return t.Trim();
+    }
+
+    // El pie de un correo: el aviso de confidencialidad, «Antes de imprimir…», los teléfonos de las oficinas.
+    private static readonly Regex PieDeCorreo = new(
+        @"(?i)(COMUNICACI[ÓO]N CONFIDENCIAL|CONFIDENTIAL AND PRIVILEGED|AVISO DE CONFIDENCIALIDAD|Antes de imprimir|Este (correo|mensaje) (electr[óo]nico )?y sus anexos|Servicio al Cliente:\s*\(?\d|Oficinas Administrativas)",
+        RegexOptions.None, TimeSpan.FromSeconds(1));
+    // La despedida que abre la firma.
+    private static readonly Regex Despedida = new(@"(?i)\b(saludos( cordiales)?|atentamente|cordialmente|un saludo)\s*[,.]?", RegexOptions.None, TimeSpan.FromSeconds(1));
+
+    /// <summary>
+    /// Un mensaje del ticket sin la firma de quien lo mandó: se corta en la despedida («Saludos,») si después viene el pie del
+    /// correo (el aviso de confidencialidad, los teléfonos de las oficinas) a menos de 400 letras; si no, en el pie. Sin pie, igual.
+    /// </summary>
+    public static string SinFirma(string texto)
+    {
+        if (string.IsNullOrEmpty(texto)) return texto;
+        var pie = PieDeCorreo.Match(texto);
+        if (!pie.Success) return texto;
+        var corte = pie.Index;
+        var desp = Despedida.Matches(texto[..pie.Index]).LastOrDefault();
+        if (desp != null && desp.Index > 0 && pie.Index - desp.Index <= 400) corte = desp.Index;   // una firma no es más larga
+        return texto[..corte].TrimEnd(' ', '\n', ',', '-', '—');
     }
 }

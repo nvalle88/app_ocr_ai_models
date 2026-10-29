@@ -1,3 +1,4 @@
+using app_ocr_ai_models.Areas.Studio.Models;
 using app_ocr_ai_models.Services.Afiliado;
 using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.Fonts.Standard14Fonts;
@@ -183,6 +184,151 @@ public class DeclaracionPdfTests
         Assert.Equal(new int?[] { 101, 100 }, v.Personas.Select(p => p.Persona));
         Assert.Equal("J45 Asma", v.ConClase(0, ClaseRespuesta.Si).Single().Celdas[0].Detalle);
         Assert.Equal("Suscripción", v.Tipo);
+    }
+
+    [Fact]
+    public void La_fuente_corrida_se_traduce_sin_tocar_lo_que_escribio_el_cliente()
+    {
+        // Como el PDF de ED475D2F (28-oct-2026): la pregunta impresa con la fuente corrida (espacio = carácter 3) y, en el mismo
+        // renglón, el nombre que escribió el cliente, normal.
+        var linea = "\u0003\u0003\u0003\u0003¢$FXGLy\u0003XVWHG\u0003D\u0003XQD\u0003FRQVXOWD\u0003PpGLFD AUGUSTA DEL PILAR";
+        Assert.Equal("    ¿Acudió usted a una consulta médica AUGUSTA DEL PILAR", LectorDeclaracionPdf.Traducir(linea));
+        Assert.Equal("INFORMACIÓN MÉDICA", LectorDeclaracionPdf.Traducir(",1)250$&,Ð1\u00030e',&$"));
+        Assert.Equal("AUGUSTA ^ normal", LectorDeclaracionPdf.Traducir("AUGUSTA ^ normal"));   // sin el carácter 3 no se toca
+        // La pregunta traducida pierde su número: igual se reconoce, y la letra sin «.-» también.
+        var d = LectorDeclaracionPdf.Leer(new List<(string, IReadOnlyList<LineaPdf>)> { ("preexistencias", L(
+            "Declaración de Preexistencias de Titular y Beneficiarios :", "1 LUIS ALBERTO MORA VEGA TITULAR", "A continuación…",
+            LectorDeclaracionPdf.Traducir("\u0003\u0003\u0003\u0003¢$FXGLy\u0003XVWHG\u0003D\u0003XQD\u0003FRQVXOWD\u0003PpGLFD\""), "DETALLE:", "LUIS ALBERTO MORA VEGA NO",
+            LectorDeclaracionPdf.Traducir("%\u0003\u0003\u00033DUiOLVLV"), "DETALLE:", "LUIS ALBERTO MORA VEGA PARALISIS FACIAL 2019")) })!;
+        Assert.Equal(new[] { "1", "B" }, d.Preguntas.Select(p => p.Clave));
+        Assert.Equal("Consulta médica (últimos 6 meses)", d.Preguntas[0].Corta);
+        Assert.Equal(("PARALISIS FACIAL 2019", ClaseRespuesta.Si), (d.Preguntas[1].Respuestas[0].Detalle, d.Preguntas[1].Respuestas[0].Clase));
+    }
+
+    [Fact]
+    public void Un_pdf_que_sigue_ilegible_se_muestra_pero_no_se_lee()
+    {
+        var basura = string.Concat(Enumerable.Repeat("\u0001\u0002#&%\u0004 ", 60));
+        Assert.True(LectorDeclaracionPdf.Ilegible(basura));
+        Assert.Equal("ilegible", LectorDeclaracionPdf.Forma(L(basura)));
+        Assert.False(LectorDeclaracionPdf.Ilegible(string.Concat(Enumerable.Repeat("¿Ha sido operado por alguna enfermedad? DETALLE: NO. ", 6))));
+    }
+
+    // Un ticket de visación ya leído.
+    private static TicketVisacionLeido Ticket(long n, DateTime creado, string? contrato, DeclaracionPdf? d = null) =>
+        new() { Ticket = n, Creado = creado, ContratoDelTicket = contrato, Declaracion = d };
+
+    // Una declaración de una sola persona (el titular de la familia de arriba) con un «sí».
+    private static DeclaracionPdf ConSi(string corta, string detalle) => new()
+    {
+        Personas = new List<PersonaDeclarada> { new() { Nombre = "LUIS ALBERTO MORA VEGA", Parentesco = "TITULAR" } },
+        Preguntas = { new PreguntaDeclarada { Corta = corta, Respuestas = new List<RespuestaDeclarada> { new() { Clase = ClaseRespuesta.Si, Detalle = detalle } } } },
+    };
+
+    [Fact]
+    public void Arriba_va_la_del_contrato_del_caso_y_debajo_las_de_otros_contratos_por_fecha()
+    {
+        // El contrato del caso tiene su declaración (el paciente declaró hipertensión) y el paciente firmó otras dos en contratos
+        // anteriores: una dice lo mismo y la otra algo que la del caso no dice.
+        var delCaso = Ticket(10, new DateTime(2023, 3, 6), "4063007", Familia());
+        var vieja = Ticket(11, new DateTime(2019, 5, 12), "3871204", ConSi("En tratamiento", "HIPOTIROIDISMO, LEVOTIROXINA 50 MCG"));
+        var anterior = Ticket(12, new DateTime(2022, 11, 30), "4057638", ConSi("Enfermedad o síntomas antes del contrato", "HIPERTENSION DESDE 2018"));
+        var vm = VisacionVM.Armar(Guid.NewGuid(), "IND 4063007", new DeclaracionContrato(), 1, "Luis Alberto Mora Vega",
+                                  new List<TicketVisacionLeido> { delCaso }, new List<TicketVisacionLeido> { vieja, anterior }, 2)!;
+        Assert.False(vm.CasoSinDeclaracion);
+        Assert.Same(delCaso, vm.Ticket);
+        Assert.Equal(new long[] { 12, 11 }, vm.Otras.Select(o => o.Ticket.Ticket));   // por fecha de firma, la más nueva primero
+        Assert.Equal("Declaró en 1 pregunta", vm.Otras[0].Titular);
+        Assert.False(vm.Otras[0].DiceAlgoNuevo);   // hipertensión: la del caso ya lo dice
+        Assert.True(vm.Otras[1].DiceAlgoNuevo);    // hipotiroidismo: la del caso no
+        Assert.Equal(("Formulario de visaciones: declaró en 1 pregunta · 06/03/2023 · y 2 en otros contratos", "warn"), vm.Chip);
+        Assert.True(vm.HayAviso);
+        // Sin nada nuevo en las otras, el chip no se pone en ámbar.
+        var igual = VisacionVM.Armar(Guid.NewGuid(), "IND 4063007", new DeclaracionContrato(), 1, "Luis Alberto Mora Vega",
+                                     new List<TicketVisacionLeido> { delCaso }, new List<TicketVisacionLeido> { anterior }, 1)!;
+        Assert.Equal(("Formulario de visaciones: declaró en 1 pregunta · 06/03/2023 · y 1 en otro contrato", "muted"), igual.Chip);
+    }
+
+    [Fact]
+    public void Si_el_contrato_del_caso_no_tiene_se_dice_arriba_y_cada_otra_dice_como_se_relaciona()
+    {
+        // F2105581: el contrato 4063007 no tiene visación; el paciente firmó la suya en el 4057638, del que pasó al del caso.
+        var vm = VisacionVM.Armar(Guid.NewGuid(), "IND 4063007", new DeclaracionContrato(), 1, "X", new List<TicketVisacionLeido>(),
+                                  new List<TicketVisacionLeido> { Ticket(2461776, new DateTime(2022, 11, 30), "4057638") }, 1)!;
+        Assert.True(vm.CasoSinDeclaracion);
+        Assert.Null(vm.Ticket);
+        Assert.Single(vm.Otras);
+        Assert.Equal(("Formulario de visaciones: el contrato del caso no tiene · 1 en otro contrato, del 30/11/2022", "warn"), vm.Chip);
+        vm.Relacionar(new List<VisacionVM.ContratoDelPaciente>
+        {
+            new(4057638, "IND STAR15-70 v27 4057638", new DateTime(2022, 11, 6), new DateTime(2023, 3, 6), false),
+            new(4063007, "IND ESEN-S v33 4063007", new DateTime(2023, 3, 6), null, true),
+        });
+        Assert.Equal("IND ESEN-S v33 4063007", vm.DetalleCaso);
+        Assert.Equal("IND STAR15-70 v27 4057638", vm.Otras[0].Contrato);
+        Assert.Equal("contrato anterior", vm.Otras[0].Relacion);
+        Assert.Equal("La firmó al entrar a ese contrato; de ahí pasó al del caso el 06/03/2023.", vm.Otras[0].Frase);
+
+        // Como cónyuge en un contrato que tuvo al mismo tiempo, y un ticket que no dice su contrato.
+        var vm2 = VisacionVM.Armar(Guid.NewGuid(), "IND 4063007", new DeclaracionContrato(), 1, "X", new List<TicketVisacionLeido>(),
+            new List<TicketVisacionLeido> { Ticket(1, new DateTime(2024, 1, 10), "3999001"), Ticket(2, new DateTime(2020, 1, 1), null) }, 2)!;
+        Assert.Equal("Formulario de visaciones: el contrato del caso no tiene · 2 en otros contratos, la última del 10/01/2024", vm2.Chip.Texto);
+        vm2.Relacionar(new List<VisacionVM.ContratoDelPaciente>
+        {
+            new(3999001, "COR AF0070583000 v7 3999001", new DateTime(2021, 1, 1), null, false, "cónyuge"),
+            new(4063007, "IND ESEN-S v33 4063007", new DateTime(2023, 3, 6), null, true),
+        });
+        Assert.Equal("al mismo tiempo que el del caso · como cónyuge", vm2.Otras[0].Relacion);
+        Assert.Equal("Ticket sin número de contrato", vm2.Otras[1].Contrato);
+        Assert.Equal("el ticket no dice su contrato", vm2.Otras[1].Relacion);
+
+        Assert.Equal("IND ESEN-S v33 4063007", VisacionVM.Describir("IND", "4063007", "ESEN-S", 33));
+        Assert.Equal("IND 4063007", VisacionVM.Describir("IND", "4063007", null, null));
+    }
+
+    [Fact]
+    public void Si_no_hay_nada_en_ninguna_parte_se_dice_y_si_una_fuente_no_respondio_no()
+    {
+        var caso = Guid.NewGuid();
+        // 8BF5E2B6: ni tablas ni ticket del contrato, ni declaraciones en otros contratos.
+        var nada = VisacionVM.Armar(caso, "IND 4022680", new DeclaracionContrato(), 1, "X", new List<TicketVisacionLeido>(), new List<TicketVisacionLeido>(), 0)!;
+        Assert.True(nada.NoEncontrado);
+        Assert.Equal(("Formulario de visaciones: no se encontró la visación ni en Armonix ni en Zendesk", "muted"), nada.Chip);
+        // Si Zendesk (por el contrato o por la cédula) o las tablas no respondieron, no se sabe: no se dice nada.
+        Assert.Null(VisacionVM.Armar(caso, "IND 4022680", new DeclaracionContrato(), 1, "X", null, new List<TicketVisacionLeido>(), 0));
+        Assert.Null(VisacionVM.Armar(caso, "IND 4022680", null, 1, "X", new List<TicketVisacionLeido>(), new List<TicketVisacionLeido>(), 0));
+        Assert.Null(VisacionVM.Armar(caso, "IND 4022680", new DeclaracionContrato(), 1, "X", new List<TicketVisacionLeido>(), null, 0));
+        // Con la del caso, no poder buscar en los otros solo se avisa.
+        var conCaso = VisacionVM.Armar(caso, "IND 4022680", new DeclaracionContrato(), 1, "Luis Alberto Mora Vega",
+                                       new List<TicketVisacionLeido> { Ticket(5, new DateTime(2023, 1, 1), "4022680", Familia()) }, null, 0)!;
+        Assert.True(conCaso.OtrasNoRespondio);
+        Assert.Empty(conCaso.Otras);
+        Assert.Equal("muted", conCaso.Chip.Tono);
+    }
+
+    [Fact]
+    public void La_del_caso_lo_dice_si_hay_una_palabra_en_comun_y_no_si_es_otra_enfermedad_en_la_misma_pregunta()
+    {
+        var caso = VistaDeclaracion.DesdePdf(ConSi("En tratamiento", "TIROIDES, EUTIROX"), new DateTime(2023, 1, 1), "Luis Alberto Mora Vega");
+        FilaVista Fila(string corta, string? detalle) => new() { Corta = corta, Celdas = { new CeldaVista { Clase = ClaseRespuesta.Si, Detalle = detalle } } };
+        Assert.True(VisacionVM.LaDelCasoLoDice(caso, Fila("Operado", "HIPOTIROIDISMO DESDE 2015")));      // «tiroi» está en «hipotiroidismo»
+        Assert.False(VisacionVM.LaDelCasoLoDice(caso, Fila("En tratamiento", "DIABETES TIPO 2")));       // misma pregunta, otra enfermedad
+        Assert.True(VisacionVM.LaDelCasoLoDice(caso, Fila("En tratamiento", "EN TRATAMIENTO DESDE HACE")));   // solo relleno: basta un «sí» en la misma pregunta
+        Assert.True(VisacionVM.LaDelCasoLoDice(caso, Fila("En tratamiento", null)));                   // sin detalle: igual
+        Assert.False(VisacionVM.LaDelCasoLoDice(null, Fila("Operado", "APENDICE")));                  // sin declaración del caso, no lo dice
+    }
+
+    [Fact]
+    public void El_mensaje_del_ticket_se_muestra_sin_la_firma_del_correo()
+    {
+        // F2105581: el mensaje del ejecutivo traía su firma, los teléfonos y el aviso de confidencialidad.
+        var m = "Buenas tardes Dr, Envío declaración de pre existencias del contrato en mención. Saludos, Gabriel Acosta EJECUTIVO DE SERVICIO AL CLIENTE PRODUCCION Servicio al Cliente: (593) 26020-920 Oficinas Administrativas:(593) 2500-3040 Antes de imprimir este correo electrónico piense si es necesario hacerlo. COMUNICACIÓN CONFIDENCIAL Y PRIVILEGIADA.";
+        Assert.Equal("Buenas tardes Dr, Envío declaración de pre existencias del contrato en mención.", VisacionZendeskService.SinFirma(m));
+        // Sin pie de correo, queda igual (aunque diga «saludos»).
+        Assert.Equal("Visado sin observaciones. Saludos", VisacionZendeskService.SinFirma("Visado sin observaciones. Saludos"));
+        // Una despedida lejos del pie no se lleva lo que hay en medio.
+        var largo = "Saludos, " + new string('x', 500) + " COMUNICACIÓN CONFIDENCIAL";
+        Assert.Equal("Saludos, " + new string('x', 500), VisacionZendeskService.SinFirma(largo));
     }
 
     [Fact]

@@ -70,6 +70,17 @@ public sealed class VistaDeclaracion
     /// <summary>En cuántas preguntas dijo «sí» el paciente (0 si no está).</summary>
     public int PacienteSi => PacienteEncontrado ? SiDe(0) : 0;
     public bool AlguienDeclaro => Filas.Any(f => f.SinDueno != null || f.Celdas.Any(c => c.Clase == ClaseRespuesta.Si));
+    /// <summary>
+    /// El paciente no escribió nada: ni un «sí» ni un «no», todo el detalle en blanco. No es lo mismo que «no declaró nada»: si
+    /// marcó Sí o No en las casillas no se lee del PDF, está en el documento.
+    /// </summary>
+    public bool PacienteEnBlanco => PacienteEncontrado && Filas.Count > 0
+        && Filas.All(f => f.Celdas[0].Clase is ClaseRespuesta.EnBlanco or ClaseRespuesta.SinRespuesta);
+    /// <summary>Lo que dice la declaración del paciente, en una frase corta («declaró en 2 preguntas: …», «detalle en blanco»).</summary>
+    public string ResumenPaciente => !PacienteEncontrado ? "el paciente no está en esta declaración"
+        : PacienteSi > 0 ? $"declaró en {PacienteSi} pregunta{(PacienteSi == 1 ? "" : "s")}: {Nombrar(ConClase(0, ClaseRespuesta.Si))}"
+        : PacienteEnBlanco ? "dejó el detalle en blanco en todas las preguntas"
+        : "no declaró nada";
     /// <summary>Los que declararon algo, sin el paciente.</summary>
     public List<PersonaVista> OtrosQueDeclararon => Personas.Where((p, i) => !p.EsPaciente && SiDe(i) > 0).ToList();
 
@@ -166,7 +177,9 @@ public sealed class VistaDeclaracion
         else
         {
             var si = ConClase(0, ClaseRespuesta.Si);
-            if (si.Count == 0) sb.AppendLine("- El paciente no declaró nada: no respondió «sí» a ninguna pregunta.");
+            if (si.Count == 0 && PacienteEnBlanco)
+                sb.AppendLine("- El paciente dejó el detalle en blanco en todas las preguntas: no afirmes que no declaró nada (si marcó Sí o No en las casillas, está en el documento).");
+            else if (si.Count == 0) sb.AppendLine("- El paciente no declaró nada: no respondió «sí» a ninguna pregunta.");
             else
             {
                 sb.AppendLine("- Lo que DECLARÓ el paciente:");

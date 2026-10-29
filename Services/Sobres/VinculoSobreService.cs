@@ -359,8 +359,8 @@ public sealed class VinculoSobreService
         }
     }
 
-    /// <summary>Un ticket de visación del contrato en Zendesk.</summary>
-    public sealed record TicketVisacion(long Ticket, string Asunto, DateTime Creado, string Url);
+    /// <summary>Un ticket de visación en Zendesk. <paramref name="Contrato"/>: el número que dice su campo de contrato (vacío si no lo dice).</summary>
+    public sealed record TicketVisacion(long Ticket, string Asunto, DateTime Creado, string Url, string? Contrato = null);
 
     // Los ids del formulario «Visaciones 2.0» y de sus campos. Valen los de la tabla de parámetros de Zendesk (de ahí toma
     // api-contrato el formulario al crear el ticket); estos, medidos en Zendesk el 23-oct-2026, solo si falta la fila.
@@ -430,9 +430,59 @@ public sealed class VinculoSobreService
             if (prod.Length > 0 && !prod.Equals(producto.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
             var asunto = t.TryGetProperty("subject", out var s) ? (s.GetString() ?? "").Trim() : "";
             var creado = t.TryGetProperty("created_at", out var c) && c.TryGetDateTime(out var dt) ? dt : DateTime.MinValue;
-            res.Add(new TicketVisacion(id, asunto, creado, app_ocr_ai_models.Services.EnlacesSistemas.ZendeskTicket(raiz, id)));
+            res.Add(new TicketVisacion(id, asunto, creado, app_ocr_ai_models.Services.EnlacesSistemas.ZendeskTicket(raiz, id), numero));
         }
         return res.OrderByDescending(x => x.Creado).ToList();
+    }
+
+    /// <summary>
+    /// Los tickets de visación donde aparece la cédula del paciente, cuando su contrato no tiene ninguno. Medido el 28-oct-2026 en
+    /// 250 casos: 26 tenían la visación del paciente en OTRO contrato suyo (el anterior, casi siempre) y 2 en tickets viejos sin el
+    /// campo de contrato; con la cédula del paciente salen 8 de 9 (la del titular trae contratos donde el paciente no está, por
+    /// eso no se usa). Null si Zendesk no respondió; vacío si no hay. Se guarda 30 min.
+    /// </summary>
+    public async Task<List<TicketVisacion>?> TicketsDeVisacionPorCedulaAsync(string? cedula, CancellationToken ct = default, bool forzar = false)
+    {
+        var ced = new string((cedula ?? "").Where(char.IsLetterOrDigit).ToArray());
+        if (ced.Length < 6) return new();
+        var clave = $"zd-visa-ced:v1:{ced}";
+        if (!forzar && _cache.TryGetValue(clave, out List<TicketVisacion>? guardado) && guardado != null) return guardado;
+        try
+        {
+            var (token, raiz) = await _zendesk.ObtenerAsync(ParametrosZendesk.Reembolso, ct);
+            var formulario = await _zendesk.IdAsync("FormularioIdFormularioVisacionZenDesk", FormularioVisaciones, ct);
+            var campoContrato = await _zendesk.IdAsync("NumeroContratoIdGenericoZenDesk", CampoContrato, ct);
+            using var cli = _http.CreateClient();
+            cli.Timeout = TimeSpan.FromSeconds(20);
+            cli.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Bearer " + token);
+            var q = Uri.EscapeDataString($"type:ticket ticket_form_id:{formulario} {ced}");
+            var r = await cli.GetAsync($"{raiz}/api/v2/search.json?query={q}&sort_by=created_at&sort_order=desc&per_page=50", ct);
+            if (!r.IsSuccessStatusCode)
+            {
+                _log.LogWarning("Zendesk respondió {Estado} al buscar la visación por cédula.", (int)r.StatusCode);
+                return null;
+            }
+            using var d = JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+            var res = new List<TicketVisacion>();
+            if (d.RootElement.TryGetProperty("results", out var rs) && rs.ValueKind == JsonValueKind.Array)
+                foreach (var t in rs.EnumerateArray())
+                {
+                    if (!t.TryGetProperty("id", out var i) || !i.TryGetInt64(out var id) || res.Any(x => x.Ticket == id)) continue;
+                    var form = t.TryGetProperty("ticket_form_id", out var f) && f.ValueKind == JsonValueKind.Number ? f.GetInt64() : 0;
+                    if (form != formulario) continue;
+                    var asunto = t.TryGetProperty("subject", out var s) ? (s.GetString() ?? "").Trim() : "";
+                    var creado = t.TryGetProperty("created_at", out var c) && c.TryGetDateTime(out var dt) ? dt : DateTime.MinValue;
+                    res.Add(new TicketVisacion(id, asunto, creado, app_ocr_ai_models.Services.EnlacesSistemas.ZendeskTicket(raiz, id), CampoDelTicket(t, campoContrato)));
+                }
+            res = res.OrderByDescending(x => x.Creado).ToList();
+            _cache.Set(clave, res, TimeSpan.FromMinutes(30));
+            return res;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _log.LogWarning(ex, "No se pudo buscar en Zendesk la visación por cédula.");
+            return null;
+        }
     }
 
     /// <summary>El valor de un campo propio del ticket, como texto ("" si no lo tiene).</summary>

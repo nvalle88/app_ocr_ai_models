@@ -1,5 +1,8 @@
 ﻿@model AuditoriaCasoViewModel
+@inject Microsoft.Extensions.Configuration.IConfiguration Configuracion
 @{
+    // Los soportes de sobres anteriores, solo con su interruptor encendido (DocumentosPreviosService.Habilitado).
+    var docPrevios = app_ocr_ai_models.Services.Sobres.DocumentosPreviosService.Habilitado(Configuracion);
     ViewData["Title"] = "Auditoría — " + (Model.NumeroSobre ?? "caso");
     string ResoClass(string? r) => (r ?? "").ToLower() switch {
         var s when s.Contains("aprob") => "ok",
@@ -457,6 +460,8 @@
                     @if (!f.PacientePorIdentificar && f.PacienteEsBeneficiario != false)
                     {
                         <div class="aud-visa-slot" data-visa-slot="chip"></div>
+                        @* Los soportes que el paciente ya envió en sus sobres de los últimos 90 días (broker + M-Files): aud-docprevios.js. *@
+                        if (docPrevios) { <div class="aud-visa-slot" data-docprev-slot="chip"></div> }
                     }
                     <div class="aud-prest-slot" data-prest-slot="chip"></div>
                     @* El historial del paciente en Armonix (12 meses), también si el sobre es nuevo: se pide en segundo plano. *@
@@ -468,6 +473,7 @@
                 {
                     <div class="aud-preex-slot" data-preex-slot="panel">@await Html.PartialAsync("_Preexistencias", f, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["pref"] = "aud", ["parte"] = "panel", ["id"] = "audPreex" })</div>
                     <div hidden data-visacion-url="@Url.Action("Visacion", new { caseCode = Model.CaseCode })"></div>
+                    @if (docPrevios) { <div hidden data-docprevios-url="@Url.Action("DocumentosPrevios", new { caseCode = Model.CaseCode })"></div> }
                     @* Ficha de antes de la v4: el detalle de las preexistencias se arma en segundo plano (no se espera a Armonix). *@
                     @if (Model.FichaPorActualizar)
                     { <div hidden data-ficha-actualizar="@Url.Action("ActualizarFicha", new { caseCode = Model.CaseCode })"></div> }
@@ -1315,6 +1321,7 @@
     <script src="~/js/app/aud-contratos.js" asp-append-version="true"></script>
     <script src="~/js/app/aud-carta.js" asp-append-version="true"></script>
     <script src="~/js/app/aud-visacion.js" asp-append-version="true"></script>
+    @if (docPrevios) { <script src="~/js/app/aud-docprevios.js" asp-append-version="true"></script> }
     <script>
         (function () {
             var visor = null;

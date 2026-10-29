@@ -1,4 +1,5 @@
-// El formulario de visaciones del contrato: lo que el cliente declaró al contratar. Se pide EN SEGUNDO PLANO al abrir el caso
+// El formulario de visaciones: lo que el paciente declaró al contratar (arriba la del contrato del caso; debajo, las de otros
+// contratos suyos). Se pide EN SEGUNDO PLANO al abrir el caso
 // ([data-visacion-url]) y llega como Contratos y Liquidaciones: el chip va en la ficha ([data-visa-slot=chip]), el cajón al
 // <body> y su pestaña «Visación» a la izquierda. El cajón es el mismo .hp de aud-historial.js (lo abren el chip y la pestaña,
 // lo cierran la X y Escape). El ↻ (en el chip y en el cajón) vuelve a leer sin lo guardado; si falla, «Reintentar». Si no hay
@@ -97,7 +98,7 @@
                 var chip = t.content.querySelector('[data-visa="chip"]');
                 var nuevo = t.content.querySelector('[data-visa="panel"] > .hp');
                 if (chip) { lugar.innerHTML = chip.innerHTML; conReconsultar(lugar); }
-                if (!nuevo) return;
+                if (!nuevo) { if (viejo) viejo.remove(); pestanaLateral(null); return; }   // «no se encontró»: solo el chip
                 // Al volver a consultar con el cajón abierto, el nuevo queda abierto y con el mismo ancho.
                 if (viejo) {
                     if (viejo.classList.contains('is-abierto')) { nuevo.hidden = false; nuevo.classList.add('is-abierto'); nuevo.dataset.listo = '1'; }
@@ -116,10 +117,18 @@
             });
     }
 
-    // ── Dentro del cajón: el ↻ de la cabecera vuelve a leer (el cajón queda abierto) ──
+    // ── Dentro del cajón: el ↻ de la cabecera vuelve a leer (el cajón queda abierto); «Ver la declaración completa» de una de
+    //    otro contrato abre y cierra su detalle ──
     document.addEventListener('click', function (e) {
-        var b = e.target.closest ? e.target.closest('.hp-visa [data-visa-reconsultar]') : null;
-        if (b) cargar(true, b);
+        if (!e.target.closest) return;
+        var b = e.target.closest('.hp-visa [data-visa-reconsultar]');
+        if (b) { cargar(true, b); return; }
+        var a = e.target.closest('.hp-visa [data-vs-abrir]');
+        var det = a && document.getElementById(a.getAttribute('data-vs-abrir'));
+        if (!det) return;
+        det.hidden = !det.hidden;
+        a.setAttribute('aria-expanded', det.hidden ? 'false' : 'true');
+        a.firstChild.textContent = det.hidden ? 'Ver la declaración completa ' : 'Ocultar la declaración completa ';
     });
 
     // Las miniaturas de la declaración firmada: la primera hoja, pintada cuando el cajón se abre por primera vez. StPdfViewer la
