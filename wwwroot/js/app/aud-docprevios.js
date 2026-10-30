@@ -168,6 +168,11 @@
                 .then(function (r) { if (r.redirected || r.status !== 200) throw 'no'; return r.json(); })
                 .then(function (e) {
                     if (!e || !e.total) { el.hidden = true; return; }
+                    // Cada soporte leído dice qué es («Soporte» → «Receta»).
+                    if (e.tipos) Object.keys(e.tipos).forEach(function (k) {
+                        var b = hp.querySelector('[data-dp-doc="' + (window.CSS && CSS.escape ? CSS.escape(k) : k) + '"] [data-dp-tipo]');
+                        if (b && b.textContent !== e.tipos[k]) b.textContent = e.tipos[k];
+                    });
                     if (!e.terminada) {
                         linea('fa-spinner fa-spin', 'Preparando la búsqueda: ' + e.listos + ' de ' + e.total + ' documentos leídos…');
                         setTimeout(pedir, 2000);
@@ -220,21 +225,89 @@
             }).finally(function () {
                 if (reloj) clearTimeout(reloj);
                 el.removeAttribute('aria-busy');
+                var hp = el.closest('.hp-docprev'); if (hp) avanceZd(hp);
             });
+    }
+    // La línea de arriba: cuántos sobres ya tienen lo de Zendesk y, al final, si alguno no respondió (con «Reintentar» para esos).
+    function avanceZd(hp) {
+        var el = hp.querySelector('[data-dp-avance-zd]');
+        if (!el) return;
+        var todos = hp.querySelectorAll('[data-dp-zd]'), n = todos.length, listos = 0, fallos = 0;
+        if (n === 0) { el.hidden = true; return; }
+        todos.forEach(function (x) { var e = x.getAttribute('data-estado'); if (e === 'listo') listos++; else if (e === 'fallo') fallos++; });
+        var hecho = listos + fallos === n;
+        el.innerHTML = '';
+        el.className = 'dp-avance-linea' + (hecho ? (fallos ? ' is-fallo' : ' is-listo') : '');
+        var i = document.createElement('i'); i.setAttribute('aria-hidden', 'true');
+        i.className = 'fa ' + (hecho ? (fallos ? 'fa-exclamation-triangle' : 'fa-check') : 'fa-spinner fa-spin');
+        el.appendChild(i);
+        el.appendChild(document.createTextNode(' ' + (!hecho ? 'Trayendo de Zendesk: ' + (listos + fallos) + ' de ' + n + ' sobres…'
+            : fallos ? 'Zendesk: ' + listos + ' de ' + n + ' sobres; ' + fallos + (fallos === 1 ? ' no respondió.' : ' no respondieron.')
+            : 'Zendesk: listo, ' + n + (n === 1 ? ' sobre.' : ' sobres.'))));
+        if (hecho && fallos) {
+            var b = document.createElement('button');
+            b.type = 'button'; b.className = 'dp-zd-reintentar'; b.setAttribute('data-dp-zd-reintentar-fallos', ''); b.textContent = 'Reintentar';
+            el.appendChild(document.createTextNode(' ')); el.appendChild(b);
+        }
+        el.hidden = false;
+    }
+    // Todos a la vez, en dos idas que salen juntas: una con los sobres que se están viendo (hasta 6; al abrir, los de arriba:
+    // mismo diagnóstico y los más nuevos), que vuelve primero, y otra con todos los demás. El servidor comprueba el caso una vez
+    // por ida y lee los tickets de a 8 (pedirlos sobre por sobre volvía a comprobarlo en cada uno: 1,3–3 s por sobre). Los que
+    // esperan dicen «en espera», sin rueda; la rueda es para los que van en una ida.
+    function seVe(hp, el) {
+        var c = hp.querySelector('.hp-cuerpo').getBoundingClientRect(), r = (el.closest('.dp-sobre') || el).getBoundingClientRect();
+        return r.height > 0 && r.bottom > c.top && r.top < c.bottom;
     }
     function gestiones(hp) {
         if (!hp || hp.hidden) return;
-        var cola = Array.prototype.slice.call(hp.querySelectorAll('[data-dp-zd]:not([data-estado])'));
-        if (cola.length === 0) return;
-        // En espera también se ve: cada sobre dice que se está buscando aunque todavía no le toque.
-        cola.forEach(function (el) { el.setAttribute('data-estado', 'en-cola'); zdLinea(el, 'dp-zd-cargando', 'fa-spinner fa-spin', 'Buscando en Zendesk lo que pasó con este reembolso…'); });
-        var activos = 0;
-        (function siguiente() {
-            while (activos < 3 && cola.length) {
-                activos++;
-                zdPedir(cola.shift(), false).then(function () { activos--; siguiente(); });
-            }
-        })();
+        var nuevos = Array.prototype.slice.call(hp.querySelectorAll('[data-dp-zd]:not([data-estado])'));
+        if (nuevos.length === 0) return;
+        nuevos.forEach(function (el) { el.setAttribute('data-estado', 'en-cola'); zdLinea(el, 'dp-zd-espera', 'fa-clock-o', 'Zendesk: en espera'); });
+        avanceZd(hp);
+        var primero = nuevos.filter(function (el) { return seVe(hp, el); }).slice(0, 6);
+        if (primero.length === 0) primero = nuevos.slice(0, 6);
+        var resto = nuevos.filter(function (el) { return primero.indexOf(el) < 0; });
+        zdLote(hp, primero);
+        if (resto.length) zdLote(hp, resto);
+    }
+    function zdLote(hp, els) {
+        var base = hp.querySelector('[data-dp-gestiones]');
+        if (!base) { els.forEach(function (el) { zdPedir(el, false); }); return; }
+        els.forEach(function (el) {
+            el.setAttribute('data-estado', 'cargando'); el.setAttribute('aria-busy', 'true');
+            zdLinea(el, 'dp-zd-cargando', 'fa-spinner fa-spin', 'Buscando en Zendesk lo que pasó con este reembolso…');
+        });
+        var sobres = els.map(function (el) { return el.getAttribute('data-dp-zd-sobre'); });
+        var ctl = window.AbortController ? new AbortController() : null;
+        var reloj = ctl ? setTimeout(function () { ctl.abort(); }, 45000) : null;
+        fetch(base.getAttribute('data-dp-gestiones') + '&sobres=' + encodeURIComponent(sobres.join(',')),
+              { credentials: 'same-origin', signal: ctl ? ctl.signal : undefined, headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+            .then(function (r) {
+                if (r.redirected) throw 'sesion';
+                if (r.status !== 200) throw 'fallo';
+                return r.text();
+            }).then(function (html) {
+                var t = document.createElement('template');
+                t.innerHTML = html;
+                els.forEach(function (el, i) {
+                    var b = t.content.querySelector('[data-dp-zd-para="' + (window.CSS && CSS.escape ? CSS.escape(sobres[i]) : sobres[i]) + '"]');
+                    var estado = b ? b.getAttribute('data-estado') : 'fallo';
+                    if (estado === 'ok') { el.innerHTML = b.innerHTML; el.setAttribute('data-estado', 'listo'); }
+                    else if (estado === 'sin-ticket') { el.setAttribute('data-estado', 'listo'); zdLinea(el, 'dp-zd-vacio', 'fa-ticket', 'Este sobre no tiene ticket en Zendesk.'); }
+                    else { el.setAttribute('data-estado', 'fallo'); zdLinea(el, 'dp-zd-fallo', 'fa-exclamation-triangle', 'No se pudo leer Zendesk para este sobre.', true); }
+                });
+            }).catch(function (e) {
+                els.forEach(function (el) {
+                    el.setAttribute('data-estado', 'fallo');
+                    if (e === 'sesion') zdLinea(el, 'dp-zd-fallo', 'fa-exclamation-triangle', 'Tu sesión venció: recarga la página.');
+                    else zdLinea(el, 'dp-zd-fallo', 'fa-exclamation-triangle', 'No se pudo leer Zendesk para este sobre.', true);
+                });
+            }).finally(function () {
+                if (reloj) clearTimeout(reloj);
+                els.forEach(function (el) { el.removeAttribute('aria-busy'); });
+                avanceZd(hp);
+            });
     }
 
     function cargar(forzar, boton) {
@@ -537,6 +610,10 @@
         if (e.target.closest('.hp-docprev [data-dp-limpiar]')) { limpiar(hp); return; }
         var rc = e.target.closest('.hp-docprev [data-dp-cuerpo-reintentar]');
         if (rc) { cuerpo(hp); return; }
+        if (e.target.closest('.hp-docprev [data-dp-zd-reintentar-fallos]')) {
+            hp.querySelectorAll('[data-dp-zd][data-estado="fallo"]').forEach(function (x) { x.removeAttribute('data-estado'); });
+            gestiones(hp); return;
+        }
         var rz = e.target.closest('.hp-docprev [data-dp-zd-reintentar]');
         if (rz) { var zd = rz.closest('[data-dp-zd]'); if (zd && zd.getAttribute('aria-busy') !== 'true') zdPedir(zd, true); return; }
         var ag = e.target.closest('.hp-docprev [data-dp-agregar]');

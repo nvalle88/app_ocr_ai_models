@@ -34,6 +34,7 @@ public class DocumentosPreviosTests
         Assert.False(DocumentosPreviosService.PidenFacturas(new[] { "historia clínica de gastroenterología" }));
         // Una factura, un número o una palabra suelta (un medicamento, un prestador) sí pueden estar en una.
         Assert.True(DocumentosPreviosService.PidenFacturas(new[] { "Receta", "Factura de farmacia" }));
+        Assert.True(DocumentosPreviosService.PidenFacturas(new[] { "Factura" }));   // el atajo «Factura»
         Assert.True(DocumentosPreviosService.PidenFacturas(new[] { "0038380" }));
         Assert.True(DocumentosPreviosService.PidenFacturas(new[] { "Ozempic" }));
     }

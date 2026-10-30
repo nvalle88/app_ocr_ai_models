@@ -274,8 +274,11 @@ details.dp-grupo > summary:focus-visible { outline: 2px solid var(--st-blue); ou
 .dp-ia-btn:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }
 .dp-buscar-ayuda { margin: -2px 0 0; font-size: 12px; color: #3d4656; }
 /* Cuánto va la lectura que empieza al abrir el cajón; verde cuando la búsqueda ya es inmediata. */
-.dp-preparando { margin: 0; font-size: 12px; color: var(--st-muted); font-variant-numeric: tabular-nums; }
-.dp-preparando.is-listo { color: var(--st-ok); }
+/* Arriba del cajón, en un solo lugar: cuánto va lo de Zendesk y la lectura de los documentos para buscar. */
+.dp-avance { display: grid; gap: 2px; }
+.dp-avance-linea, .dp-preparando { margin: 0; font-size: 12px; color: var(--st-muted); font-variant-numeric: tabular-nums; }
+.dp-avance-linea.is-listo, .dp-preparando.is-listo { color: var(--st-ok); }
+.dp-avance-linea.is-fallo { color: var(--rc-ambar-texto); }
 .dp-atajos button[aria-pressed="true"] { background: var(--st-blue); border-color: var(--st-blue); color: #fff; }
 .dp-atajos button.is-propio { max-width: 100%; text-align: left; }
 .dp-atajos button.is-propio .fa { font-size: 10px; opacity: .8; }
@@ -339,7 +342,7 @@ details.dp-grupo > summary:focus-visible { outline: 2px solid var(--st-blue); ou
 .dp-zd { display: grid; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--st-line); font-size: 12px; color: #3d4656; }
 .dp-zd-tit { margin: 0; font-size: 11.5px; font-weight: 700; color: var(--st-blue); }
 .dp-zd-tit small { font-weight: 400; color: var(--st-muted); }
-.dp-zd-cargando, .dp-zd-vacio, .dp-zd-fallo { margin: 0; font-size: 11.5px; color: var(--st-muted); }
+.dp-zd-cargando, .dp-zd-espera, .dp-zd-vacio, .dp-zd-fallo { margin: 0; font-size: 11.5px; color: var(--st-muted); }
 .dp-zd-fallo { color: var(--rc-ambar-texto); }
 .dp-zd-reintentar { padding: 0 8px; border: 1px solid var(--st-line); border-radius: 6px; background: #fff; color: var(--st-blue); font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer; }
 .dp-zd-item { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 6px; align-items: start; }

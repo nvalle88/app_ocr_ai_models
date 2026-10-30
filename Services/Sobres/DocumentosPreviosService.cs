@@ -226,7 +226,7 @@ public sealed class DocumentosPreviosService
     /// <summary>Cuántos documentos llegados por Zendesk se leen en una búsqueda, además de los de M-Files.</summary>
     public const int MaxAdjuntosZendesk = 15;
     /// <summary>Cuántos documentos se bajan y leen a la vez la primera vez (con 4, 60 documentos tardaban 40 s; 30-oct-2026).</summary>
-    public const int LecturasALaVez = 8;
+    public const int LecturasALaVez = 12;
 
     /// <summary>
     /// ¿Hay que leer las facturas para estos pedidos? Sí si alguno pide una factura o no nombra un tipo de documento clínico (un
@@ -500,14 +500,15 @@ public sealed class DocumentosPreviosService
     }
 
     /// <summary>
-    /// El nombre de M-Files de cada soporte, para el cajón: una búsqueda por sobre, hasta 4 a la vez, en el orden del cajón (los
-    /// grupos más cercanos primero). Si M-Files no responde por un sobre, sus soportes quedan sin nombre (la pantalla dice el sobre y
-    /// el número). Solo para la pantalla: el dictamen no lo usa.
+    /// El nombre de M-Files de cada documento: una búsqueda por sobre, hasta 4 a la vez (solo los de <paramref name="soloSobres"/>,
+    /// si se pasa: los de lo que encontró una búsqueda, para abrirlos y saber si ya están en el caso). Si M-Files no responde por
+    /// un sobre, sus documentos quedan sin nombre (la pantalla dice el sobre y el número). Solo para la pantalla.
     /// </summary>
-    public async Task PonerNombresAsync(DocumentosPrevios d, CancellationToken ct)
+    public async Task PonerNombresAsync(DocumentosPrevios d, CancellationToken ct, IEnumerable<string>? soloSobres = null)
     {
+        var solo = soloSobres?.ToHashSet(StringComparer.OrdinalIgnoreCase);
         using var cupo = new SemaphoreSlim(4);
-        await Task.WhenAll(d.Sobres.Where(s => s.Documentos.Any(p => p.Nombre == null)).Select(async s =>
+        await Task.WhenAll(d.Sobres.Where(s => (solo == null || solo.Contains(s.NumeroSobre)) && s.Documentos.Any(p => p.Nombre == null)).Select(async s =>
         {
             await cupo.WaitAsync(ct);
             try
@@ -910,8 +911,35 @@ public sealed class DocumentosPreviosService
         d.Sobres.SelectMany(s => s.Soportes.Select(p => (s.NumeroSobre, p))).Take(MaxDocumentosBusqueda).ToList();
 
     /// <summary>Lee y guarda un soporte para que la búsqueda lo encuentre listo (mismo camino y mismo guardado que la búsqueda:
-    /// si los dos lo piden a la vez, se baja una sola vez). False si M-Files no lo tiene.</summary>
-    public async Task<bool> PrepararAsync(string sobre, SoportePrevio p, CancellationToken ct) => await TextoAsync(sobre, p, ct) != null;
+    /// si los dos lo piden a la vez, se baja una sola vez). Devuelve qué es, por su texto («Receta», «Historia clínica»…), para
+    /// nombrarlo en el cajón; null si M-Files no lo tiene.</summary>
+    public async Task<string?> PrepararAsync(string sobre, SoportePrevio p, CancellationToken ct) =>
+        await TextoAsync(sobre, p, ct) is { } t ? TipoDe(t) : null;
+
+    /// <summary>La clave de un documento de un sobre anterior en la pantalla («NA-2993409|2»).</summary>
+    public static string ClaveDocumento(string sobre, SoportePrevio p) => $"{sobre}|{p.Posicion}";
+
+    /// <summary>
+    /// Qué es cada soporte que ya se leyó alguna vez (su texto está guardado), para nombrarlo en el cajón sin esperar: «Receta»,
+    /// «Historia clínica»… Los que nunca se leyeron no salen (el cajón dice «Soporte» hasta que la preparación los lea).
+    /// </summary>
+    public async Task<Dictionary<string, string>> TiposYaLeidosAsync(DocumentosPrevios d, CancellationToken ct)
+    {
+        var res = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var dir = DirCache();
+        foreach (var s in d.Sobres)
+            foreach (var p in s.Soportes)
+            {
+                var id = ClaveDocumento(s.NumeroSobre, p);
+                if (!_cache.TryGetValue("docprev-texto:" + id, out string? t))
+                {
+                    var ruta = Path.Combine(dir, Hash(id) + ".txt");
+                    t = File.Exists(ruta) ? await File.ReadAllTextAsync(ruta, ct) : null;
+                }
+                if (!string.IsNullOrWhiteSpace(t)) res[id] = TipoDe(t);
+            }
+        return res;
+    }
 
     // De dónde salió cada texto en esta búsqueda (el servicio es por request): para el log de lo que tarda.
     private int _yaGuardados, _bajados, _conOcr;

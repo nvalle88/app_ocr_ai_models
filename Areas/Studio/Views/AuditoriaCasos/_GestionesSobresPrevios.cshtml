@@ -1,0 +1,15 @@
+@using app_ocr_ai_models.Areas.Studio.Controllers
+@model List<AuditoriaCasosController.GestionDeSobre>
+@{
+    // Lo de Zendesk de varios sobres anteriores en una sola ida (GestionesSobresPrevios): un bloque por sobre, que aud-docprevios.js
+    // pone en la tarjeta de su sobre. «ok» trae lo de _GestionSobrePrevio; «sin-ticket» y «fallo» los dice el cajón.
+}
+@foreach (var x in Model)
+{
+    <div data-dp-zd-para="@x.Sobre" data-estado="@x.Estado">
+        @if (x.Gestion != null)
+        {
+            @await Html.PartialAsync("_GestionSobrePrevio", x.Gestion, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["sobre"] = x.Sobre })
+        }
+    </div>
+}

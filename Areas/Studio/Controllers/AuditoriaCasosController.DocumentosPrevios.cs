@@ -62,9 +62,11 @@ public sealed partial class AuditoriaCasosController
         return PartialView("_DocumentosPrevios", d);
     }
 
-    // GET /Studio/AuditoriaCasos/DocumentosPreviosCajon?caseCode= — lo de adentro del cajón, al abrirlo: los sobres con el nombre de
-    // cada documento en M-Files, sus tickets (lo de Zendesk lo pide cada sobre después) y las búsquedas guardadas. La lista de
-    // sobres es la que leyó el chip (guardada 30 min). 503 si el broker no responde: el cajón ofrece «Reintentar».
+    // GET /Studio/AuditoriaCasos/DocumentosPreviosCajon?caseCode= — lo de adentro del cajón, al abrirlo: los sobres con sus
+    // documentos, sus tickets (lo de Zendesk lo pide cada sobre después) y las búsquedas guardadas. Sale en ~1 s: la lista de
+    // sobres es la que leyó el chip (guardada 30 min) y NO espera a M-Files (pedir el nombre de cada documento tardaba hasta 9 s;
+    // el nombre se pide al abrirlo en el visor). Cada documento dice qué es si ya se leyó alguna vez («Receta»); si no, «Soporte»
+    // o «Factura», hasta que la preparación lo lea. 503 si el broker no responde: el cajón ofrece «Reintentar».
     [HttpGet]
     public async Task<IActionResult> DocumentosPreviosCajon(Guid caseCode)
     {
@@ -79,16 +81,9 @@ public sealed partial class AuditoriaCasosController
         try { d = await LeerDocumentosPreviosAsync(caso, cts.Token); }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return StatusCode(503); }
         if (d == null) return LeerFicha(caso)?.PacienteNumero is int ? StatusCode(503) : NoContent();
-        // Cada documento se llama como en M-Files. Con su propio límite: si M-Files tarda, el cajón sale igual, con el sobre y el número.
-        using (var nombres = CancellationTokenSource.CreateLinkedTokenSource(cts.Token))
-        {
-            nombres.CancelAfter(TimeSpan.FromSeconds(12));
-            try { await _documentosPrevios.PonerNombresAsync(d, nombres.Token); }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            { _logger.LogWarning("M-Files tardó más de 12 s en dar los nombres de los documentos de {CaseCode}.", caseCode); }
-        }
         ViewData["caseCode"] = caseCode;
         ViewData["parte"] = "cuerpo";
+        ViewData["tipos"] = await _documentosPrevios.TiposYaLeidosAsync(d, cts.Token);
         var busquedas = DocumentosPreviosService.LeerGuardadas(caso.Notes.FirstOrDefault(n => n.Title == DocumentosPreviosService.NotaBusquedas)?.Detail);
         ViewData["busquedas"] = busquedas;
         ViewData["yaEnElCaso"] = await NombresDocumentosDelCasoAsync(caseCode, cts.Token);
@@ -121,7 +116,7 @@ public sealed partial class AuditoriaCasosController
             if (docs.Count == 0) return NoContent();
             e = preparacion.Empezar(caseCode, docs);
         }
-        return Json(new { total = e.Total, listos = e.Listos, fallidos = e.Fallidos, terminada = e.Terminada });
+        return Json(new { total = e.Total, listos = e.Listos, fallidos = e.Fallidos, terminada = e.Terminada, tipos = e.Tipos });
     }
 
     // GET /Studio/AuditoriaCasos/SoportePrevio?caseCode=&sobre=&n= — un documento de un sobre anterior (soporte o factura), para el
@@ -166,6 +161,53 @@ public sealed partial class AuditoriaCasosController
         ViewData["sobre"] = sobre.Trim();
         return PartialView("_GestionSobrePrevio", g);
     }
+
+    /// <summary>
+    /// Lo de Zendesk de VARIOS sobres anteriores en una sola ida (el cajón pide los que se ven y, a la vez, el resto): el paciente
+    /// y los tickets se comprueban una vez y los tickets se leen de a <see cref="ZendeskALaVez"/>. Pedirlo sobre por sobre tardaba
+    /// 1,3–3 s cada uno aunque Zendesk ya estuviera guardado, porque cada pedido volvía a comprobar el caso (30-oct-2026). Cada
+    /// sobre vuelve en su bloque («ok», «sin-ticket» o «fallo»); solo los del paciente del caso.
+    /// </summary>
+    [HttpGet]
+    public async Task<IActionResult> GestionesSobresPrevios(Guid caseCode, string? sobres)
+    {
+        { var a = await AccesoAsync(caseCode); if (!a.puede) return SinAcceso(a.dueno); }
+        var pedidos = (sobres ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                                    .Distinct(StringComparer.OrdinalIgnoreCase).Take(DocumentosPreviosService.MaxDocumentosBusqueda).ToList();
+        if (_documentosPrevios == null || pedidos.Count == 0) return NoContent();
+        var ct = HttpContext.RequestAborted;
+        var caso = await _db.ProcessCase.AsNoTracking().Include(c => c.Notes).FirstOrDefaultAsync(c => c.CaseCode == caseCode, ct);
+        if (caso == null) return NotFound();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(40));
+        DocumentosPrevios? d;
+        try { d = await LeerDocumentosPreviosAsync(caso, cts.Token); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return StatusCode(503); }
+        if (d == null) return StatusCode(503);
+        var delPaciente = pedidos.Where(p => d.Sobres.Any(s => s.NumeroSobre.Equals(p, StringComparison.OrdinalIgnoreCase))).ToList();
+        var tickets = await _vinculo.TicketsDeSobresAsync(delPaciente, cts.Token);
+        using var cupo = new SemaphoreSlim(ZendeskALaVez);
+        var res = await Task.WhenAll(delPaciente.Select(async s =>
+        {
+            if (!tickets.TryGetValue(s, out var tk)) return new GestionDeSobre(s, "sin-ticket", null);
+            await cupo.WaitAsync(cts.Token);
+            try
+            {
+                var g = await _vinculo.GestionDelTicketAsync(tk.Ticket, cts.Token);
+                return new GestionDeSobre(s, g == null ? "fallo" : "ok", g);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new GestionDeSobre(s, "fallo", null); }
+            finally { cupo.Release(); }
+        }));
+        ViewData["caseCode"] = caseCode;
+        return PartialView("_GestionesSobresPrevios", res.ToList());
+    }
+
+    /// <summary>Cuántos tickets de Zendesk se leen a la vez para los sobres anteriores (el límite de Zendesk es 700 por minuto).</summary>
+    private const int ZendeskALaVez = 8;
+
+    /// <summary>Lo de Zendesk de un sobre, para <see cref="GestionesSobresPrevios"/>.</summary>
+    public sealed record GestionDeSobre(string Sobre, string Estado, GestionTicket? Gestion);
 
     /// <summary>Un documento del ticket de un sobre anterior (la carta de la respuesta, lo que llegó después), pasando por Nexus.</summary>
     [HttpGet]
@@ -246,11 +288,13 @@ public sealed partial class AuditoriaCasosController
             var lectura = await _documentosPrevios.LeerAsync(d, cts.Token, zd.Adjuntos, BajarAdjuntoAsync, zd.Notas, zd.SinZendesk,
                                                              DocumentosPreviosService.PidenFacturas(pedidos), DocumentosPreviosService.SobresNombrados(d, pedidos));
             var msLectura = reloj.ElapsedMilliseconds - msZendesk;
-            await _documentosPrevios.PonerNombresAsync(d, cts.Token);
-            _logger.LogInformation("Buscar en sobres anteriores de {CaseCode}: Zendesk {Zendesk} ms · {Leidos} documentos en {Lectura} ms · nombres {Nombres} ms.",
-                req.CaseCode, msZendesk, lectura.Revisados, msLectura, reloj.ElapsedMilliseconds - msZendesk - msLectura);
             var b = !req.ConIa || lectura.Candidatos.Count == 0 ? DocumentosPreviosService.PorReglas(lectura, pedidos)
                   : await BuscarConIaAsync(caso, lectura, pedidos, string.Join(", ", d.DxDelCaso.Take(4).Select(d.NombreDx)), cts.Token);
+            // El nombre de M-Files, solo de los sobres de lo encontrado (para abrirlo, saber si ya está en el caso y guardarlo).
+            var antesNombres = reloj.ElapsedMilliseconds;
+            await _documentosPrevios.PonerNombresAsync(d, cts.Token, b.Pedidos.SelectMany(x => x.Hallazgos).Select(h => h.Sobre.NumeroSobre));
+            _logger.LogInformation("Buscar en sobres anteriores de {CaseCode}: Zendesk {Zendesk} ms · {Leidos} documentos en {Lectura} ms · nombres {Nombres} ms.",
+                req.CaseCode, msZendesk, lectura.Revisados, msLectura, reloj.ElapsedMilliseconds - antesNombres);
             ViewData["guardada"] = await GuardarBusquedaAsync(req.CaseCode, b);
             ViewData["caseCode"] = req.CaseCode;
             ViewData["tickets"] = await _vinculo.TicketsDeSobresAsync(b.Pedidos.SelectMany(x => x.Hallazgos).Select(h => h.Sobre.NumeroSobre)
@@ -264,7 +308,7 @@ public sealed partial class AuditoriaCasosController
 
     /// <summary>
     /// Lo de Zendesk de los sobres anteriores, para buscar en ello: las notas y respuestas de sus tickets y los documentos que
-    /// llegaron después del envío. Casi siempre ya está guardado (se leyó al abrir el cajón); si no, se lee de a 3 tickets.
+    /// llegaron después del envío. Casi siempre ya está guardado (se leyó al abrir el cajón); si no, se lee de a <see cref="ZendeskALaVez"/>.
     /// </summary>
     private async Task<(List<AdjuntoPrevio> Adjuntos, List<NotaPrevia> Notas, int SinZendesk)> ZendeskDeSobresAsync(DocumentosPrevios d, CancellationToken ct)
     {
@@ -272,7 +316,7 @@ public sealed partial class AuditoriaCasosController
         var notas = new List<NotaPrevia>();
         var sin = 0;
         var tickets = await _vinculo.TicketsDeSobresAsync(d.Sobres.Select(s => s.NumeroSobre).ToList(), ct);
-        using var cupo = new SemaphoreSlim(3);
+        using var cupo = new SemaphoreSlim(ZendeskALaVez);
         var leidas = await Task.WhenAll(d.Sobres.Where(s => tickets.ContainsKey(s.NumeroSobre)).Select(async s =>
         {
             await cupo.WaitAsync(ct);

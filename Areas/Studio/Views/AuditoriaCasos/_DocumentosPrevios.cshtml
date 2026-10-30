@@ -35,6 +35,8 @@
     var tickets = ViewData["tickets"] as Dictionary<string, (long Ticket, string Url)> ?? new();
     // Las búsquedas guardadas en el caso (nota «BusquedasSoportesPrevios»).
     var busquedas = ViewData["busquedas"] as List<BusquedaGuardada> ?? new();
+    // Qué es cada soporte ya leído alguna vez («NA-…|2» → «Receta»).
+    var tipos = ViewData["tipos"] as Dictionary<string, string> ?? new();
     string Recorte(string t, int max) => t.Length <= max ? t : t[..max].TrimEnd() + "…";
     // Quién buscó: sin el dominio («SALUDSA\yvalle» → «yvalle»; un correo, hasta la arroba).
     string Quien(string u) => u.Split('\\').Last().Split('@')[0];
@@ -68,20 +70,23 @@
             <div class="dp-docs">
                 @foreach (var p in s.Documentos)
                 {
-                    // Se llama como en M-Files («NA-2968072-Sierra-IND-4089310-3»); si M-Files no respondió, el sobre y el número.
+                    // Dice qué es: «Factura», lo que dijo su texto si ya se leyó («Receta») o «Soporte» hasta que la preparación lo
+                    // lea (aud-docprevios.js lo cambia al llegar). El nombre de M-Files no se espera: se pide al abrirlo en el visor.
                     var url = DocUrl(s, p);
                     var ext = p.Extension.Length > 0 ? p.Extension : "pdf";
-                    var titulo = p.Nombre ?? $"{s.NumeroSobre} · documento {p.Posicion}";
+                    var clave = DocumentosPreviosService.ClaveDocumento(s.NumeroSobre, p);
+                    var tipo = p.EsFactura ? "Factura" : tipos.GetValueOrDefault(clave) ?? "Soporte";
                     var nombreVisor = $"{p.Nombre ?? $"{s.NumeroSobre}-{p.Posicion}"}.{ext}";
                     var formato = p.EsPdf ? "PDF" : p.EsFoto ? "Foto" : ext.ToUpperInvariant();
-                    <button type="button" class="dp-doc js-verfuente" data-url="@url" data-nombre="@nombreVisor" title="Abrir en el visor: @titulo">
+                    <button type="button" class="dp-doc js-verfuente" data-url="@url" data-nombre="@nombreVisor" data-dp-doc="@clave"
+                            title="Abrir en el visor: @s.NumeroSobre, documento @p.Posicion">
                         @* La miniatura de cada documento (PDF o foto), pintada cuando se ve en el cajón: aud-docprevios.js. *@
                         @if (p.EsPdf) { <span class="vs-portada" data-dp-portada="@url"><i class="fa fa-file-pdf-o" aria-hidden="true"></i></span> }
                         else if (p.EsFoto) { <span class="vs-portada" data-dp-foto="@url"><i class="fa fa-file-image-o" aria-hidden="true"></i></span> }
                         else { <span class="vs-portada"><i class="fa fa-file-o" aria-hidden="true"></i></span> }
                         <span class="dp-doc-txt">
-                            <b>@titulo</b>
-                            <small>@(p.EsFactura ? $"Factura · {formato}" : formato)</small>
+                            <b data-dp-tipo>@tipo</b>
+                            <small>@formato · documento @p.Posicion</small>
                         </span>
                     </button>
                 }
@@ -89,7 +94,7 @@
             @* Qué pasó con este reembolso (su ticket de Zendesk): se pide al abrir el cajón, sobre por sobre (aud-docprevios.js). *@
             @if (tickets.ContainsKey(s.NumeroSobre))
             {
-                <div class="dp-zd" data-dp-zd="@Url.Action("GestionSobrePrevio", "AuditoriaCasos", new { area = "Studio", caseCode, sobre = s.NumeroSobre })"></div>
+                <div class="dp-zd" data-dp-zd="@Url.Action("GestionSobrePrevio", "AuditoriaCasos", new { area = "Studio", caseCode, sobre = s.NumeroSobre })" data-dp-zd-sobre="@s.NumeroSobre"></div>
             }
         </article>
     }
@@ -100,22 +105,28 @@
 {
     @* ── Lo de adentro del cajón, al abrirlo ── *@
 
+    @* Cuánto va lo que se trae al abrir el cajón, en un solo lugar: Zendesk de cada sobre y la lectura de los documentos para
+       buscar (aud-docprevios.js). Cada sobre dice además el suyo. *@
+    <div class="dp-avance" data-dp-gestiones="@Url.Action("GestionesSobresPrevios", "AuditoriaCasos", new { area = "Studio", caseCode })">
+        <p class="dp-avance-linea" data-dp-avance-zd role="status" hidden></p>
+        @if (d.Soportes > 0)
+        {
+            <p class="dp-preparando" data-dp-preparando="@Url.Action("PreparacionPrevios", "AuditoriaCasos", new { area = "Studio", caseCode })" role="status" hidden></p>
+        }
+    </div>
+
     @* ── Buscar el que falta ── *@
     @* Marca uno o varios (o escribe el tuyo) y pulsa «Buscar»: no se busca nada antes. Busca por palabras; la IA, solo si se pide. *@
     <section class="dp-buscar" aria-label="Buscar documentos en los reembolsos anteriores">
         <h4>¿Faltan documentos? Búscalos en sus reembolsos anteriores</h4>
         <p class="dp-buscar-ayuda">Marca uno o varios, o escribe el que necesitas, y pulsa <b>Buscar</b>: busca por las palabras de cada documento (en las facturas, solo si buscas una factura, un número o un medicamento). Si no convence, la IA los lee y dice cuál es cada uno.</p>
-        @* Los soportes se empiezan a leer al abrir el cajón, para que la primera búsqueda no espere: aquí se ve cuánto va (aud-docprevios.js). *@
-        @if (d.Soportes > 0)
-        {
-            <p class="dp-preparando" data-dp-preparando="@Url.Action("PreparacionPrevios", "AuditoriaCasos", new { area = "Studio", caseCode })" role="status" hidden></p>
-        }
         <div class="dp-atajos" data-dp-pedidos role="group" aria-label="Documentos a buscar">
             <button type="button" data-dp-q="Historia clínica" aria-pressed="false">Historia clínica</button>
             <button type="button" data-dp-q="Receta" aria-pressed="false">Receta</button>
             <button type="button" data-dp-q="Orden o pedido de examen" aria-pressed="false">Orden</button>
             <button type="button" data-dp-q="Informe o resultado de examen" aria-pressed="false">Informe o resultado</button>
             <button type="button" data-dp-q="Epicrisis" aria-pressed="false">Epicrisis</button>
+            <button type="button" data-dp-q="Factura" aria-pressed="false">Factura</button>
         </div>
         <form class="dp-buscar-form" data-dp-form>
             <input type="text" class="dp-buscar-q" placeholder="Otro: historia clínica de gastroenterología, un número de factura o de receta, un diagnóstico (M54, HTA)…" aria-label="Otro documento a buscar" maxlength="300" autocomplete="off" />

@@ -22,7 +22,9 @@ public sealed class PreparacionDocumentosPrevios
         public int Fallidos => Volatile.Read(ref _fallidos);
         public bool Terminada => _terminada;
         public DateTime Inicio { get; } = DateTime.UtcNow;
-        internal void Listo() => Interlocked.Increment(ref _listos);
+        /// <summary>Qué es cada soporte ya leído («NA-…|2» → «Receta»): el cajón cambia «Soporte» por eso a medida que llega.</summary>
+        public ConcurrentDictionary<string, string> Tipos { get; } = new(StringComparer.OrdinalIgnoreCase);
+        internal void Listo(string documento, string tipo) { Tipos[documento] = tipo; Interlocked.Increment(ref _listos); }
         internal void Fallo() => Interlocked.Increment(ref _fallidos);
         internal void Terminar() => _terminada = true;
     }
@@ -74,7 +76,8 @@ public sealed class PreparacionDocumentosPrevios
                     // Un scope por documento: el servicio es por request (su DbContext no admite dos consultas a la vez).
                     using var scope = _scopes.CreateScope();
                     var svc = scope.ServiceProvider.GetRequiredService<DocumentosPreviosService>();
-                    if (await svc.PrepararAsync(x.Sobre, x.Soporte, cts.Token)) e.Listo(); else e.Fallo();
+                    if (await svc.PrepararAsync(x.Sobre, x.Soporte, cts.Token) is { } tipo) e.Listo(DocumentosPreviosService.ClaveDocumento(x.Sobre, x.Soporte), tipo);
+                    else e.Fallo();
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
