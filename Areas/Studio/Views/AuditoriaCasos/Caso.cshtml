@@ -137,10 +137,14 @@
             @Html.AntiForgeryToken()
             <input type="hidden" name="caseCode" value="@Model.CaseCode" />
             <input type="hidden" name="codigoPlan" value="@(Model.AnexoDelCaso?.CodigoPlan)" />
-            <button type="submit" class="aud-btn-primary" id="audGenBtn" data-texto="@(Model.Generada ? "Regenerar dictamen" : "Generar dictamen")">
-                @if (Model.GenerandoAhora) { <i class="fa fa-spinner fa-spin"></i> <span>Dictamen en curso…</span> }
-                else { <i class="fa fa-magic"></i> <span>@(Model.Generada ? "Regenerar dictamen" : "Generar dictamen")</span> }
-            </button>
+            @* Sin «Usar la IA» (rol Consulta) no hay botón: el formulario queda para seguir el avance de uno en curso. *@
+            @if (Model.UsaIa)
+            {
+                <button type="submit" class="aud-btn-primary" id="audGenBtn" data-texto="@(Model.Generada ? "Regenerar dictamen" : "Generar dictamen")">
+                    @if (Model.GenerandoAhora) { <i class="fa fa-spinner fa-spin"></i> <span>Dictamen en curso…</span> }
+                    else { <i class="fa fa-magic"></i> <span>@(Model.Generada ? "Regenerar dictamen" : "Generar dictamen")</span> }
+                </button>
+            }
         </form>
         @* Exporta a PDF la resolución + las preguntas y respuestas del chat (documento imprimible). *@
         <a class="aud-btn-ghost" target="_blank" title="Exportar a PDF: resolución y chat"
@@ -545,7 +549,14 @@
             <div class="aud-panel aud-empty-dict">
                 <i class="fa fa-stethoscope"></i>
                 <h3>Sin dictamen todavía</h3>
-                <p>Elige el plan del caso, revisa los documentos, y pulsa <strong>Generar dictamen</strong> para el análisis de pertinencia, cobertura, preexistencias, carencias, exclusiones y fraude.</p>
+                @if (Model.UsaIa)
+                {
+                    <p>Elige el plan del caso, revisa los documentos, y pulsa <strong>Generar dictamen</strong> para el análisis de pertinencia, cobertura, preexistencias, carencias, exclusiones y fraude.</p>
+                }
+                else
+                {
+                    <p>Tu rol consulta los casos sin la IA: el dictamen lo genera un auditor. Los documentos, la ficha, los contratos, las liquidaciones y los sobres anteriores están a la mano.</p>
+                }
             </div>
         }
         else if (d != null)
@@ -856,7 +867,9 @@
 }
 
 @* ══ "Pregúntale al caso": el copiloto del auditor. Cada afirmación contractual
-     vuelve con su cita clickeable que abre el PDF en la página exacta. ══ *@
+     vuelve con su cita clickeable que abre el PDF en la página exacta. Es la IA: sin «Usar la IA» no está. ══ *@
+@if (Model.UsaIa)
+{
 <button type="button" class="aud-chat-btn" id="audChatBtn">
     <i class="fa fa-comments"></i> Pregúntale al caso
 </button>
@@ -888,6 +901,7 @@
         <button type="submit" title="Enviar"><i class="fa fa-paper-plane"></i></button>
     </form>
 </div>
+}
 
 @section Styles {
     <link rel="stylesheet" href="~/css/app/st-pdf-viewer.css" asp-append-version="true" />

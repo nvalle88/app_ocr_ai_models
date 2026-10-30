@@ -288,7 +288,8 @@ public sealed partial class AuditoriaCasosController
             var lectura = await _documentosPrevios.LeerAsync(d, cts.Token, zd.Adjuntos, BajarAdjuntoAsync, zd.Notas, zd.SinZendesk,
                                                              DocumentosPreviosService.PidenFacturas(pedidos), DocumentosPreviosService.SobresNombrados(d, pedidos));
             var msLectura = reloj.ElapsedMilliseconds - msZendesk;
-            var b = !req.ConIa || lectura.Candidatos.Count == 0 ? DocumentosPreviosService.PorReglas(lectura, pedidos)
+            // Sin «Usar la IA» la búsqueda es siempre por palabras, aunque la llamada pida la IA.
+            var b = !req.ConIa || !UsaIa || lectura.Candidatos.Count == 0 ? DocumentosPreviosService.PorReglas(lectura, pedidos)
                   : await BuscarConIaAsync(caso, lectura, pedidos, string.Join(", ", d.DxDelCaso.Take(4).Select(d.NombreDx)), cts.Token);
             // El nombre de M-Files, solo de los sobres de lo encontrado (para abrirlo, saber si ya está en el caso y guardarlo).
             var antesNombres = reloj.ElapsedMilliseconds;

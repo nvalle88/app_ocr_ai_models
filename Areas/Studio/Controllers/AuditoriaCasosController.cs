@@ -169,6 +169,16 @@ public sealed partial class AuditoriaCasosController : Controller
     private IActionResult SinAcceso(string? dueno) =>
         StatusCode(403, dueno == null ? "Este caso no es suyo." : $"Este caso lo está auditando {dueno}.");
 
+    // ── Quién le pide algo a la IA ──────────────────────────────────────────
+    // El dictamen, el copiloto, la carta y «Buscar con IA» piden «Usar la IA». Sin ella (el rol Consulta) el caso se
+    // carga y se consulta igual: M-Files, Document Intelligence, la base y Zendesk no son la IA. La pantalla no ofrece
+    // esos botones; esto es por si la dirección se llama a mano.
+    private bool UsaIa => _acceso == null || _acceso.UsaIa(User);
+
+    private const string MensajeSinIa = "Su rol consulta los casos sin usar la IA: el dictamen, el copiloto y la carta los pide un auditor.";
+
+    private IActionResult SinIa() => StatusCode(403, MensajeSinIa);
+
     // GET /Studio/AuditoriaCasos — SOLO buscar (el historial tiene su página).
     [HttpGet]
     public IActionResult Index() => View(new AuditoriaCasosViewModel());
@@ -1251,7 +1261,9 @@ public sealed partial class AuditoriaCasosController : Controller
         }
 
         await CargarRevisionAsync(vm, caso, revisar, HttpContext.RequestAborted);
-        vm.Carta = await ArmarCartaVmAsync(vm, caso);
+        vm.UsaIa = UsaIa;
+        // La carta la redacta la IA: sin ella no hay tarjeta ni panel.
+        vm.Carta = vm.UsaIa ? await ArmarCartaVmAsync(vm, caso) : null;
         return View(vm);
     }
 
@@ -1740,6 +1752,7 @@ public sealed partial class AuditoriaCasosController : Controller
     public async Task<IActionResult> Generar(Guid caseCode, string? codigoPlan = null)
     {
         { var a = await AccesoAsync(caseCode); if (!a.puede) return SinAcceso(a.dueno); }
+        if (!UsaIa) { TempData["Error"] = MensajeSinIa; return RedirectToAction(nameof(Caso), new { caseCode }); }
         string? error;
         if (_generaciones != null)
         {
@@ -1762,6 +1775,8 @@ public sealed partial class AuditoriaCasosController : Controller
     public async Task GenerarStream(Guid caseCode, string? codigoPlan = null, bool seguir = false)
     {
         { var a = await AccesoAsync(caseCode); if (!a.puede) { Response.StatusCode = 403; return; } }
+        // Sin IA solo se sigue el avance de un dictamen que pidió otro («seguir»); nunca se arranca uno.
+        if (!UsaIa && !(seguir && _generaciones != null)) { Response.StatusCode = 403; await Response.WriteAsync(MensajeSinIa); return; }
         var ct = HttpContext.RequestAborted;
         Response.ContentType = "text/event-stream";
         Response.Headers["Cache-Control"]     = "no-cache";
@@ -2216,6 +2231,7 @@ public sealed partial class AuditoriaCasosController : Controller
         if (req == null || req.CaseCode == Guid.Empty || string.IsNullOrWhiteSpace(req.Pregunta))
             return Json(new { ok = false, respuesta = "Falta la pregunta." });
         { var a = await AccesoAsync(req.CaseCode); if (!a.puede) return SinAcceso(a.dueno); }
+        if (!UsaIa) return SinIa();
 
         var caso = await _db.ProcessCase
             .Include(c => c.DataFile)

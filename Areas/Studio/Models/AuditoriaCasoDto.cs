@@ -125,6 +125,9 @@ public sealed class AuditoriaCasoViewModel
     public bool PuedeReasignar { get; set; }
     public List<(string Usuario, string Nombre)> Auditores { get; set; } = new();
 
+    /// <summary>¿Quien mira puede pedirle algo a la IA? El rol Consulta no: no ve dictamen nuevo, copiloto ni carta.</summary>
+    public bool UsaIa { get; set; } = true;
+
     /// <summary>La revisión humana del dictamen (REQ-046w): versiones, revisiones, citas marcadas.</summary>
     public app_ocr_ai_models.Services.Calidad.CalidadCaso? Calidad { get; set; }
     /// <summary>Quien está en la sesión (normalizado): para encontrar SU revisión.</summary>

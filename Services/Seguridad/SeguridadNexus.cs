@@ -97,20 +97,25 @@ public sealed class SeguridadNexus
         return vistos.Select(kv => (kv.Key, kv.Value)).OrderBy(x => x.Value).ToList();
     }
 
+    /// <summary>Marca, en el rol Administrador, de lo que la semilla ya hizo una vez (no es una funcionalidad).</summary>
+    public const string TipoMarca = "nexus:semilla";
+
     /// <summary>
-    /// Al encender el ingreso de Salud: los roles Administrador, Supervisor y Auditor existen, y
-    /// los dos últimos traen sus funcionalidades iniciales si todavía no tienen ninguna (lo que
+    /// Al encender el ingreso de Salud: los roles Administrador, Supervisor, Auditor y Consulta existen, y
+    /// los tres últimos traen sus funcionalidades iniciales si todavía no tienen ninguna (lo que
     /// el administrador ya cambió no se toca).
     /// </summary>
     public static async Task SembrarAsync(IServiceProvider sp, ILogger log)
     {
         var roles = sp.GetRequiredService<RoleManager<IdentityRole>>();
-        foreach (var nombre in new[] { AccesoCasos.RolAdministrador, AccesoCasos.RolSupervisor, AccesoCasos.RolAuditor })
+        foreach (var nombre in new[] { AccesoCasos.RolAdministrador, AccesoCasos.RolSupervisor, AccesoCasos.RolAuditor, AccesoCasos.RolConsulta })
             if (!await roles.RoleExistsAsync(nombre))
             {
                 await roles.CreateAsync(new IdentityRole(nombre));
                 log.LogInformation("[Seguridad] Rol {Rol} creado.", nombre);
             }
+
+        await DarIaALosQueYaAuditanAsync(roles, log);
 
         foreach (var (nombre, fs) in Funcionalidades.RolesIniciales)
         {
@@ -119,5 +124,27 @@ public sealed class SeguridadNexus
             foreach (var f in fs) await roles.AddClaimAsync(r, new Claim(Funcionalidades.TipoClaim, f));
             log.LogInformation("[Seguridad] Rol {Rol} con sus funcionalidades iniciales.", nombre);
         }
+    }
+
+    /// <summary>
+    /// Una sola vez, cuando llega «Usar la IA»: los roles que ya auditaban la reciben, para que nadie pierda el
+    /// dictamen ni el copiloto al publicar. Consulta no, que es justo el rol sin IA. La marca queda en el rol
+    /// Administrador: si después se le quita la IA a un rol, no se le vuelve a poner.
+    /// </summary>
+    private static async Task DarIaALosQueYaAuditanAsync(RoleManager<IdentityRole> roles, ILogger log)
+    {
+        var admin = await roles.FindByNameAsync(AccesoCasos.RolAdministrador);
+        if (admin == null || (await roles.GetClaimsAsync(admin)).Any(c => c.Type == TipoMarca && c.Value == Funcionalidades.UsarIa))
+            return;
+
+        foreach (var r in await roles.Roles.ToListAsync())
+        {
+            if (r.Name is AccesoCasos.RolAdministrador or AccesoCasos.RolConsulta) continue;
+            var fs = (await roles.GetClaimsAsync(r)).Where(c => c.Type == Funcionalidades.TipoClaim).Select(c => c.Value).ToList();
+            if (!fs.Contains(Funcionalidades.AuditoriaCasos) || fs.Contains(Funcionalidades.UsarIa)) continue;
+            await roles.AddClaimAsync(r, new Claim(Funcionalidades.TipoClaim, Funcionalidades.UsarIa));
+            log.LogInformation("[Seguridad] Rol {Rol}: recibe «Usar la IA» porque ya auditaba casos.", r.Name);
+        }
+        await roles.AddClaimAsync(admin, new Claim(TipoMarca, Funcionalidades.UsarIa));
     }
 }

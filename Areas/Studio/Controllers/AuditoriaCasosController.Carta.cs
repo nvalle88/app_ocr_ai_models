@@ -128,6 +128,7 @@ public sealed partial class AuditoriaCasosController
     {
         if (req == null || req.CaseCode == Guid.Empty) return Json(new { ok = false, error = "Falta el caso." });
         { var a = await AccesoAsync(req.CaseCode); if (!a.puede) return SinAcceso(a.dueno); }
+        if (!UsaIa) return SinIa();
         var firma = Recortar(req.FirmaNombre?.Trim(), 120);
         if (string.IsNullOrWhiteSpace(firma)) return Json(new { ok = false, error = "Escribe el nombre de quien firma la carta." });
         var area = string.IsNullOrWhiteSpace(req.FirmaArea) ? CartaCliente.AreaPorDefecto : Recortar(req.FirmaArea.Trim(), 120)!;

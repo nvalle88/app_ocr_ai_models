@@ -1,7 +1,9 @@
 @using System.Globalization
 @using app_ocr_ai_models.Services
 @using app_ocr_ai_models.Services.Sobres
+@using app_ocr_ai_models.Services.Seguridad
 @model BusquedaPrevia
+@inject MenuNexus Menu
 @{
     // El resultado de «Buscar en reembolsos anteriores»: un bloque por cada documento que se buscó, con los que lo cumplen
     // («coincide») o pueden servir y por qué (el renglón del documento, si fue por palabras; lo que dijo la IA, si se le pidió). Si
@@ -106,7 +108,8 @@
             }
         </section>
     }
-    @if (!soloVer && !b.ConIa && b.Revisados > b.SinTexto)
+    @* «Buscar con IA» solo a quien puede usar la IA (el rol Consulta busca por palabras). *@
+    @if (!soloVer && !b.ConIa && b.Revisados > b.SinTexto && Menu.Ve(User, Funcionalidades.UsarIa))
     {
         <div class="dp-ia">
             <span>¿No convence? La IA lee los documentos y dice cuál es cada uno y por qué.</span>

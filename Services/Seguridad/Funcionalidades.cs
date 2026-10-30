@@ -19,6 +19,7 @@ public static class Funcionalidades
 
     public const string AuditoriaCasos   = "AUDITORIA_CASOS";
     public const string AuditoriaTodos   = "AUDITORIA_TODOS";
+    public const string UsarIa           = "USAR_IA";
     public const string BibliotecaVer    = "BIBLIOTECA_VER";
     public const string BibliotecaAdmin  = "BIBLIOTECA_ADMIN";
     public const string Sobres           = "SOBRES";
@@ -33,6 +34,7 @@ public static class Funcionalidades
     {
         new Funcionalidad(AuditoriaCasos,   "Auditoría de Casos",            "Buscar sobres, cargarlos y auditar SUS casos (los que cargó o le asignaron)."),
         new Funcionalidad(AuditoriaTodos,   "Ver y reasignar todos los casos", "Ver los casos de Auditoría de todos los auditores y pasarlos de uno a otro."),
+        new Funcionalidad(UsarIa,           "Usar la IA en los casos",       "Generar el dictamen, preguntarle al caso, redactar la carta al cliente y buscar con IA en los sobres anteriores. Sin ella el caso se carga y se consulta igual (Document Intelligence lee los documentos), sin llamar a la IA."),
         new Funcionalidad(BibliotecaVer,    "Biblioteca de anexos: ver",     "Consultar los anexos y contratos estructurados."),
         new Funcionalidad(BibliotecaAdmin,  "Biblioteca de anexos: cargar",  "Cargar, importar desde Armonix y eliminar anexos y contratos."),
         new Funcionalidad(Sobres,           "Bandeja de sobres",             "La bandeja de sobres y su análisis paso a paso."),
@@ -47,8 +49,10 @@ public static class Funcionalidades
     /// <summary>Lo que traen los roles que se crean solos al encender el ingreso de Salud.</summary>
     public static readonly IReadOnlyDictionary<string, string[]> RolesIniciales = new Dictionary<string, string[]>
     {
-        [AccesoCasos.RolSupervisor] = new[] { AuditoriaCasos, AuditoriaTodos, BibliotecaVer, Calidad },
-        [AccesoCasos.RolAuditor]    = new[] { AuditoriaCasos, BibliotecaVer },
+        [AccesoCasos.RolSupervisor] = new[] { AuditoriaCasos, AuditoriaTodos, UsarIa, BibliotecaVer, Calidad },
+        [AccesoCasos.RolAuditor]    = new[] { AuditoriaCasos, UsarIa, BibliotecaVer },
+        // Carga y consulta los casos (M-Files, Document Intelligence, la base, Zendesk) sin llamar a la IA.
+        [AccesoCasos.RolConsulta]   = new[] { AuditoriaCasos, BibliotecaVer },
     };
 
     /// <summary>

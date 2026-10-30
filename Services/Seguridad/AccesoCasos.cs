@@ -25,6 +25,7 @@ public sealed class AccesoCasos
     public const string RolAdministrador = "Administrador";
     public const string RolSupervisor = "Supervisor";
     public const string RolAuditor = "Auditor";
+    public const string RolConsulta = "Consulta";
 
     /// <summary>Nota que fija el dueño al reasignar: Detail = usuario normalizado.</summary>
     public const string NotaDueno = "DuenoCaso";
@@ -40,6 +41,10 @@ public sealed class AccesoCasos
 
     public bool VeTodos(ClaimsPrincipal? u) =>
         !PorDueno || PermisosNexus.Tiene(u, Funcionalidades.AuditoriaTodos);
+
+    /// <summary>¿Puede pedirle algo a la IA en el caso (dictamen, copiloto, carta, buscar con IA)? Apagado, todos, como antes.</summary>
+    public bool UsaIa(ClaimsPrincipal? u) =>
+        !PorDueno || PermisosNexus.Tiene(u, Funcionalidades.UsarIa);
 
     /// <summary>«SALUDSA\yvalle», «yvalle@saludsa.com.ec» y «YValle» → «yvalle». Otros correos quedan tal cual.</summary>
     public static string? UsuarioDe(string? s)

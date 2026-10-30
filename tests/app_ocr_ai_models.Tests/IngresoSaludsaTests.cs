@@ -1,6 +1,10 @@
 using System.Security.Claims;
 using app_ocr_ai_models.Services.Seguridad;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace app_ocr_ai_models.Tests;
@@ -118,6 +122,76 @@ public class IngresoSaludsaTests
         Assert.True(PermisosNexus.Tiene(auditor, Funcionalidades.AuditoriaCasos));
         Assert.False(PermisosNexus.Tiene(auditor, Funcionalidades.AuditoriaTodos));
         Assert.False(PermisosNexus.Tiene(anonimo, Funcionalidades.AuditoriaCasos));
+    }
+
+    private sealed class Login : ILoginSaludsaService
+    {
+        public bool Habilitado { get; init; }
+        public Task<ValidacionSaludsa> ValidarAsync(string usuario, string password, CancellationToken ct) => throw new NotSupportedException();
+    }
+
+    private static ClaimsPrincipal Con(string rol) => new(new ClaimsIdentity(
+        new[] { new Claim(ClaimTypes.Role, rol) }
+            .Concat((rol == AccesoCasos.RolAdministrador ? Array.Empty<string>() : Funcionalidades.RolesIniciales[rol])
+                .Select(f => new Claim(Funcionalidades.TipoClaim, f))), "t"));
+
+    [Fact]
+    public void El_rol_Consulta_carga_y_mira_los_casos_sin_la_IA()
+    {
+        var acceso = new AccesoCasos(new Login { Habilitado = true });
+        Assert.False(acceso.UsaIa(Con(AccesoCasos.RolConsulta)));
+        Assert.True(acceso.UsaIa(Con(AccesoCasos.RolAuditor)));
+        Assert.True(acceso.UsaIa(Con(AccesoCasos.RolSupervisor)));
+        Assert.True(acceso.UsaIa(Con(AccesoCasos.RolAdministrador)));
+        // Entra a Auditoría de Casos como el auditor: buscar, cargar y abrir el caso.
+        Assert.Contains(Funcionalidades.AuditoriaCasos, Funcionalidades.RolesIniciales[AccesoCasos.RolConsulta]);
+        // Apagado el ingreso de Salud, todos usan la IA, como antes.
+        Assert.True(new AccesoCasos(new Login { Habilitado = false }).UsaIa(Con(AccesoCasos.RolConsulta)));
+    }
+
+    [Fact]
+    public async Task Al_llegar_Usar_la_IA_la_reciben_una_vez_los_roles_que_ya_auditaban()
+    {
+        var sp = new Microsoft.Extensions.DependencyInjection.ServiceCollection()
+            .AddLogging()
+            .AddDbContext<app_ocr_ai_models.Data.ApplicationDbContext>(o => o.UseInMemoryDatabase("semilla-" + Guid.NewGuid()))
+            .AddIdentityCore<IdentityUser>().AddRoles<IdentityRole>()
+            .AddEntityFrameworkStores<app_ocr_ai_models.Data.ApplicationDbContext>().Services
+            .BuildServiceProvider();
+        using var scope = sp.CreateScope();
+        var roles = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
+        // Como está hoy producción: los roles con sus funcionalidades de antes, y uno hecho a mano en la pantalla.
+        async Task<IdentityRole> Rol(string nombre, params string[] fs)
+        {
+            var r = new IdentityRole(nombre);
+            await roles.CreateAsync(r);
+            foreach (var f in fs) await roles.AddClaimAsync(r, new Claim(Funcionalidades.TipoClaim, f));
+            return r;
+        }
+        await Rol(AccesoCasos.RolAdministrador);
+        await Rol(AccesoCasos.RolSupervisor, Funcionalidades.AuditoriaCasos, Funcionalidades.AuditoriaTodos, Funcionalidades.Calidad);
+        await Rol(AccesoCasos.RolAuditor, Funcionalidades.AuditoriaCasos, Funcionalidades.BibliotecaVer);
+        var mesa = await Rol("Mesa", Funcionalidades.AuditoriaCasos);
+        await Rol("Biblioteca", Funcionalidades.BibliotecaAdmin);
+
+        async Task<List<string>> De(string nombre) =>
+            (await roles.GetClaimsAsync((await roles.FindByNameAsync(nombre))!))
+                .Where(c => c.Type == Funcionalidades.TipoClaim).Select(c => c.Value).ToList();
+
+        await SeguridadNexus.SembrarAsync(scope.ServiceProvider, NullLogger.Instance);
+        Assert.Contains(Funcionalidades.UsarIa, await De(AccesoCasos.RolSupervisor));
+        Assert.Contains(Funcionalidades.UsarIa, await De(AccesoCasos.RolAuditor));
+        Assert.Contains(Funcionalidades.UsarIa, await De("Mesa"));
+        Assert.DoesNotContain(Funcionalidades.UsarIa, await De("Biblioteca"));      // no audita: no la necesita
+        var consulta = await De(AccesoCasos.RolConsulta);                             // el rol nuevo, sin la IA
+        Assert.Contains(Funcionalidades.AuditoriaCasos, consulta);
+        Assert.DoesNotContain(Funcionalidades.UsarIa, consulta);
+
+        // El administrador le quita la IA a un rol: la siguiente vez que arranca la app no se la vuelve a poner.
+        await roles.RemoveClaimAsync(mesa, new Claim(Funcionalidades.TipoClaim, Funcionalidades.UsarIa));
+        await SeguridadNexus.SembrarAsync(scope.ServiceProvider, NullLogger.Instance);
+        Assert.DoesNotContain(Funcionalidades.UsarIa, await De("Mesa"));
+        Assert.Single(await De(AccesoCasos.RolAuditor), Funcionalidades.UsarIa);
     }
 
     [Fact]
