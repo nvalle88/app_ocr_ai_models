@@ -637,10 +637,25 @@ public sealed class DocumentosPreviosService
     private static string DxDelSobre(LecturaPrevia l, SobrePrevio s) =>
         SinAcentos(string.Join(" ", s.Diagnosticos.Select(c => c + " " + l.NombresDx.GetValueOrDefault(c, ""))) + " " + s.DiagnosticoCliente);
 
-    /// <summary>Por qué salió un documento solo por su sobre: el diagnóstico buscado («Sobre por cervicalgia (M542)») o, si salió
-    /// por lo que escribió el cliente, eso.</summary>
+    /// <summary>El número de un sobre como lo deja <see cref="PalabrasClave"/>: «NA-2993409» → «2993409».</summary>
+    public static string NumeroDeSobre(string numeroSobre) => new string(numeroSobre.Where(char.IsDigit).ToArray()).TrimStart('0');
+
+    /// <summary>
+    /// Los sobres del paciente que un pedido nombra por su número («NA-2993409» o «2993409»): sus documentos se leen primero (que
+    /// el tope no los deje afuera) y salen como hallazgo aunque el número no esté escrito en ellos (nunca lo está).
+    /// </summary>
+    public static HashSet<string> SobresNombrados(DocumentosPrevios d, IEnumerable<string> pedidos)
+    {
+        var numeros = pedidos.SelectMany(PalabrasClave).Where(k => k.All(char.IsDigit)).ToHashSet();
+        return d.Sobres.Where(s => numeros.Contains(NumeroDeSobre(s.NumeroSobre))).Select(s => s.NumeroSobre).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Por qué salió un documento solo por su sobre: es el sobre que se buscó por su número, el diagnóstico buscado
+    /// («Sobre por cervicalgia (M542)») o, si salió por lo que escribió el cliente, eso.</summary>
     private static string PorSuSobre(LecturaPrevia l, SobrePrevio s, List<string> claves)
     {
+        if (claves.Contains(NumeroDeSobre(s.NumeroSobre)))
+            return $"Es el sobre {s.NumeroSobre}, enviado el {s.Enviado.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}";
         string Nombre(string c) => l.NombresDx.TryGetValue(c, out var n) && n.Length > 0 ? $"{Oracion(n)} ({c})" : c;
         var buscados = s.Diagnosticos.Where(c => claves.Any(k => Aparece(SinAcentos(c + " " + l.NombresDx.GetValueOrDefault(c, "")), k))).ToList();
         return buscados.Count > 0 ? "Sobre por " + string.Join(", ", buscados.Take(3).Select(Nombre))
@@ -656,10 +671,13 @@ public sealed class DocumentosPreviosService
     /// </summary>
     public async Task<LecturaPrevia> LeerAsync(DocumentosPrevios d, CancellationToken ct,
         IReadOnlyList<AdjuntoPrevio>? adjuntos = null, Func<AdjuntoPrevio, CancellationToken, Task<byte[]?>>? bajar = null,
-        IReadOnlyList<NotaPrevia>? notas = null, int sinZendesk = 0, bool conFacturas = true)
+        IReadOnlyList<NotaPrevia>? notas = null, int sinZendesk = 0, bool conFacturas = true, IReadOnlySet<string>? primero = null)
     {
-        var todos = d.Sobres.SelectMany(s => s.Documentos.Where(p => conFacturas || !p.EsFactura).Select(p => (Sobre: s, Soporte: p)))
-                            .OrderBy(x => x.Soporte.EsFactura).ToList();
+        // Primero los sobres que se buscan por su número (<paramref name="primero"/>), con todos sus documentos; después los
+        // soportes y al final las facturas.
+        var todos = d.Sobres.SelectMany(s => s.Documentos.Where(p => conFacturas || !p.EsFactura || primero?.Contains(s.NumeroSobre) == true)
+                                                         .Select(p => (Sobre: s, Soporte: p)))
+                            .OrderByDescending(x => primero?.Contains(x.Sobre.NumeroSobre) == true).ThenBy(x => x.Soporte.EsFactura).ToList();
         var revisar = todos.Take(MaxDocumentosBusqueda).ToList();
         var textos = new ConcurrentDictionary<(string, int), string?>();
         using var cupo = new SemaphoreSlim(LecturasALaVez);
@@ -716,14 +734,15 @@ public sealed class DocumentosPreviosService
     }
 
     /// <summary>Qué tan cerca está un documento leído de un pedido, por reglas: su tipo, las palabras del pedido en su texto (2 puntos
-    /// cada una) o solo en el diagnóstico de su sobre (1) y su sobre (mismo diagnóstico, vigente). Útil: del tipo pedido, o (si el
-    /// pedido no nombra tipo) con alguna de sus palabras.</summary>
+    /// cada una) o solo en su sobre —su diagnóstico o su número— (1) y su sobre (mismo diagnóstico, vigente). Útil: del tipo
+    /// pedido, o (si el pedido no nombra tipo) con alguna de sus palabras.</summary>
     private static (int Puntos, bool Util, bool Coincide, List<string> EnTexto, bool PorSobre) Puntaje(LecturaPrevia l, CandidatoPrevio c, List<string> tipos, List<string> claves)
     {
         var plano = SinAcentos(c.Texto);
         var enTexto = claves.Where(k => Aparece(plano, k)).ToList();
         var dx = claves.Count > enTexto.Count ? DxDelSobre(l, c.Sobre) : "";
-        var enSobre = claves.Except(enTexto).Count(k => Aparece(dx, k));
+        var numeroSobre = NumeroDeSobre(c.Sobre.NumeroSobre);
+        var enSobre = claves.Except(enTexto).Count(k => k == numeroSobre || Aparece(dx, k));
         var aciertos = enTexto.Count + enSobre;
         var delTipo = tipos.Contains(c.Tipo);
         var mencionaTipo = !delTipo && tipos.Any(t => TiposDocumento.First(x => x.Tipo == t).Patron.IsMatch(c.Texto));

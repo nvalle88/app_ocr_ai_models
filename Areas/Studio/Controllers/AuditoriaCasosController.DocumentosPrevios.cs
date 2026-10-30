@@ -244,7 +244,7 @@ public sealed partial class AuditoriaCasosController
             var zd = await ZendeskDeSobresAsync(d, cts.Token);
             var msZendesk = reloj.ElapsedMilliseconds;
             var lectura = await _documentosPrevios.LeerAsync(d, cts.Token, zd.Adjuntos, BajarAdjuntoAsync, zd.Notas, zd.SinZendesk,
-                                                             DocumentosPreviosService.PidenFacturas(pedidos));
+                                                             DocumentosPreviosService.PidenFacturas(pedidos), DocumentosPreviosService.SobresNombrados(d, pedidos));
             var msLectura = reloj.ElapsedMilliseconds - msZendesk;
             await _documentosPrevios.PonerNombresAsync(d, cts.Token);
             _logger.LogInformation("Buscar en sobres anteriores de {CaseCode}: Zendesk {Zendesk} ms · {Leidos} documentos en {Lectura} ms · nombres {Nombres} ms.",

@@ -186,6 +186,30 @@ public class DocumentosPreviosTests
     }
 
     [Fact]
+    public void Buscar_un_sobre_por_su_numero_trae_sus_documentos_aunque_no_lo_digan()
+    {
+        // Ningún documento lleva escrito el número de su sobre: el número se compara con el sobre de cada documento.
+        var l = Leidos();
+        var largo = new SobrePrevio { NumeroSobre = "NA-2993409", Enviado = new DateTime(2026, 10, 6), Grupo = "otro", Dias = 14 };
+        var conLargo = new LecturaPrevia
+        {
+            Candidatos = l.Candidatos.Append(new CandidatoPrevio("D4", largo, new SoportePrevio { Posicion = 1, Extension = "pdf", EsFactura = true }, "Factura", "FACTURA 001-002-000123")).ToList(),
+            Revisados = 4, Sobres = 3,
+        };
+        foreach (var pedido in new[] { "NA-2993409", "2993409" })
+        {
+            var h = DocumentosPreviosService.PorReglas(conLargo, new[] { pedido }).Pedidos[0].Hallazgos.Single();
+            Assert.Equal("NA-2993409", h.Sobre.NumeroSobre);
+            Assert.True(h.Coincide);
+            Assert.Equal("Es el sobre NA-2993409, enviado el 06/10/2026", h.Porque);
+        }
+        // Sus documentos se leen primero, que el tope no los deje afuera.
+        var d = new DocumentosPrevios { Sobres = { largo, new SobrePrevio { NumeroSobre = "NA-1" } } };
+        Assert.Equal(new[] { "NA-2993409" }, DocumentosPreviosService.SobresNombrados(d, new[] { "el sobre na-2993409" }));
+        Assert.Empty(DocumentosPreviosService.SobresNombrados(d, new[] { "Historia clínica" }));
+    }
+
+    [Fact]
     public void Varios_pedidos_a_la_vez_cada_uno_con_lo_suyo_por_reglas()
     {
         var b = DocumentosPreviosService.PorReglas(Leidos(), new[] { "Historia clínica de base que justifique 20 sesiones para cervicalgia", "Receta", "Orden o pedido de examen" });
