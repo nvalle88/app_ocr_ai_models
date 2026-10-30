@@ -172,8 +172,7 @@ public sealed partial class AuditoriaCasosController
     public async Task<IActionResult> GestionesSobresPrevios(Guid caseCode, string? sobres)
     {
         { var a = await AccesoAsync(caseCode); if (!a.puede) return SinAcceso(a.dueno); }
-        var pedidos = (sobres ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                                    .Distinct(StringComparer.OrdinalIgnoreCase).Take(DocumentosPreviosService.MaxDocumentosBusqueda).ToList();
+        var pedidos = SobresPedidos(sobres);
         if (_documentosPrevios == null || pedidos.Count == 0) return NoContent();
         var ct = HttpContext.RequestAborted;
         var caso = await _db.ProcessCase.AsNoTracking().Include(c => c.Notes).FirstOrDefaultAsync(c => c.CaseCode == caseCode, ct);
@@ -202,6 +201,41 @@ public sealed partial class AuditoriaCasosController
         ViewData["caseCode"] = caseCode;
         return PartialView("_GestionesSobresPrevios", res.ToList());
     }
+
+    /// <summary>
+    /// GET — el nombre de M-Files de los documentos de varios sobres anteriores («NA-3023321-Sierra-ONC-80013396-2»): una búsqueda
+    /// por sobre, 4 a la vez, que se guarda 30 min. El cajón abre sin esperarlos; aud-docprevios.js los pide al abrirlo (primero
+    /// los sobres que se ven) y cada tarjeta lo pone al llegar. Devuelve { "sobre|posición": nombre }, solo del paciente del caso.
+    /// </summary>
+    [HttpGet]
+    public async Task<IActionResult> NombresSobresPrevios(Guid caseCode, string? sobres)
+    {
+        { var a = await AccesoAsync(caseCode); if (!a.puede) return SinAcceso(a.dueno); }
+        var pedidos = SobresPedidos(sobres);
+        if (_documentosPrevios == null || pedidos.Count == 0) return NoContent();
+        var ct = HttpContext.RequestAborted;
+        var caso = await _db.ProcessCase.AsNoTracking().Include(c => c.Notes).FirstOrDefaultAsync(c => c.CaseCode == caseCode, ct);
+        if (caso == null) return NotFound();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(40));
+        try
+        {
+            var d = await LeerDocumentosPreviosAsync(caso, cts.Token);
+            if (d == null) return StatusCode(503);
+            await _documentosPrevios.PonerNombresAsync(d, cts.Token, pedidos);
+            var delPedido = pedidos.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return Json(d.Sobres.Where(s => delPedido.Contains(s.NumeroSobre))
+                                .SelectMany(s => s.Documentos.Where(p => p.Nombre != null)
+                                                             .Select(p => (Clave: DocumentosPreviosService.ClaveDocumento(s.NumeroSobre, p), p.Nombre)))
+                                .ToDictionary(x => x.Clave, x => x.Nombre!));
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return StatusCode(503); }
+    }
+
+    /// <summary>Los sobres que pide el cajón («NA-1,NA-2»), sin repetir y con tope.</summary>
+    private static List<string> SobresPedidos(string? sobres) =>
+        (sobres ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                      .Distinct(StringComparer.OrdinalIgnoreCase).Take(DocumentosPreviosService.MaxDocumentosBusqueda).ToList();
 
     /// <summary>Cuántos tickets de Zendesk se leen a la vez para los sobres anteriores (el límite de Zendesk es 700 por minuto).</summary>
     private const int ZendeskALaVez = 8;

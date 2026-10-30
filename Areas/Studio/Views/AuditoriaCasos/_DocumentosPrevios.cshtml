@@ -71,7 +71,7 @@
                 @foreach (var p in s.Documentos)
                 {
                     // Dice qué es: «Factura», lo que dijo su texto si ya se leyó («Receta») o «Soporte» hasta que la preparación lo
-                    // lea (aud-docprevios.js lo cambia al llegar). El nombre de M-Files no se espera: se pide al abrirlo en el visor.
+                    // lea (aud-docprevios.js lo cambia al llegar). El nombre de M-Files no se espera: llega después (NombresSobresPrevios).
                     var url = DocUrl(s, p);
                     var ext = p.Extension.Length > 0 ? p.Extension : "pdf";
                     var clave = DocumentosPreviosService.ClaveDocumento(s.NumeroSobre, p);
@@ -86,7 +86,7 @@
                         else { <span class="vs-portada"><i class="fa fa-file-o" aria-hidden="true"></i></span> }
                         <span class="dp-doc-txt">
                             <b data-dp-tipo>@tipo</b>
-                            <small>@formato · documento @p.Posicion</small>
+                            <small data-dp-nombre data-formato="@formato">@(p.Nombre != null ? $"{p.Nombre} · {formato}" : formato)</small>
                         </span>
                     </button>
                 }
@@ -107,7 +107,8 @@
 
     @* Cuánto va lo que se trae al abrir el cajón, en un solo lugar: Zendesk de cada sobre y la lectura de los documentos para
        buscar (aud-docprevios.js). Cada sobre dice además el suyo. *@
-    <div class="dp-avance" data-dp-gestiones="@Url.Action("GestionesSobresPrevios", "AuditoriaCasos", new { area = "Studio", caseCode })">
+    <div class="dp-avance" data-dp-gestiones="@Url.Action("GestionesSobresPrevios", "AuditoriaCasos", new { area = "Studio", caseCode })"
+         data-dp-nombres="@Url.Action("NombresSobresPrevios", "AuditoriaCasos", new { area = "Studio", caseCode })">
         <p class="dp-avance-linea" data-dp-avance-zd role="status" hidden></p>
         @if (d.Soportes > 0)
         {

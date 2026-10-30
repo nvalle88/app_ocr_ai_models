@@ -129,6 +129,7 @@
                 hp.dataset.cuerpo = 'listo';
                 portadas(hp);
                 gestiones(hp);
+                nombres(hp);
                 refrescar(hp);
                 preparar(hp);
                 return true;
@@ -308,6 +309,41 @@
                 els.forEach(function (el) { el.removeAttribute('aria-busy'); });
                 avanceZd(hp);
             });
+    }
+
+    // ── El nombre de M-Files de cada documento («NA-3023321-Sierra-ONC-80013396-2»): el cajón no lo espera. Se pide al abrirlo,
+    //    en dos idas como Zendesk (primero los sobres que se ven), y cada tarjeta lo pone debajo de lo que es. Si no llega, queda
+    //    el formato y el visor lo resuelve al abrir el documento ──
+    function nombres(hp) {
+        var base = hp.querySelector('[data-dp-nombres]');
+        if (!base || base.dataset.pedidos) return;
+        base.dataset.pedidos = '1';
+        var porSobre = {};
+        hp.querySelectorAll('[data-dp-doc]').forEach(function (b) {
+            var s = b.getAttribute('data-dp-doc').split('|')[0];
+            (porSobre[s] = porSobre[s] || []).push(b);
+        });
+        var sobres = Object.keys(porSobre);
+        var primero = sobres.filter(function (s) { return seVe(hp, porSobre[s][0]); }).slice(0, 6);
+        if (primero.length === 0) primero = sobres.slice(0, 6);
+        var resto = sobres.filter(function (s) { return primero.indexOf(s) < 0; });
+        [primero, resto].forEach(function (lote) {
+            if (lote.length === 0) return;
+            fetch(base.getAttribute('data-dp-nombres') + '&sobres=' + encodeURIComponent(lote.join(',')),
+                  { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+                .then(function (r) { if (r.redirected || r.status !== 200) throw 'no'; return r.json(); })
+                .then(function (n) { Object.keys(n || {}).forEach(function (k) { ponerNombre(hp, k, n[k]); }); })
+                .catch(function () { });
+        });
+    }
+    function ponerNombre(hp, clave, nombre) {
+        hp.querySelectorAll('[data-dp-doc="' + (window.CSS && CSS.escape ? CSS.escape(clave) : clave) + '"]').forEach(function (b) {
+            var s = b.querySelector('[data-dp-nombre]');
+            if (s) s.textContent = nombre + ' · ' + s.getAttribute('data-formato');
+            var ext = (b.getAttribute('data-nombre') || '').split('.').pop();
+            b.setAttribute('data-nombre', /\.[A-Za-z0-9]+$/.test(nombre) ? nombre : nombre + '.' + ext);
+            b.title = 'Abrir en el visor: ' + nombre;
+        });
     }
 
     function cargar(forzar, boton) {
