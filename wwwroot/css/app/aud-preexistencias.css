@@ -40,8 +40,8 @@
 .aud-visa-chip.is-vacio { cursor: help; }
 .aud-visa-chip.is-vacio:hover { filter: none; text-decoration: none; }
 /* La pestaña lateral «Visación»: el número de preguntas donde el paciente dijo «sí», en ámbar. */
-.aud-reopen-visa, .aud-reopen-docprev { position: relative; }
-.aud-reopen-visa .aud-visa-badge, .aud-reopen-docprev .aud-visa-badge { position: absolute; top: -7px; right: -7px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px;
+.aud-reopen-visa, .aud-reopen-docprev, .aud-reopen-quejas { position: relative; }
+.aud-reopen-visa .aud-visa-badge, .aud-reopen-docprev .aud-visa-badge, .aud-reopen-quejas .aud-visa-badge { position: absolute; top: -7px; right: -7px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px;
                                    writing-mode: horizontal-tb; font-size: 11px; line-height: 19px; text-align: center; font-weight: 700;
                                    background: var(--zd-ambar); color: var(--st-ink); box-shadow: 0 0 0 2px #fff; font-variant-numeric: tabular-nums; }
 .hp-visa [hidden] { display: none !important; }
@@ -273,6 +273,9 @@ details.dp-grupo > summary:focus-visible { outline: 2px solid var(--st-blue); ou
 .dp-ia-btn:hover { background: var(--rc-tarjeta); }
 .dp-ia-btn:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }
 .dp-buscar-ayuda { margin: -2px 0 0; font-size: 12px; color: #3d4656; }
+/* Cuánto va la lectura que empieza al abrir el cajón; verde cuando la búsqueda ya es inmediata. */
+.dp-preparando { margin: 0; font-size: 12px; color: var(--st-muted); font-variant-numeric: tabular-nums; }
+.dp-preparando.is-listo { color: var(--st-ok); }
 .dp-atajos button[aria-pressed="true"] { background: var(--st-blue); border-color: var(--st-blue); color: #fff; }
 .dp-atajos button.is-propio { max-width: 100%; text-align: left; }
 .dp-atajos button.is-propio .fa { font-size: 10px; opacity: .8; }
@@ -299,6 +302,7 @@ details.dp-grupo > summary:focus-visible { outline: 2px solid var(--st-blue); ou
 /* La búsqueda en curso: lo de buscar queda quieto (no se busca dos veces); el avance dice qué busca, en qué va y cuánto lleva. */
 .dp-limpiar-btn { padding: 6px 10px; border: 1px solid var(--st-line); border-radius: 8px; background: #fff; color: var(--st-muted); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; }
 .dp-limpiar-btn:hover { color: var(--st-ink); border-color: var(--st-muted); }
+.dp-limpiar-btn.is-oculto { visibility: hidden; }   /* ocupa su lugar: «Buscar» no se corre al aparecer */
 .dp-limpiar-btn:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }
 .dp-buscar.is-buscando .dp-atajos button, .dp-buscar.is-buscando .dp-buscar-q, .dp-buscar.is-buscando .dp-buscar-mas { opacity: .55; cursor: not-allowed; }
 .dp-buscar.is-buscando .dp-buscar-btn:disabled { opacity: 1; cursor: progress; }
@@ -330,6 +334,49 @@ details.dp-grupo > summary:focus-visible { outline: 2px solid var(--st-blue); ou
 .dp-guardada[open] > summary { border-bottom: 1px solid var(--st-line); }
 .dp-guardada > .dp-res { padding: 8px 10px; }
 .dp-guardada-no { color: var(--rc-ambar-texto); }
+/* Qué pasó con cada sobre anterior (su ticket de Zendesk): debajo de sus documentos, se pide al abrir el cajón. */
+.dp-zd:empty { display: none; }
+.dp-zd { display: grid; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--st-line); font-size: 12px; color: #3d4656; }
+.dp-zd-tit { margin: 0; font-size: 11.5px; font-weight: 700; color: var(--st-blue); }
+.dp-zd-tit small { font-weight: 400; color: var(--st-muted); }
+.dp-zd-cargando, .dp-zd-vacio, .dp-zd-fallo { margin: 0; font-size: 11.5px; color: var(--st-muted); }
+.dp-zd-fallo { color: var(--rc-ambar-texto); }
+.dp-zd-reintentar { padding: 0 8px; border: 1px solid var(--st-line); border-radius: 6px; background: #fff; color: var(--st-blue); font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+.dp-zd-item { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 6px; align-items: start; }
+.dp-zd-item > .fa { margin-top: 2px; color: var(--rc-azul-medio); }
+.dp-zd-item.is-pedido > .fa { color: var(--rc-ambar-texto); }
+.dp-zd-item b { color: var(--st-ink); }
+.dp-zd-item q { display: block; margin-top: 2px; font-style: italic; white-space: pre-line; overflow-wrap: anywhere; }
+.dp-zd-item ul { margin: 2px 0 0 16px; padding: 0; }
+.dp-zd-sigue { display: block; margin-top: 2px; color: var(--st-muted); }
+.dp-zd-docs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.dp-zd-doc { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 8px; border: 1px solid var(--st-line); border-radius: 6px; background: #fff; color: var(--st-blue); font: inherit; font-size: 11.5px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dp-zd-doc:hover { border-color: var(--st-blue); }
+.dp-zd-doc:focus-visible, .dp-zd-reintentar:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }
+/* En el resultado: lo que llegó por Zendesk (no está en M-Files) y lo que dicen sus notas. */
+.dp-hit-tag.is-zd { background: var(--rc-tarjeta); color: var(--st-blue); }
+.dp-res-notas { display: grid; gap: 4px; padding: 6px 8px; border-radius: 8px; background: var(--rc-neutro); }
+.dp-res-notas-tit { margin: 0; font-size: 11.5px; font-weight: 700; color: var(--st-muted); }
+.dp-res-nota { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 12px; color: #3d4656; }
+.dp-res-nota b { color: var(--st-ink); }
+.dp-res-nota .st-enlace { font-size: 11.5px; }
+.dp-res-nota q { flex-basis: 100%; font-style: italic; overflow-wrap: anywhere; }
+/* Quejas del cliente (Zendesk): una tarjeta por queja; ámbar si sigue abierta, con borde fuerte si habla de este reembolso. */
+.qj-queja.is-abierta { border-left: 3px solid var(--rc-ambar); }
+.qj-queja.is-este { border-color: var(--rc-ambar); background: var(--rc-ambar-fondo); }
+.qj-estado { padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; background: var(--rc-neutro); color: var(--st-muted); }
+.qj-estado.is-recibida, .qj-estado.is-proceso { background: var(--rc-ambar-fondo); color: var(--rc-ambar-texto); }
+.qj-estado.is-gestionada { background: color-mix(in srgb, var(--st-ok) 14%, #fff); color: var(--st-ok); }
+.qj-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.qj-tag { padding: 0 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; background: var(--rc-neutro); color: var(--st-muted); }
+.qj-tag.is-este { background: var(--rc-ambar-fondo); color: var(--rc-ambar-texto); }
+.qj-texto { display: block; margin: 4px 0 0; padding: 6px 8px; border-radius: 6px; background: var(--rc-neutro); font-size: 12px; font-style: italic; color: #3d4656; white-space: pre-line; overflow-wrap: anywhere; }
+/* Los textos de Zendesk van enteros: los largos, en 5 líneas con «Ver completo». */
+.zd-texto { display: block; margin-top: 2px; font-style: italic; white-space: pre-line; overflow-wrap: anywhere; }
+.zd-texto.is-largo:not(.is-abierto) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
+.zd-completo { padding: 4px 8px; border-left: 2px solid var(--st-line); color: #3d4656; }
+.zd-ver { padding: 0; border: 0; background: none; color: var(--st-blue); font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+.zd-ver:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; border-radius: 4px; }
 @media (max-width: 560px) { .dp-hit { grid-template-columns: auto minmax(0, 1fr); } .dp-hit-acciones { grid-column: 1 / -1; justify-items: start; grid-auto-flow: column; } .dp-buscar-form { flex-wrap: wrap; } }
 
 /* El «Falta: …» del dictamen, con su botón por cada documento. */

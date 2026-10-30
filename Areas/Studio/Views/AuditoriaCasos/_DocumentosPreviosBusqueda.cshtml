@@ -29,7 +29,7 @@
 <div class="dp-res" data-dp-res="@(soloVer ? null : "1")" data-dp-guardada="@(soloVer ? null : guardada == true ? "1" : "0")"
      data-dp-fecha="@(soloVer ? null : ahora.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture))" data-dp-resumen="@(soloVer ? null : resumen)">
     <p class="dp-res-cab">
-        <span>Revisé @b.Revisados documento@(b.Revisados == 1 ? "" : "s") de @b.Sobres sobre@(b.Sobres == 1 ? "" : "s")@(b.SinTexto > 0 ? $" · {b.SinTexto} no se pudieron leer" : "")@(b.Pendientes > 0 ? $" · {b.Pendientes} más viejos sin revisar" : "")
+        <span>Revisé @b.Revisados documento@(b.Revisados == 1 ? "" : "s") de @b.Sobres sobre@(b.Sobres == 1 ? "" : "s")@(b.NotasLeidas > 0 ? $" y {b.NotasLeidas} nota{(b.NotasLeidas == 1 ? "" : "s")} de Zendesk" : "")@(b.SinTexto > 0 ? $" · {b.SinTexto} no se pudieron leer" : "")@(b.Pendientes > 0 ? $" · {b.Pendientes} más sin revisar (los más lejanos)" : "")@(b.SinZendesk > 0 ? $" · de {b.SinZendesk} sobre{(b.SinZendesk == 1 ? "" : "s")} no se pudo leer Zendesk" : "")
         · <b>@conAlgo de @b.Pedidos.Count con algo</b></span>
         <span class="dp-modo@(b.ConIa ? " is-ia" : "")">@(b.ConIa ? "con IA" : "por palabras")</span>
     </p>
@@ -48,7 +48,10 @@
             }
             @foreach (var h in p.Hallazgos)
             {
-                var url = Url.Action("SoportePrevio", "AuditoriaCasos", new { area = "Studio", caseCode, sobre = h.Sobre.NumeroSobre, n = h.Soporte.Posicion })!;
+                // De M-Files o, si llegó después por Zendesk, del ticket del sobre (pasando por Nexus).
+                var url = h.Soporte.AdjuntoZendesk is long adj
+                    ? Url.Action("AdjuntoSobrePrevio", "AuditoriaCasos", new { area = "Studio", caseCode, sobre = h.Sobre.NumeroSobre, adjunto = adj })!
+                    : Url.Action("SoportePrevio", "AuditoriaCasos", new { area = "Studio", caseCode, sobre = h.Sobre.NumeroSobre, n = h.Soporte.Posicion })!;
                 var ext = h.Soporte.Extension.Length > 0 ? h.Soporte.Extension : "pdf";
                 var archivo = (h.Soporte.Nombre ?? $"{h.Sobre.NumeroSobre}-{h.Soporte.Posicion}") + "." + ext;
                 <div class="dp-hit@(h.Coincide ? " is-coincide" : "")">
@@ -60,7 +63,7 @@
                         <small>abrir</small>
                     </button>
                     <div class="dp-hit-txt">
-                        <span><b>@h.Tipo</b> <span class="dp-hit-tag@(h.Coincide ? " is-coincide" : "")">@(h.Coincide ? "coincide" : "puede servir")</span>@if (h.Sobre.Grupo == "mismo") { <span class="dp-hit-tag is-mismo">mismo diagnóstico</span> }</span>
+                        <span><b>@h.Tipo</b> <span class="dp-hit-tag@(h.Coincide ? " is-coincide" : "")">@(h.Coincide ? "coincide" : "puede servir")</span>@if (h.Sobre.Grupo == "mismo") { <span class="dp-hit-tag is-mismo">mismo diagnóstico</span> }@if (h.Soporte.DeZendesk) { <span class="dp-hit-tag is-zd" title="No está en M-Files: llegó por Zendesk después del envío del sobre">llegó por Zendesk</span> }</span>
                         @if (h.Porque != null) { <q>@h.Porque</q> }
                         <span class="dp-hit-meta">
                             <b>@h.Sobre.NumeroSobre</b>
@@ -76,9 +79,29 @@
                         }
                         else
                         {
-                            <button type="button" class="dp-hit-agregar" data-dp-agregar data-sobre="@h.Sobre.NumeroSobre" data-n="@h.Soporte.Posicion"><i class="fa fa-plus" aria-hidden="true"></i> Agregar al caso</button>
+                            <button type="button" class="dp-hit-agregar" data-dp-agregar data-sobre="@h.Sobre.NumeroSobre" data-n="@h.Soporte.Posicion" data-adjunto="@h.Soporte.AdjuntoZendesk"><i class="fa fa-plus" aria-hidden="true"></i> Agregar al caso</button>
                         }
                     </div>
+                </div>
+            }
+            @* Lo que dicen de él las notas y respuestas de Zendesk de los sobres anteriores: explica, no se agrega al caso. *@
+            @if (p.Notas.Count > 0)
+            {
+                <div class="dp-res-notas">
+                    <p class="dp-res-notas-tit"><i class="fa fa-ticket" aria-hidden="true"></i> Lo que dice Zendesk</p>
+                    @foreach (var n in p.Notas)
+                    {
+                        <p class="dp-res-nota">
+                            <span><b>@n.Tipo</b> · sobre <b>@n.Sobre</b>@(DateTimeOffset.TryParse(n.Cuando, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var cu) ? " · " + cu.ToOffset(TimeSpan.FromHours(-5)).ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) : "")</span>
+                            @if (tickets.TryGetValue(n.Sobre, out var tn)) { @EnlacesSistemas.Boton(EnlacesSistemas.TicketZendesk(tn.Url, tn.Ticket, $"sobre {n.Sobre}")) }
+                            <q>@n.Frase</q>
+                            @if (!string.IsNullOrWhiteSpace(n.Texto) && n.Texto.Trim() != n.Frase)
+                            {
+                                <span class="zd-texto zd-completo" data-zd-oculto hidden>@n.Texto</span>
+                                <button type="button" class="zd-ver" data-zd-ver aria-expanded="false">Ver nota completa</button>
+                            }
+                        </p>
+                    }
                 </div>
             }
         </section>

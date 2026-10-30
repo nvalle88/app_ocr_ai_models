@@ -226,6 +226,37 @@
   },
   "novedades": [
     {
+      "id": "caso-quejas-y-zendesk-de-sobres-anteriores-2026-10-30",
+      "fecha": "2026-10-30",
+      "titulo": "Caso: las quejas del cliente y lo que pasó en Zendesk con sus sobres anteriores",
+      "resumen": "Un chip nuevo, «Quejas», dice si el cliente tiene quejas en Zendesk en los últimos 12 meses (suyas, de su titular o de alguien de su contrato) y si alguna habla de este reembolso. «Sobres anteriores» ahora muestra todos sus sobres, también los que solo trajeron facturas, y al abrirlo trae de Zendesk lo que pasó con cada uno: lo que se le pidió al cliente, las notas, la respuesta y lo que mandó después. La búsqueda también mira esas notas y se prepara sola al abrir el cajón. Las pestañas de la izquierda son más pequeñas y salen siempre en el mismo orden.",
+      "pantalla": "/Studio/AuditoriaCasos/Caso",
+      "ir": null,
+      "irTexto": "Se muestra en el próximo caso que abras.",
+      "requiere": "[data-docprev-slot]",
+      "requiereTexto": "Este caso no tiene al paciente identificado.",
+      "pasos": [
+        {
+          "el": "[data-quejas-slot=\"chip\"] .aud-visa-chip",
+          "esperar": 10000,
+          "titulo": "Las quejas del cliente",
+          "texto": "Se buscan en Zendesk por la cédula del paciente, la de su titular y su contrato (número, producto y región). Si hay, el chip abre el cajón con cada queja: cuándo entró, cómo está, qué escribió el cliente y lo que pasó con ella. Si no hay, el chip lo dice."
+        },
+        {
+          "el": "[data-docprev-slot=\"chip\"] .aud-visa-chip",
+          "esperar": 10000,
+          "titulo": "Todos sus sobres, con lo que pasó en Zendesk",
+          "texto": "El chip cuenta sus sobres de 12 meses, con soportes y facturas. Al abrir el cajón, cada sobre trae de Zendesk lo que se le pidió al cliente, las notas, la respuesta y lo que mandó después. La búsqueda se prepara sola mientras miras: al pulsar «Buscar», sale al instante y también mira las notas."
+        },
+        {
+          "el": ".aud-reopen-docprev",
+          "esperar": 3000,
+          "titulo": "Pestañas más pequeñas",
+          "texto": "Las pestañas de la izquierda reabren cada cajón. Ahora ocupan menos y salen siempre en el mismo orden, aunque el caso no tenga quejas o sobres anteriores."
+        }
+      ]
+    },
+    {
       "id": "caso-documentos-de-sobres-anteriores-2026-10-29",
       "fecha": "2026-10-29",
       "titulo": "Caso: los documentos que el paciente ya envió, y buscar ahí el que falta",

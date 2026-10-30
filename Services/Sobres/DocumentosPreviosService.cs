@@ -16,8 +16,8 @@ using UglyToad.PdfPig;
 namespace app_ocr_ai_models.Services.Sobres;
 
 // =============================================================================
-// Los soportes (historia clínica, receta, orden, informe…) que el paciente envió en sus sobres de los últimos 12 meses, por
-// todas sus fichas de Armonix con la misma cédula. El cliente manda un documento una sola vez y Nexus lo pedía de nuevo: el
+// Los sobres que el paciente envió en los últimos 12 meses, por todas sus fichas de Armonix con la misma cédula, con todos sus
+// documentos: los soportes (historia clínica, receta, orden, informe…) y las facturas. El cliente manda un documento una sola vez y Nexus lo pedía de nuevo: el
 // 96 % de los dictámenes reales dice que falta algo (174 de 182, medido el 29-oct-2026) y 182 de esas 455 faltas son una historia
 // clínica, un informe, una receta o una orden, que pueden estar en un sobre anterior.
 //   · Los sobres y sus archivos: bdd_MessageBroker.dbo.Sobre (NumeroPersonaBeneficiario = el paciente). ListaFichero dice, por
@@ -30,15 +30,21 @@ namespace app_ocr_ai_models.Services.Sobres;
 // «Vigente» es 90 días para todo documento, por ahora: se ajusta por tipo cuando Auditoría Médica lo defina.
 // =============================================================================
 
+/// <summary>Un documento de un sobre anterior: un soporte o una factura.</summary>
 public sealed class SoportePrevio
 {
     /// <summary>Su lugar en el sobre (1, 2, …): el N de su nombre en M-Files.</summary>
     public int Posicion { get; set; }
     public string Extension { get; set; } = "";
+    /// <summary>El broker lo marca como factura («TipoDocumento: Facturas»).</summary>
+    public bool EsFactura { get; set; }
     public bool EsPdf => Extension.Equals("pdf", StringComparison.OrdinalIgnoreCase);
     public bool EsFoto => Extension.ToLowerInvariant() is "jpg" or "jpeg" or "png" or "gif" or "webp" or "bmp";
     /// <summary>Su nombre en M-Files («NA-2968072-Sierra-IND-4089310-3»): así se llama en la pantalla. Null si M-Files no respondió.</summary>
     public string? Nombre { get; set; }
+    /// <summary>Si llegó por Zendesk después del envío (no está en M-Files): el id del adjunto en el ticket del sobre.</summary>
+    public long? AdjuntoZendesk { get; set; }
+    public bool DeZendesk => AdjuntoZendesk != null;
 }
 
 public sealed class SobrePrevio
@@ -47,8 +53,11 @@ public sealed class SobrePrevio
     public DateTime Enviado { get; set; }
     /// <summary>Lo que escribió el cliente al enviarlo (su diagnóstico, con sus palabras).</summary>
     public string? DiagnosticoCliente { get; set; }
-    public List<SoportePrevio> Soportes { get; set; } = new();
-    public int Facturas { get; set; }
+    /// <summary>Todos sus documentos, en su orden del broker: los soportes y las facturas.</summary>
+    public List<SoportePrevio> Documentos { get; set; } = new();
+    // De solo lectura: un «Soportes = { … }» no compila (se perdería en una lista que nadie guarda).
+    public IReadOnlyList<SoportePrevio> Soportes => Documentos.Where(p => !p.EsFactura).ToList();
+    public int Facturas => Documentos.Count(p => p.EsFactura);
     /// <summary>Sus diagnósticos: de Armonix si ya se liquidó; si no, los códigos que escribió el cliente.</summary>
     public List<string> Diagnosticos { get; set; } = new();
     /// <summary>mismo | relacionado | otro: frente a los diagnósticos de este sobre.</summary>
@@ -69,7 +78,8 @@ public sealed class DocumentosPrevios
     public int Meses { get; set; } = DocumentosPreviosService.MesesBusqueda;
     /// <summary>En cuántas fichas de Armonix (la misma cédula) se buscó.</summary>
     public int Fichas { get; set; } = 1;
-    /// <summary>Los sobres con soportes: los del mismo diagnóstico, los relacionados y los demás; cada grupo del más nuevo al más viejo.</summary>
+    /// <summary>Todos sus sobres (también los que solo traen facturas): los del mismo diagnóstico, los relacionados y los demás;
+    /// cada grupo del más nuevo al más viejo.</summary>
     public List<SobrePrevio> Sobres { get; set; } = new();
     /// <summary>Los diagnósticos de este sobre (los que definen «mismo» y «relacionado»).</summary>
     public List<string> DxDelCaso { get; set; } = new();
@@ -77,6 +87,8 @@ public sealed class DocumentosPrevios
     public Dictionary<string, string> NombresDx { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> GrupoDx { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public int Soportes => Sobres.Sum(s => s.Soportes.Count);
+    public int Facturas => Sobres.Sum(s => s.Facturas);
+    public int Documentos => Sobres.Sum(s => s.Documentos.Count);
     public int SobresMismoDx => Sobres.Count(s => s.Grupo == "mismo");
     public IEnumerable<SobrePrevio> DelGrupo(string g) => Sobres.Where(s => s.Grupo == g);
 
@@ -100,6 +112,9 @@ public sealed class LecturaPrevia
     public int Pendientes { get; init; }
     /// <summary>El nombre de cada diagnóstico de los sobres (catálogo de Armonix): una búsqueda por diagnóstico también los mira.</summary>
     public Dictionary<string, string> NombresDx { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Las notas y respuestas de los tickets de Zendesk de los sobres, y de cuántos sobres no se pudo leer el ticket.</summary>
+    public List<NotaPrevia> Notas { get; init; } = new();
+    public int SinZendesk { get; init; }
 }
 
 /// <summary>Un documento de un sobre anterior que puede ser el que falta.</summary>
@@ -121,6 +136,29 @@ public sealed class PedidoPrevio
 {
     public string Texto { get; init; } = "";
     public List<HallazgoPrevio> Hallazgos { get; init; } = new();
+    /// <summary>Lo que dicen de él las notas y respuestas de Zendesk de los sobres anteriores («se devuelve por falta de…»).</summary>
+    public List<NotaHallazgo> Notas { get; init; } = new();
+}
+
+/// <summary>Un documento que llegó por Zendesk DESPUÉS del envío del sobre: lo mandó el cliente cuando se lo pidieron, o lo
+/// agregó el ejecutivo. No está en M-Files.</summary>
+public sealed record AdjuntoPrevio(SobrePrevio Sobre, long Ticket, long Id, string Nombre, string Extension, bool DelAfiliado);
+
+/// <summary>Una nota o respuesta del ticket de un sobre anterior, para buscar en ella.</summary>
+public sealed record NotaPrevia(SobrePrevio Sobre, string Tipo, string? Autor, string? Cuando, string Texto);
+
+/// <summary>Una nota de Zendesk que dice algo de lo que se busca (también como queda guardada en el caso).</summary>
+public sealed class NotaHallazgo
+{
+    public string Sobre { get; set; } = "";
+    public DateTime Enviado { get; set; }
+    /// <summary>«Nota de …», «Respuesta al cliente» o «Se le pidieron documentos».</summary>
+    public string Tipo { get; set; } = "";
+    public string? Cuando { get; set; }
+    /// <summary>El renglón de la nota que lo dice, completo.</summary>
+    public string Frase { get; set; } = "";
+    /// <summary>La nota entera (para «Ver nota completa»).</summary>
+    public string? Texto { get; set; }
 }
 
 public sealed class BusquedaPrevia
@@ -130,6 +168,9 @@ public sealed class BusquedaPrevia
     public int Sobres { get; init; }
     public int SinTexto { get; init; }
     public int Pendientes { get; init; }
+    /// <summary>Cuántas notas y respuestas de Zendesk se leyeron, y de cuántos sobres no se pudo leer el ticket.</summary>
+    public int NotasLeidas { get; init; }
+    public int SinZendesk { get; init; }
     /// <summary>Lo decidió la IA (si no, las reglas sobre el texto); y, si la IA no respondió, por qué.</summary>
     public bool ConIa { get; init; }
     public string? AvisoIa { get; init; }
@@ -145,6 +186,8 @@ public sealed class HallazgoGuardado
     public int Posicion { get; set; }
     public string Extension { get; set; } = "";
     public string? Nombre { get; set; }
+    /// <summary>Si llegó por Zendesk: el id del adjunto en el ticket del sobre.</summary>
+    public long? Adjunto { get; set; }
     public string Tipo { get; set; } = "Documento";
     public bool Coincide { get; set; }
     public string? Porque { get; set; }
@@ -154,6 +197,7 @@ public sealed class PedidoGuardado
 {
     public string Texto { get; set; } = "";
     public List<HallazgoGuardado> Hallazgos { get; set; } = new();
+    public List<NotaHallazgo> Notas { get; set; } = new();
 }
 
 /// <summary>Una búsqueda guardada en el caso (nota «BusquedasSoportesPrevios»): no se pierde aunque el auditor la limpie.</summary>
@@ -166,6 +210,8 @@ public sealed class BusquedaGuardada
     public int Sobres { get; set; }
     public int SinTexto { get; set; }
     public int Pendientes { get; set; }
+    public int NotasLeidas { get; set; }
+    public int SinZendesk { get; set; }
     public List<PedidoGuardado> Pedidos { get; set; } = new();
 }
 
@@ -175,8 +221,20 @@ public sealed class DocumentosPreviosService
     public const int DiasVigencia = 90;
     /// <summary>Hasta cuándo se busca: 12 meses, como el historial de Liquidaciones.</summary>
     public const int MesesBusqueda = 12;
-    /// <summary>Cuántos documentos se leen en una búsqueda (los de los grupos más cercanos primero).</summary>
-    public const int MaxDocumentosBusqueda = 40;
+    /// <summary>Cuántos documentos se leen en una búsqueda: los soportes y después las facturas, cada uno de los grupos más cercanos primero.</summary>
+    public const int MaxDocumentosBusqueda = 60;
+    /// <summary>Cuántos documentos llegados por Zendesk se leen en una búsqueda, además de los de M-Files.</summary>
+    public const int MaxAdjuntosZendesk = 15;
+    /// <summary>Cuántos documentos se bajan y leen a la vez la primera vez (con 4, 60 documentos tardaban 40 s; 30-oct-2026).</summary>
+    public const int LecturasALaVez = 8;
+
+    /// <summary>
+    /// ¿Hay que leer las facturas para estos pedidos? Sí si alguno pide una factura o no nombra un tipo de documento clínico (un
+    /// número, un medicamento, un prestador: puede estar en una factura). No si todos piden historia clínica, receta, orden,
+    /// informe, epicrisis o certificado: una factura no es eso, y leerlas duplica la primera búsqueda.
+    /// </summary>
+    public static bool PidenFacturas(IEnumerable<string> pedidos) =>
+        pedidos.Any(p => TiposBuscados(p) is var t && (t.Count == 0 || t.Contains(Factura)));
 
     /// <summary>
     /// Encendido solo con «DocumentosPrevios:Habilitado = true» (en Azure, DocumentosPrevios__Habilitado): apagado, no se registra
@@ -199,7 +257,7 @@ public sealed class DocumentosPreviosService
     // ── Los sobres ───────────────────────────────────────────────────────
 
     /// <summary>
-    /// Los sobres del paciente con soportes en los <see cref="MesesBusqueda"/> meses antes de este sobre (o de hoy, si el broker no
+    /// Los sobres del paciente, con todos sus documentos, en los <see cref="MesesBusqueda"/> meses antes de este sobre (o de hoy, si el broker no
     /// lo tiene), de todas sus fichas (<paramref name="personas"/>: la del caso y las de su misma cédula). <paramref name="historial"/>:
     /// su historial de Armonix, para el diagnóstico y el estado de cada sobre y los diagnósticos de este. Null si el broker no responde.
     /// </summary>
@@ -210,7 +268,7 @@ public sealed class DocumentosPreviosService
         var ps = personas.Where(p => p > 0).Distinct().OrderBy(p => p).Take(10).ToList();
         if (string.IsNullOrWhiteSpace(cs) || ps.Count == 0) return null;
         var sobre = (numeroSobre ?? "").Trim().ToUpperInvariant();
-        var clave = $"docprev:v3:{string.Join(",", ps)}|{sobre}";
+        var clave = $"docprev:v4:{string.Join(",", ps)}|{sobre}";
         try
         {
             DocumentosPrevios? leido = null;
@@ -272,34 +330,34 @@ public sealed class DocumentosPreviosService
                 NumeroSobre = rd.GetString(0).Trim(), Enviado = rd.GetDateTime(1),
                 DiagnosticoCliente = rd.IsDBNull(3) ? null : Limpio(rd.GetString(3)),
             };
-            (s.Soportes, s.Facturas) = Archivos(rd.IsDBNull(2) ? null : rd.GetString(2));
-            if (s.Soportes.Count > 0 && !res.Sobres.Any(x => x.NumeroSobre == s.NumeroSobre)) res.Sobres.Add(s);
+            s.Documentos = Archivos(rd.IsDBNull(2) ? null : rd.GetString(2));
+            // Todos: también los que solo traen facturas (75 de 234 en los últimos 20 casos, medido el 30-oct-2026).
+            if (!res.Sobres.Any(x => x.NumeroSobre == s.NumeroSobre)) res.Sobres.Add(s);
         }
         return res;
     }
 
-    /// <summary>Los soportes y cuántas facturas, de la lista de archivos del broker (en orden: la posición es el N de M-Files).</summary>
-    public static (List<SoportePrevio> Soportes, int Facturas) Archivos(string? listaFichero)
+    /// <summary>Los documentos de la lista de archivos del broker, soportes y facturas (en orden: la posición es el N de M-Files).</summary>
+    public static List<SoportePrevio> Archivos(string? listaFichero)
     {
-        var soportes = new List<SoportePrevio>();
-        var facturas = 0;
-        if (string.IsNullOrWhiteSpace(listaFichero)) return (soportes, 0);
+        var docs = new List<SoportePrevio>();
+        if (string.IsNullOrWhiteSpace(listaFichero)) return docs;
         try
         {
             using var d = JsonDocument.Parse(listaFichero);
-            if (d.RootElement.ValueKind != JsonValueKind.Array) return (soportes, 0);
+            if (d.RootElement.ValueKind != JsonValueKind.Array) return docs;
             var i = 0;
             foreach (var a in d.RootElement.EnumerateArray())
             {
                 i++;
                 var tipo = a.TryGetProperty("TipoDocumento", out var t) ? t.GetString() : null;
-                if (string.Equals(tipo, "Facturas", StringComparison.OrdinalIgnoreCase)) { facturas++; continue; }
                 var ext = a.TryGetProperty("ExtensionArchivo", out var e) ? (e.GetString() ?? "").Trim().TrimStart('.').ToLowerInvariant() : "";
-                soportes.Add(new SoportePrevio { Posicion = i, Extension = ext == "jpeg" ? "jpg" : ext });
+                docs.Add(new SoportePrevio { Posicion = i, Extension = ext == "jpeg" ? "jpg" : ext,
+                                             EsFactura = string.Equals(tipo, "Facturas", StringComparison.OrdinalIgnoreCase) });
             }
         }
-        catch (JsonException) { /* una lista dañada: el sobre no aporta soportes */ }
-        return (soportes, facturas);
+        catch (JsonException) { /* una lista dañada: el sobre sale sin documentos */ }
+        return docs;
     }
 
     /// <summary>
@@ -327,7 +385,7 @@ public sealed class DocumentosPreviosService
             var relacionado = !mismo && dx.Any(c => grupos != null && grupos.TryGetValue(c, out var g) && gruposCaso.Contains(g));
             copia.Sobres.Add(new SobrePrevio
             {
-                NumeroSobre = s.NumeroSobre, Enviado = s.Enviado, DiagnosticoCliente = s.DiagnosticoCliente, Soportes = s.Soportes, Facturas = s.Facturas,
+                NumeroSobre = s.NumeroSobre, Enviado = s.Enviado, DiagnosticoCliente = s.DiagnosticoCliente, Documentos = s.Documentos,
                 Diagnosticos = dx, Grupo = mismo ? "mismo" : relacionado ? "relacionado" : "otro",
                 Estado = at.Count == 0 ? null : at.All(a => a.Pagado <= 0 && a.NoCubierto > 0) ? "negado" : "liquidado",
                 Dias = Math.Max(0, (int)(d.Referencia.Date - s.Enviado.Date).TotalDays),
@@ -393,8 +451,8 @@ public sealed class DocumentosPreviosService
     // ── Los documentos en M-Files ────────────────────────────────────────
 
     /// <summary>
-    /// Un soporte de un sobre anterior, para el visor: solo si el sobre es del paciente (alguna de sus fichas) y en esa posición
-    /// hay un soporte (no una factura). Null si no corresponde o M-Files no lo tiene; si M-Files falla, lanza (el controlador lo dice).
+    /// Un documento de un sobre anterior (soporte o factura), para el visor: solo si el sobre es del paciente (alguna de sus fichas)
+    /// y en esa posición hay un documento. Null si no corresponde o M-Files no lo tiene; si M-Files falla, lanza (el controlador lo dice).
     /// </summary>
     public async Task<(byte[] Bytes, string Nombre)?> AbrirSoporteAsync(IReadOnlyCollection<int> personas, string numeroSobre, int posicion, CancellationToken ct)
     {
@@ -412,7 +470,7 @@ public sealed class DocumentosPreviosService
             for (var i = 0; i < ps.Count; i++) cmd.Parameters.Add(new SqlParameter(nombres[i], System.Data.SqlDbType.Int) { Value = ps[i] });
             lista = await cmd.ExecuteScalarAsync(ct) as string;
         }
-        var soporte = lista == null ? null : Archivos(lista).Soportes.FirstOrDefault(s => s.Posicion == posicion);
+        var soporte = lista == null ? null : Archivos(lista).FirstOrDefault(s => s.Posicion == posicion);
         return soporte == null ? null : await BajarAsync(sobre, soporte, ct);
     }
 
@@ -449,13 +507,13 @@ public sealed class DocumentosPreviosService
     public async Task PonerNombresAsync(DocumentosPrevios d, CancellationToken ct)
     {
         using var cupo = new SemaphoreSlim(4);
-        await Task.WhenAll(d.Sobres.Where(s => s.Soportes.Any(p => p.Nombre == null)).Select(async s =>
+        await Task.WhenAll(d.Sobres.Where(s => s.Documentos.Any(p => p.Nombre == null)).Select(async s =>
         {
             await cupo.WaitAsync(ct);
             try
             {
                 var nombres = await NombresDelSobreAsync(s.NumeroSobre.Trim().ToUpperInvariant(), ct);
-                foreach (var p in s.Soportes) p.Nombre ??= NombreEnMFiles(nombres, p.Posicion);
+                foreach (var p in s.Documentos) p.Nombre ??= NombreEnMFiles(nombres, p.Posicion);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             { _log.LogWarning(ex, "Sin los nombres de M-Files del sobre {Sobre}.", s.NumeroSobre); }
@@ -479,7 +537,11 @@ public sealed class DocumentosPreviosService
         ("Orden o pedido", new(@"\borden\s+(de|m[eé]dica)|pedido\s+(de|m[eé]dico)|solicitud\s+de\s+(examen|ex[aá]menes|laboratorio|imagen|estudio)|se\s+solicita", RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromSeconds(1))),
         ("Informe o resultado", new(@"\binforme\b|\bresultados?\b|hallazgos|conclusi[oó]n|impresi[oó]n\s+diagn|valores?\s+de\s+referencia|ecograf|tomograf|resonancia|radiograf|endoscop|biopsia|patolog[ií]a|laboratorio\s+cl[ií]nico|hemograma", RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromSeconds(1))),
         ("Certificado", new(@"certificado\s+m[eé]dico|certifico\s+que|reposo\s+(m[eé]dico|de\s+\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromSeconds(1))),
+        // Solo para entender lo que se pide («la factura 001-002-…»): qué documento es una factura lo dice el broker, no su texto.
+        (Factura, new(@"\bfacturas?\b|comprobante\s+de\s+venta|nota\s+de\s+venta", RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromSeconds(1))),
     };
+
+    public const string Factura = "Factura";
 
     /// <summary>Qué tipos de documento pide una búsqueda («historia clínica / informe de la consulta…» → historia clínica e informe).</summary>
     public static List<string> TiposBuscados(string consulta)
@@ -505,7 +567,7 @@ public sealed class DocumentosPreviosService
     {
         if (string.IsNullOrWhiteSpace(texto)) return "Documento";
         var t = texto.Length > 5000 ? texto[..5000] : texto;
-        var mejor = TiposDocumento.Select((x, i) => (x.Tipo, N: x.Patron.Matches(t).Count, i)).Where(x => x.N > 0)
+        var mejor = TiposDocumento.Where(x => x.Tipo != Factura).Select((x, i) => (x.Tipo, N: x.Patron.Matches(t).Count, i)).Where(x => x.N > 0)
                                   .OrderByDescending(x => x.N).ThenBy(x => x.i).FirstOrDefault();
         return mejor.N > 0 ? mejor.Tipo : "Documento";
     }
@@ -518,7 +580,7 @@ public sealed class DocumentosPreviosService
         "actualizado", "firmado", "sellado", "especialista", "tratante", "indique", "diagnostico", "principal", "evolucion", "solicitado",
         "solicitud", "constancia", "nota", "solo", "consta", "epicrisis", "ingreso", "criterio", "manejo", "ambulatorio", "prescripcion",
         "donde", "desde", "hasta", "sobre", "segun", "falta", "examen", "examenes", "estudio", "certificado", "paciente", "atencion",
-        "fecha", "favor", "ultimo", "ultima", "anterior", "anteriores", "reembolso", "reembolsos",
+        "fecha", "favor", "ultimo", "ultima", "anterior", "anteriores", "reembolso", "reembolsos", "factura", "facturas", "comprobante",
     };
 
     // Palabras cortas (3 y 4 letras) que no dicen nada: el resto de las cortas sí cuentan (siglas como HTA, IVU, EPOC; «asma»).
@@ -586,16 +648,21 @@ public sealed class DocumentosPreviosService
     }
 
     /// <summary>
-    /// Lee los soportes de los sobres anteriores para una búsqueda: hasta <see cref="MaxDocumentosBusqueda"/> (los grupos más
-    /// cercanos y los más nuevos primero), cada uno UNA vez y guardado. Cada leído lleva su id para la IA («D1», «D2»…) y su tipo
-    /// según sus palabras.
+    /// Lee los documentos de los sobres anteriores para una búsqueda: hasta <see cref="MaxDocumentosBusqueda"/> (los soportes y
+    /// después las facturas, si <paramref name="conFacturas"/>; cada uno, de los grupos más cercanos y los más nuevos primero),
+    /// de a <see cref="LecturasALaVez"/>, cada uno UNA vez y guardado. Cada leído lleva su id para la IA («D1», «D2»…) y su tipo
+    /// según sus palabras. También, si se pasan, los documentos que llegaron DESPUÉS por Zendesk (hasta
+    /// <see cref="MaxAdjuntosZendesk"/>, bajados con <paramref name="bajar"/>) y las notas de los tickets, para buscar en ellas.
     /// </summary>
-    public async Task<LecturaPrevia> LeerAsync(DocumentosPrevios d, CancellationToken ct)
+    public async Task<LecturaPrevia> LeerAsync(DocumentosPrevios d, CancellationToken ct,
+        IReadOnlyList<AdjuntoPrevio>? adjuntos = null, Func<AdjuntoPrevio, CancellationToken, Task<byte[]?>>? bajar = null,
+        IReadOnlyList<NotaPrevia>? notas = null, int sinZendesk = 0, bool conFacturas = true)
     {
-        var todos = d.Sobres.SelectMany(s => s.Soportes.Select(p => (Sobre: s, Soporte: p))).ToList();
+        var todos = d.Sobres.SelectMany(s => s.Documentos.Where(p => conFacturas || !p.EsFactura).Select(p => (Sobre: s, Soporte: p)))
+                            .OrderBy(x => x.Soporte.EsFactura).ToList();
         var revisar = todos.Take(MaxDocumentosBusqueda).ToList();
         var textos = new ConcurrentDictionary<(string, int), string?>();
-        using var cupo = new SemaphoreSlim(4);
+        using var cupo = new SemaphoreSlim(LecturasALaVez);
         await Task.WhenAll(revisar.Select(async x =>
         {
             await cupo.WaitAsync(ct);
@@ -610,11 +677,41 @@ public sealed class DocumentosPreviosService
         var candidatos = new List<CandidatoPrevio>();
         foreach (var (s, p) in revisar)
             if (textos.GetValueOrDefault((s.NumeroSobre, p.Posicion)) is { Length: > 0 } t && !string.IsNullOrWhiteSpace(t))
-                candidatos.Add(new CandidatoPrevio($"D{candidatos.Count + 1}", s, p, TipoDe(t), t));
+                candidatos.Add(new CandidatoPrevio($"D{candidatos.Count + 1}", s, p, p.EsFactura ? Factura : TipoDe(t), t));
+
+        // Lo que llegó por Zendesk después del envío (el cliente lo mandó cuando se lo pidieron): solo PDF y fotos.
+        var zd = (adjuntos ?? Array.Empty<AdjuntoPrevio>()).Where(a => a.Extension is "pdf" or "jpg" or "jpeg" or "png" or "heic" or "tif" or "tiff")
+                                                         .Take(MaxAdjuntosZendesk).ToList();
+        var textosZd = new ConcurrentDictionary<long, string?>();
+        if (bajar != null)
+            await Task.WhenAll(zd.Select(async a =>
+            {
+                await cupo.WaitAsync(ct);
+                try
+                {
+                    var soporte = new SoportePrevio { Extension = a.Extension, Nombre = a.Nombre, AdjuntoZendesk = a.Id };
+                    textosZd[a.Id] = await TextoGuardadoAsync($"zd|{a.Ticket}|{a.Id}", soporte, c => bajar(a, c), ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    _log.LogWarning(ex, "No se pudo leer el documento {Adjunto} del ticket {Ticket} (sobre {Sobre}).", a.Id, a.Ticket, a.Sobre.NumeroSobre);
+                    textosZd[a.Id] = null;
+                }
+                finally { cupo.Release(); }
+            }));
+        foreach (var a in zd)
+            if (textosZd.GetValueOrDefault(a.Id) is { Length: > 0 } t && !string.IsNullOrWhiteSpace(t))
+                candidatos.Add(new CandidatoPrevio($"D{candidatos.Count + 1}", a.Sobre,
+                    new SoportePrevio { Extension = a.Extension, Nombre = a.Nombre, AdjuntoZendesk = a.Id }, TipoDe(t), t));
+
+        var leidos = revisar.Count + zd.Count;
+        _log.LogInformation("Sobres anteriores: {Leidos} documentos · {Guardados} ya leídos antes · {Bajados} bajados ({Ocr} con OCR).",
+            leidos, _yaGuardados, _bajados, _conOcr);
         return new LecturaPrevia
         {
-            Candidatos = candidatos, Revisados = revisar.Count, Sobres = revisar.Select(x => x.Sobre.NumeroSobre).Distinct().Count(),
-            SinTexto = revisar.Count - candidatos.Count, Pendientes = todos.Count - revisar.Count, NombresDx = d.NombresDx,
+            Candidatos = candidatos, Revisados = leidos, Sobres = revisar.Select(x => x.Sobre.NumeroSobre).Concat(zd.Select(a => a.Sobre.NumeroSobre)).Distinct().Count(),
+            SinTexto = leidos - candidatos.Count, Pendientes = todos.Count - revisar.Count, NombresDx = d.NombresDx,
+            Notas = notas?.ToList() ?? new(), SinZendesk = sinZendesk,
         };
     }
 
@@ -640,12 +737,14 @@ public sealed class DocumentosPreviosService
     public static BusquedaPrevia PorReglas(LecturaPrevia l, IReadOnlyList<string> pedidos, string? avisoIa = null) => new()
     {
         Revisados = l.Revisados, Sobres = l.Sobres, SinTexto = l.SinTexto, Pendientes = l.Pendientes, ConIa = false, AvisoIa = avisoIa,
+        NotasLeidas = l.Notas.Count, SinZendesk = l.SinZendesk,
         Pedidos = pedidos.Select(p =>
         {
             var tipos = TiposBuscados(p); var claves = PalabrasClave(p);
             return new PedidoPrevio
             {
                 Texto = p,
+                Notas = NotasDe(l, p),
                 Hallazgos = l.Candidatos.Select(c => (c, r: Puntaje(l, c, tipos, claves))).Where(x => x.r.Util)
                     // Primero los que lo cumplen y, entre ellos, los que lo dicen en su texto antes que los que solo lo tienen en su sobre.
                     .OrderByDescending(x => x.r.Coincide).ThenBy(x => x.r.PorSobre).ThenByDescending(x => x.r.Puntos).ThenByDescending(x => x.c.Sobre.Enviado).Take(6)
@@ -700,7 +799,8 @@ public sealed class DocumentosPreviosService
         {
             sb.AppendLine($"### {c.Id} · sobre {c.Sobre.NumeroSobre} del {c.Sobre.Enviado.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}"
                           + (c.Sobre.Grupo == "mismo" ? " · MISMO diagnóstico que este reembolso" : c.Sobre.Grupo == "relacionado" ? " · diagnóstico relacionado" : "")
-                          + $" · {(c.Soporte.EsFoto ? "foto" : c.Soporte.EsPdf ? "PDF" : c.Soporte.Extension)} · parece: {c.Tipo}");
+                          + $" · {(c.Soporte.EsFoto ? "foto" : c.Soporte.EsPdf ? "PDF" : c.Soporte.Extension)} · parece: {c.Tipo}"
+                          + (c.Soporte.DeZendesk ? " · llegó DESPUÉS del envío, por Zendesk" : ""));
             sb.AppendLine(Recortar(Limpio(c.Texto), 1200));
         }
         return sb.ToString();
@@ -719,7 +819,7 @@ public sealed class DocumentosPreviosService
             using var doc = JsonDocument.Parse(json);
             if (!doc.RootElement.TryGetProperty("pedidos", out var ps) || ps.ValueKind != JsonValueKind.Array) return null;
             var porId = candidatos.ToDictionary(c => c.Id, StringComparer.OrdinalIgnoreCase);
-            var res = pedidos.Select(p => new PedidoPrevio { Texto = p }).ToList();
+            var res = pedidos.Select(p => new PedidoPrevio { Texto = p, Notas = NotasDe(l, p) }).ToList();
             foreach (var p in ps.EnumerateArray())
             {
                 if (!p.TryGetProperty("n", out var n) || !n.TryGetInt32(out var i) || i < 1 || i > res.Count) continue;
@@ -737,9 +837,32 @@ public sealed class DocumentosPreviosService
                 }
             }
             foreach (var r in res) r.Hallazgos.Sort((a, b) => b.Coincide.CompareTo(a.Coincide));
-            return new BusquedaPrevia { Pedidos = res, Revisados = l.Revisados, Sobres = l.Sobres, SinTexto = l.SinTexto, Pendientes = l.Pendientes, ConIa = true };
+            return new BusquedaPrevia
+            {
+                Pedidos = res, Revisados = l.Revisados, Sobres = l.Sobres, SinTexto = l.SinTexto, Pendientes = l.Pendientes, ConIa = true,
+                NotasLeidas = l.Notas.Count, SinZendesk = l.SinZendesk,
+            };
         }
         catch (JsonException) { return null; }
+    }
+
+    /// <summary>
+    /// Las notas y respuestas de Zendesk que hablan de lo que se busca: nombran su tipo («se devuelve por falta de historia
+    /// clínica») o sus palabras (un número de receta, un diagnóstico). Por reglas también en la búsqueda con IA: no cuesta nada.
+    /// Hasta 3, las más nuevas primero.
+    /// </summary>
+    public static List<NotaHallazgo> NotasDe(LecturaPrevia l, string pedido)
+    {
+        var tipos = TiposBuscados(pedido); var claves = PalabrasClave(pedido);
+        if (l.Notas.Count == 0 || (tipos.Count == 0 && claves.Count == 0)) return new();
+        bool Dice(string renglon) =>
+            tipos.Any(t => TiposDocumento.First(x => x.Tipo == t).Patron.IsMatch(renglon)) || claves.Any(k => Aparece(SinAcentos(renglon), k));
+        return l.Notas
+            .Select(n => (n, r: n.Texto.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault(Dice)))
+            .Where(x => x.r != null)
+            .OrderByDescending(x => x.n.Cuando, StringComparer.Ordinal).Take(3)
+            .Select(x => new NotaHallazgo { Sobre = x.n.Sobre.NumeroSobre, Enviado = x.n.Sobre.Enviado, Tipo = x.n.Tipo, Cuando = x.n.Cuando, Frase = Limpio(x.r!), Texto = x.n.Texto })
+            .ToList();
     }
 
     /// <summary>Un renglón del documento que muestra por qué salió: el que tiene una palabra clave o, si no, la marca de su tipo.</summary>
@@ -757,23 +880,43 @@ public sealed class DocumentosPreviosService
     /// El texto de un soporte, leído UNA vez y guardado en disco (el archivo de M-Files no cambia): de un PDF con texto, sus palabras
     /// (gratis); de un PDF escaneado o una foto, el OCR de la app (Document Intelligence «prebuilt-read», las 3 primeras hojas).
     /// </summary>
-    private async Task<string?> TextoAsync(string sobre, SoportePrevio p, CancellationToken ct)
+    private Task<string?> TextoAsync(string sobre, SoportePrevio p, CancellationToken ct) =>
+        TextoGuardadoAsync($"{sobre}|{p.Posicion}", p, async c => (await BajarAsync(sobre, p, c))?.Bytes, ct);
+
+    /// <summary>
+    /// Lo que se lee al ABRIR el cajón, antes de buscar (<see cref="PreparacionDocumentosPrevios"/>): los soportes que leería una
+    /// búsqueda, en su orden (los grupos más cercanos y los más nuevos primero), sin las facturas (se leen solo si se busca una).
+    /// </summary>
+    public static List<(string Sobre, SoportePrevio Soporte)> SoportesParaPreparar(DocumentosPrevios d) =>
+        d.Sobres.SelectMany(s => s.Soportes.Select(p => (s.NumeroSobre, p))).Take(MaxDocumentosBusqueda).ToList();
+
+    /// <summary>Lee y guarda un soporte para que la búsqueda lo encuentre listo (mismo camino y mismo guardado que la búsqueda:
+    /// si los dos lo piden a la vez, se baja una sola vez). False si M-Files no lo tiene.</summary>
+    public async Task<bool> PrepararAsync(string sobre, SoportePrevio p, CancellationToken ct) => await TextoAsync(sobre, p, ct) != null;
+
+    // De dónde salió cada texto en esta búsqueda (el servicio es por request): para el log de lo que tarda.
+    private int _yaGuardados, _bajados, _conOcr;
+
+    /// <summary>El texto de un archivo, leído UNA vez y guardado en disco con su <paramref name="id"/> (venga de M-Files o de Zendesk).</summary>
+    private async Task<string?> TextoGuardadoAsync(string id, SoportePrevio p, Func<CancellationToken, Task<byte[]?>> bajar, CancellationToken ct)
     {
-        var clave = $"docprev-texto:{sobre}:{p.Posicion}";
-        if (_cache.TryGetValue(clave, out string? guardado)) return guardado;
-        var ruta = Path.Combine(DirCache(), Hash($"{sobre}|{p.Posicion}") + ".txt");
+        var clave = "docprev-texto:" + id;
+        if (_cache.TryGetValue(clave, out string? guardado)) { Interlocked.Increment(ref _yaGuardados); return guardado; }
+        var ruta = Path.Combine(DirCache(), Hash(id) + ".txt");
         var candado = Candados.GetOrAdd(ruta, _ => new SemaphoreSlim(1, 1));
         await candado.WaitAsync(ct);
         try
         {
             string? texto = null;
-            if (File.Exists(ruta)) texto = await File.ReadAllTextAsync(ruta, ct);
+            if (File.Exists(ruta)) { texto = await File.ReadAllTextAsync(ruta, ct); Interlocked.Increment(ref _yaGuardados); }
             else
             {
-                var archivo = await BajarAsync(sobre, p, ct);
-                if (archivo == null) return null;
-                if (p.EsPdf) texto = TextoPdf(archivo.Value.Bytes);
-                if ((texto?.Length ?? 0) < 80 && (p.EsPdf || p.EsFoto || p.Extension is "heic" or "tif" or "tiff")) texto = await OcrAsync(archivo.Value.Bytes, ct);
+                var bytes = await bajar(ct);
+                if (bytes == null) return null;
+                Interlocked.Increment(ref _bajados);
+                if (p.EsPdf) texto = TextoPdf(bytes);
+                if ((texto?.Length ?? 0) < 80 && (p.EsPdf || p.EsFoto || p.Extension is "heic" or "tif" or "tiff"))
+                { Interlocked.Increment(ref _conOcr); texto = await OcrAsync(bytes, ct); }
                 texto ??= "";
                 await File.WriteAllTextAsync(ruta, texto, ct);
             }
@@ -798,9 +941,28 @@ public sealed class DocumentosPreviosService
         catch (Exception) { return ""; }   // un PDF dañado o cifrado: que lo intente el OCR
     }
 
+    private static readonly SemaphoreSlim CandadoOcr = new(1, 1);
+
+    /// <summary>La configuración del OCR: una consulta y guardada 1 h. Los documentos se leen de a 4 y el DbContext no admite dos
+    /// consultas a la vez («A second operation was started on this context»): por eso, con candado.</summary>
+    private async Task<app_tramites.Models.ModelAi.OCRSetting?> ConfigOcrAsync(CancellationToken ct)
+    {
+        const string clave = "docprev-ocr";
+        if (_cache.TryGetValue(clave, out app_tramites.Models.ModelAi.OCRSetting? c)) return c;
+        await CandadoOcr.WaitAsync(ct);
+        try
+        {
+            if (_cache.TryGetValue(clave, out c)) return c;
+            c = await _db.OCRSetting.AsNoTracking().FirstOrDefaultAsync(x => x.SettingCode == "DEFAULT" && x.PlatformCode == "AZURE", ct);
+            _cache.Set(clave, c, TimeSpan.FromHours(1));
+            return c;
+        }
+        finally { CandadoOcr.Release(); }
+    }
+
     private async Task<string?> OcrAsync(byte[] bytes, CancellationToken ct)
     {
-        var ocr = await _db.OCRSetting.AsNoTracking().FirstOrDefaultAsync(x => x.SettingCode == "DEFAULT" && x.PlatformCode == "AZURE", ct);
+        var ocr = await ConfigOcrAsync(ct);
         if (ocr == null || string.IsNullOrWhiteSpace(ocr.ApiKey)) return null;
         var cliente = new DocumentIntelligenceClient(new Uri(ocr.Endpoint), new AzureKeyCredential(ocr.ApiKey));
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -835,14 +997,17 @@ public sealed class DocumentosPreviosService
     public static BusquedaGuardada ParaGuardar(BusquedaPrevia b, string usuario, DateTime utc) => new()
     {
         FechaUtc = utc, Usuario = usuario, ConIa = b.ConIa, Revisados = b.Revisados, Sobres = b.Sobres, SinTexto = b.SinTexto, Pendientes = b.Pendientes,
+        NotasLeidas = b.NotasLeidas, SinZendesk = b.SinZendesk,
         Pedidos = b.Pedidos.Select(p => new PedidoGuardado
         {
             Texto = p.Texto,
             Hallazgos = p.Hallazgos.Select(h => new HallazgoGuardado
             {
                 Sobre = h.Sobre.NumeroSobre, Enviado = h.Sobre.Enviado, Grupo = h.Sobre.Grupo, Dias = h.Sobre.Dias,
-                Posicion = h.Soporte.Posicion, Extension = h.Soporte.Extension, Nombre = h.Soporte.Nombre, Tipo = h.Tipo, Coincide = h.Coincide, Porque = h.Porque,
+                Posicion = h.Soporte.Posicion, Extension = h.Soporte.Extension, Nombre = h.Soporte.Nombre, Adjunto = h.Soporte.AdjuntoZendesk,
+                Tipo = h.Tipo, Coincide = h.Coincide, Porque = h.Porque,
             }).ToList(),
+            Notas = p.Notas,
         }).ToList(),
     };
 
@@ -850,15 +1015,17 @@ public sealed class DocumentosPreviosService
     public static BusquedaPrevia DeGuardada(BusquedaGuardada g) => new()
     {
         ConIa = g.ConIa, Revisados = g.Revisados, Sobres = g.Sobres, SinTexto = g.SinTexto, Pendientes = g.Pendientes,
+        NotasLeidas = g.NotasLeidas, SinZendesk = g.SinZendesk,
         Pedidos = g.Pedidos.Select(p => new PedidoPrevio
         {
             Texto = p.Texto,
             Hallazgos = p.Hallazgos.Select(h => new HallazgoPrevio
             {
                 Sobre = new SobrePrevio { NumeroSobre = h.Sobre, Enviado = h.Enviado, Grupo = h.Grupo, Dias = h.Dias },
-                Soporte = new SoportePrevio { Posicion = h.Posicion, Extension = h.Extension, Nombre = h.Nombre },
+                Soporte = new SoportePrevio { Posicion = h.Posicion, Extension = h.Extension, Nombre = h.Nombre, AdjuntoZendesk = h.Adjunto },
                 Tipo = h.Tipo, Coincide = h.Coincide, Porque = h.Porque,
             }).ToList(),
+            Notas = p.Notas ?? new(),
         }).ToList(),
     };
 
@@ -879,17 +1046,19 @@ public sealed class DocumentosPreviosService
     /// <summary>Para el modelo (dictamen y chat): qué soportes llegaron antes, de qué diagnóstico y qué hacer con eso. Null si no hay.</summary>
     public static string? TextoParaModelo(DocumentosPrevios? d)
     {
-        if (d == null || d.Sobres.Count == 0) return null;
+        // Solo los sobres con soportes: un sobre que solo trajo facturas no tiene la historia, la receta ni la orden que falte.
+        var conSoportes = d?.Sobres.Where(s => s.Soportes.Count > 0).ToList() ?? new();
+        if (d == null || conSoportes.Count == 0) return null;
         var sb = new StringBuilder();
         sb.AppendLine($"## Soportes que el paciente envió en sus sobres de los últimos {d.Meses} meses (no leídos: el auditor los ve y los busca en «Documentos de sobres anteriores»)");
-        foreach (var s in d.Sobres.Take(10))
+        foreach (var s in conSoportes.Take(10))
             sb.AppendLine($"- {s.NumeroSobre} del {s.Enviado.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}: {s.Soportes.Count} soporte{(s.Soportes.Count == 1 ? "" : "s")}"
                           + (s.Grupo == "mismo" ? " · MISMO diagnóstico que este sobre"
                              : s.Grupo == "relacionado" ? " · diagnóstico RELACIONADO" + (s.Diagnosticos.Count > 0 ? $" ({string.Join(", ", s.Diagnosticos.Take(3))})" : "")
                              : s.Diagnosticos.Count > 0 ? $" · diagnóstico {string.Join(", ", s.Diagnosticos.Take(3))}" : "")
                           + (s.Vigente ? "" : $" · hace {s.Dias} días (más de {DiasVigencia}: puede no valer)")
                           + (s.DiagnosticoCliente != null ? $" · el cliente escribió: «{Recortar(s.DiagnosticoCliente, 120)}»" : "") + ".");
-        if (d.Sobres.Count > 10) sb.AppendLine($"- y {d.Sobres.Count - 10} sobre{(d.Sobres.Count - 10 == 1 ? "" : "s")} más.");
+        if (conSoportes.Count > 10) sb.AppendLine($"- y {conSoportes.Count - 10} sobre{(conSoportes.Count - 10 == 1 ? "" : "s")} más.");
         sb.AppendLine("- Si este sobre no trae la historia clínica, la receta, la orden o el informe, pudo enviarlos en esos sobres (sobre todo en los del mismo diagnóstico): NO pidas la devolución por ese documento; di que el auditor lo busque en «Documentos de sobres anteriores» (cita los sobres por su número y fecha).");
         return sb.ToString().TrimEnd();
     }

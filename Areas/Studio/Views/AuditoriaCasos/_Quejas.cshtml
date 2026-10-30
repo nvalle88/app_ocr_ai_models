@@ -1,0 +1,81 @@
+@using System.Globalization
+@using app_ocr_ai_models.Services
+@using app_ocr_ai_models.Services.Afiliado
+@model QuejasCliente
+@{
+    // Las quejas del cliente en Zendesk de los últimos 12 meses (por su cédula, la de su titular y su contrato): el chip en la
+    // ficha y su cajón lateral, el mismo .hp de aud-historial.js. Cada queja dice cuándo entró, cómo está (como la ve el cliente
+    // en el App), de qué tipo y motivo, por dónde entró, de quién es y lo que escribió. Lo que pasó con ella en Zendesk se pide
+    // al abrir el cajón, queja por queja (aud-quejas.js).
+    var id = "audQuejas";
+    var caseCode = ViewData["caseCode"];
+    var q = Model;
+    var n = q.Quejas.Count;
+    string[] meses = { "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic" };
+    DateTime Local(DateTime utc) => utc.AddHours(-5);
+    // Sin quejas también hay chip, cajón y pestaña (siempre en su lugar): el cajón dice que no se detectaron y cómo se buscó.
+    var chip = n == 0 ? $"No se detectaron quejas en los últimos {q.Meses} meses"
+             : $"Quejas: {n} en {q.Meses} meses"
+               + (q.Abiertas > 0 ? $" · {q.Abiertas} abierta{(q.Abiertas == 1 ? "" : "s")}" : "")
+               + (q.AlgunaDeEsteReembolso ? " · una habla de este reembolso" : "");
+    var tono = q.Abiertas > 0 || q.AlgunaDeEsteReembolso ? "warn" : "muted";
+}
+<div data-quejas="chip">
+    <button type="button" class="aud-visa-chip aud-chip-@tono" data-hist-abrir="@id" aria-controls="@id" aria-expanded="false"
+            title="Las quejas del cliente en Zendesk (por su cédula, la de su titular y su contrato) · clic para verlas">
+        <i class="fa fa-bullhorn" aria-hidden="true"></i> @chip
+        <i class="fa fa-caret-right aud-visa-flecha" aria-hidden="true"></i>
+    </button>
+</div>
+<div data-quejas="panel">
+    @* <div> y no <aside>: el tema de la app (SmartAdmin) les da fondo, ancho y posición a todos los aside. *@
+    <div class="hp hp-visa hp-quejas" id="@id" hidden role="dialog" aria-modal="false" aria-labelledby="@(id)-tit"
+         data-quejas-total="@n" data-quejas-abiertas="@q.Abiertas" data-quejas-chip="@chip">
+        <header class="hp-cab">
+            <span class="hp-cab-ico"><i class="fa fa-bullhorn" aria-hidden="true"></i></span>
+            <div class="hp-cab-txt">
+                <h3 id="@(id)-tit">Quejas del cliente</h3>
+                <small>@(n == 0 ? "Ninguna" : $"{n} queja{(n == 1 ? "" : "s")}") en los últimos @q.Meses meses · por su cédula, la de su titular y su contrato</small>
+            </div>
+            <button type="button" class="hp-btn-ico" data-quejas-reconsultar title="Volver a consultar" aria-label="Volver a consultar las quejas"><i class="fa fa-refresh" aria-hidden="true"></i></button>
+            <button type="button" class="hp-btn-ico" data-hist-ancho title="Más ancho / más angosto"><i class="fa fa-arrows-h" aria-hidden="true"></i></button>
+            <button type="button" class="hp-btn-ico" data-hist-cerrar title="Cerrar (Esc)" aria-label="Cerrar las quejas"><i class="fa fa-times" aria-hidden="true"></i></button>
+        </header>
+        <div class="hp-cuerpo aud-visa" aria-live="polite">
+            @if (n == 0)
+            {
+                <p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> No se detectaron quejas del cliente en los últimos @q.Meses meses. Se buscó en Zendesk, en los formularios de quejas, por la cédula del paciente, la de su titular y el número de su contrato.</p>
+            }
+            @foreach (var x in q.Quejas)
+            {
+                var f = Local(x.Creada);
+                var estado = x.Estado switch { "Recibida" => "recibida", "En proceso" => "proceso", "Gestionada" => "gestionada", _ => "sin" };
+                <article class="vs-persona qj-queja@(x.Abierta ? " is-abierta" : "")@(x.DeEsteReembolso ? " is-este" : "")">
+                    <div class="vs-cab">
+                        <div class="dp-fecha" aria-label="Entró el @f.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)"><span>@meses[f.Month - 1]</span><b>@f.Day</b></div>
+                        <div class="vs-quien">
+                            <b>@(x.Motivo ?? x.Tipo ?? x.Asunto ?? "Queja")</b>
+                            <span>@(x.Motivo != null && x.Tipo != null ? x.Tipo + " · " : "")entró el @f.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)@(x.Canal != null ? $" · {x.Canal}" : "")</span>
+                        </div>
+                        <span class="dp-cab-der">
+                            <span class="qj-estado is-@estado" title="Como la ve el cliente en el App">@x.Estado</span>
+                            @EnlacesSistemas.Boton(EnlacesSistemas.TicketZendesk(x.Url, x.Ticket, "la queja"))
+                        </span>
+                    </div>
+                    <p class="vs-resto qj-meta">
+                        <span>@x.DeQuien@(x.DeQuien.StartsWith("De otra") && x.NombreBeneficiario != null ? $": {x.NombreBeneficiario}" : "")</span>
+                        @if (x.DeEsteReembolso) { <span class="qj-tag is-este">habla de este reembolso</span> }                    </p>
+                    @if (!string.IsNullOrWhiteSpace(x.Texto))
+                    {
+                        // Entero; si es largo, en 5 líneas con «Ver completo».
+                        var largo = x.Texto.Length > 320 || x.Texto.Count(c => c == '\n') >= 5;
+                        <q class="qj-texto zd-texto@(largo ? " is-largo" : "")">@x.Texto</q>
+                        if (largo) { <button type="button" class="zd-ver" data-zd-ver aria-expanded="false">Ver completo</button> }
+                    }
+                    @* Qué pasó con la queja (su ticket): se pide al abrir el cajón, queja por queja (aud-quejas.js). *@
+                    <div class="dp-zd" data-qj-zd="@Url.Action("QuejaDetalle", "AuditoriaCasos", new { area = "Studio", caseCode, ticket = x.Ticket })"></div>
+                </article>
+            }
+        </div>
+    </div>
+</div>

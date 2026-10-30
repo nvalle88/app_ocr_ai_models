@@ -1,0 +1,82 @@
+@using System.Globalization
+@using app_ocr_ai_models.Services.Sobres
+@model GestionTicket
+@{
+    // Lo que pasó con el reembolso de un sobre anterior, de su ticket de Zendesk (se pide al abrir el cajón, sobre por sobre):
+    // si se le pidieron documentos al cliente, las notas que escribieron personas (sin las automáticas de Shift y Armonix), la
+    // respuesta que recibió el cliente y lo que llegó después. Cada documento se abre en el visor del caso, pasando por Nexus.
+    // La misma vista sirve a las quejas (ticket, título y acción de los documentos por ViewData).
+    var g = Model;
+    var caseCode = ViewData["caseCode"];
+    var sobre = ViewData["sobre"] as string;
+    var ticket = ViewData["ticket"];
+    var titulo = ViewData["titulo"] as string ?? "Qué pasó con este reembolso";
+    var vacio = ViewData["vacio"] as string ?? "En Zendesk no hay notas de personas ni respuesta al cliente para este sobre.";
+    var accion = ViewData["adjuntoAccion"] as string ?? "AdjuntoSobrePrevio";
+    string F(string? iso) => DateTimeOffset.TryParse(iso, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var d)
+        ? d.ToOffset(TimeSpan.FromHours(-5)).ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) : "";
+    string Abrir(AdjuntoZendesk a) => Url.Action(accion, "AuditoriaCasos", new { area = "Studio", caseCode, sobre, ticket, adjunto = a.Id })!;
+
+    // El texto entero; si es largo, en 5 líneas con «Ver completo» (aud-docprevios.js / aud-quejas.js lo abren).
+    bool Largo(string? t) => (t?.Length ?? 0) > 320 || (t ?? "").Count(c => c == '\n') >= 5;
+    void Texto(string? t)
+    {
+        if (string.IsNullOrWhiteSpace(t)) return;
+        <q class="zd-texto@(Largo(t) ? " is-largo" : "")">@t</q>
+        if (Largo(t)) { <button type="button" class="zd-ver" data-zd-ver aria-expanded="false">Ver completo</button> }
+    }
+
+    void Docs(List<AdjuntoZendesk> l)
+    {
+        if (l.Count == 0) return;
+        <span class="dp-zd-docs">
+            @foreach (var a in l)
+            {
+                var nombre = a.Nombre ?? $"documento-{a.Id}";
+                var foto = (a.Tipo ?? "").StartsWith("image/", StringComparison.OrdinalIgnoreCase);
+                <button type="button" class="dp-zd-doc js-verfuente" data-url="@Abrir(a)" data-nombre="@nombre" title="Abrir en el visor: @nombre">
+                    <i class="fa @(foto ? "fa-file-image-o" : "fa-file-pdf-o")" aria-hidden="true"></i> @nombre
+                </button>
+            }
+        </span>
+    }
+}
+@if (g.Vacia)
+{
+    <p class="dp-zd-vacio"><i class="fa fa-ticket" aria-hidden="true"></i> @vacio</p>
+    return;
+}
+<p class="dp-zd-tit">@titulo <small>(Zendesk)</small></p>
+@if (g.PidioDocumentos is { } pd)
+{
+    <div class="dp-zd-item is-pedido">
+        <i class="fa fa-undo" aria-hidden="true"></i>
+        <span>
+            <b>Se le pidieron documentos al cliente</b> · @F(pd.Cuando)@(string.IsNullOrWhiteSpace(pd.Autor) ? "" : $" · {pd.Autor}")
+            @if (pd.Items.Count > 0) { <ul>@foreach (var it in pd.Items) { <li>@it</li> }</ul> }
+            else { <q>@pd.Frase</q> }
+            <small class="dp-zd-sigue">@(pd.RespuestaCuando == null ? "En el ticket no hay respuesta del cliente." : pd.RespuestaDelAfiliado ? $"El cliente respondió el {F(pd.RespuestaCuando)}." : $"El {F(pd.RespuestaCuando)}: «{pd.RespuestaFrase}»")</small>
+        </span>
+    </div>
+}
+@foreach (var n in g.Notas)
+{
+    <div class="dp-zd-item">
+        <i class="fa fa-pencil" aria-hidden="true"></i>
+        <span><b>@(n.Autor == "Samy" ? "Conversación con Samy (asistente virtual)" : $"Nota de {(string.IsNullOrWhiteSpace(n.Autor) ? "un ejecutivo" : n.Autor)}")</b> · @F(n.Cuando)@{ Texto(n.Texto); Docs(n.Adjuntos); }</span>
+    </div>
+}
+@if (g.Respuesta is { } r)
+{
+    <div class="dp-zd-item is-resp">
+        <i class="fa fa-envelope-o" aria-hidden="true"></i>
+        <span><b>Respuesta al cliente</b> · @F(r.Cuando)@{ Texto(r.Texto); Docs(r.Adjuntos); }</span>
+    </div>
+}
+@foreach (var l in g.Llegaron)
+{
+    <div class="dp-zd-item">
+        <i class="fa fa-paperclip" aria-hidden="true"></i>
+        <span><b>@(l.DelAfiliado ? "El cliente mandó después" : $"{(string.IsNullOrWhiteSpace(l.Autor) ? "Un ejecutivo" : l.Autor)} agregó")</b> · @F(l.Cuando)@{ Docs(l.Adjuntos); }</span>
+    </div>
+}

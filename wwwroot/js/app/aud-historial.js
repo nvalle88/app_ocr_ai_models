@@ -237,7 +237,7 @@
         b.setAttribute('data-hist-abrir', drawer.id); b.setAttribute('aria-controls', drawer.id); b.setAttribute('aria-expanded', 'false');
         b.title = 'Liquidaciones del paciente';
         var i = document.createElement('i'); i.className = 'fa fa-history'; i.setAttribute('aria-hidden', 'true');
-        b.appendChild(i); b.appendChild(document.createTextNode(' Liquidaciones'));
+        b.appendChild(i); b.appendChild(document.createTextNode(' Liquid.'));
         var malas = drawer.querySelectorAll('.hp-senal.is-bad').length, avisos = drawer.querySelectorAll('.hp-senal.is-warn').length;
         if (malas + avisos > 0) {
             var badge = document.createElement('span');

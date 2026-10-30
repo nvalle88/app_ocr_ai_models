@@ -18,14 +18,38 @@ public class DocumentosPreviosTests
         """;
 
     [Fact]
-    public void Solo_los_soportes_con_su_posicion_y_sin_las_facturas()
+    public void Al_abrir_el_cajon_se_preparan_los_soportes_en_el_orden_de_la_busqueda_sin_las_facturas()
     {
-        var (soportes, facturas) = DocumentosPreviosService.Archivos(Lista);
-        Assert.Equal(new[] { 2, 3 }, soportes.Select(s => s.Posicion));   // el N de «NA-…-2.pdf» y «NA-…-3.jpg» en M-Files
-        Assert.Equal(new[] { "pdf", "jpg" }, soportes.Select(s => s.Extension));
-        Assert.Equal(2, facturas);
-        Assert.Empty(DocumentosPreviosService.Archivos("no es json").Soportes);
-        Assert.Empty(DocumentosPreviosService.Archivos(null).Soportes);
+        var d = DocumentosPreviosService.ConHistorial(Dos(), new List<AtencionPrevia> { new() { Sobre = "NA-2990001", Diagnosticos = { "E119" }, MismoDx = { "E119" } } });
+        var docs = DocumentosPreviosService.SoportesParaPreparar(d);
+        // Primero el sobre del mismo diagnóstico, y de él sus dos soportes (no la factura de la posición 2).
+        Assert.Equal(new[] { ("NA-2990001", 1), ("NA-2990001", 3), ("NA-3000002", 2) }, docs.Select(x => (x.Sobre, x.Soporte.Posicion)));
+    }
+
+    [Fact]
+    public void Las_facturas_se_leen_solo_si_lo_buscado_puede_estar_en_una()
+    {
+        // Los atajos piden documentos clínicos: una factura no es eso.
+        Assert.False(DocumentosPreviosService.PidenFacturas(new[] { "Historia clínica", "Receta", "Orden o pedido de examen", "Informe o resultado de examen", "Epicrisis" }));
+        Assert.False(DocumentosPreviosService.PidenFacturas(new[] { "historia clínica de gastroenterología" }));
+        // Una factura, un número o una palabra suelta (un medicamento, un prestador) sí pueden estar en una.
+        Assert.True(DocumentosPreviosService.PidenFacturas(new[] { "Receta", "Factura de farmacia" }));
+        Assert.True(DocumentosPreviosService.PidenFacturas(new[] { "0038380" }));
+        Assert.True(DocumentosPreviosService.PidenFacturas(new[] { "Ozempic" }));
+    }
+
+    [Fact]
+    public void Todos_los_documentos_con_su_posicion_y_cuales_son_facturas()
+    {
+        var docs = DocumentosPreviosService.Archivos(Lista);
+        Assert.Equal(new[] { 1, 2, 3, 4 }, docs.Select(s => s.Posicion));   // el N de «NA-…-2.pdf» y «NA-…-3.jpg» en M-Files
+        Assert.Equal(new[] { "pdf", "pdf", "jpg", "pdf" }, docs.Select(s => s.Extension));
+        Assert.Equal(new[] { true, false, false, true }, docs.Select(s => s.EsFactura));
+        var sobre = new SobrePrevio { Documentos = docs };
+        Assert.Equal(new[] { 2, 3 }, sobre.Soportes.Select(s => s.Posicion));
+        Assert.Equal(2, sobre.Facturas);
+        Assert.Empty(DocumentosPreviosService.Archivos("no es json"));
+        Assert.Empty(DocumentosPreviosService.Archivos(null));
     }
 
     private static DocumentosPrevios Dos() => new()
@@ -33,9 +57,10 @@ public class DocumentosPreviosTests
         Referencia = new DateTime(2026, 10, 20), Dias = 90,
         Sobres =
         {
-            new SobrePrevio { NumeroSobre = "NA-3000002", Enviado = new DateTime(2026, 10, 1), Soportes = { new SoportePrevio { Posicion = 2, Extension = "pdf" } } },
+            new SobrePrevio { NumeroSobre = "NA-3000002", Enviado = new DateTime(2026, 10, 1), Documentos = { new SoportePrevio { Posicion = 2, Extension = "pdf" } } },
             new SobrePrevio { NumeroSobre = "NA-2990001", Enviado = new DateTime(2026, 8, 15), DiagnosticoCliente = "control de diabetes",
-                              Soportes = { new SoportePrevio { Posicion = 1, Extension = "pdf" }, new SoportePrevio { Posicion = 3, Extension = "jpg" } }, Facturas = 1 },
+                              Documentos = { new SoportePrevio { Posicion = 1, Extension = "pdf" }, new SoportePrevio { Posicion = 2, Extension = "pdf", EsFactura = true },
+                                             new SoportePrevio { Posicion = 3, Extension = "jpg" } } },
         },
     };
 
@@ -52,7 +77,7 @@ public class DocumentosPreviosTests
         Assert.True(d.Sobres[0].MismoDx);
         Assert.Equal("liquidado", d.Sobres[0].Estado);
         Assert.Equal("negado", d.Sobres[1].Estado);
-        Assert.Equal((3, 1), (d.Soportes, d.SobresMismoDx));
+        Assert.Equal((3, 1, 4, 1), (d.Soportes, d.Facturas, d.Documentos, d.SobresMismoDx));
         // Sin historial: el más nuevo primero y sin estado.
         var sin = DocumentosPreviosService.ConHistorial(Dos(), null);
         Assert.Equal("NA-3000002", sin.Sobres[0].NumeroSobre);
@@ -69,6 +94,9 @@ public class DocumentosPreviosTests
         Assert.Contains("NO pidas la devolución por ese documento", t);
         Assert.Null(DocumentosPreviosService.TextoParaModelo(new DocumentosPrevios()));
         Assert.Null(DocumentosPreviosService.TextoParaModelo(null));
+        // Un sobre que solo trajo facturas no tiene la historia, la receta ni la orden: el dictamen no lo cuenta.
+        var soloFacturas = new DocumentosPrevios { Sobres = { new SobrePrevio { NumeroSobre = "NA-1", Documentos = { new SoportePrevio { Posicion = 1, EsFactura = true } } } } };
+        Assert.Null(DocumentosPreviosService.TextoParaModelo(soloFacturas));
     }
 
     [Fact]
@@ -93,9 +121,9 @@ public class DocumentosPreviosTests
             Referencia = new DateTime(2026, 10, 20), Dias = 90,
             Sobres =
             {
-                new SobrePrevio { NumeroSobre = "NA-1", Enviado = new DateTime(2026, 3, 1), Soportes = { new SoportePrevio { Posicion = 1, Extension = "pdf" } } },
-                new SobrePrevio { NumeroSobre = "NA-2", Enviado = new DateTime(2026, 9, 1), DiagnosticoCliente = "K21.9 - reflujo", Soportes = { new SoportePrevio { Posicion = 2, Extension = "jpg" } } },
-                new SobrePrevio { NumeroSobre = "NA-3", Enviado = new DateTime(2026, 10, 1), Soportes = { new SoportePrevio { Posicion = 1, Extension = "pdf" } } },
+                new SobrePrevio { NumeroSobre = "NA-1", Enviado = new DateTime(2026, 3, 1), Documentos = { new SoportePrevio { Posicion = 1, Extension = "pdf" } } },
+                new SobrePrevio { NumeroSobre = "NA-2", Enviado = new DateTime(2026, 9, 1), DiagnosticoCliente = "K21.9 - reflujo", Documentos = { new SoportePrevio { Posicion = 2, Extension = "jpg" } } },
+                new SobrePrevio { NumeroSobre = "NA-3", Enviado = new DateTime(2026, 10, 1), Documentos = { new SoportePrevio { Posicion = 1, Extension = "pdf" } } },
             },
         };
         var atenciones = new List<AtencionPrevia>
@@ -241,6 +269,29 @@ public class DocumentosPreviosTests
         // El código escrito en el documento: el renglón que lo dice.
         var m45 = DocumentosPreviosService.PorReglas(l, new[] { "M45" }).Pedidos[0].Hallazgos.Single();
         Assert.Equal(("NA-9", "Rp. Diagnóstico: ESPONDILITIS ANQUILOSANTE (M45)"), (m45.Sobre.NumeroSobre, m45.Porque));
+    }
+
+    [Fact]
+    public void Las_notas_de_Zendesk_dicen_lo_que_se_busco_y_quedan_con_la_busqueda()
+    {
+        var s = new SobrePrevio { NumeroSobre = "NA-5", Enviado = new DateTime(2026, 6, 4) };
+        var l = new LecturaPrevia
+        {
+            Notas = new List<NotaPrevia>
+            {
+                new(s, "Nota de Auditora", "Auditora", "2026-06-10T15:00:00Z", "Revisado.\nSe devuelve por falta de historia clínica de traumatología"),
+                new(s, "Respuesta al cliente", null, "2026-06-12T15:00:00Z", "Por medio de la presente le informamos el pago"),
+            },
+        };
+        var n = DocumentosPreviosService.NotasDe(l, "Historia clínica").Single();
+        Assert.Equal(("NA-5", "Nota de Auditora", "Se devuelve por falta de historia clínica de traumatología"), (n.Sobre, n.Tipo, n.Frase));
+        Assert.Empty(DocumentosPreviosService.NotasDe(l, "Receta"));
+
+        var b = DocumentosPreviosService.PorReglas(l, new[] { "Historia clínica" });
+        var json = DocumentosPreviosService.AgregarGuardada(null, DocumentosPreviosService.ParaGuardar(b, "u", DateTime.UtcNow));
+        var vuelta = DocumentosPreviosService.DeGuardada(DocumentosPreviosService.LeerGuardadas(json).Single());
+        Assert.Equal("NA-5", vuelta.Pedidos[0].Notas.Single().Sobre);
+        Assert.Equal(2, vuelta.NotasLeidas);
     }
 
     [Fact]

@@ -8,9 +8,9 @@ using Microsoft.EntityFrameworkCore;
 namespace app_ocr_ai_models.Areas.Studio.Controllers;
 
 // =============================================================================
-// Los soportes que el paciente envió en sus sobres de los últimos 12 meses, por todas sus fichas de la misma cédula
-// (DocumentosPreviosService): el chip y el cajón del caso, agrupados por diagnóstico; cada soporte en el visor (desde M-Files, sin
-// las facturas); «Buscar en reembolsos anteriores» el documento que falta; y el aviso para el dictamen y el chat, para que no
+// Los sobres que el paciente envió en los últimos 12 meses, por todas sus fichas de la misma cédula, con sus soportes y sus
+// facturas (DocumentosPreviosService): el chip y el cajón del caso, agrupados por diagnóstico; cada documento en el visor (desde
+// M-Files); «Buscar en reembolsos anteriores» el documento que falta; y el aviso para el dictamen y el chat, para que no
 // pidan devolver un documento que el cliente ya mandó.
 // =============================================================================
 public sealed partial class AuditoriaCasosController
@@ -39,8 +39,10 @@ public sealed partial class AuditoriaCasosController
                                                          OcrPromptHelper.ExtractStringFromCaseContext(caso.Notes, "numeroSobre"), historial, ct, forzar);
     }
 
-    // GET /Studio/AuditoriaCasos/DocumentosPrevios?caseCode=&forzar= — el chip y el cajón, en segundo plano al abrir el caso.
-    // 204 si no hay sobres con soportes en 90 días (no se dice nada); 503 si el broker no responde (la pantalla ofrece «Reintentar»).
+    // GET /Studio/AuditoriaCasos/DocumentosPrevios?caseCode=&forzar= — el chip, en segundo plano al abrir el caso. Solo lo liviano:
+    // la lista de sobres del broker (qué documentos trae cada uno, sin abrir ninguno) y cuántos son; el chip y el cajón vacío. Lo
+    // demás (los nombres en M-Files, los tickets, Zendesk) se pide al abrir el cajón (DocumentosPreviosCajon): si nadie lo abre, no
+    // se toca M-Files ni Zendesk. 204 si el paciente no está identificado; 503 si el broker no responde («Reintentar»).
     [HttpGet]
     public async Task<IActionResult> DocumentosPrevios(Guid caseCode, bool forzar = false)
     {
@@ -56,16 +58,37 @@ public sealed partial class AuditoriaCasosController
         try { d = await LeerDocumentosPreviosAsync(caso, cts.Token, forzar); }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return StatusCode(503); }
         if (d == null) return LeerFicha(caso)?.PacienteNumero is int ? StatusCode(503) : NoContent();
-        if (d.Sobres.Count == 0) return NoContent();
-        // Cada soporte se llama como en M-Files. Con su propio límite: si M-Files tarda, el cajón sale igual, con el sobre y el número.
+        ViewData["caseCode"] = caseCode;
+        return PartialView("_DocumentosPrevios", d);
+    }
+
+    // GET /Studio/AuditoriaCasos/DocumentosPreviosCajon?caseCode= — lo de adentro del cajón, al abrirlo: los sobres con el nombre de
+    // cada documento en M-Files, sus tickets (lo de Zendesk lo pide cada sobre después) y las búsquedas guardadas. La lista de
+    // sobres es la que leyó el chip (guardada 30 min). 503 si el broker no responde: el cajón ofrece «Reintentar».
+    [HttpGet]
+    public async Task<IActionResult> DocumentosPreviosCajon(Guid caseCode)
+    {
+        { var a = await AccesoAsync(caseCode); if (!a.puede) return SinAcceso(a.dueno); }
+        if (_documentosPrevios == null) return NoContent();
+        var ct = HttpContext.RequestAborted;
+        var caso = await _db.ProcessCase.AsNoTracking().Include(c => c.Notes).FirstOrDefaultAsync(c => c.CaseCode == caseCode, ct);
+        if (caso == null) return NotFound();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(40));
+        DocumentosPrevios? d;
+        try { d = await LeerDocumentosPreviosAsync(caso, cts.Token); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return StatusCode(503); }
+        if (d == null) return LeerFicha(caso)?.PacienteNumero is int ? StatusCode(503) : NoContent();
+        // Cada documento se llama como en M-Files. Con su propio límite: si M-Files tarda, el cajón sale igual, con el sobre y el número.
         using (var nombres = CancellationTokenSource.CreateLinkedTokenSource(cts.Token))
         {
             nombres.CancelAfter(TimeSpan.FromSeconds(12));
             try { await _documentosPrevios.PonerNombresAsync(d, nombres.Token); }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            { _logger.LogWarning("M-Files tardó más de 12 s en dar los nombres de los soportes de {CaseCode}.", caseCode); }
+            { _logger.LogWarning("M-Files tardó más de 12 s en dar los nombres de los documentos de {CaseCode}.", caseCode); }
         }
         ViewData["caseCode"] = caseCode;
+        ViewData["parte"] = "cuerpo";
         var busquedas = DocumentosPreviosService.LeerGuardadas(caso.Notes.FirstOrDefault(n => n.Title == DocumentosPreviosService.NotaBusquedas)?.Detail);
         ViewData["busquedas"] = busquedas;
         ViewData["yaEnElCaso"] = await NombresDocumentosDelCasoAsync(caseCode, cts.Token);
@@ -74,8 +97,35 @@ public sealed partial class AuditoriaCasosController
         return PartialView("_DocumentosPrevios", d);
     }
 
-    // GET /Studio/AuditoriaCasos/SoportePrevio?caseCode=&sobre=&n= — un soporte de un sobre anterior, para el visor del caso. Solo
-    // si el sobre es del paciente de este caso y en esa posición hay un soporte (las facturas no se sirven).
+    // GET /Studio/AuditoriaCasos/PreparacionPrevios?caseCode= — al abrir el cajón: empieza (una vez por caso) a leer los soportes
+    // de los sobres anteriores para que la primera búsqueda no espere, y dice cuántos van. La pantalla lo pregunta cada 2 s hasta
+    // que termina. Solo los sobres del paciente del caso (la misma lista del cajón). 204 si no hay nada que preparar.
+    [HttpGet]
+    public async Task<IActionResult> PreparacionPrevios(Guid caseCode)
+    {
+        { var a = await AccesoAsync(caseCode); if (!a.puede) return SinAcceso(a.dueno); }
+        var preparacion = HttpContext.RequestServices.GetService<PreparacionDocumentosPrevios>();
+        if (_documentosPrevios == null || preparacion == null) return NoContent();
+        var e = preparacion.Ver(caseCode);
+        if (e == null)
+        {
+            var ct = HttpContext.RequestAborted;
+            var caso = await _db.ProcessCase.AsNoTracking().Include(c => c.Notes).FirstOrDefaultAsync(c => c.CaseCode == caseCode, ct);
+            if (caso == null) return NotFound();
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(40));
+            DocumentosPrevios? d;
+            try { d = await LeerDocumentosPreviosAsync(caso, cts.Token); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return NoContent(); }
+            var docs = d == null ? new() : DocumentosPreviosService.SoportesParaPreparar(d);
+            if (docs.Count == 0) return NoContent();
+            e = preparacion.Empezar(caseCode, docs);
+        }
+        return Json(new { total = e.Total, listos = e.Listos, fallidos = e.Fallidos, terminada = e.Terminada });
+    }
+
+    // GET /Studio/AuditoriaCasos/SoportePrevio?caseCode=&sobre=&n= — un documento de un sobre anterior (soporte o factura), para el
+    // visor del caso. Solo si el sobre es del paciente de este caso y en esa posición hay un documento.
     [HttpGet]
     public async Task<IActionResult> SoportePrevio(Guid caseCode, string sobre, int n)
     {
@@ -96,6 +146,52 @@ public sealed partial class AuditoriaCasosController
         return ServirArchivo(r.Value.Bytes, r.Value.Nombre);
     }
 
+    /// <summary>
+    /// Lo que pasó con el reembolso de un sobre anterior, de su ticket de Zendesk: notas de personas, la respuesta al cliente y lo
+    /// que llegó después. Se pide al abrir el cajón, sobre por sobre (aud-docprevios.js). 204 si el sobre no tiene ticket; 502 si
+    /// Zendesk no respondió: el cajón lo dice y ofrece «Reintentar» (forzar = sin lo guardado).
+    /// </summary>
+    [HttpGet]
+    public async Task<IActionResult> GestionSobrePrevio(Guid caseCode, string sobre, bool forzar = false)
+    {
+        { var a = await AccesoAsync(caseCode); if (!a.puede) return SinAcceso(a.dueno); }
+        if (_documentosPrevios == null || string.IsNullOrWhiteSpace(sobre)) return NotFound();
+        var ct = HttpContext.RequestAborted;
+        var ticket = await TicketDeSobrePrevioAsync(caseCode, sobre, ct);
+        if (ticket == null) return NotFound("El sobre no es de este paciente.");
+        if (ticket == 0) return NoContent();
+        var g = await _vinculo.GestionDelTicketAsync(ticket.Value, ct, forzar);
+        if (g == null) return StatusCode(502, "Zendesk no respondió: vuelve a intentar.");
+        ViewData["caseCode"] = caseCode;
+        ViewData["sobre"] = sobre.Trim();
+        return PartialView("_GestionSobrePrevio", g);
+    }
+
+    /// <summary>Un documento del ticket de un sobre anterior (la carta de la respuesta, lo que llegó después), pasando por Nexus.</summary>
+    [HttpGet]
+    public async Task<IActionResult> AdjuntoSobrePrevio(Guid caseCode, string sobre, long adjunto)
+    {
+        { var a = await AccesoAsync(caseCode); if (!a.puede) return SinAcceso(a.dueno); }
+        if (_documentosPrevios == null || string.IsNullOrWhiteSpace(sobre)) return NotFound();
+        var ct = HttpContext.RequestAborted;
+        if (await TicketDeSobrePrevioAsync(caseCode, sobre, ct) is not long ticket || ticket == 0) return NotFound("El documento no es de un sobre de este paciente.");
+        var r = await _vinculo.AbrirAdjuntoDelTicketAsync(ticket, adjunto, ct);
+        if (r == null) return NotFound("El documento ya no está en Zendesk.");
+        return await ServirAdjuntoAsync(r.Value, ct);
+    }
+
+    /// <summary>El ticket de Zendesk del sobre, solo si el sobre es de los anteriores del paciente del caso: null si no es suyo, 0 si no tiene ticket.</summary>
+    private async Task<long?> TicketDeSobrePrevioAsync(Guid caseCode, string sobre, CancellationToken ct)
+    {
+        var caso = await _db.ProcessCase.AsNoTracking().Include(c => c.Notes).FirstOrDefaultAsync(c => c.CaseCode == caseCode, ct);
+        if (caso == null) return null;
+        var numero = sobre.Trim();
+        var d = await LeerDocumentosPreviosAsync(caso, ct);
+        if (d == null || !d.Sobres.Any(s => s.NumeroSobre.Equals(numero, StringComparison.OrdinalIgnoreCase))) return null;
+        var t = await _vinculo.TicketsDeSobresAsync(new[] { numero }, ct);
+        return t.TryGetValue(numero, out var x) ? x.Ticket : 0;
+    }
+
     /// <summary>Lo que pide «Buscar en reembolsos anteriores»: el caso y los documentos que faltan (uno o varios).</summary>
     public sealed class BuscarSoportePrevioRequest
     {
@@ -111,6 +207,8 @@ public sealed partial class AuditoriaCasosController
         public Guid CaseCode { get; set; }
         public string? Sobre { get; set; }
         public int N { get; set; }
+        /// <summary>Si es un documento que llegó por Zendesk: su id en el ticket del sobre (y N no cuenta).</summary>
+        public long? Adjunto { get; set; }
     }
 
     /// <summary>El modelo de la búsqueda: Sonnet (leer y comparar textos cortos no necesita Opus; cuesta 40 % menos).</summary>
@@ -141,18 +239,79 @@ public sealed partial class AuditoriaCasosController
             var d = await LeerDocumentosPreviosAsync(caso, cts.Token);
             if (d == null) return StatusCode(503);
             if (d.Sobres.Count == 0) return NoContent();
-            var lectura = await _documentosPrevios.LeerAsync(d, cts.Token);
+            // También lo de Zendesk: las notas y respuestas de cada sobre y los documentos que llegaron después del envío.
+            var reloj = System.Diagnostics.Stopwatch.StartNew();
+            var zd = await ZendeskDeSobresAsync(d, cts.Token);
+            var msZendesk = reloj.ElapsedMilliseconds;
+            var lectura = await _documentosPrevios.LeerAsync(d, cts.Token, zd.Adjuntos, BajarAdjuntoAsync, zd.Notas, zd.SinZendesk,
+                                                             DocumentosPreviosService.PidenFacturas(pedidos));
+            var msLectura = reloj.ElapsedMilliseconds - msZendesk;
             await _documentosPrevios.PonerNombresAsync(d, cts.Token);
+            _logger.LogInformation("Buscar en sobres anteriores de {CaseCode}: Zendesk {Zendesk} ms · {Leidos} documentos en {Lectura} ms · nombres {Nombres} ms.",
+                req.CaseCode, msZendesk, lectura.Revisados, msLectura, reloj.ElapsedMilliseconds - msZendesk - msLectura);
             var b = !req.ConIa || lectura.Candidatos.Count == 0 ? DocumentosPreviosService.PorReglas(lectura, pedidos)
                   : await BuscarConIaAsync(caso, lectura, pedidos, string.Join(", ", d.DxDelCaso.Take(4).Select(d.NombreDx)), cts.Token);
             ViewData["guardada"] = await GuardarBusquedaAsync(req.CaseCode, b);
             ViewData["caseCode"] = req.CaseCode;
-            ViewData["tickets"] = await _vinculo.TicketsDeSobresAsync(b.Pedidos.SelectMany(x => x.Hallazgos).Select(h => h.Sobre.NumeroSobre).Distinct().ToList(), cts.Token);
+            ViewData["tickets"] = await _vinculo.TicketsDeSobresAsync(b.Pedidos.SelectMany(x => x.Hallazgos).Select(h => h.Sobre.NumeroSobre)
+                .Concat(b.Pedidos.SelectMany(x => x.Notas).Select(n => n.Sobre)).Distinct().ToList(), cts.Token);
             ViewData["yaEnElCaso"] = await NombresDocumentosDelCasoAsync(req.CaseCode, cts.Token);
             return PartialView("_DocumentosPreviosBusqueda", b);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         { return StatusCode(504, "La búsqueda tardó demasiado: vuelve a intentar (lo ya leído queda guardado)."); }
+    }
+
+    /// <summary>
+    /// Lo de Zendesk de los sobres anteriores, para buscar en ello: las notas y respuestas de sus tickets y los documentos que
+    /// llegaron después del envío. Casi siempre ya está guardado (se leyó al abrir el cajón); si no, se lee de a 3 tickets.
+    /// </summary>
+    private async Task<(List<AdjuntoPrevio> Adjuntos, List<NotaPrevia> Notas, int SinZendesk)> ZendeskDeSobresAsync(DocumentosPrevios d, CancellationToken ct)
+    {
+        var adjuntos = new List<AdjuntoPrevio>();
+        var notas = new List<NotaPrevia>();
+        var sin = 0;
+        var tickets = await _vinculo.TicketsDeSobresAsync(d.Sobres.Select(s => s.NumeroSobre).ToList(), ct);
+        using var cupo = new SemaphoreSlim(3);
+        var leidas = await Task.WhenAll(d.Sobres.Where(s => tickets.ContainsKey(s.NumeroSobre)).Select(async s =>
+        {
+            await cupo.WaitAsync(ct);
+            try { return (Sobre: s, Ticket: tickets[s.NumeroSobre].Ticket, Gestion: await _vinculo.GestionDelTicketAsync(tickets[s.NumeroSobre].Ticket, ct)); }
+            finally { cupo.Release(); }
+        }));
+        foreach (var (s, ticket, g) in leidas)
+        {
+            if (g == null) { sin++; continue; }
+            foreach (var n in g.Notas.Where(n => !string.IsNullOrWhiteSpace(n.Texto)))
+                notas.Add(new NotaPrevia(s, $"Nota de {(string.IsNullOrWhiteSpace(n.Autor) ? "un ejecutivo" : n.Autor)}", n.Autor, n.Cuando, n.Texto!));
+            if (g.Respuesta is { Texto.Length: > 0 } r) notas.Add(new NotaPrevia(s, "Respuesta al cliente", r.Autor, r.Cuando, r.Texto!));
+            if (g.PidioDocumentos is { } pd)
+                notas.Add(new NotaPrevia(s, "Se le pidieron documentos", pd.Autor, pd.Cuando, string.Join("\n", new[] { pd.Frase }.Concat(pd.Items))));
+            foreach (var l in g.Llegaron)
+                foreach (var a in l.Adjuntos)
+                    adjuntos.Add(new AdjuntoPrevio(s, ticket, a.Id, $"{s.NumeroSobre}-{Path.GetFileNameWithoutExtension(a.Nombre ?? a.Id.ToString())}",
+                                                   ExtensionDe(a), l.DelAfiliado));
+        }
+        return (adjuntos, notas, sin);
+    }
+
+    /// <summary>La extensión de un documento de Zendesk: la de su nombre o, si no tiene, la de su tipo.</summary>
+    private static string ExtensionDe(AdjuntoZendesk a)
+    {
+        var e = Path.GetExtension(a.Nombre ?? "").TrimStart('.').ToLowerInvariant();
+        return e.Length > 0 ? e : (a.Tipo ?? "").ToLowerInvariant() switch
+        {
+            "application/pdf" => "pdf", "image/jpeg" => "jpg", "image/png" => "png", _ => "",
+        };
+    }
+
+    /// <summary>Baja un documento que llegó por Zendesk (el ticket ya se comprobó: es el de un sobre del paciente).</summary>
+    private async Task<byte[]?> BajarAdjuntoAsync(AdjuntoPrevio a, CancellationToken ct)
+    {
+        var r = await _vinculo.AbrirAdjuntoDelTicketAsync(a.Ticket, a.Id, ct);
+        if (r == null) return null;
+        using var respuesta = r.Value.Respuesta;
+        return await respuesta.Content.ReadAsByteArrayAsync(ct);
     }
 
     /// <summary>Los nombres de los documentos del caso (sin su texto, que pesa): para decir «Ya está en el caso».</summary>
@@ -260,7 +419,7 @@ public sealed partial class AuditoriaCasosController
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> AgregarSoportePrevio([FromBody] AgregarSoportePrevioRequest req)
     {
-        if (req == null || req.CaseCode == Guid.Empty || string.IsNullOrWhiteSpace(req.Sobre) || req.N <= 0)
+        if (req == null || req.CaseCode == Guid.Empty || string.IsNullOrWhiteSpace(req.Sobre) || (req.N <= 0 && req.Adjunto is not > 0))
             return Json(new { ok = false, error = "Falta el documento." });
         { var a = await AccesoAsync(req.CaseCode); if (!a.puede) return SinAcceso(a.dueno); }
         if (_documentosPrevios == null) return Json(new { ok = false, error = "Los documentos de sobres anteriores no están activos." });
@@ -270,13 +429,27 @@ public sealed partial class AuditoriaCasosController
         var caso = await _db.ProcessCase.Include(c => c.Notes).FirstOrDefaultAsync(c => c.CaseCode == req.CaseCode, ct);
         if (caso == null || LeerFicha(caso)?.PacienteNumero is not int persona) return Json(new { ok = false, error = "Caso no encontrado." });
         (byte[] Bytes, string Nombre)? r;
-        try { r = await _documentosPrevios.AbrirSoporteAsync(await FichasDelPacienteAsync(persona, ct), req.Sobre, req.N, ct); }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        if (req.Adjunto is long adj && adj > 0)
         {
-            _logger.LogWarning(ex, "M-Files no devolvió el soporte {N} del sobre {Sobre} para agregarlo.", req.N, req.Sobre);
-            return Json(new { ok = false, error = "M-Files no respondió: vuelve a intentar." });
+            // Llegó por Zendesk: el ticket tiene que ser el de un sobre del paciente; se llama como en la búsqueda («NA-…-historia»).
+            if (await TicketDeSobrePrevioAsync(req.CaseCode, req.Sobre, ct) is not long ticket || ticket == 0)
+                return Json(new { ok = false, error = "El documento no es de un sobre de este paciente." });
+            var z = await _vinculo.AbrirAdjuntoDelTicketAsync(ticket, adj, ct);
+            if (z == null) return Json(new { ok = false, error = "El documento ya no está en Zendesk." });
+            using var respuesta = z.Value.Respuesta;
+            var ext = ExtensionDe(new AdjuntoZendesk { Nombre = z.Value.Nombre, Tipo = z.Value.Tipo });
+            r = (await respuesta.Content.ReadAsByteArrayAsync(ct), $"{req.Sobre.Trim()}-{Path.GetFileNameWithoutExtension(z.Value.Nombre)}.{ext}");
         }
-        if (r == null) return Json(new { ok = false, error = "El documento no es de un sobre de este paciente o ya no está en M-Files." });
+        else
+        {
+            try { r = await _documentosPrevios.AbrirSoporteAsync(await FichasDelPacienteAsync(persona, ct), req.Sobre, req.N, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex, "M-Files no devolvió el soporte {N} del sobre {Sobre} para agregarlo.", req.N, req.Sobre);
+                return Json(new { ok = false, error = "M-Files no respondió: vuelve a intentar." });
+            }
+            if (r == null) return Json(new { ok = false, error = "El documento no es de un sobre de este paciente o ya no está en M-Files." });
+        }
         var nombre = r.Value.Nombre;
         if ((await NombresDocumentosDelCasoAsync(caso.CaseCode, ct)).Contains(nombre))
             return Json(new { ok = true, ya = true, mensaje = "Ya está en los documentos del caso." });
@@ -286,7 +459,7 @@ public sealed partial class AuditoriaCasosController
             _db.Note.Add(new Note
             {
                 CaseCode = caso.CaseCode, Title = "DocumentoAgregado", CreatedAt = DateTime.UtcNow, CreatedBy = $"documentos-anteriores|{User?.Identity?.Name}",
-                Detail = System.Text.Json.JsonSerializer.Serialize(new { dataFileId = id, sobre = req.Sobre.Trim().ToUpperInvariant(), posicion = req.N, archivo = nombre }),
+                Detail = System.Text.Json.JsonSerializer.Serialize(new { dataFileId = id, sobre = req.Sobre.Trim().ToUpperInvariant(), posicion = req.N, adjuntoZendesk = req.Adjunto, archivo = nombre }),
             });
             await _db.SaveChangesAsync(CancellationToken.None);
             return Json(new { ok = true, mensaje = "Agregado a los documentos del caso. Regenera el dictamen para que lo tome en cuenta." });

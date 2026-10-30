@@ -1,8 +1,10 @@
-// Los documentos de los sobres anteriores del paciente (sus soportes de 12 meses, agrupados por diagnóstico, y «Buscar en
-// reembolsos anteriores» el que falta, también desde el «Falta: …» del dictamen). Se piden EN SEGUNDO PLANO al abrir
-// el caso ([data-docprevios-url]) y llegan como Contratos, Liquidaciones y el formulario de visaciones: el chip en la ficha
-// ([data-docprev-slot=chip]), el cajón al <body> y su pestaña «Anteriores» a la izquierda. El cajón es el mismo .hp de
-// aud-historial.js. El ↻ (chip y cajón) vuelve a leer sin lo guardado; si falla, «Reintentar». Si no hay nada, no se muestra.
+// Los sobres anteriores del paciente (12 meses, con sus soportes y facturas, agrupados por diagnóstico, y «Buscar en
+// reembolsos anteriores» el que falta, también desde el «Falta: …» del dictamen). Al abrir el caso se pide EN SEGUNDO PLANO
+// solo lo liviano ([data-docprevios-url]): el chip que cuenta y el cajón vacío, como Contratos, Liquidaciones y el formulario
+// de visaciones (el chip en la ficha [data-docprev-slot=chip], el cajón al <body> y su pestaña «Previos» a la izquierda; el
+// mismo .hp de aud-historial.js). Lo de adentro (los nombres en M-Files, los tickets, Zendesk, las miniaturas) se pide al
+// ABRIR el cajón [data-dp-cuerpo]: si nadie lo abre, no se toca M-Files ni Zendesk. El ↻ (chip y cajón) vuelve a leer sin lo
+// guardado; si algo falla, «Reintentar». Si no hay sobres, el chip y el cajón lo dicen (la pestaña sigue en su lugar).
 (function () {
     var ID = 'audDocPrev';
     var url = null;
@@ -13,6 +15,7 @@
         var m = {
             cargando: { tono: 'muted', icono: 'fa-spinner fa-spin', texto: 'Buscando documentos de sobres anteriores…' },
             fallo:    { tono: 'warn', icono: 'fa-exclamation-triangle', texto: 'No se pudieron leer los sobres anteriores', reintentar: true },
+            sinPaciente: { tono: 'muted', icono: 'fa-folder-open-o', texto: 'Sobres anteriores: el paciente no está identificado en Armonix' },
             sesion:   { tono: 'warn', icono: 'fa-exclamation-triangle', texto: 'Tu sesión venció: recarga la página' }
         }[clave];
         if (!m) return;
@@ -44,7 +47,7 @@
         lugar.appendChild(grupo);
     }
 
-    // La pestaña lateral «Anteriores»: el número es cuántos soportes hay; ámbar si alguno es de un sobre del mismo diagnóstico.
+    // La pestaña lateral «Previos»: el número es cuántos sobres hay; ámbar si alguno es del mismo diagnóstico.
     function pestanaLateral(hp) {
         var tabs = document.querySelector('.aud-tabs');
         var vieja = tabs && tabs.querySelector('.aud-reopen-docprev');
@@ -56,14 +59,14 @@
         b.setAttribute('aria-expanded', hp.classList.contains('is-abierto') ? 'true' : 'false');
         b.title = hp.getAttribute('data-docprev-chip') || 'Documentos de sobres anteriores';
         var i = document.createElement('i'); i.className = 'fa fa-folder-open-o'; i.setAttribute('aria-hidden', 'true');
-        b.appendChild(i); b.appendChild(document.createTextNode(' Anteriores'));
+        b.appendChild(i); b.appendChild(document.createTextNode(' Previos'));
         var total = parseInt(hp.getAttribute('data-docprev-total') || '0', 10);
         if (total > 0) {
             var badge = document.createElement('span');
             badge.className = 'hp-tab-badge aud-visa-badge';
             if (hp.getAttribute('data-docprev-mismo') === '0') badge.style.background = 'var(--rc-circulo)';
             badge.textContent = String(total);
-            badge.setAttribute('aria-label', total + (total === 1 ? ' soporte' : ' soportes') + ' de sobres anteriores');
+            badge.setAttribute('aria-label', total + (total === 1 ? ' sobre anterior' : ' sobres anteriores'));
             b.appendChild(badge);
         }
         tabs.appendChild(b);
@@ -98,7 +101,140 @@
     function vigilar(hp) {
         if (!window.MutationObserver || hp.dataset.vigilado) return;
         hp.dataset.vigilado = '1';
-        new MutationObserver(function () { portadas(hp); }).observe(hp, { attributes: true, attributeFilter: ['hidden'] });
+        // Al abrirse el cajón: lo de adentro la primera vez; después, las miniaturas que se ven y lo de Zendesk de cada sobre.
+        new MutationObserver(function () {
+            if (hp.hidden) return;
+            if (hp.dataset.cuerpo === 'listo') { portadas(hp); gestiones(hp); } else cuerpo(hp);
+        }).observe(hp, { attributes: true, attributeFilter: ['hidden'] });
+    }
+
+    // ── Lo de adentro del cajón: se pide al abrirlo (una vez). Mientras llega dice «Trayendo…»; si falla, «Reintentar». Devuelve
+    //    una promesa (true si llegó) que comparten quienes la piden a la vez: abrir el cajón y buscar desde el dictamen ──
+    function cuerpo(hp) {
+        if (hp._cuerpo) return hp._cuerpo;
+        var caja = hp.querySelector('[data-dp-cuerpo]');
+        if (!caja) { hp.dataset.cuerpo = 'listo'; return Promise.resolve(true); }   // sin sobres: el cajón ya trae su aviso
+        hp.dataset.cuerpo = 'cargando';
+        caja.setAttribute('aria-busy', 'true');
+        zdLinea(caja, 'dp-zd-cargando dp-cuerpo-estado', 'fa-spinner fa-spin', 'Trayendo los sobres y sus documentos…');
+        var ctl = window.AbortController ? new AbortController() : null;
+        var reloj = ctl ? setTimeout(function () { ctl.abort(); }, 45000) : null;
+        hp._cuerpo = fetch(caja.getAttribute('data-dp-cuerpo'), { credentials: 'same-origin', signal: ctl ? ctl.signal : undefined, headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+            .then(function (r) {
+                if (r.redirected) throw 'sesion';
+                if (r.status !== 200) throw 'fallo';
+                return r.text();
+            }).then(function (html) {
+                caja.innerHTML = html;
+                hp.dataset.cuerpo = 'listo';
+                portadas(hp);
+                gestiones(hp);
+                refrescar(hp);
+                preparar(hp);
+                return true;
+            }).catch(function (e) {
+                hp.dataset.cuerpo = 'fallo';
+                hp._cuerpo = null;   // «Reintentar» lo vuelve a pedir
+                if (e === 'sesion') zdLinea(caja, 'dp-zd-fallo dp-cuerpo-estado', 'fa-exclamation-triangle', 'Tu sesión venció: recarga la página.');
+                else {
+                    zdLinea(caja, 'dp-zd-fallo dp-cuerpo-estado', 'fa-exclamation-triangle', 'No se pudieron traer los sobres anteriores.', true);
+                    var b = caja.querySelector('[data-dp-zd-reintentar]');
+                    if (b) { b.removeAttribute('data-dp-zd-reintentar'); b.setAttribute('data-dp-cuerpo-reintentar', ''); }
+                }
+                return false;
+            }).finally(function () {
+                if (reloj) clearTimeout(reloj);
+                caja.removeAttribute('aria-busy');
+            });
+        return hp._cuerpo;
+    }
+
+    // ── La búsqueda se prepara al abrir el cajón: el servidor empieza a leer los soportes (una vez por caso) y aquí se ve cuánto
+    //    va, preguntando cada 2 s hasta que termina. Si falla, no se dice nada: «Buscar» lee lo que falte, como siempre ──
+    function preparar(hp) {
+        var el = hp.querySelector('[data-dp-preparando]');
+        if (!el || el.dataset.activo) return;
+        el.dataset.activo = '1';
+        var linea = function (icono, texto, clase) {
+            el.innerHTML = '';
+            el.className = 'dp-preparando' + (clase ? ' ' + clase : '');
+            var i = document.createElement('i'); i.className = 'fa ' + icono; i.setAttribute('aria-hidden', 'true');
+            el.appendChild(i); el.appendChild(document.createTextNode(' ' + texto));
+            el.hidden = false;
+        };
+        (function pedir() {
+            if (!document.body.contains(el)) return;   // el cajón se recargó (↻): el nuevo pregunta por su cuenta
+            fetch(el.getAttribute('data-dp-preparando'), { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+                .then(function (r) { if (r.redirected || r.status !== 200) throw 'no'; return r.json(); })
+                .then(function (e) {
+                    if (!e || !e.total) { el.hidden = true; return; }
+                    if (!e.terminada) {
+                        linea('fa-spinner fa-spin', 'Preparando la búsqueda: ' + e.listos + ' de ' + e.total + ' documentos leídos…');
+                        setTimeout(pedir, 2000);
+                        return;
+                    }
+                    var sin = e.total - e.listos;
+                    linea('fa-check', sin > 0 ? 'Documentos listos (' + sin + ' no se pudieron leer: se reintentan al buscar).'
+                                              : 'Documentos listos: la búsqueda es inmediata.', 'is-listo');
+                })
+                .catch(function () { el.hidden = true; });
+        })();
+    }
+
+    // ── Qué pasó con cada sobre anterior, de su ticket de Zendesk. NO se pide al abrir el caso (los chips no lo esperan): se
+    //    pide al abrir el cajón, de a 3 sobres. Cada uno dice «Buscando…» mientras llega y, si falla, tiene su «Reintentar» ──
+    function zdLinea(el, clase, icono, texto, reintentar) {
+        el.innerHTML = '';
+        var p = document.createElement('p');
+        p.className = clase;
+        var i = document.createElement('i'); i.className = 'fa ' + icono; i.setAttribute('aria-hidden', 'true');
+        p.appendChild(i); p.appendChild(document.createTextNode(' ' + texto));
+        if (reintentar) {
+            var b = document.createElement('button');
+            b.type = 'button'; b.className = 'dp-zd-reintentar'; b.setAttribute('data-dp-zd-reintentar', '');
+            b.textContent = 'Reintentar';
+            p.appendChild(document.createTextNode(' ')); p.appendChild(b);
+        }
+        el.appendChild(p);
+    }
+    function zdPedir(el, forzar) {
+        el.setAttribute('data-estado', 'cargando');
+        el.setAttribute('aria-busy', 'true');
+        zdLinea(el, 'dp-zd-cargando', 'fa-spinner fa-spin', 'Buscando en Zendesk lo que pasó con este reembolso…');
+        var ctl = window.AbortController ? new AbortController() : null;
+        var reloj = ctl ? setTimeout(function () { ctl.abort(); }, 30000) : null;
+        return fetch(el.getAttribute('data-dp-zd') + (forzar ? '&forzar=true' : ''), { credentials: 'same-origin', signal: ctl ? ctl.signal : undefined, headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+            .then(function (r) {
+                if (r.redirected) throw 'sesion';
+                if (r.status === 204) return null;
+                if (r.status !== 200) throw 'fallo';
+                return r.text();
+            }).then(function (html) {
+                el.setAttribute('data-estado', 'listo');
+                if (html === null) zdLinea(el, 'dp-zd-vacio', 'fa-ticket', 'Este sobre no tiene ticket en Zendesk.');
+                else el.innerHTML = html;
+            }).catch(function (e) {
+                el.setAttribute('data-estado', 'fallo');
+                if (e === 'sesion') zdLinea(el, 'dp-zd-fallo', 'fa-exclamation-triangle', 'Tu sesión venció: recarga la página.');
+                else zdLinea(el, 'dp-zd-fallo', 'fa-exclamation-triangle', 'No se pudo leer Zendesk para este sobre.', true);
+            }).finally(function () {
+                if (reloj) clearTimeout(reloj);
+                el.removeAttribute('aria-busy');
+            });
+    }
+    function gestiones(hp) {
+        if (!hp || hp.hidden) return;
+        var cola = Array.prototype.slice.call(hp.querySelectorAll('[data-dp-zd]:not([data-estado])'));
+        if (cola.length === 0) return;
+        // En espera también se ve: cada sobre dice que se está buscando aunque todavía no le toque.
+        cola.forEach(function (el) { el.setAttribute('data-estado', 'en-cola'); zdLinea(el, 'dp-zd-cargando', 'fa-spinner fa-spin', 'Buscando en Zendesk lo que pasó con este reembolso…'); });
+        var activos = 0;
+        (function siguiente() {
+            while (activos < 3 && cola.length) {
+                activos++;
+                zdPedir(cola.shift(), false).then(function () { activos--; siguiente(); });
+            }
+        })();
     }
 
     function cargar(forzar, boton) {
@@ -121,20 +257,23 @@
             }).then(function (html) {
                 lugar.innerHTML = '';
                 var viejo = document.getElementById(ID);
-                if (!html) { if (viejo) viejo.remove(); pestanaLateral(null); return; }
+                // Sin paciente identificado no hay a quién buscarle sobres: se dice, no se oculta.
+                if (!html) { if (viejo) viejo.remove(); pestanaLateral(null); estado(lugar, 'sinPaciente'); return; }
                 var t = document.createElement('template');
                 t.innerHTML = html;
                 var chip = t.content.querySelector('[data-docprev="chip"]');
                 var nuevo = t.content.querySelector('[data-docprev="panel"] > .hp');
                 if (chip) { lugar.innerHTML = chip.innerHTML; conReconsultar(lugar); }
-                if (!nuevo) return;
+                // Sin cajón (no debería pasar: sin sobres también llega uno que lo dice): si había uno de antes, se quita.
+                if (!nuevo) { if (viejo) viejo.remove(); pestanaLateral(null); return; }
                 if (viejo) {
                     if (viejo.classList.contains('is-abierto')) { nuevo.hidden = false; nuevo.classList.add('is-abierto'); nuevo.dataset.listo = '1'; }
                     if (viejo.classList.contains('is-ancho')) nuevo.classList.add('is-ancho');
                     viejo.replaceWith(nuevo);
                 } else document.body.appendChild(nuevo);
                 vigilar(nuevo);
-                portadas(nuevo);
+                // Si el cajón estaba abierto (↻ desde adentro), lo de adentro se vuelve a pedir ya; si no, al abrirlo.
+                if (!nuevo.hidden) cuerpo(nuevo);
                 pestanaLateral(nuevo);
                 document.querySelectorAll('[data-hist-abrir="' + ID + '"]').forEach(function (x) { x.setAttribute('aria-expanded', nuevo.classList.contains('is-abierto') ? 'true' : 'false'); });
             }).catch(function (e) {
@@ -176,7 +315,8 @@
             var ico = btn.querySelector('.fa'); if (ico) ico.className = 'fa ' + (ocupado ? 'fa-spinner fa-spin' : 'fa-search');
             btn.lastChild.textContent = ocupado ? ' Buscando…' : n > 1 ? ' Buscar ' + n : ' Buscar';
         }
-        if (limpiar) limpiar.hidden = ocupado || (n === 0 && !escrito && !hp.querySelector('[data-dp-resultados] > *'));
+        // Oculto pero en su lugar: si apareciera de la nada, «Buscar» se correría y el clic caería en «Limpiar».
+        if (limpiar) limpiar.classList.toggle('is-oculto', ocupado || (n === 0 && !escrito && !hp.querySelector('[data-dp-resultados] > *')));
     }
     // Mientras busca no se toca nada de la búsqueda (los atajos, el campo, «Agregar», «Buscar con IA», ↻): así no se busca dos veces
     // ni se cambia lo que se está buscando.
@@ -324,7 +464,8 @@
         fetch(hp.getAttribute('data-docprev-agregar-url'), {
             method: 'POST', credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': token(), 'X-Requested-With': 'XMLHttpRequest' },
-            body: JSON.stringify({ caseCode: hp.getAttribute('data-docprev-case'), sobre: boton.getAttribute('data-sobre'), n: parseInt(boton.getAttribute('data-n'), 10) })
+            body: JSON.stringify({ caseCode: hp.getAttribute('data-docprev-case'), sobre: boton.getAttribute('data-sobre'), n: parseInt(boton.getAttribute('data-n'), 10) || 0,
+                                   adjunto: parseInt(boton.getAttribute('data-adjunto') || '0', 10) || null })
         }).then(function (r) { if (r.redirected) throw 'sesion'; return r.json(); })
           .then(function (j) {
               var nota = document.createElement('span');
@@ -351,22 +492,28 @@
             var lugar = document.querySelector('[data-docprev-slot="chip"]');
             var cargando = lugar && lugar.querySelector('.aud-visa-estado-carga .fa-spin');
             if (cargando && intentos < 30) { setTimeout(function () { buscarDesdeDictamen(boton, pedidos, intentos + 1); }, 1000); return; }
-            // No llegó el cajón: o no hay sobres con documentos, o no se pudieron leer (el chip lo dice, con «Reintentar»).
+            // No llegó el cajón: o no hay sobres, o no se pudieron leer (el chip lo dice, con «Reintentar»).
             var fallo = lugar && lugar.querySelector('.aud-hist-reintentar');
             nota(boton, fallo ? ' No se pudieron leer los sobres anteriores: usa «Reintentar» en su chip y vuelve a buscar.'
-                              : ' El paciente no tiene sobres anteriores con documentos en los últimos 12 meses.');
+                              : ' El paciente no tiene sobres anteriores en los últimos 12 meses.');
             return;
         }
+        if (hp.getAttribute('data-docprev-total') === '0') { nota(boton, ' El paciente no tiene sobres anteriores en los últimos 12 meses.'); return; }
         var abrir = function () { if (hp.hidden) { var abre = document.querySelector('[data-hist-abrir="' + ID + '"]'); if (abre) abre.click(); } };
-        // Ya hay una búsqueda en curso: no se cambia lo que se está buscando.
-        if (buscando(hp)) { abrir(); nota(boton, ' Ya hay una búsqueda en curso: espera a que termine.'); return; }
-        var vieja = boton.parentNode.querySelector('.aud-falta-nota'); if (vieja) vieja.remove();
-        // Lo marcado en el dictamen reemplaza lo que hubiera marcado en el cajón.
-        hp.querySelectorAll('[data-dp-pedidos] [data-dp-q]').forEach(function (b) { if (b.classList.contains('is-propio')) b.remove(); else b.setAttribute('aria-pressed', 'false'); });
-        pedidos.forEach(function (p) { agregarPropio(hp, p); });
+        // Lo de adentro del cajón llega al abrirlo: se espera a que esté (o se dice que no se pudo traer).
+        var listo = cuerpo(hp);
         abrir();
-        var cuerpo = hp.querySelector('.hp-cuerpo'); if (cuerpo) cuerpo.scrollTop = 0;
-        buscar(hp);
+        listo.then(function (ok) {
+            if (!ok) { nota(boton, ' No se pudieron traer los sobres anteriores: usa «Reintentar» en su cajón y vuelve a buscar.'); return; }
+            // Ya hay una búsqueda en curso: no se cambia lo que se está buscando.
+            if (buscando(hp)) { nota(boton, ' Ya hay una búsqueda en curso: espera a que termine.'); return; }
+            var vieja = boton.parentNode.querySelector('.aud-falta-nota'); if (vieja) vieja.remove();
+            // Lo marcado en el dictamen reemplaza lo que hubiera marcado en el cajón.
+            hp.querySelectorAll('[data-dp-pedidos] [data-dp-q]').forEach(function (b) { if (b.classList.contains('is-propio')) b.remove(); else b.setAttribute('aria-pressed', 'false'); });
+            pedidos.forEach(function (p) { agregarPropio(hp, p); });
+            var c = hp.querySelector('.hp-cuerpo'); if (c) c.scrollTop = 0;
+            buscar(hp);
+        });
     }
 
     document.addEventListener('click', function (e) {
@@ -388,6 +535,10 @@
             return;
         }
         if (e.target.closest('.hp-docprev [data-dp-limpiar]')) { limpiar(hp); return; }
+        var rc = e.target.closest('.hp-docprev [data-dp-cuerpo-reintentar]');
+        if (rc) { cuerpo(hp); return; }
+        var rz = e.target.closest('.hp-docprev [data-dp-zd-reintentar]');
+        if (rz) { var zd = rz.closest('[data-dp-zd]'); if (zd && zd.getAttribute('aria-busy') !== 'true') zdPedir(zd, true); return; }
         var ag = e.target.closest('.hp-docprev [data-dp-agregar]');
         if (ag) { agregar(hp, ag); return; }
         if (e.target.closest('.hp-docprev [data-dp-ia]')) { buscar(hp, true); return; }
@@ -415,6 +566,23 @@
         var i = e.target.closest ? e.target.closest('.hp-docprev .dp-buscar-q') : null;
         if (i) refrescar(i.closest('.hp-docprev'));
     });
+
+    // «Ver completo»: los textos de Zendesk van enteros; los largos se muestran en 5 líneas y este botón los abre (o muestra la
+    // nota entera bajo el renglón que se encontró). Lo registra el primero de los dos cajones que cargue (Sobres anteriores, Quejas).
+    if (!window.__zdVerCompleto) {
+        window.__zdVerCompleto = true;
+        document.addEventListener('click', function (e) {
+            var b = e.target.closest ? e.target.closest('[data-zd-ver]') : null;
+            if (!b) return;
+            var t = b.previousElementSibling;
+            if (!t) return;
+            var abrir = b.getAttribute('aria-expanded') !== 'true';
+            if (t.hasAttribute('data-zd-oculto')) t.hidden = !abrir; else t.classList.toggle('is-abierto', abrir);
+            b.setAttribute('aria-expanded', abrir ? 'true' : 'false');
+            if (!b.getAttribute('data-zd-texto')) b.setAttribute('data-zd-texto', b.textContent);
+            b.textContent = abrir ? 'Ver menos' : b.getAttribute('data-zd-texto');
+        });
+    }
 
     document.addEventListener('DOMContentLoaded', function () {
         var marca = document.querySelector('[data-docprevios-url]');

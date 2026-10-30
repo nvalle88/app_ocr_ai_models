@@ -137,7 +137,14 @@ namespace app_ocr_ai_models
             // Los soportes que el paciente envió en sus sobres de los últimos 90 días (broker + M-Files, sin OCR). Solo lee. Con su
             // interruptor: sin registrar, el controlador lo recibe null y no se muestra ni se le dice nada al modelo.
             if (app_ocr_ai_models.Services.Sobres.DocumentosPreviosService.Habilitado(builder.Configuration))
+            {
                 builder.Services.AddScoped<app_ocr_ai_models.Services.Sobres.DocumentosPreviosService>();
+                // Al abrir el cajón, sus soportes se empiezan a leer (para que la primera búsqueda no espere): una por caso.
+                builder.Services.AddSingleton<app_ocr_ai_models.Services.Sobres.PreparacionDocumentosPrevios>();
+            }
+            // Las quejas del cliente en Zendesk (chip «Quejas»), con su interruptor «Quejas:Habilitado». Solo lee.
+            if (app_ocr_ai_models.Services.Afiliado.QuejasClienteService.Habilitado(builder.Configuration))
+                builder.Services.AddScoped<app_ocr_ai_models.Services.Afiliado.QuejasClienteService>();
             builder.Services.AddScoped<app_ocr_ai_models.Services.Sobres.LiquidacionPdfService>();
             builder.Services.AddScoped<app_ocr_ai_models.Services.Documents.CitasDocumentoService>();
 

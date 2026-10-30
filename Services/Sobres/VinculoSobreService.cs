@@ -605,6 +605,117 @@ public sealed class VinculoSobreService
         }
     }
 
+    // Las notas internas que escribe un proceso y no una persona. Medido el 30-oct-2026 en 40 tickets de reembolso: 89 de las
+    // 109 notas internas eran de estas plantillas (el resumen de Shift, la auditoría basada en riesgo, la sincronización con
+    // Armonix, los reintentos de Shift); se suman las del broker (sobre que completa a otro, documentos no recuperados).
+    private static readonly Regex RxNotaAutomatica = new(
+        @"^\s*(?:📋|resumen\s*✅|auditor[ií]a\s+basada\s+en\s+riesgo|sincronizaci[oó]n\s+exitosa|se\s+ha\s+completado\s+\d+\s+intento|reembolso\s+completando\s+el\s+sobre|documentos\s+no\s+recuperados|nuevo\s+sobre\s+para\s+coordinaci[oó]n)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+
+    /// <summary>
+    /// Lo que pasó con el reembolso de un sobre anterior, leído de su ticket: UNA consulta a Zendesk, guardada 30 min. Se pide al
+    /// abrir el cajón de documentos anteriores, sobre por sobre. Null si Zendesk no respondió (el cajón ofrece «Reintentar»).
+    /// </summary>
+    public async Task<GestionTicket?> GestionDelTicketAsync(long ticket, CancellationToken ct = default, bool forzar = false)
+    {
+        var clave = $"zd-gestion:v1:{ticket}";
+        if (!forzar && _cache.TryGetValue(clave, out GestionTicket? guardada) && guardada != null) return guardada;
+        try
+        {
+            var (token, raiz) = await _zendesk.ObtenerAsync(ParametrosZendesk.Reembolso, ct);
+            using var cli = _http.CreateClient();
+            cli.Timeout = TimeSpan.FromSeconds(20);
+            cli.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Bearer " + token);
+            cli.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/json");
+            var r = await cli.GetAsync($"{raiz}/api/v2/tickets/{ticket}/comments.json?include=users&per_page=100", ct);
+            if (!r.IsSuccessStatusCode)
+            {
+                _log.LogWarning("Zendesk respondió {Estado} al leer el ticket {Ticket} de un sobre anterior.", (int)r.StatusCode, ticket);
+                return null;
+            }
+            using var d = JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+            var (g, direcciones) = Gestion(d.RootElement, ticket);
+            // La dirección de cada documento queda a mano: abrirlo no vuelve a leer el ticket.
+            foreach (var x in direcciones) RecordarAdjunto(ticket, x.Id, x.Url, x.Tipo, x.Nombre);
+            _cache.Set(clave, g, VidaCache);
+            return g;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _log.LogWarning(ex, "No se pudo leer en Zendesk el ticket {Ticket} de un sobre anterior.", ticket);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// De los comentarios del ticket (con sus usuarios), lo que le sirve al auditor: las notas que escribieron personas (sin las
+    /// automáticas), si se le pidieron documentos al cliente, la última respuesta que recibió (con sus documentos) y los documentos
+    /// que llegaron después del envío. El primer comentario es el envío del sobre: sus documentos son los de M-Files.
+    /// </summary>
+    public static (GestionTicket Gestion, List<(long Id, string Url, string? Tipo, string? Nombre)> Direcciones) Gestion(JsonElement raiz, long ticket)
+    {
+        var g = new GestionTicket { Ticket = ticket };
+        var direcciones = new List<(long, string, string?, string?)>();
+        var usuarios = new Dictionary<long, (string Nombre, string Rol)>();
+        if (raiz.TryGetProperty("users", out var us) && us.ValueKind == JsonValueKind.Array)
+            foreach (var u in us.EnumerateArray())
+                if (u.TryGetProperty("id", out var uid) && uid.ValueKind == JsonValueKind.Number)
+                    usuarios[uid.GetInt64()] = (u.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "",
+                                                u.TryGetProperty("role", out var rl) ? rl.GetString() ?? "" : "");
+        if (!raiz.TryGetProperty("comments", out var cs) || cs.ValueKind != JsonValueKind.Array) return (g, direcciones);
+        var todos = new List<ComentarioZendesk>();
+        var primero = true;
+        foreach (var com in cs.EnumerateArray())
+        {
+            long autorId = com.TryGetProperty("author_id", out var aid) && aid.ValueKind == JsonValueKind.Number ? aid.GetInt64() : 0;
+            var (autor, rol) = usuarios.GetValueOrDefault(autorId, ("", ""));
+            var publico = com.TryGetProperty("public", out var p) && p.ValueKind == JsonValueKind.True;
+            var cuando = com.TryGetProperty("created_at", out var f) ? f.GetString() : null;
+            var texto = Limpiar(com.TryGetProperty("plain_body", out var pb) ? pb.GetString() : null) ?? "";
+            var delAfiliado = rol == "end-user";
+            var adjuntos = new List<AdjuntoZendesk>();
+            if (com.TryGetProperty("attachments", out var ads) && ads.ValueKind == JsonValueKind.Array)
+                foreach (var ad in ads.EnumerateArray())
+                {
+                    var adj = new AdjuntoZendesk
+                    {
+                        Id = ad.TryGetProperty("id", out var i) && i.ValueKind == JsonValueKind.Number ? i.GetInt64() : 0,
+                        Nombre = ad.TryGetProperty("file_name", out var an) ? an.GetString() : null,
+                        Tipo = ad.TryGetProperty("content_type", out var at) ? at.GetString() : null,
+                        Tamano = ad.TryGetProperty("size", out var az) && az.ValueKind == JsonValueKind.Number ? az.GetInt64() : 0,
+                        Cuando = cuando, Publico = publico,
+                    };
+                    if (adj.Id == 0) continue;
+                    adjuntos.Add(adj);
+                    if (ad.TryGetProperty("content_url", out var cu) && cu.GetString() is { Length: > 0 } url) direcciones.Add((adj.Id, url, adj.Tipo, adj.Nombre));
+                }
+            todos.Add(new ComentarioZendesk { Cuando = cuando, Publico = publico, Autor = autor, Texto = texto, DelAfiliado = delAfiliado, Adjuntos = adjuntos.Count });
+            if (primero) { primero = false; continue; }
+            if (!publico && RxNotaAutomatica.IsMatch(texto)) continue;
+            // La conversación del cliente con Samy (el asistente virtual) llega como nota de «Notificaciones Zendesk».
+            if (texto.StartsWith("SAMY:", StringComparison.OrdinalIgnoreCase)) autor = "Samy";
+            var nota = new NotaGestion { Cuando = cuando, Autor = autor, DelAfiliado = delAfiliado, Adjuntos = adjuntos };
+            if (publico && !delAfiliado)
+            {
+                // Lo que se le dijo al cliente: vale la ÚLTIMA respuesta; los documentos de una anterior pasan a «llegaron después».
+                if (g.Respuesta is { Adjuntos.Count: > 0 } antes) g.Llegaron.Add(new NotaGestion { Cuando = antes.Cuando, Autor = antes.Autor, Adjuntos = antes.Adjuntos });
+                nota.Texto = texto;
+                g.Respuesta = nota;
+            }
+            else if (!publico && !delAfiliado && texto.Length > 0)
+            {
+                nota.Texto = texto;
+                g.Notas.Add(nota);
+            }
+            else if (adjuntos.Count > 0) g.Llegaron.Add(nota);
+        }
+        g.PidioDocumentos = DetectarPedidoDocumentos(todos);
+        // Si la última respuesta ES el pedido de documentos, se dice una vez.
+        if (g.Respuesta != null && g.PidioDocumentos != null && g.Respuesta.Cuando == g.PidioDocumentos.Cuando && g.Respuesta.Adjuntos.Count == 0) g.Respuesta = null;
+        return (g, direcciones);
+    }
+
+
     /// <summary>Ticket + sus últimos comentarios (públicos E internos) con el nombre de quien escribió.</summary>
     private async Task<TicketZendesk?> LeerTicketAsync(long ticket, CancellationToken ct)
     {
@@ -839,4 +950,28 @@ public sealed class ComentarioZendesk
     public bool DelAfiliado { get; set; }
     /// <summary>Cuántos documentos trae el comentario.</summary>
     public int Adjuntos { get; set; }
+}
+
+/// <summary>Lo que pasó con el reembolso de un sobre anterior, según su ticket de Zendesk.</summary>
+public sealed class GestionTicket
+{
+    public long Ticket { get; set; }
+    /// <summary>Las notas internas que escribieron personas (auditor, ejecutivo), en orden.</summary>
+    public List<NotaGestion> Notas { get; set; } = new();
+    /// <summary>La última respuesta que recibió el cliente, con sus documentos (la carta).</summary>
+    public NotaGestion? Respuesta { get; set; }
+    /// <summary>Los documentos que llegaron después del envío: del cliente o del ejecutivo.</summary>
+    public List<NotaGestion> Llegaron { get; set; } = new();
+    /// <summary>Si se le pidieron documentos al cliente, qué y qué pasó después.</summary>
+    public PedidoDocumentos? PidioDocumentos { get; set; }
+    public bool Vacia => Notas.Count == 0 && Respuesta == null && Llegaron.Count == 0 && PidioDocumentos == null;
+}
+
+public sealed class NotaGestion
+{
+    public string? Cuando { get; set; }
+    public string? Autor { get; set; }
+    public string? Texto { get; set; }
+    public bool DelAfiliado { get; set; }
+    public List<AdjuntoZendesk> Adjuntos { get; set; } = new();
 }

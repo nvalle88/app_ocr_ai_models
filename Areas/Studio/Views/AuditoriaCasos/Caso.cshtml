@@ -3,6 +3,8 @@
 @{
     // Los soportes de sobres anteriores, solo con su interruptor encendido (DocumentosPreviosService.Habilitado).
     var docPrevios = app_ocr_ai_models.Services.Sobres.DocumentosPreviosService.Habilitado(Configuracion);
+    // Las quejas del cliente en Zendesk, solo con su interruptor encendido (QuejasClienteService.Habilitado).
+    var quejas = app_ocr_ai_models.Services.Afiliado.QuejasClienteService.Habilitado(Configuracion);
     ViewData["Title"] = "Auditoría — " + (Model.NumeroSobre ?? "caso");
     string ResoClass(string? r) => (r ?? "").ToLower() switch {
         var s when s.Contains("aprob") => "ok",
@@ -462,6 +464,8 @@
                         <div class="aud-visa-slot" data-visa-slot="chip"></div>
                         @* Los soportes que el paciente ya envió en sus sobres de los últimos 12 meses (broker + M-Files): aud-docprevios.js. *@
                         if (docPrevios) { <div class="aud-visa-slot" data-docprev-slot="chip"></div> }
+                        @* Las quejas del cliente en Zendesk (por su cédula, la del titular y su contrato): aud-quejas.js. *@
+                        if (quejas) { <div class="aud-visa-slot" data-quejas-slot="chip"></div> }
                     }
                     <div class="aud-prest-slot" data-prest-slot="chip"></div>
                     @* El historial del paciente en Armonix (12 meses), también si el sobre es nuevo: se pide en segundo plano. *@
@@ -474,6 +478,7 @@
                     <div class="aud-preex-slot" data-preex-slot="panel">@await Html.PartialAsync("_Preexistencias", f, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["pref"] = "aud", ["parte"] = "panel", ["id"] = "audPreex" })</div>
                     <div hidden data-visacion-url="@Url.Action("Visacion", new { caseCode = Model.CaseCode })"></div>
                     @if (docPrevios) { <div hidden data-docprevios-url="@Url.Action("DocumentosPrevios", new { caseCode = Model.CaseCode })"></div> }
+                    @if (quejas) { <div hidden data-quejas-url="@Url.Action("Quejas", new { caseCode = Model.CaseCode })"></div> }
                     @* Ficha de antes de la v4: el detalle de las preexistencias se arma en segundo plano (no se espera a Armonix). *@
                     @if (Model.FichaPorActualizar)
                     { <div hidden data-ficha-actualizar="@Url.Action("ActualizarFicha", new { caseCode = Model.CaseCode })"></div> }
@@ -948,11 +953,15 @@
         .aud-fuente-zd .fa { color:var(--zd-ambar-texto); }
         .aud-ws.is-collapsed .aud-dict { padding-left:0; }
         /* pestaña lateral que sobresale para reabrir */
-        .aud-tabs { position:fixed; left:0; top:150px; z-index:50; display:flex; flex-direction:column; gap:8px; }
-        .aud-reopen { display:none; background:#002F87; color:#fff; border:0; border-radius:0 10px 10px 0; padding:14px 9px; writing-mode:vertical-rl; font-size:12.5px; font-weight:700; letter-spacing:.03em; cursor:pointer; box-shadow:2px 2px 8px rgba(0,0,0,.18); }
-        .aud-reopen:hover { background:#0043b8; padding-left:14px; }
-        .aud-reopen.is-visible { display:inline-block; }
-        .aud-reopen .fa { margin-bottom:8px; }
+        /* el ícono y su nombre corto debajo: ocupan menos alto que el texto vertical */
+        .aud-tabs { position:fixed; left:0; top:150px; z-index:50; display:flex; flex-direction:column; gap:5px; }
+        .aud-reopen { display:none; position:relative; width:52px; background:#002F87; color:#fff; border:0; border-radius:0 8px 8px 0; padding:7px 2px 6px; font-size:10px; font-weight:700; line-height:1.1; text-align:center; cursor:pointer; box-shadow:2px 2px 8px rgba(0,0,0,.18); }
+        .aud-reopen:hover { background:#0043b8; width:56px; }
+        .aud-reopen.is-visible { display:flex; flex-direction:column; align-items:center; gap:3px; }
+        .aud-reopen .fa { font-size:15px; }
+        /* siempre en el mismo orden (el de los chips de la ficha), llegue primero la consulta que llegue */
+        #audReopen { order:1; } .aud-reopen-zd { order:2; } .aud-reopen-contratos { order:3; } .aud-reopen-visa { order:4; }
+        .aud-reopen-docprev { order:5; } .aud-reopen-quejas { order:6; } .aud-reopen-hist { order:7; }
         .aud-reopen-zd .fa { color:#FFD166; }  /* bloque_flujo.acento: el ticket de Zendesk */
 
         .aud-panel { background:#fff; border:1px solid #e6e9ee; border-radius:10px; box-shadow:0 1px 2px rgba(16,24,40,.04); }
@@ -1347,6 +1356,7 @@
     <script src="~/js/app/aud-carta.js" asp-append-version="true"></script>
     <script src="~/js/app/aud-visacion.js" asp-append-version="true"></script>
     @if (docPrevios) { <script src="~/js/app/aud-docprevios.js" asp-append-version="true"></script> }
+    @if (quejas) { <script src="~/js/app/aud-quejas.js" asp-append-version="true"></script> }
     <script>
         (function () {
             var visor = null;
