@@ -155,4 +155,14 @@ public class PreexistenciasFichaTests
         Assert.Equal("bilateral", NombreLado("BIL"));
         Assert.Null(NombreLado("-"));
     }
+
+    [Fact]
+    public void Sin_registros_en_Armonix_el_dictamen_puede_senalar_un_hallazgo_nuevo()
+    {
+        // Antes se le pedía «NO reportes preexistencia como faltante ni como hallazgo» y pagaba condiciones anteriores al contrato.
+        Assert.DoesNotContain("ni como hallazgo", SinRegistrosParaDictamen);
+        Assert.Contains("POSIBLE HALLAZGO", SinRegistrosParaDictamen);
+        Assert.Contains("formulario de visaciones", SinRegistrosParaDictamen);
+        Assert.Contains("No las pidas como dato faltante", SinRegistrosParaDictamen);
+    }
 }

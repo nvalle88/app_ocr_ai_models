@@ -31,7 +31,8 @@ public sealed class CartaClienteVm
     public List<app_ocr_ai_models.Services.Documents.CitaDocumento> Citados { get; set; } = new();
     public int Documentos { get; set; }
     public int Hojas { get; set; }
-    /// <summary>El agente tiene prompts vinculados (los formatos de cartas, el manual de macros): si no, la pantalla lo avisa.</summary>
+    /// <summary>El agente tiene vinculados los formatos de Auditoría Médica (prompts CARTA_FORMATOS…: los formatos de cartas,
+    /// el manual de macros): si no, la pantalla lo avisa.</summary>
     public bool TieneFormatos { get; set; }
     /// <summary>Copia local sin AGENTE_CARTA_CLIENTE en la base: se usa la instrucción del código.</summary>
     public bool AgenteDePrueba { get; set; }

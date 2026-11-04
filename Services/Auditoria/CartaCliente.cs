@@ -106,6 +106,16 @@ public static class CartaCliente
     public const string AreaPorDefecto = "Auditoría Médica – Reembolsos";
     /// <summary>Así empieza RequestContent en StepExecution: el tablero de consumo la cuenta como carta, no como dictamen.</summary>
     public const string MarcaEjecucion = "[carta-al-cliente]";
+    /// <summary>
+    /// Código con que empiezan los prompts que Auditoría Médica entrega como fuente de la carta (los «Formatos para cartas
+    /// complejas», los casos-referencia, el manual de macros). Solo esos apagan el aviso de que faltan: los demás prompts del
+    /// agente (p. ej. CARTA_CLIENTE_MOTIVOS, los motivos de la skill de Reembolsos) son reglas, no sus formatos.
+    /// </summary>
+    public const string PrefijoFormatos = "CARTA_FORMATOS";
+
+    /// <summary>¿Alguno de los prompts vinculados (código, activo) es uno de los formatos de Auditoría Médica?</summary>
+    public static bool TieneFormatos(IEnumerable<(string Codigo, bool Activo)> vinculados) =>
+        vinculados.Any(p => p.Activo && p.Codigo.StartsWith(PrefijoFormatos, StringComparison.OrdinalIgnoreCase));
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
     private static readonly TimeSpan RxTiempo = TimeSpan.FromSeconds(1);

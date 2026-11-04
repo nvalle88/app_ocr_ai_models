@@ -45,6 +45,23 @@ public static class ReglasPreexistencias
     /// <summary>Días con que Armonix marca lo que no se cubre (LiquidacionesConstants.DIAS_HALLAZGO).</summary>
     public const int DiasNoCubre = 999;
 
+    /// <summary>
+    /// Lo que el dictamen recibe cuando el paciente no tiene nada en Cl07. Un hallazgo solo llega a Armonix cuando un
+    /// auditor lo registra, así que «sin registros» no quiere decir «sin preexistencia»: el que aparece en los documentos
+    /// del sobre se señala, con su evidencia. Antes se le pedía no reportarlo como hallazgo, y el dictamen recomendaba
+    /// pagar gastos de condiciones anteriores al contrato (NA-3007535, NA-3004142).
+    /// </summary>
+    public const string SinRegistrosParaDictamen =
+        "- El PACIENTE no tiene preexistencias registradas en Armonix: ni declaradas ni hallazgos. No las pidas como dato faltante.\n"
+        + "  Un hallazgo solo aparece en Armonix después de que un auditor lo registra. Si los documentos del sobre muestran que la "
+        + "condición facturada ya existía antes de la cobertura del paciente —un diagnóstico, tratamiento o cirugía con fecha anterior, "
+        + "o una antigüedad referida («hace 2 años», «desde la infancia») que la ubica antes—, es un POSIBLE HALLAZGO de preexistencia "
+        + "no declarada. Primero mira el formulario de visaciones: si el paciente la declaró ahí, no es hallazgo.\n"
+        + "  Si es un posible hallazgo, ponlo en preexistencias.hallazgo con su evidencia (documento, frase literal y fecha) y la cuenta "
+        + "de fechas frente al inicio de cobertura. Con esa evidencia documental, no recomiendes pagar lo que deriva de esa condición: "
+        + "Negado, o Pago parcial sin esa parte. Si es solo una sospecha, sin fecha ni antigüedad que la ubique antes, recomienda Escalar. "
+        + "Un antecedente que no tiene relación con lo facturado no cambia la resolución.";
+
     public sealed record FilaCl07(string Codigo, string? Nombre, int Tipo, DateTime? Inicio, int? DiasCarencia, bool Congenito);
     public sealed record CoberturaPlan(string Codigo, int DiasAmb, int DiasHosp, decimal? Monto);
 

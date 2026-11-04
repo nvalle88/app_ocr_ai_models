@@ -284,4 +284,12 @@ public class CartaClienteTests
         Assert.Contains("N'" + InstruccionCarta.Auditoria.Replace("'", "''") + "'", sql);
         Assert.Contains("'AGENTE_CARTA_CLIENTE'", sql);
     }
+
+    [Fact]
+    public void El_aviso_de_formatos_solo_se_apaga_con_los_formatos_de_Auditoria_Medica()
+    {
+        Assert.False(CartaCliente.TieneFormatos(new[] { ("CARTA_CLIENTE_MOTIVOS", true) }));
+        Assert.False(CartaCliente.TieneFormatos(new[] { ("CARTA_FORMATOS_COMPLEJAS", false) }));
+        Assert.True(CartaCliente.TieneFormatos(new[] { ("CARTA_CLIENTE_MOTIVOS", true), ("CARTA_FORMATOS_COMPLEJAS", true) }));
+    }
 }

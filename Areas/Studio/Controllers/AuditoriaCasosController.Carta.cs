@@ -97,7 +97,7 @@ public sealed partial class AuditoriaCasosController
             Citados = vm.Citas.TryGetValue("clinico", out var cl) ? cl : new(),
             Documentos = vm.Soportes.Count,
             Hojas = vm.Soportes.Sum(s => s.Hojas.Count),
-            TieneFormatos = agente.OPAIModelPrompt.Any(p => p.PromptCodeNavigation?.IsActive == true),
+            TieneFormatos = CartaCliente.TieneFormatos(agente.OPAIModelPrompt.Select(p => (p.PromptCode, p.PromptCodeNavigation?.IsActive == true))),
             AgenteDePrueba = dePrueba,
         };
         if (f != null)

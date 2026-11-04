@@ -2001,7 +2001,7 @@ public sealed partial class AuditoriaCasosController : Controller
             else
                 sb.AppendLine(fichaCaso.PacientePreexistencias.Count > 0
                     ? $"- Preexistencias del PACIENTE: {string.Join(", ", fichaCaso.PacientePreexistencias)} (CIE-10). Verifica si el diagnóstico facturado coincide con alguna."
-                    : "- El PACIENTE NO tiene preexistencias registradas. NO reportes preexistencia como faltante ni como hallazgo.");
+                    : ReglasPreexistencias.SinRegistrosParaDictamen);
             sb.AppendLine();
         }
 
