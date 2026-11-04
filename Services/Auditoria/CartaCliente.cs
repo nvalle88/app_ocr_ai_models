@@ -126,10 +126,13 @@ public static class CartaCliente
     /// pagos parciales, los que solo aplican porcentaje, deducible o nivel del prestador (lo explica la liquidación) quedan
     /// fuera; con esta regla la tarjeta sale en 70 (40 %). La primera versión solo miraba el contrato y dejaba fuera los
     /// «Pertinente parcialmente» (NA-3005511: un medicamento sin sustento y la nutrición sobre el tope).
+    /// Desde el 4-nov-2026 también la devolución: la carta pide los documentos que faltan y cierra con «Solicitudes
+    /// Devueltas» (NA-3028033; 59 de 249 dictámenes desde el 5-oct eran devoluciones sin carta).
     /// </summary>
     public static bool Aplica(string? veredicto, bool niegaUnaParte) => CatalogoRevision.Canonico(veredicto) switch
     {
         "Negado" => true,
+        "Devolución para solicitar documentación" => true,
         "Pago parcial" => niegaUnaParte,
         _ => false
     };
@@ -193,9 +196,12 @@ public static class CartaCliente
         ? "Respuesta a una solicitud de revisión del cliente (Paso 3, B)"
         : "Primera comunicación de la decisión (Paso 3, A)";
 
-    public static string NombreDecision(string? resolucion) => CatalogoRevision.Canonico(resolucion) == "Pago parcial"
-        ? "Cobertura parcial (Pago parcial)"
-        : "Negativa total (Negado)";
+    public static string NombreDecision(string? resolucion) => CatalogoRevision.Canonico(resolucion) switch
+    {
+        "Pago parcial" => "Cobertura parcial (Pago parcial)",
+        "Devolución para solicitar documentación" => "Devolución para solicitar documentación (la documentación está incompleta: no es una negativa)",
+        _ => "Negativa total (Negado)"
+    };
 
     /// <summary>El bloque del caso que lee el modelo, en el orden del «Bloque para redactor» que propuso Auditoría Médica.</summary>
     public static string ArmarMensaje(EntradaCarta e)
@@ -367,6 +373,10 @@ public static class CartaCliente
     private static readonly Regex RxCita = new("\"([^\"\\n]{2,600})\"|“([^”\\n]{2,600})”|«([^»\\n]{2,600})»", RegexOptions.Compiled, RxTiempo);
     private static readonly Regex RxPuntos = new(@"\.{3}|…", RegexOptions.Compiled, RxTiempo);
 
+    /// <summary>Lo que la carta pone entre comillas sin ser una cita de un documento: el nombre de una sección de la App que
+    /// trae el texto fijo del cierre. No se busca en los documentos ni se avisa.</summary>
+    private static readonly HashSet<string> NoSonCitas = new(StringComparer.OrdinalIgnoreCase) { "Solicitudes Devueltas" };
+
     /// <summary>
     /// Cada cita entre comillas de la carta, buscada LITERAL en el texto de los documentos del sobre (normalizado como el
     /// visor: sin tildes ni puntuación). Una cita con «…» vale si todos sus trozos están en la misma hoja. La que no aparece se
@@ -379,7 +389,7 @@ public static class CartaCliente
         foreach (Match m in RxCita.Matches(carta))
         {
             var texto = (m.Groups[1].Success ? m.Groups[1] : m.Groups[2].Success ? m.Groups[2] : m.Groups[3]).Value.Trim();
-            if (texto.Length == 0 || res.Any(c => c.Crudo == m.Value)) continue;
+            if (texto.Length == 0 || NoSonCitas.Contains(texto) || res.Any(c => c.Crudo == m.Value)) continue;
             var trozos = RxPuntos.Split(texto).Select(CitasDocumentoService.Norm).Where(t => t.Length > 0).ToList();
             var cita = new CitaCarta { Texto = texto, Crudo = m.Value };
             if (trozos.Count > 0)

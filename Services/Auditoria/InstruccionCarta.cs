@@ -15,7 +15,7 @@ namespace app_ocr_ai_models.Services.Auditoria;
 public static class InstruccionCarta
 {
     /// <summary>La versión del contrato de Nexus; cada carta guarda con cuál se redactó, además de la versión del agente.</summary>
-    public const string VersionNexus = "nexus-3";
+    public const string VersionNexus = "nexus-4";
 
     public const string Auditoria = """"
         # ROL
@@ -186,6 +186,7 @@ public static class InstruccionCarta
         - La carta va dirigida al TITULAR del contrato: «Estimado [nombre completo]:» o «Estimada [nombre completo]:». Si el paciente es un dependiente, se nombra en el párrafo de la solicitud actual. Si por el nombre no se sabe si va «Estimado» o «Estimada», pregúntalo y deja «Estimado/a».
         - Fecha de suscripción: para el paciente es la de su inclusión en el contrato. Si el paciente es el titular y la inclusión coincide con el inicio del contrato, es la misma. Si difieren y no sabes cuál usar, pregúntalo.
         - El número de solicitud es el número del sobre (NA-…).
+        - Si la decisión a comunicar es «Devolución para solicitar documentación», la carta pide lo que falta para seguir con el análisis: no es una negativa, no habla de cobertura ni de preexistencias, y no adelanta qué se decidirá. Decisión: «Por medio de la presente, le informamos que la documentación enviada para su solicitud de reembolso [NA-…] se encuentra incompleta.» Sustento: nombra cada documento que el cliente debe presentar, sacado de datosCaso.informacionFaltante del dictamen y de la nota del auditor, en palabras del cliente: sin códigos, sin nombres de herramientas, de pantallas ni de sistemas. De esa lista, lo que Saludsa revisa o busca por su cuenta (sobres anteriores, registros, verificaciones internas) no se le pide al cliente. Cierre: el de «Solicitudes Devueltas» (30 días calendario), no el de nueva solicitud.
         - Si el auditor ya respondió una pregunta, no la repitas: aplica su respuesta.
         - Si recibes la carta anterior, aplica el Paso 6.
 

@@ -87,7 +87,9 @@
                     <div class="hp-at-dx">
                         @foreach (var c in a.Diagnosticos.Take(4))
                         {
-                            <span class="hp-dx @(a.MismoDx.Contains(c) ? "is-mismo" : "")" title="@h.ConDescripcion(c)">@c</span>
+                            @* Código y nombre («M54 · Dorsalgia»): el nombre largo se recorta y se lee entero al pasar el mouse. *@
+                            var nombreDx = h.NombreDx(c);
+                            <span class="hp-dx @(a.MismoDx.Contains(c) ? "is-mismo" : "")" title="@h.ConDescripcion(c)"><b>@c</b>@if (nombreDx != null) {<text> · @nombreDx</text>}</span>
                         }
                     </div>
                 }

@@ -25,10 +25,10 @@ public class CartaClienteTests
     [InlineData("Pago parcial", true, true)]
     [InlineData("Pago parcial", false, false)]   // solo el copago o el deducible: lo explica la liquidación
     [InlineData("Aprobado", true, false)]
-    [InlineData("Devolución para solicitar documentación", true, false)]
+    [InlineData("Devolución para solicitar documentación", false, true)]   // pide los documentos que faltan
     [InlineData("Escalar", true, false)]
     [InlineData(null, true, false)]
-    public void La_carta_se_ofrece_para_una_negativa_o_un_pago_parcial_que_niega_una_parte(string? veredicto, bool niegaUnaParte, bool aplica) =>
+    public void La_carta_se_ofrece_para_una_negativa_una_devolucion_o_un_pago_parcial_que_niega_una_parte(string? veredicto, bool niegaUnaParte, bool aplica) =>
         Assert.Equal(aplica, CartaCliente.Aplica(veredicto, niegaUnaParte));
 
     [Theory]
@@ -291,5 +291,13 @@ public class CartaClienteTests
         Assert.False(CartaCliente.TieneFormatos(new[] { ("CARTA_CLIENTE_MOTIVOS", true) }));
         Assert.False(CartaCliente.TieneFormatos(new[] { ("CARTA_FORMATOS_COMPLEJAS", false) }));
         Assert.True(CartaCliente.TieneFormatos(new[] { ("CARTA_CLIENTE_MOTIVOS", true), ("CARTA_FORMATOS_COMPLEJAS", true) }));
+    }
+
+    [Fact]
+    public void La_devolucion_se_describe_como_devolucion_y_su_cierre_no_es_una_cita()
+    {
+        Assert.StartsWith("Devolución para solicitar documentación", CartaCliente.NombreDecision("Devolución para solicitar documentación"));
+        Assert.Equal("Negativa total (Negado)", CartaCliente.NombreDecision("Negado"));
+        Assert.Empty(CartaCliente.VerificarCitas("podrá cargarla desde la App Saludsa, en la sección \"Solicitudes Devueltas\", indicando", new List<PaginaDoc>()));
     }
 }

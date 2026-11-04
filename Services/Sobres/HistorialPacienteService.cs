@@ -87,6 +87,10 @@ public sealed class HistorialPaciente
     public string ConDescripcion(string codigo) =>
         Descripciones.TryGetValue(codigo, out var d) && !string.IsNullOrWhiteSpace(d) ? $"{codigo} {Capital(d)}" : codigo;
 
+    /// <summary>Solo el nombre del diagnóstico («Lumbago con ciática»), o null si el catálogo no lo tiene.</summary>
+    public string? NombreDx(string codigo) =>
+        Descripciones.TryGetValue(codigo, out var d) && !string.IsNullOrWhiteSpace(d) ? Capital(d) : null;
+
     private static string Capital(string s) { s = s.Trim().ToLowerInvariant(); return s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..]; }
 }
 
