@@ -69,10 +69,12 @@ public sealed partial class AuditoriaCasosController : Controller
         app_ocr_ai_models.Services.Afiliado.DeclaracionSaludService? declaracion = null,
         app_ocr_ai_models.Services.Afiliado.VisacionZendeskService? visacionZendesk = null,
         app_ocr_ai_models.Services.Sobres.DocumentosPreviosService? documentosPrevios = null,
-        app_ocr_ai_models.Services.Afiliado.QuejasClienteService? quejas = null)
+        app_ocr_ai_models.Services.Afiliado.QuejasClienteService? quejas = null,
+        app_ocr_ai_models.Services.Afiliado.CreditoFarmaciaService? creditoFarmacia = null)
     {
         _documentosPrevios = documentosPrevios;
         _quejas = quejas;
+        _creditoFarmacia = creditoFarmacia;
         _recorrido = recorrido;
         _declaracion = declaracion;
         _visacionZendesk = visacionZendesk;
@@ -117,6 +119,8 @@ public sealed partial class AuditoriaCasosController : Controller
     private readonly app_ocr_ai_models.Services.Sobres.DocumentosPreviosService? _documentosPrevios;
     /// <summary>Las quejas del cliente en Zendesk (chip «Quejas»): null si «Quejas:Habilitado» está apagado.</summary>
     private readonly app_ocr_ai_models.Services.Afiliado.QuejasClienteService? _quejas;
+    /// <summary>El crédito de farmacia del paciente frente al sobre (chip «Farmacia»). Null si está apagado o en pruebas.</summary>
+    private readonly app_ocr_ai_models.Services.Afiliado.CreditoFarmaciaService? _creditoFarmacia;
 
     // ── Quién ve qué caso ───────────────────────────────────────────────────
     // Con el ingreso por usuario de Salud, cada auditor ve sus casos (los que cargó o le

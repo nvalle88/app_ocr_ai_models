@@ -1,0 +1,162 @@
+/* El crédito de farmacia del paciente frente al sobre: chip en la ficha, pestaña «Farmacia» y cajón (el mismo .hp de Liquidaciones,
+   con sus cifras, señales y barra de filtros de aud-historial.css). Lo de adentro sigue a estilo-saludsa: sus tokens (abajo, tal cual
+   salen de .claude/skills/estilo-saludsa/assets/tokens.css), espacios de 4 en 4, letra 14 / 13 / 11, radios 8 y 4. El color dice algo:
+   verde = aplica / aprobado; ámbar = rechazo parcial o «mira esto»; rojo = no aplica, rechazo total o la misma factura; azul = Saludsa. */
+
+.hp.hp-credito {
+    --azul: #002F87; --verde: #1A7F37; --ambar: #E0A200; --rojo: #E2231A; --rojo-texto: #D42118; --ambar-texto: #936B00;
+    --tinta: #1F2A33; --gris: #5B6672; --gris-claro: #AAAEB4; --gris-suave: #E8EAEE; --blanco: #FFFFFF;
+    --bg-tarjeta: #EAF1FB; --bg-neutro: #F7F7F7; --bg-advertencia: #FFF6E5; --bg-negativo: #FDECEA; --bg-positivo: #EAF5EB;
+    --e1: 4px; --e2: 8px; --e3: 12px; --e4: 16px; --e5: 24px;
+    /* El ancho, el de los demás cajones (aud-historial.css): deja a la izquierda el visor, donde se abre la liquidación. */
+}
+.hp-credito .hp-kpi.is-bad { border-color: var(--rojo); background: var(--bg-negativo); }
+.hp-credito .hp-kpi.is-bad b { color: var(--rojo-texto); }
+.hp-credito .cf-paciente { margin: var(--e1) 0 0; font-size: 13px; font-weight: 700; color: var(--tinta); line-height: 1.4; }
+.hp-credito .cf-paciente span { margin-left: var(--e2); font-weight: 400; color: var(--gris); font-variant-numeric: tabular-nums; }
+
+/* ── Señales: lo que coincide con el sobre ── */
+.cf-cifras { display: flex; flex-wrap: wrap; gap: var(--e2); margin: var(--e2) 0 var(--e1); }
+.cf-cifras > div { background: var(--blanco); border: 1px solid var(--gris-suave); border-radius: 8px; padding: var(--e1) var(--e3); min-width: 120px; }
+.cf-cifras dt { font-size: 11px; font-weight: 700; color: var(--gris); }
+.cf-cifras dd { margin: 0; font-size: 14px; font-weight: 700; color: var(--tinta); font-variant-numeric: tabular-nums; }
+.cf-cifras .is-bad { border-color: var(--rojo); }
+.cf-cifras .is-bad dd { color: var(--rojo-texto); }
+.cf-ir { border: 0; background: none; padding: 0; margin-top: var(--e1); font: inherit; font-size: 13px; font-weight: 700; color: var(--azul); text-decoration: underline; cursor: pointer; }
+.cf-datos .cf-ir { display: inline-flex; gap: var(--e1); align-items: center; font-size: 11px; }
+.cf-ir:focus-visible { outline: 2px solid var(--azul); outline-offset: 2px; border-radius: 4px; }
+.cf-senal-ok { background: var(--bg-positivo); border: 1px solid var(--verde); }
+.cf-senal-ok > .fa, .cf-senal-ok b { color: var(--verde); }
+.hp-chip.cf-chip-coincide[aria-pressed="false"] { border-color: var(--ambar); color: var(--ambar-texto); }
+
+/* ── Cada crédito o negativa: la fecha a la izquierda y todo lo demás alineado en una sola columna ── */
+.cf-lista { display: grid; gap: var(--e3); }
+.cf-cred { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: var(--e3); border: 1px solid var(--gris-suave);
+           border-left: 4px solid var(--gris-suave); border-radius: 8px; background: var(--blanco); padding: var(--e4); scroll-margin-top: 120px; }
+/* El borde y el fondo dicen si hubo venta: azul (se vendió con crédito), gris punteado y fondo neutro (no se vendió), rojo (anulada). */
+.cf-cred.is-venta-si { border-left-color: var(--azul); }
+.cf-cred.is-venta-no { border-left: 4px dashed var(--gris-claro); background: var(--bg-neutro); }
+.cf-cred.is-venta-anulada { border-left-color: var(--rojo); }
+.cf-cred.is-coincide { border-color: var(--ambar); border-left-color: var(--ambar); background: var(--bg-advertencia); }
+.cf-cred.is-misma { border-color: var(--rojo); border-left-color: var(--rojo); background: var(--bg-negativo); }
+.cf-cred.is-destello { animation: cf-destello 1.6s ease-out; }
+@keyframes cf-destello { 0%, 40% { outline: 3px solid var(--ambar); outline-offset: 2px; } 100% { outline: 3px solid transparent; outline-offset: 2px; } }
+@media (prefers-reduced-motion: reduce) { .cf-cred.is-destello { animation: none; outline: 3px solid var(--ambar); } }
+
+.cf-fecha { text-align: center; border: 1px solid var(--gris-suave); border-radius: 8px; padding: var(--e1) 0; line-height: 1.1; background: var(--blanco); align-self: start; }
+.cf-fecha b { display: block; font-size: 18px; font-weight: 700; color: var(--tinta); }
+.cf-fecha small { font-size: 11px; color: var(--gris); white-space: nowrap; }
+.cf-cuerpo { min-width: 0; display: grid; gap: var(--e3); }
+
+.cf-cab { display: flex; gap: var(--e3); align-items: flex-start; justify-content: space-between; }
+.cf-tit { min-width: 0; }
+.cf-tit h4 { margin: 0; font-size: 14px; font-weight: 700; color: var(--azul); line-height: 1.4; overflow-wrap: anywhere; }
+.cf-tit h4 span { font-weight: 400; color: var(--gris); }
+.cf-ids { margin: var(--e1) 0 0; display: flex; flex-wrap: wrap; gap: var(--e1) var(--e4); font-size: 11px; color: var(--gris); font-variant-numeric: tabular-nums; }
+.cf-ids b { color: var(--tinta); }
+.cf-ids .is-sin-venta { font-weight: 700; color: var(--gris); }
+.cf-estados { display: flex; gap: var(--e2); align-items: center; flex-wrap: wrap; justify-content: flex-end; flex-shrink: 0; }
+/* La aprobación, con los nombres del portal del crédito. */
+.cf-estado, .cf-tag { padding: 2px var(--e2); border-radius: 4px; font-size: 11px; font-weight: 700; line-height: 16px; white-space: nowrap; }
+.cf-estado.is-total { background: var(--bg-positivo); color: var(--verde); }
+.cf-estado.is-parcial { background: var(--bg-advertencia); color: var(--ambar-texto); }
+.cf-estado.is-rechazo { background: var(--bg-negativo); color: var(--rojo-texto); }
+.cf-estado.is-anulada { background: var(--blanco); color: var(--rojo-texto); box-shadow: inset 0 0 0 1px var(--rojo); }
+.cf-tag.is-coincide { background: var(--blanco); color: var(--ambar-texto); box-shadow: inset 0 0 0 1px var(--ambar); }
+.cf-tag.is-misma { background: var(--blanco); color: var(--rojo-texto); box-shadow: inset 0 0 0 1px var(--rojo); }
+.cf-tag.is-cobertura { background: var(--bg-advertencia); color: var(--ambar-texto); margin-left: var(--e2); }
+
+/* Las dos respuestas de cada solicitud: ¿se vendió? y ¿qué resolvió el crédito? Con palabras, el color solo las refuerza. */
+.cf-resultado { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--e2); margin: 0; }
+.cf-resultado > div { border-radius: 8px; padding: var(--e2) var(--e3); background: var(--blanco); border: 1px solid var(--gris-suave); min-width: 0; }
+.cf-resultado dt { font-size: 11px; font-weight: 700; color: var(--gris); }
+.cf-resultado dd { margin: 0; font-size: 13px; font-weight: 700; line-height: 1.4; }
+.cf-resultado dd small { display: block; font-size: 11px; font-weight: 400; color: var(--gris); }
+.cf-resultado dd .cf-ir { display: block; font-size: 11px; }
+.cf-resultado .is-venta-si dd { color: var(--azul); }
+.cf-resultado .is-venta-no dd { color: var(--tinta); }
+.cf-resultado .is-venta-no .fa { color: var(--gris); }
+.cf-resultado .is-venta-anulada dd { color: var(--rojo-texto); }
+.cf-resultado .is-total dd { color: var(--verde); }
+.cf-resultado .is-parcial dd { color: var(--ambar-texto); }
+.cf-resultado .is-rechazo dd { color: var(--rojo-texto); }
+.cf-resultado .is-total { background: var(--bg-positivo); border-color: var(--bg-positivo); }
+.cf-resultado .is-parcial { background: var(--bg-advertencia); border-color: var(--bg-advertencia); }
+.cf-resultado .is-rechazo { background: var(--bg-negativo); border-color: var(--bg-negativo); }
+
+/* Los datos del crédito: factura, plan, médico, conciliación, pago a la farmacia. */
+.cf-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--e3) var(--e4); margin: 0; }
+.cf-datos > div { min-width: 0; }
+.cf-datos dt { font-size: 11px; font-weight: 700; color: var(--gris); }
+.cf-datos dd { margin: 0; font-size: 13px; color: var(--tinta); line-height: 1.4; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.cf-datos dd small { display: block; font-size: 11px; color: var(--gris); }
+.cf-datos dd.is-mal { color: var(--rojo-texto); font-weight: 700; }
+
+.cf-dx { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--e1) var(--e2); }
+.cf-dx li { display: inline-flex; gap: var(--e2); align-items: baseline; border-radius: 4px; padding: 2px var(--e2); background: var(--bg-tarjeta); font-size: 11px; color: var(--tinta); }
+.cf-dx b { font-weight: 700; color: var(--azul); font-variant-numeric: tabular-nums; }
+
+/* La tabla de medicinas: números a la derecha; el borde izquierdo de cada fila dice si aplica al crédito. */
+.cf-tabla-wrap { overflow-x: auto; }
+.cf-tabla { width: 100%; border-collapse: collapse; font-size: 13px; }
+.cf-tabla th, .cf-tabla td { padding: var(--e2); text-align: left; vertical-align: top; border-bottom: 1px solid var(--gris-suave); }
+.cf-tabla thead th { font-size: 11px; font-weight: 700; color: var(--blanco); background: var(--azul); border-bottom: 0; white-space: nowrap; }
+.cf-tabla thead th:first-child { border-radius: 4px 0 0 4px; }
+.cf-tabla thead th:last-child { border-radius: 0 4px 4px 0; }
+.cf-tabla .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cf-tabla tbody tr:last-child td { border-bottom: 0; }
+.cf-tabla tbody tr > td:first-child { box-shadow: inset 3px 0 0 var(--gris-suave); padding-left: var(--e3); }
+.cf-tabla tr.is-aplica > td:first-child { box-shadow: inset 3px 0 0 var(--verde); }
+.cf-tabla tr.is-neg > td:first-child { box-shadow: inset 3px 0 0 var(--rojo); }
+.cf-tabla tr.is-fuera > td:first-child, .cf-tabla tr.is-anul > td:first-child { box-shadow: inset 3px 0 0 var(--gris-claro); }
+.cf-tabla tr.is-coincide td { background: var(--bg-advertencia); }
+.cf-tabla tr.is-hallado > td:first-child { box-shadow: inset 3px 0 0 var(--azul); }
+.cf-tabla tr.cf-sep th { font-size: 11px; font-weight: 700; color: var(--gris); padding-top: var(--e3); background: none; }
+.cf-tabla tr.cf-sep.is-neg th { color: var(--rojo-texto); }
+.cf-tabla tr.is-anul td { color: var(--gris); }
+
+/* La medicina, como en el portal del crédito: «Farmacia: descripción (código)» y «Saludsa: descripción (código)». */
+.cf-med { min-width: 180px; }
+.cf-tabla .cf-med-dx { min-width: 56px; }
+.cf-med .cf-nom { display: block; color: var(--tinta); overflow-wrap: anywhere; }
+.cf-med small { display: block; margin-top: var(--e1); font-size: 11px; color: var(--gris); }
+.cf-prod { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: var(--e1) var(--e2); margin: 0; }
+.cf-prod > div { display: contents; }
+.cf-prod dt { font-size: 11px; font-weight: 700; color: var(--gris); line-height: 18px; }
+.cf-prod .is-saludsa dt { color: var(--azul); }
+.cf-prod dd { margin: 0; color: var(--tinta); line-height: 18px; overflow-wrap: anywhere; }
+.cf-prod dd.is-no { color: var(--gris); }
+.cf-prod .cf-cod { color: var(--gris); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cf-med-dx abbr { text-decoration: none; border-bottom: 1px dotted var(--gris); font-size: 11px; color: var(--azul); cursor: help; white-space: nowrap; }
+
+/* El resultado del crédito por medicina: aplica (verde) o el motivo (rojo). */
+.cf-aplica b { color: var(--verde); font-weight: 700; }
+.cf-motivo b { color: var(--rojo-texto); font-weight: 700; }
+.cf-aplica small, .cf-motivo small { display: block; margin-top: var(--e1); font-size: 11px; color: var(--gris); }
+
+/* Quién pagó cuánto. */
+.cf-totales { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--e2); }
+.cf-totales > div { border-radius: 8px; background: var(--bg-neutro); padding: var(--e2) var(--e3); }
+.cf-totales span { display: block; font-size: 11px; font-weight: 700; color: var(--gris); }
+.cf-totales b { font-size: 14px; color: var(--tinta); font-variant-numeric: tabular-nums; }
+.cf-totales small { display: block; font-size: 11px; color: var(--gris); }
+.cf-totales .is-saludsa { background: var(--bg-tarjeta); }
+.cf-totales .is-saludsa b { color: var(--azul); }
+
+/* El motivo que comparten todas las negadas de una negativa: una vez. */
+.cf-motivo-comun { padding: var(--e2) var(--e3); border-radius: 8px; background: var(--bg-negativo); font-size: 13px; color: var(--tinta); }
+.cf-motivo-comun > span { color: var(--gris); margin-right: var(--e1); }
+.cf-motivo-comun b { color: var(--rojo-texto); }
+.cf-motivo-comun small { display: block; margin-top: var(--e1); font-size: 11px; color: var(--gris); }
+.cf-nota { margin-top: var(--e4); line-height: 1.5; }
+
+@media (max-width: 640px) {
+    .cf-cred { grid-template-columns: minmax(0, 1fr); }
+    .cf-fecha { justify-self: start; padding: var(--e1) var(--e2); }
+    .cf-cab { flex-direction: column; }
+    .cf-resultado { grid-template-columns: minmax(0, 1fr); }
+    .cf-estados { justify-content: flex-start; }
+}
+
+/* La pestaña lateral: el número en rojo si una factura del sobre ya la pagó el crédito. */
+.aud-reopen-cf .aud-visa-badge.is-bad { background: var(--st-err); color: #fff; }

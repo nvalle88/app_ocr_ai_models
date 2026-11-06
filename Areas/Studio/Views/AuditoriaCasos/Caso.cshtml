@@ -5,6 +5,8 @@
     var docPrevios = app_ocr_ai_models.Services.Sobres.DocumentosPreviosService.Habilitado(Configuracion);
     // Las quejas del cliente en Zendesk, solo con su interruptor encendido (QuejasClienteService.Habilitado).
     var quejas = app_ocr_ai_models.Services.Afiliado.QuejasClienteService.Habilitado(Configuracion);
+    // El crédito de farmacia del paciente frente al sobre (CreditoFarmaciaService.Habilitado: encendido salvo que se apague).
+    var creditoFarmacia = app_ocr_ai_models.Services.Afiliado.CreditoFarmaciaService.Habilitado(Configuracion);
     ViewData["Title"] = "Auditoría — " + (Model.NumeroSobre ?? "caso");
     string ResoClass(string? r) => (r ?? "").ToLower() switch {
         var s when s.Contains("aprob") => "ok",
@@ -470,6 +472,8 @@
                         if (docPrevios) { <div class="aud-visa-slot" data-docprev-slot="chip"></div> }
                         @* Las quejas del cliente en Zendesk (por su cédula, la del titular y su contrato): aud-quejas.js. *@
                         if (quejas) { <div class="aud-visa-slot" data-quejas-slot="chip"></div> }
+                        @* Lo que el crédito de farmacia le despachó y le negó, y lo que coincide con las facturas del sobre: aud-credito-farmacia.js. *@
+                        if (creditoFarmacia) { <div class="aud-visa-slot" data-cf-slot="chip"></div> }
                     }
                     <div class="aud-prest-slot" data-prest-slot="chip"></div>
                     @* El historial del paciente en Armonix (12 meses), también si el sobre es nuevo: se pide en segundo plano. *@
@@ -483,6 +487,7 @@
                     <div hidden data-visacion-url="@Url.Action("Visacion", new { caseCode = Model.CaseCode })"></div>
                     @if (docPrevios) { <div hidden data-docprevios-url="@Url.Action("DocumentosPrevios", new { caseCode = Model.CaseCode })"></div> }
                     @if (quejas) { <div hidden data-quejas-url="@Url.Action("Quejas", new { caseCode = Model.CaseCode })"></div> }
+                    @if (creditoFarmacia) { <div hidden data-credito-url="@Url.Action("CreditoFarmacia", new { caseCode = Model.CaseCode })"></div> }
                     @* Ficha de antes de la v4: el detalle de las preexistencias se arma en segundo plano (no se espera a Armonix). *@
                     @if (Model.FichaPorActualizar)
                     { <div hidden data-ficha-actualizar="@Url.Action("ActualizarFicha", new { caseCode = Model.CaseCode })"></div> }
@@ -912,6 +917,7 @@
     <link rel="stylesheet" href="~/css/app/aud-historial.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/app/aud-contratos.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/app/aud-carta.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/aud-credito-farmacia.css" asp-append-version="true" />
     <style>
         /* ── Auditoría de Casos — workspace ── */
         .aud-top { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap; padding:4px 2px 14px; border-bottom:1px solid #e6e9ee; margin-bottom:16px; }
@@ -975,7 +981,7 @@
         .aud-reopen .fa { font-size:15px; }
         /* siempre en el mismo orden (el de los chips de la ficha), llegue primero la consulta que llegue */
         #audReopen { order:1; } .aud-reopen-zd { order:2; } .aud-reopen-contratos { order:3; } .aud-reopen-visa { order:4; }
-        .aud-reopen-docprev { order:5; } .aud-reopen-quejas { order:6; } .aud-reopen-hist { order:7; }
+        .aud-reopen-docprev { order:5; } .aud-reopen-quejas { order:6; } .aud-reopen-cf { order:7; } .aud-reopen-hist { order:8; }
         .aud-reopen-zd .fa { color:#FFD166; }  /* bloque_flujo.acento: el ticket de Zendesk */
 
         .aud-panel { background:#fff; border:1px solid #e6e9ee; border-radius:10px; box-shadow:0 1px 2px rgba(16,24,40,.04); }
@@ -1371,6 +1377,7 @@
     <script src="~/js/app/aud-visacion.js" asp-append-version="true"></script>
     @if (docPrevios) { <script src="~/js/app/aud-docprevios.js" asp-append-version="true"></script> }
     @if (quejas) { <script src="~/js/app/aud-quejas.js" asp-append-version="true"></script> }
+    @if (creditoFarmacia) { <script src="~/js/app/aud-credito-farmacia.js" asp-append-version="true"></script> }
     <script>
         (function () {
             var visor = null;

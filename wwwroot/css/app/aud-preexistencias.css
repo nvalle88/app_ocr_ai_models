@@ -40,8 +40,8 @@
 .aud-visa-chip.is-vacio { cursor: help; }
 .aud-visa-chip.is-vacio:hover { filter: none; text-decoration: none; }
 /* La pestaña lateral «Visación»: el número de preguntas donde el paciente dijo «sí», en ámbar. */
-.aud-reopen-visa, .aud-reopen-docprev, .aud-reopen-quejas { position: relative; }
-.aud-reopen-visa .aud-visa-badge, .aud-reopen-docprev .aud-visa-badge, .aud-reopen-quejas .aud-visa-badge { position: absolute; top: -7px; right: -7px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px;
+.aud-reopen-visa, .aud-reopen-docprev, .aud-reopen-quejas, .aud-reopen-cf { position: relative; }
+.aud-reopen-visa .aud-visa-badge, .aud-reopen-docprev .aud-visa-badge, .aud-reopen-quejas .aud-visa-badge, .aud-reopen-cf .aud-visa-badge { position: absolute; top: -7px; right: -7px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px;
                                    writing-mode: horizontal-tb; font-size: 11px; line-height: 19px; text-align: center; font-weight: 700;
                                    background: var(--zd-ambar); color: var(--st-ink); box-shadow: 0 0 0 2px #fff; font-variant-numeric: tabular-nums; }
 .hp-visa [hidden] { display: none !important; }

@@ -145,6 +145,9 @@ namespace app_ocr_ai_models
             // Las quejas del cliente en Zendesk (chip «Quejas»), con su interruptor «Quejas:Habilitado». Solo lee.
             if (app_ocr_ai_models.Services.Afiliado.QuejasClienteService.Habilitado(builder.Configuration))
                 builder.Services.AddScoped<app_ocr_ai_models.Services.Afiliado.QuejasClienteService>();
+            // El crédito de farmacia del paciente frente al sobre (chip «Farmacia»). Encendido salvo CreditoFarmacia:Habilitado=false. Solo lee.
+            if (app_ocr_ai_models.Services.Afiliado.CreditoFarmaciaService.Habilitado(builder.Configuration))
+                builder.Services.AddScoped<app_ocr_ai_models.Services.Afiliado.CreditoFarmaciaService>();
             builder.Services.AddScoped<app_ocr_ai_models.Services.Sobres.LiquidacionPdfService>();
             builder.Services.AddScoped<app_ocr_ai_models.Services.Documents.CitasDocumentoService>();
 

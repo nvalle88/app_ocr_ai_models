@@ -1,0 +1,397 @@
+@using System.Globalization
+@using app_ocr_ai_models.Services.Afiliado
+@using app_ocr_ai_models.Services.Sobres
+@model CreditoFarmaciaCaso
+@{
+    // El crédito de farmacia del paciente frente al sobre: el chip en la ficha y su cajón lateral (el mismo .hp de aud-historial.js,
+    // con sus cifras, señales y barra de filtros). Arriba, lo que coincide con las facturas del sobre (cuatro maneras); abajo, cada
+    // crédito con su número, su factura, sus diagnósticos y quién pagó cuánto, y cada negativa con su motivo. Nada se oculta: los
+    // filtros solo enfocan. Los valores salen del método de DeveloperAI (ver CreditoFarmaciaService).
+    var id = "audCredito";
+    var m = Model;
+    string[] meses = { "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic" };
+    string D(decimal v) => HistorialPacienteService.Dinero(v);
+    string U(decimal v) => "US$ " + D(v);
+    string N(int n, string uno, string varios) => $"{n} {(n == 1 ? uno : varios)}";
+    var total = m.Compras.Count;
+    var desp = m.Compras.Where(c => c.Despachada).ToList();
+    var pagoSaludsa = desp.Sum(c => c.Cubierto ?? 0);
+    var pagoPaciente = desp.Sum(c => c.Copago ?? 0);
+    var medsNegadas = m.Compras.Sum(c => c.Medicinas.Count(x => x.Negada));
+    var clavesMisma = m.Alertas.Where(a => a.Tono == "bad").Select(a => a.CompraClave).ToHashSet();
+    var misma = m.Compras.Where(c => clavesMisma.Contains(c.Clave)).ToList();
+    var nCoincide = m.Compras.Count(c => m.Coinciden.Contains(c.Clave));
+    var porClave = m.Compras.ToDictionary(c => c.Clave);
+    var chip = total == 0 ? $"Crédito farmacia: sin movimientos en {m.Meses} meses"
+             : $"Crédito farmacia: {N(m.Despachos, "despacho", "despachos")} · {N(m.Negativas, "negativa", "negativas")}"
+               + (misma.Count > 0 ? " · una factura del sobre ya la pagó el crédito"
+                  : m.Alertas.Count > 0 ? $" · {N(m.Alertas.Count, "coincidencia", "coincidencias")} con el sobre" : "");
+    var tono = m.MismaFactura ? "bad" : m.Alertas.Count > 0 ? "warn" : "muted";
+    var farmacias = m.Compras.GroupBy(c => c.Farmacia).Select(g => (Nombre: g.Key, Veces: g.Count())).OrderByDescending(x => x.Veces).ToList();
+    string Buscable(CompraCredito c) => CreditoFarmaciaService.Normalizar(string.Join(" ", new[]
+        {
+            c.Farmacia, c.Sucursal, c.Ciudad, c.Estado, c.Factura, c.IdCredito?.ToString(), c.IdCobertura?.ToString(), c.IdNegativa?.ToString(),
+            c.Fecha.ToString("dd/MM/yyyy"), c.Plan, c.Medico, c.Especialidad, c.Receta,
+            c.ClienteFarmacia, c.DocumentoClienteFarmacia,
+        }
+        .Concat(c.Diagnosticos.SelectMany(d => new[] { d.Codigo, d.Nombre }))
+        .Concat(c.Medicinas.SelectMany(x => new[] { x.SinNombre ? null : x.Producto, x.PrincipioActivo, x.Motivo, x.Mensaje, string.Join(" ", x.Diagnosticos),
+                                                    x.CodigoFarmacia, x.DescripcionFarmacia, x.CodigoSaludsa, x.DescripcionSaludsa })))).Trim();
+    // El paciente del crédito (el nombre y el documento como los guarda el crédito): el más frecuente, para la cabecera.
+    var paciente = m.Compras.Where(c => c.Paciente != null || c.DocumentoPaciente != null)
+                    .GroupBy(c => (c.Paciente, c.DocumentoPaciente)).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault();
+    // 10 dígitos: cédula; 13: RUC; lo demás (pasaporte), «documento».
+    string Doc(string d) => (d.Length == 10 && d.All(char.IsDigit) ? "C.I. " : d.Length == 13 && d.All(char.IsDigit) ? "RUC " : "documento ") + d;
+
+    // La medicina como en el portal del crédito (web-credito-farmacia): cómo la llama la farmacia y cómo la llama Saludsa, cada
+    // una con su código entre paréntesis; debajo, el principio activo. Si la farmacia no mandó descripción, «Sin descripción»; si
+    // Saludsa no la tiene, lo dice. Sin código (negativa por diagnóstico que solo trae el principio activo), el nombre que haya.
+    void Medicina(CompraCredito c, MedicinaCredito x)
+    {
+        if (x.CodigoFarmacia == null && x.CodigoSaludsa == null)
+        {
+            <span class="cf-nom">@(x.Nombre ?? "Sin descripción")</span>
+            if (x.PrincipioActivo is { } p0 && !CreditoFarmaciaService.MismoNombre(p0, x.Nombre)) {<small>@CreditoFarmaciaService.Bonito(p0)</small>}
+            return;
+        }
+        var df = x.DescripcionFarmacia ?? (x.DescripcionSaludsa == null ? x.Nombre : null);
+        var codF = x.CodigoFarmacia != null ? $" ({x.CodigoFarmacia})" : "";
+        <dl class="cf-prod">
+            <div><dt>Farmacia</dt>
+                @if (df != null) {<dd>@df<span class="cf-cod">@codF</span></dd>}
+                else if (x.DescripcionEnviada != null) {<dd>@x.DescripcionEnviada<span class="cf-cod"> (solo envió el número, sin nombre)</span></dd>}
+                else {<dd class="is-no">No envió descripción<span class="cf-cod">@codF</span></dd>}
+            </div>
+            <div class="is-saludsa"><dt>Saludsa</dt>@if (x.CodigoSaludsa is { } cs) {<dd>@(x.DescripcionSaludsa ?? "Sin descripción")<span class="cf-cod"> (@cs)</span></dd>}
+                else {<dd class="is-no">No está en el vademécum de @c.Farmacia</dd>}</div>
+        </dl>
+        if (x.PrincipioActivo is { } pa && !CreditoFarmaciaService.MismoNombre(pa, df) && !CreditoFarmaciaService.MismoNombre(pa, x.DescripcionSaludsa))
+        {<small>@CreditoFarmaciaService.Bonito(pa)</small>}
+    }
+    var icono = new Dictionary<string, string> { ["Misma factura"] = "fa-files-o", ["Misma farmacia"] = "fa-building-o",
+                                                 ["Mismo medicamento despachado"] = "fa-medkit", ["Mismo medicamento negado"] = "fa-ban" };
+    string NombreDx(CompraCredito c, string cod) => c.Diagnosticos.FirstOrDefault(d => d.Codigo == cod)?.Nombre ?? "";
+    string F(DateTime d) => d.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+    // El visor de la liquidación de un reclamo del paciente (el mismo del historial): el crédito se le paga a la farmacia con un
+    // reclamo a nombre del paciente, así que el visor lo acepta.
+    var liqUrl = ViewData["liqUrl"] as string;
+    // El pago a la farmacia en Armonix: el reclamo liquidado y su orden de pago.
+    string PagoDetalle(PagoFarmacia p) => string.Join("; ", new[]
+    {
+        p.Liquidado is DateTime l ? $"liquidado el {F(l)}" : "aún sin liquidar",
+        p.OrdenPago is long op ? $"orden de pago {op}" + (p.Spp is long spp ? $" (SPP {spp})" : "")
+            + (p.Anulado is DateTime an ? $", anulada el {F(an)}" : p.FechaPago is DateTime fp ? $", pagada el {F(fp)}" : ", por pagar") : null,
+    }.Where(s => s != null));
+    // El estado de cada medicina, como «Aplica a crédito» del portal: color en el borde de la fila.
+    string Aplica(MedicinaCredito x) => x.Negada ? "is-neg" : x.Anulada ? "is-anul" : x.Despachada && !x.EnCredito ? "is-fuera" : "is-aplica";
+    void Motivo(MedicinaCredito x)
+    {
+        <b>@x.Motivo</b>
+        if (x.DeCobertura) {<span class="cf-tag is-cobertura" title="Si el crédito negó por esto, el reembolso tampoco debería cubrirlo sin revisar">de cobertura</span>}
+        if (x.Mensaje != null) {<small>@x.Mensaje</small>}
+    }
+
+    void Fila(CompraCredito c, MedicinaCredito x, int i, bool conPrecio)
+    {
+        var mc = m.Coinciden.Contains($"{c.Clave}#{i}");
+        <tr class="@Aplica(x)@(mc ? " is-coincide" : "")">
+            <td class="cf-med">@{ Medicina(c, x); }</td>
+            <td class="cf-med-dx">@foreach (var d in x.Diagnosticos) {<abbr title="@NombreDx(c, d)">@d</abbr>@(" ")}</td>
+            <td class="n">@(x.Cantidad?.ToString() ?? "")</td>
+            <td class="n">@(conPrecio && x.Valor is decimal v ? D(v) : "")</td>
+            <td class="n">@(x.Cobertura is decimal cb ? $"{cb:0.#} %" : "—")</td>
+            <td class="n">@(x.Saludsa is decimal s && x.EnCredito ? D(s) : "—")</td>
+            <td class="n">@(x.Paciente is decimal p ? D(p) : "")</td>
+        </tr>
+    }
+
+    void Tarjeta(CompraCredito c)
+    {
+        var coincide = m.Coinciden.Contains(c.Clave);
+        var esMisma = clavesMisma.Contains(c.Clave);
+        var conVenta = c.Despachada || c.Estado == CompraCredito.EstadoAnulada;
+        var aprob = c.Aprobacion == CompraCredito.AprobacionTotal ? "total" : c.Aprobacion == CompraCredito.RechazoParcial ? "parcial" : "rechazo";
+        // «VERIS - LA Y» en Veris: sin repetir la cadena.
+        var suc = c.Sucursal != null && c.Sucursal.StartsWith(c.Farmacia, StringComparison.OrdinalIgnoreCase) ? c.Sucursal[c.Farmacia.Length..].TrimStart(' ', '-', '–') : c.Sucursal;
+        var lugar = string.Join(", ", new[] { suc, c.Ciudad }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        var indices = c.Medicinas.Select((x, i) => (x, i)).ToList();
+        var enCredito = indices.Where(t => t.x.Despachada && t.x.EnCredito).ToList();
+        var fuera = indices.Where(t => t.x.Despachada && !t.x.EnCredito).ToList();
+        var negadas = indices.Where(t => t.x.Negada).ToList();
+        var anuladas = indices.Where(t => t.x.Anulada).ToList();
+        var sinVenta = indices.Where(t => t.x.AprobadaSinVenta).ToList();
+        var conMontos = c.Medicinas.Any(x => x.Saludsa != null);
+        var comun = sinVenta.Count == 0 && negadas.Count > 1 && negadas.Select(t => (t.x.Motivo, t.x.Mensaje)).Distinct().Count() == 1 ? negadas[0].x : null;
+        var venta = c.Despachada ? "si" : c.Estado == CompraCredito.EstadoAnulada ? "anulada" : "no";
+        <article class="cf-cred is-venta-@venta@(coincide ? " is-coincide" : "")@(esMisma ? " is-misma" : "")" id="cf-@c.Clave"
+                 data-cf-venta="@(conVenta ? "1" : "0")" data-cf-neg="@(aprob != "total" ? "1" : "0")" data-cf-coincide="@(coincide ? "1" : "0")"
+                 data-cf-farmacia="@c.Farmacia" data-cf-texto="@Buscable(c)">
+            <div class="cf-fecha" aria-hidden="true"><b>@c.Fecha.Day</b><small>@meses[c.Fecha.Month - 1] @c.Fecha.Year</small></div>
+            <div class="cf-cuerpo">
+                <header class="cf-cab">
+                    <div class="cf-tit">
+                        <h4>@c.Farmacia@if (lugar.Length > 0) {<span>, @lugar</span>}</h4>
+                        <p class="cf-ids">
+                            @if (c.IdCobertura is int icob) {<span>Cobertura N° @icob</span>}
+                            @if (c.IdNegativa is int ineg) {<span>Negativa N° @ineg</span>}
+                            <span>@c.Fecha.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture)</span>
+                            @if (c.Intentos > 1) {<span>@c.Intentos intentos iguales</span>}
+                        </p>
+                    </div>
+                    @if (coincide) {<div class="cf-estados"><span class="cf-tag @(esMisma ? "is-misma" : "is-coincide")">@(esMisma ? "Misma factura del sobre" : "Coincide con el sobre")</span></div>}
+                </header>
+
+                @* Las dos preguntas de cada solicitud, primero y con palabras: ¿se vendió? y ¿qué resolvió el crédito? *@
+                <dl class="cf-resultado">
+                    <div class="is-venta-@venta">
+                        <dt>Venta</dt>
+                        @if (c.Despachada)
+                        {
+                            <dd><i class="fa fa-check-circle" aria-hidden="true"></i> Sí, con el crédito N° @c.IdCredito
+                                @if (c.IntentosPrevios > 0) {<small>Antes la farmacia pidió @N(c.IntentosPrevios, "cobertura igual que no usó", "coberturas iguales que no usó") (N° @string.Join(", ", c.CoberturasPrevias.OrderBy(x => x))).</small>}
+                            </dd>
+                        }
+                        else if (c.Estado == CompraCredito.EstadoAnulada) {<dd><i class="fa fa-ban" aria-hidden="true"></i> Anulada por la farmacia (crédito N° @c.IdCredito)</dd>}
+                        else
+                        {
+                            <dd><i class="fa fa-minus-circle" aria-hidden="true"></i> No se vendió
+                                @if (c.VendidaEnClave != null) {<button type="button" class="cf-ir" data-cf-ir="cf-@c.VendidaEnClave">La farmacia lo vendió después con el crédito N° @c.VendidaEnCredito</button>}
+                                else if (c.Estado == CompraCredito.EstadoNegada) {<small>El crédito la negó toda.</small>}
+                                else {<small>La farmacia no la usó: Saludsa no pagó nada.</small>}
+                            </dd>
+                        }
+                    </div>
+                    <div class="is-@aprob">
+                        <dt>Crédito</dt>
+                        <dd>@c.Aprobacion@if (aprob == "parcial") {<small>@N(negadas.Count, "medicina negada", "medicinas negadas") de @c.Medicinas.Count(x => !x.Anulada)</small>}</dd>
+                    </div>
+                </dl>
+
+                <dl class="cf-datos">
+                    @if (conVenta)
+                    {
+                        <div><dt>Factura</dt><dd>@(c.Factura ?? "Sin número")<small>@(c.FacturaNeta ? "Al paciente, solo lo que él pagó" : "A Saludsa, por el total")@(c.FechaFactura is DateTime ff ? $"; emitida el {F(ff)}" : "")</small></dd></div>
+                        @* El cliente que registró la farmacia, solo si no es el paciente (p. ej. el titular que compró por él). No es el
+                           comprador de la factura electrónica: eso no lo guarda el crédito (ver CompraCredito.ClienteFarmacia). *@
+                        if (c.DocumentoClienteFarmacia != null && c.DocumentoClienteFarmacia != c.DocumentoPaciente)
+                        {
+                            <div><dt>Cliente en la farmacia</dt><dd>@(c.ClienteFarmacia ?? "Sin nombre")<small>@Doc(c.DocumentoClienteFarmacia)</small></dd></div>
+                        }
+                    }
+                    @if (c.Plan != null) {<div><dt>Plan</dt><dd>@c.Plan@if (c.Contrato is int ct) {<small>Contrato @ct</small>}</dd></div>}
+                    @if (c.Medico != null || c.Especialidad != null || c.Receta != null)
+                    {
+                        <div><dt>Médico</dt><dd>@(c.Medico ?? "Sin nombre")<small>@string.Join("; ", new[] { c.Especialidad, c.Receta != null ? $"receta N° {c.Receta}" : null }.Where(x => x != null))</small></dd></div>
+                    }
+                    @if (c.Conciliacion != null) {<div><dt>Conciliación</dt><dd class="@(c.ConciliacionConProblema ? "is-mal" : "")">@c.Conciliacion</dd></div>}
+                    @if (c.Pago is { } pg)
+                    {
+                        <div><dt>Pago a la farmacia (Armonix)</dt><dd>Reclamo @pg.Reclamo, alcance @pg.Alcance@if (pg.MontoPagado is decimal mp) {<text>: @U(mp)</text>}<small>@PagoDetalle(pg)</small>
+                            @if (liqUrl != null)
+                            {
+                                <button type="button" class="cf-ir js-verfuente" data-url="@(liqUrl)&reclamo=@pg.Reclamo&alcance=@pg.Alcance" data-nombre="Liquidación farmacia @(pg.Reclamo)-@(pg.Alcance).pdf"
+                                        title="Abre en el visor la liquidación del reclamo con que Saludsa le pagó este crédito a la farmacia"><i class="fa fa-file-pdf-o" aria-hidden="true"></i> Ver la liquidación (PDF)</button>
+                            }
+                        </dd></div>
+                    }
+                    @if (c.Estado == CompraCredito.EstadoAnulada)
+                    {
+                        <div><dt>Anulación</dt><dd>@(c.FechaAnulacion is DateTime fa ? fa.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture) : "Sin fecha")@if (c.MotivoAnulacion != null) {<small>@c.MotivoAnulacion</small>}</dd></div>
+                    }
+                    @if (c.TratamientoContinuo) {<div><dt>Tratamiento</dt><dd>Continuo</dd></div>}
+                </dl>
+
+                @if (c.Diagnosticos.Count > 0)
+                {
+                    <ul class="cf-dx" aria-label="Diagnósticos">
+                        @foreach (var d in c.Diagnosticos) {<li><b>@d.Codigo</b>@if (d.Nombre != null) {<span>@d.Nombre</span>}</li>}
+                    </ul>
+                }
+
+                @if (conVenta)
+                {
+                    <div class="cf-tabla-wrap">
+                        <table class="cf-tabla">
+                            <thead><tr><th scope="col">Medicina</th><th scope="col">Diagnóstico</th><th scope="col" class="n">Cant.</th><th scope="col" class="n">Precio</th>
+                                       <th scope="col" class="n">Cubre</th><th scope="col" class="n">Saludsa</th><th scope="col" class="n">Paciente</th></tr></thead>
+                            <tbody>
+                                @foreach (var (x, i) in enCredito) { Fila(c, x, i, conMontos); }
+                                @if (fuera.Count > 0)
+                                {
+                                    <tr class="cf-sep"><th colspan="7" scope="rowgroup">En la misma factura, fuera del crédito: lo pagó el paciente</th></tr>
+                                    @foreach (var (x, i) in fuera) { Fila(c, x, i, true); }
+                                }
+                                @if (negadas.Count > 0)
+                                {
+                                    <tr class="cf-sep is-neg"><th colspan="7" scope="rowgroup">Negadas por el crédito</th></tr>
+                                    @foreach (var (x, i) in negadas)
+                                    {
+                                        <tr class="is-neg@(m.Coinciden.Contains($"{c.Clave}#{i}") ? " is-coincide" : "")">
+                                            <td class="cf-med">@{ Medicina(c, x); }</td>
+                                            <td colspan="5" class="cf-motivo">@{ Motivo(x); }</td>
+                                            <td class="n">@(x.Valor is decimal v ? D(v) + (x.UnidadValor != null ? " " + x.UnidadValor : "") : "")</td>
+                                        </tr>
+                                    }
+                                }
+                                @if (anuladas.Count > 0)
+                                {
+                                    <tr class="cf-sep is-anul"><th colspan="7" scope="rowgroup">Quitadas por la farmacia antes del despacho (no son negativas)</th></tr>
+                                    @foreach (var (x, _) in anuladas) {<tr class="is-anul"><td class="cf-med" colspan="7">@{ Medicina(c, x); }</td></tr>}
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    @if (c.Cubierto != null || c.Total != null)
+                    {
+                        <div class="cf-totales">
+                            @if (c.Total is decimal t) {<div><span>@(c.FacturaNeta ? "Total de la venta" : "Total de la factura")</span><b>@U(t)</b>@if (c.FacturaNeta) {<small>La factura al paciente es solo lo que él pagó</small>}</div>}
+                            @if (c.Cubierto is decimal cub)
+                            {
+                                <div class="is-saludsa"><span>Pagó Saludsa</span><b>@U(cub)</b><small>@(c.CubiertoConciliado ? "Lo conciliado con la farmacia" : "Calculado: aún sin conciliar")</small></div>
+                            }
+                            @if (c.Copago is decimal pac)
+                            {
+                                <div><span>Pagó el paciente</span><b>@U(pac)</b>@if (c.FacturaNeta && c.FueraDelCredito > 0) {<small>Incluye @U(c.FueraDelCredito) fuera del crédito</small>} else {<small>Copago en la farmacia</small>}</div>
+                            }
+                            @if (c.AbonoDeducible is decimal ab) {<div><span>Abonó a su deducible</span><b>@U(ab)</b></div>}
+                        </div>
+                    }
+                }
+                else
+                {
+                    if (comun != null)
+                    {
+                        <div class="cf-motivo-comun"><span>Motivo de las @negadas.Count medicinas:</span> @{ Motivo(comun); }</div>
+                    }
+                    <div class="cf-tabla-wrap">
+                        <table class="cf-tabla is-sin-venta">
+                            <thead><tr><th scope="col">Medicina</th>@if (comun == null) {<th scope="col">Resultado del crédito</th>}<th scope="col" class="n" title="Lo que informó la farmacia; c/u = por unidad">Valor informado</th></tr></thead>
+                            <tbody>
+                                @foreach (var (x, i) in sinVenta.Concat(negadas))
+                                {
+                                    <tr class="@Aplica(x)@(m.Coinciden.Contains($"{c.Clave}#{i}") ? " is-coincide" : "")">
+                                        <td class="cf-med">@{ Medicina(c, x); }</td>
+                                        @if (comun == null)
+                                        {
+                                            if (x.AprobadaSinVenta) {<td class="cf-aplica"><b>Aplica</b><small>@(x.Cobertura is decimal cb ? $"Cubre el {cb:0.#} %; no se vendió" : "No se vendió")</small></td>}
+                                            else {<td class="cf-motivo">@{ Motivo(x); }</td>}
+                                        }
+                                        <td class="n">@(x.Valor is decimal v ? D(v) + (x.UnidadValor != null ? " " + x.UnidadValor : "") : "—")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+        </article>
+    }
+}
+<div data-cf="chip">
+    <button type="button" class="aud-visa-chip aud-chip-@tono" data-hist-abrir="@id" aria-controls="@id" aria-expanded="false"
+            title="Los créditos de farmacia del paciente (lo que se le despachó y se le negó) y lo que coincide con las facturas de este sobre · clic para verlo">
+        <i class="fa fa-medkit" aria-hidden="true"></i> @chip
+        <i class="fa fa-caret-right aud-visa-flecha" aria-hidden="true"></i>
+    </button>
+</div>
+<div data-cf="panel">
+    @* <div> y no <aside>: el tema de la app (SmartAdmin) les da fondo, ancho y posición a todos los aside. *@
+    <div class="hp hp-visa hp-credito" id="@id" hidden role="dialog" aria-modal="false" aria-labelledby="@(id)-tit"
+         data-cf-total="@total" data-cf-alertas="@m.Alertas.Count" data-cf-tono="@tono" data-cf-chip="@chip">
+        <header class="hp-cab">
+            <span class="hp-cab-ico"><i class="fa fa-medkit" aria-hidden="true"></i></span>
+            <div class="hp-cab-txt">
+                <h3 id="@(id)-tit">Crédito de farmacia</h3>
+                @if (paciente.Paciente != null || paciente.DocumentoPaciente != null)
+                {
+                    <p class="cf-paciente">@(paciente.Paciente ?? "Paciente sin nombre")@if (paciente.DocumentoPaciente is { } dpc) {<span>@Doc(dpc)</span>}</p>
+                }
+                <small>Últimos @m.Meses meses · leído a las @m.Leido.ToString("HH:mm", CultureInfo.InvariantCulture)</small>
+            </div>
+            <button type="button" class="hp-btn-ico" data-cf-reconsultar title="Volver a consultar" aria-label="Volver a consultar el crédito de farmacia"><i class="fa fa-refresh" aria-hidden="true"></i></button>
+            <button type="button" class="hp-btn-ico" data-hist-ancho title="Más ancho / más angosto"><i class="fa fa-arrows-h" aria-hidden="true"></i></button>
+            <button type="button" class="hp-btn-ico" data-hist-cerrar title="Cerrar (Esc)" aria-label="Cerrar el crédito de farmacia"><i class="fa fa-times" aria-hidden="true"></i></button>
+        </header>
+        <div class="hp-cuerpo cf-cuerpo">
+            @if (total == 0)
+            {
+                <p class="hp-vacio">El paciente no usó el crédito de farmacia en los últimos @m.Meses meses: no tiene despachos ni negativas.</p>
+            }
+            else
+            {
+                <div class="hp-kpis">
+                    <div class="hp-kpi"><b>@desp.Count</b><span>@(desp.Count == 1 ? "venta con crédito" : "ventas con crédito")</span><small>@U(pagoSaludsa) pagó Saludsa</small></div>
+                    <div class="hp-kpi"><b>@U(pagoPaciente)</b><span>pagó el paciente</span><small>en la farmacia</small></div>
+                    <div class="hp-kpi @(medsNegadas > 0 ? "is-aviso" : "")"><b>@m.Negativas</b><span>con rechazo</span><small>@N(medsNegadas, "medicina negada", "medicinas negadas")</small></div>
+                    <div class="hp-kpi @(m.MismaFactura ? "is-bad" : m.Alertas.Count > 0 ? "is-acento" : "")"><b>@m.Alertas.Count</b><span>coinciden con el sobre</span>
+                        <small>@(misma.Count > 0 ? $"{U(misma.Sum(c => c.Cubierto ?? 0))} ya pagado por el crédito" : m.Alertas.Count > 0 ? "revisa los avisos" : "nada coincide")</small></div>
+                </div>
+
+                @foreach (var a in m.Alertas)
+                {
+                    var c = porClave.GetValueOrDefault(a.CompraClave);
+                    <div class="hp-senal is-@a.Tono cf-senal" role="note">
+                        <i class="fa @(icono.GetValueOrDefault(a.Manera, "fa-exclamation-triangle"))" aria-hidden="true"></i>
+                        <div>
+                            <b>@a.Manera</b>
+                            <p>@a.Texto</p>
+                            @if (a.Tono == "bad" && c != null && (c.Cubierto != null || c.Total != null))
+                            {
+                                <dl class="cf-cifras">
+                                    @if (c.Total is decimal t) {<div><dt>@(c.FacturaNeta ? "Total de la venta" : "Total de la factura")</dt><dd>@U(t)</dd></div>}
+                                    @if (c.Cubierto is decimal cub) {<div class="is-bad"><dt>Ya pagó Saludsa</dt><dd>@U(cub)</dd></div>}
+                                    @if (c.Copago is decimal pac) {<div><dt>@(c.FacturaNeta ? "Pagó el paciente (lo que dice su factura)" : "Pagó el paciente")</dt><dd>@U(pac)</dd></div>}
+                                    @if (c.FueraDelCredito > 0) {<div><dt>Fuera del crédito</dt><dd>@U(c.FueraDelCredito)</dd></div>}
+                                    @if (c.AbonoDeducible is decimal ab) {<div><dt>Abonó a su deducible</dt><dd>@U(ab)</dd></div>}
+                                </dl>
+                            }
+                            <button type="button" class="cf-ir" data-cf-ir="cf-@a.CompraClave">@(c?.IdCredito is int n ? $"Ver el crédito N° {n}" : c?.IdNegativa is int ng ? $"Ver la negativa N° {ng}" : "Ver en la lista")</button>
+                        </div>
+                    </div>
+                }
+                @if (m.Alertas.Count == 0)
+                {
+                    <div class="hp-senal cf-senal-ok" role="note"><i class="fa fa-check" aria-hidden="true"></i>
+                        <div><b>Nada del crédito coincide con este sobre</b>
+                            <p>Ni la misma factura, ni otra de la misma farmacia a ±@CreditoFarmaciaService.DiasMismaFarmacia días, ni el mismo medicamento despachado o negado entre @CreditoFarmaciaService.DiasAntes días antes y @CreditoFarmaciaService.DiasDespues después de las facturas del sobre.</p></div></div>
+                }
+
+                <div class="hp-barra">
+                    <div class="hp-filtros" role="search" aria-label="Buscar y filtrar el crédito de farmacia">
+                        <label class="hp-buscar"><i class="fa fa-search" aria-hidden="true"></i>
+                            <input type="search" data-cf-buscar placeholder="Medicina, código, diagnóstico, factura o N° de crédito" aria-label="Buscar en el crédito de farmacia" autocomplete="off" />
+                        </label>
+                        <div class="hp-chips" role="group" aria-label="Mostrar solo">
+                            @if (nCoincide > 0) {<button type="button" class="hp-chip cf-chip-coincide" data-cf-filtro="coincide" aria-pressed="false">Coincide con el sobre · @nCoincide</button>}
+                            <button type="button" class="hp-chip" data-cf-filtro="venta" aria-pressed="false">Con venta · @m.Compras.Count(c => c.ConVenta)</button>
+                            <button type="button" class="hp-chip" data-cf-filtro="sinventa" aria-pressed="false">Sin venta · @m.Compras.Count(c => !c.ConVenta)</button>
+                            <button type="button" class="hp-chip" data-cf-filtro="neg" aria-pressed="false">Con rechazo · @m.Negativas</button>
+                        </div>
+                        @if (farmacias.Count > 1)
+                        {
+                            <select class="hp-sel" data-cf-farmacia aria-label="Filtrar por farmacia">
+                                <option value="">Todas las farmacias</option>
+                                @foreach (var f in farmacias) {<option value="@f.Nombre">@f.Nombre (@f.Veces)</option>}
+                            </select>
+                        }
+                        <span class="hp-filtros-n" data-cf-n aria-live="polite"></span>
+                        <button type="button" class="hp-limpiar" data-cf-limpiar hidden>Limpiar</button>
+                    </div>
+                </div>
+
+                <div class="cf-lista">
+                    @foreach (var c in m.Compras) { Tarjeta(c); }
+                </div>
+                <p class="hp-vacio cf-vacio" hidden>Nada del crédito coincide con la búsqueda o los filtros.</p>
+            }
+            <p class="hp-nota cf-nota">
+                Cada tarjeta es una solicitud de la farmacia al crédito (Armonix, buscado por el número de persona del paciente): si terminó en
+                venta y qué aprobó o negó. Las que no se vendieron no le costaron nada a Saludsa; cuando la farmacia vendió lo mismo en los 3
+                días siguientes con otro crédito, la tarjeta lo dice.@(m.SinDespachar > 0 ? $" {N(m.SinDespachar, "solicitud sin medicinas no se lista", "solicitudes sin medicinas no se listan")}." : "")
+                Lo de Saludsa y lo del paciente por medicina sale con la fórmula de cada cadena; «Pagó Saludsa» es lo conciliado con la farmacia
+                cuando ya hay conciliación. Veris, Farmacias 911 y Farmaciamia facturan al paciente solo lo que él paga; las demás facturan a
+                Saludsa el total. En las negadas, «c/u» es el valor de una unidad.
+            </p>
+        </div>
+    </div>
+</div>
