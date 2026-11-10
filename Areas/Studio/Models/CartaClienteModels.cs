@@ -8,6 +8,15 @@ public sealed class CartaClienteVm
     /// <summary>La resolución que se comunica (canónica: «Negado», «Pago parcial») y de dónde sale.</summary>
     public string Resolucion { get; set; } = "";
     public string Fuente { get; set; } = "";
+    /// <summary>La resolución que manda escala el caso: el auditor elige cuál se comunica (<see cref="Opciones"/>), con
+    /// <see cref="Resolucion"/> como la que viene puesta: la de su última carta o, si no hay, la más probable.</summary>
+    public bool Escala { get; set; }
+    /// <summary>La que viene puesta es la que el auditor ya eligió en su última carta de este caso (no la más probable).</summary>
+    public bool ResolucionYaElegida { get; set; }
+    public IReadOnlyList<string> Opciones { get; set; } = Array.Empty<string>();
+    /// <summary>Lo que dice el Bloque para redactor en un caso escalado («Escalar / Pago parcial con negativa del Dutide»): se
+    /// muestra junto al selector, no decide.</summary>
+    public string? PropuestaRedactor { get; set; }
     public List<CartaVersion> Versiones { get; set; } = new();
     /// <summary>El dictamen en pantalla (ticks de su nota): una carta de otro dictamen se avisa.</summary>
     public long DictamenTicks { get; set; }
@@ -45,6 +54,8 @@ public sealed class CartaClienteRequest
 {
     public Guid CaseCode { get; set; }
     public string? Tipo { get; set; }
+    /// <summary>Solo cuando el dictamen escala el caso: la resolución que el auditor decidió comunicar.</summary>
+    public string? Resolucion { get; set; }
     public string? FirmaNombre { get; set; }
     public string? FirmaArea { get; set; }
     public string? Nota { get; set; }

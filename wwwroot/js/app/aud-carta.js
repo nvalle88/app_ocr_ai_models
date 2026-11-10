@@ -1,6 +1,7 @@
 // Carta al cliente (panel #audCarta). Abrir y cerrar lo hace aud-historial.js (data-hist-abrir / data-hist-cerrar); aquí:
-//   · «Redactar carta» manda el tipo, la firma, la nota y, si ya hay una carta, la versión anterior con las respuestas del
-//     auditor a las preguntas (RedactarCarta), y muestra la versión que vuelve;
+//   · «Redactar carta» manda el tipo, la firma, la nota, la resolución si el dictamen escala el caso (la elige el auditor) y,
+//     si ya hay una carta, la versión anterior con las respuestas del auditor a las preguntas (RedactarCarta), y muestra la
+//     versión que vuelve;
 //   · la versión se pinta con lo que se corrigió, lo que pregunta, lo que Nexus revisó y la carta, con cada cita marcada:
 //     verde si está en los documentos del sobre (un clic la abre en Soportes), ámbar si no;
 //   · «Copiar carta» la copia en texto simple y avisa al servidor qué versión se usó (CartaCopiada).
@@ -53,6 +54,11 @@
         if (redactando) return;
         var nombre = (q('#ctFirmaNombre') || {}).value || '';
         if (!nombre.trim()) { vista('datos'); error('Escribe el nombre de quien firma la carta.'); q('#ctFirmaNombre').focus(); return; }
+        // Caso escalado: la resolución la elige el auditor, con la más probable ya puesta (el servidor vuelve a comprobarla).
+        var resolucion = q('#ctResolucion');
+        if (resolucion && !resolucion.value) {
+            vista('datos'); error('Elige la resolución que comunica la carta: el dictamen escala el caso y no la decide.'); resolucion.focus(); return;
+        }
         error('');
         var tipo = (hp.querySelector('input[name=ctTipo]:checked') || {}).value || 'primera';
         var lista = [];
@@ -62,6 +68,7 @@
         });
         var cuerpo = {
             caseCode: hp.getAttribute('data-case'), tipo: tipo,
+            resolucion: resolucion ? resolucion.value : null,
             firmaNombre: nombre.trim(), firmaArea: ((q('#ctFirmaArea') || {}).value || '').trim(),
             nota: ((q('#ctNota') || {}).value || '').trim(),
             respuestas: lista,
@@ -418,6 +425,15 @@
     }
 
     // ── Entradas ─────────────────────────────────────────────────────────────
+    // El ejemplo bajo cada tipo de comunicación sigue a la resolución elegida (caso escalado).
+    function ejemplos() {
+        var r = q('#ctResolucion');
+        if (!r) return;
+        var cual = r.value === 'Pago parcial' ? 'parcial' : r.value.indexOf('Devoluci') === 0 ? 'devolucion' : 'otra';
+        hp.querySelectorAll('[data-ct-ej-' + cual + ']').forEach(function (s) { s.textContent = s.getAttribute('data-ct-ej-' + cual); });
+    }
+    hp.addEventListener('change', function (e) { if (e.target.id === 'ctResolucion') { ejemplos(); error(''); } });
+    ejemplos();
     hp.addEventListener('click', function (e) {
         if (e.target.closest('[data-carta-redactar]')) redactar(mostrada || versiones[versiones.length - 1] || null);
     });

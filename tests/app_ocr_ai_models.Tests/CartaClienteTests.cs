@@ -26,7 +26,7 @@ public class CartaClienteTests
     [InlineData("Pago parcial", false, false)]   // solo el copago o el deducible: lo explica la liquidación
     [InlineData("Aprobado", true, false)]
     [InlineData("Devolución para solicitar documentación", false, true)]   // pide los documentos que faltan
-    [InlineData("Escalar", true, false)]
+    [InlineData("Escalar", true, false)]   // no aplica sola: la resolución la elige el auditor (ResolucionParaRedactar)
     [InlineData(null, true, false)]
     public void La_carta_se_ofrece_para_una_negativa_una_devolucion_o_un_pago_parcial_que_niega_una_parte(string? veredicto, bool niegaUnaParte, bool aplica) =>
         Assert.Equal(aplica, CartaCliente.Aplica(veredicto, niegaUnaParte));
@@ -47,6 +47,54 @@ public class CartaClienteTests
     public void Un_pago_parcial_niega_una_parte_por_el_contrato_o_por_la_pertinencia(bool? exclusion, bool? carencia, bool? incluido, string? nexo,
                                                                                  string? pertinencia, bool niega) =>
         Assert.Equal(niega, CartaCliente.NiegaUnaParte(exclusion, carencia, incluido, nexo, pertinencia));
+
+    // «Escalar» no decide: antes la tarjeta no aparecía (53 de 303 dictámenes desde el 1-oct-2026, NA-3001118). Ahora aparece
+    // y el auditor elige qué se comunica, entre las resoluciones que llevan carta.
+    [Fact]
+    public void En_un_caso_escalado_el_auditor_elige_entre_las_resoluciones_que_llevan_carta()
+    {
+        Assert.True(CartaCliente.Escala("Escalar"));
+        Assert.True(CartaCliente.Escala("escalar"));
+        Assert.False(CartaCliente.Escala("Pago parcial"));
+        Assert.False(CartaCliente.Escala(null));
+        Assert.Equal(new[] { "Pago parcial", "Negado", CartaCliente.Devolucion }, CartaCliente.ResolucionesAlEscalar(niegaUnaParte: true));
+        // Sin nada negado, un pago parcial lo explica la liquidación: no se ofrece.
+        Assert.Equal(new[] { "Negado", CartaCliente.Devolucion }, CartaCliente.ResolucionesAlEscalar(niegaUnaParte: false));
+    }
+
+    // Viene puesta la más probable, medida en los dictámenes escalados (12 de 20 fueron devoluciones), y siempre es una de las
+    // que se ofrecen: lo que nombra el Bloque para redactor acertaba menos y ya no decide.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void En_un_caso_escalado_viene_puesta_la_resolucion_mas_probable_y_es_una_de_las_que_se_ofrecen(bool niega)
+    {
+        Assert.Equal(CartaCliente.Devolucion, CartaCliente.MasProbableAlEscalar(niega));
+        Assert.Contains(CartaCliente.MasProbableAlEscalar(niega), CartaCliente.ResolucionesAlEscalar(niega));
+        Assert.Null(CartaCliente.ResolucionParaRedactar("Escalar", "el dictamen", niega, CartaCliente.MasProbableAlEscalar(niega)).Error);
+    }
+
+    [Fact]
+    public void Al_redactar_un_caso_escalado_manda_la_resolucion_que_eligio_el_auditor_y_se_comprueba()
+    {
+        // Escalado: sin elegir, no se redacta.
+        Assert.NotNull(CartaCliente.ResolucionParaRedactar("Escalar", "el dictamen", true, null).Error);
+        Assert.NotNull(CartaCliente.ResolucionParaRedactar("Escalar", "el dictamen", true, "  ").Error);
+        // Lo elegido tiene que llevar carta.
+        Assert.NotNull(CartaCliente.ResolucionParaRedactar("Escalar", "el dictamen", true, "Aprobado").Error);
+        Assert.NotNull(CartaCliente.ResolucionParaRedactar("Escalar", "el dictamen", true, "Escalar").Error);
+        Assert.Contains("no niega ninguna parte", CartaCliente.ResolucionParaRedactar("Escalar", "el dictamen", false, "Pago parcial").Error);
+        // Elegida y válida: la carta comunica la del auditor, y dice de dónde venía el escalamiento.
+        Assert.Equal(("Pago parcial", "la decisión del auditor (el dictamen escalaba el caso)", (string?)null),
+                     CartaCliente.ResolucionParaRedactar("Escalar", "el dictamen", true, "pago parcial"));
+        Assert.Equal(("Negado", "la decisión del auditor (la revisión de SUP escalaba el caso)", (string?)null),
+                     CartaCliente.ResolucionParaRedactar("Escalar", "la revisión de SUP", false, "Negado"));
+
+        // Sin escalar, lo elegido no cuenta: manda la resolución de siempre, con su regla.
+        Assert.Equal(("Negado", "el dictamen", (string?)null), CartaCliente.ResolucionParaRedactar("Negado", "el dictamen", false, "Pago parcial"));
+        Assert.NotNull(CartaCliente.ResolucionParaRedactar("Pago parcial", "el dictamen", false, "Negado").Error);
+        Assert.NotNull(CartaCliente.ResolucionParaRedactar("Aprobado", "tu revisión", true, "Negado").Error);
+    }
 
     [Fact]
     public void Manda_mi_revision_luego_la_del_supervisor_y_al_final_el_dictamen()
@@ -207,6 +255,13 @@ public class CartaClienteTests
         Assert.DoesNotContain("## Revisión del auditor", m);   // sección vacía: no va
         Assert.Contains("## Antecedentes en Armonix", m);
         Assert.EndsWith("texto", m.TrimEnd());
+        Assert.DoesNotContain("recomendaba escalar", m);
+
+        // El dictamen que lee el modelo dice «Escalar»: se le dice que comunique la decisión del auditor, sin el escalamiento.
+        var escalado = CartaCliente.ArmarMensaje(e with { Resolucion = "Negado", FuenteResolucion = "la decisión del auditor (el dictamen escalaba el caso)", DictamenEscalaba = true });
+        Assert.Contains("Negativa total (Negado) — la resolución sale de la decisión del auditor (el dictamen escalaba el caso)", escalado);
+        Assert.Contains("El dictamen recomendaba escalar el caso y el auditor ya lo resolvió", escalado);
+        Assert.Contains("No menciones el escalamiento", escalado);
     }
 
     [Fact]

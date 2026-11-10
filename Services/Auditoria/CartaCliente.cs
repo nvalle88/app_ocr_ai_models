@@ -93,7 +93,9 @@ public sealed record EntradaCarta(
     string FirmaNombre, string FirmaArea, string? Nota,
     IReadOnlyList<RespuestaAuditor> Respuestas, CartaVersion? Anterior,
     string? Ficha, string? Dictamen, string? Revision, string? Contratos, string? Antecedentes, string? Vinculo,
-    string? Prestadores, string? Liquidaciones, string? Historial, string Documentos);
+    string? Prestadores, string? Liquidaciones, string? Historial, string Documentos,
+    // El dictamen escalaba el caso y la resolución la eligió el auditor: el dictamen que lee el modelo dice «Escalar».
+    bool DictamenEscalaba = false);
 
 /// <summary>Lo que devolvió el modelo, leído.</summary>
 public sealed record RespuestaCarta(List<CorreccionCarta> Correcciones, List<PreguntaCarta> Preguntas, List<string> Avisos, string Carta, bool SinFormato);
@@ -136,6 +138,54 @@ public static class CartaCliente
         "Pago parcial" => niegaUnaParte,
         _ => false
     };
+
+    public const string Devolucion = "Devolución para solicitar documentación";
+
+    /// <summary>
+    /// ¿La resolución que manda escala el caso? «Escalar» es «no resolver» (prompt del auditor: fraude, queja ante el regulador,
+    /// monto alto, excepción, contradicción contrato-anexo, baja confianza): no hay decisión que la carta pueda tomar sola, así
+    /// que la elige el auditor. Antes la tarjeta no aparecía: medido el 10-nov-2026, 53 de 303 dictámenes desde el 1-oct
+    /// (NA-3001118, «Escalar / Pago parcial con negativa del Dutide»), y la revisión del dictamen, que podía cambiarla, se
+    /// había usado 2 veces en total.
+    /// </summary>
+    public static bool Escala(string? veredicto) => CatalogoRevision.Canonico(veredicto) == "Escalar";
+
+    /// <summary>
+    /// Las resoluciones que el auditor puede comunicar en un caso escalado: las que llevan carta. El pago parcial, solo si el
+    /// dictamen niega una parte, por la misma razón que en <see cref="Aplica"/>: si solo aplica porcentaje, deducible o tope, lo
+    /// explica la liquidación y la carta no tendría qué explicar.
+    /// </summary>
+    public static IReadOnlyList<string> ResolucionesAlEscalar(bool niegaUnaParte) =>
+        niegaUnaParte ? new[] { "Pago parcial", "Negado", Devolucion } : new[] { "Negado", Devolucion };
+
+    /// <summary>
+    /// La resolución que viene puesta en un caso escalado: la más probable, que el auditor puede cambiar. Medido el 10-nov-2026
+    /// en los 20 dictámenes «Escalar» cuya comunicación al cliente llevaba carta: 12 fueron devoluciones para pedir documentos,
+    /// 6 negativas y 2 pagos parciales. Lo que nombra el «Bloque para redactor» («Escalar / Pago parcial con negativa…») acierta
+    /// menos que eso (9 de 20; de 5 que decían «Pago parcial», ninguno terminó así), así que no decide: se muestra al lado.
+    /// </summary>
+    public static string MasProbableAlEscalar(bool niegaUnaParte) => Devolucion;
+
+    /// <summary>
+    /// La resolución con que se redacta la carta: la que manda (revisión o dictamen); si esa escala el caso, la que eligió el
+    /// auditor, que tiene que ser una de <see cref="ResolucionesAlEscalar"/>. Con error si no hay carta que redactar.
+    /// </summary>
+    public static (string? Veredicto, string Fuente, string? Error) ResolucionParaRedactar(string? queManda, string fuente, bool niegaUnaParte, string? elegida)
+    {
+        if (Escala(queManda))
+        {
+            var e = CatalogoRevision.Canonico(elegida);
+            if (e == null) return (null, fuente, "Elige la resolución que comunica la carta: el dictamen escala el caso y no la decide.");
+            if (!ResolucionesAlEscalar(niegaUnaParte).Contains(e))
+                return (null, fuente, e == "Pago parcial"
+                    ? "El dictamen no niega ninguna parte: un pago parcial que solo aplica porcentaje, deducible o tope no lleva carta."
+                    : $"«{e}» no lleva carta.");
+            return (e, $"la decisión del auditor ({fuente} escalaba el caso)", null);
+        }
+        if (!Aplica(queManda, niegaUnaParte))
+            return (null, fuente, $"La resolución es «{queManda ?? "sin resolución"}» y el dictamen no niega ninguna parte: no hay carta que redactar.");
+        return (queManda, fuente, null);
+    }
 
     /// <summary>
     /// ¿El dictamen niega una parte? Por el contrato: una exclusión o una carencia que aplica, una cobertura no incluida, o un
@@ -210,6 +260,9 @@ public static class CartaCliente
         sb.AppendLine("## Lo que eligió el auditor");
         sb.AppendLine($"- Tipo de comunicación: {NombreTipo(e.Tipo)}");
         sb.AppendLine($"- Decisión a comunicar: {NombreDecision(e.Resolucion)} — la resolución sale de {e.FuenteResolucion}");
+        if (e.DictamenEscalaba)
+            sb.AppendLine("- El dictamen recomendaba escalar el caso y el auditor ya lo resolvió: comunica su decisión, aunque el dictamen diga " +
+                          "«Escalar». No menciones el escalamiento ni áreas o revisiones internas.");
         sb.AppendLine($"- Número de solicitud de reembolso: {(string.IsNullOrWhiteSpace(e.NumeroSobre) ? "[XX]" : e.NumeroSobre)}");
         sb.AppendLine($"- Firma: {e.FirmaNombre} · {e.FirmaArea}");
         sb.AppendLine($"- Nota del auditor para la carta: {(string.IsNullOrWhiteSpace(e.Nota) ? "(sin nota)" : e.Nota.Trim())}");

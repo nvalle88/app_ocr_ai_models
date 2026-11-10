@@ -6,18 +6,39 @@
     var c = Model.Carta!;
     var parte = ViewData["parte"] as string;
     var ultima = c.Ultima;
-    var parcial = c.Resolucion == "Pago parcial";
+    // El ejemplo bajo cada tipo de comunicación, según la resolución (en un caso escalado lo cambia aud-carta.js al elegirla).
+    var ejPrimera = new Dictionary<string, string>
+    {
+        ["parcial"] = "«Por medio de la presente, le informamos que su solicitud de reembolso… fue cubierta de manera parcial.»",
+        ["devolucion"] = "La carta pide los documentos que faltan: no es una negativa.",
+        ["otra"] = "«Por medio de la presente, lamentamos comunicarle que su solicitud de reembolso… ha sido negada.»",
+    };
+    var ejRevision = new Dictionary<string, string>
+    {
+        ["parcial"] = "«En atención a su solicitud de revisión…»",
+        ["devolucion"] = "La carta responde a la revisión y pide los documentos que faltan.",
+        ["otra"] = "«En atención a su solicitud de revisión, ratificamos la negativa…»",
+    };
+    var ej = c.Resolucion == "Pago parcial" ? "parcial" : c.Resolucion == CartaCliente.Devolucion ? "devolucion" : "otra";
     string Hora(DateTime utc) => app_ocr_ai_models.Services.HoraEcuador.DeUtc(utc).ToString("dd/MM/yyyy HH:mm");
     string? Fecha(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
     var docBase = Url.Action("DownloadCaseDocument", "Nexus", new { area = "", caseCode = Model.CaseCode });
 }
 @if (parte == "tarjeta")
 {
-    <div class="ct-tarjeta">
+    <div class="ct-tarjeta" data-carta-escala="@(c.Escala ? "1" : null)">
         <span class="ct-tarjeta-ico" aria-hidden="true"><i class="fa fa-envelope-o"></i></span>
         <div class="ct-tarjeta-txt">
             <h3>Carta al cliente</h3>
-            <p>Resolución: <b>@c.Resolucion</b>, según @c.Fuente. Nexus prepara la carta con los datos del caso; tú la revisas, la copias y la pegas en Zendesk.</p>
+            @if (c.Escala)
+            {
+                @* «Escalar» no decide: la carta comunica lo que decida el auditor, y solo cuando el caso esté resuelto. *@
+                <p>Resolución: <b>Escalar</b>, según @c.Fuente: no decide el caso. Cuando lo resuelvas, elige qué se comunica y Nexus prepara la carta; tú la revisas, la copias y la pegas en Zendesk.</p>
+            }
+            else
+            {
+                <p>Resolución: <b>@c.Resolucion</b>, según @c.Fuente. Nexus prepara la carta con los datos del caso; tú la revisas, la copias y la pegas en Zendesk.</p>
+            }
             @if (ultima != null)
             {
                 <p class="ct-tarjeta-ultima">
@@ -66,19 +87,41 @@ else
             <section class="ct-seccion" data-carta-vista="datos">
                 <div class="ct-bloque">
                     <h4>Antes de redactar <small>solo lo que Nexus no puede saber</small></h4>
+                    @if (c.Escala)
+                    {
+                        <div class="ct-campo">
+                            <label class="ct-campo-tit" for="ctResolucion">Resolución que se comunica <small>el dictamen escala el caso: decides tú</small></label>
+                            <select id="ctResolucion" class="ct-select">
+                                @foreach (var o in c.Opciones)
+                                {
+                                    <option value="@o" selected="@(o == c.Resolucion)">@o</option>
+                                }
+                            </select>
+                            <small class="ct-campo-nota">@(c.ResolucionYaElegida
+                                ? "Viene puesta la de tu última carta de este caso."
+                                : "Viene puesta la más frecuente en los casos escalados: pedir documentos. Cámbiala si resolviste otra cosa.")</small>
+                            @if (!string.IsNullOrWhiteSpace(c.PropuestaRedactor))
+                            {
+                                <small class="ct-campo-nota">El Bloque para redactor dice: «@c.PropuestaRedactor»</small>
+                            }
+                            @if (!c.Opciones.Contains("Pago parcial"))
+                            {
+                                <small class="ct-campo-nota">No está «Pago parcial»: el dictamen no niega ninguna parte, y un pago parcial que solo aplica porcentaje, deducible o tope lo explica la liquidación.</small>
+                            }
+                        </div>
+                    }
                     <fieldset class="ct-campo">
                         <legend>Tipo de comunicación</legend>
                         <div class="ct-opciones">
                             <label class="ct-op">
                                 <input type="radio" name="ctTipo" value="@CartaCliente.Primera" checked="@(c.Tipo != CartaCliente.Revision)" />
                                 <span><b>Primera comunicación de la decisión</b>
-                                    <small>@(parcial ? "«Por medio de la presente, le informamos que su solicitud de reembolso… fue cubierta de manera parcial.»"
-                                                     : "«Por medio de la presente, lamentamos comunicarle que su solicitud de reembolso… ha sido negada.»")</small></span>
+                                    <small data-ct-ej-parcial="@ejPrimera["parcial"]" data-ct-ej-devolucion="@ejPrimera["devolucion"]" data-ct-ej-otra="@ejPrimera["otra"]">@ejPrimera[ej]</small></span>
                             </label>
                             <label class="ct-op">
                                 <input type="radio" name="ctTipo" value="@CartaCliente.Revision" checked="@(c.Tipo == CartaCliente.Revision)" />
                                 <span><b>Respuesta a una solicitud de revisión del cliente</b>
-                                    <small>@(parcial ? "«En atención a su solicitud de revisión…»" : "«En atención a su solicitud de revisión, ratificamos la negativa…»")</small></span>
+                                    <small data-ct-ej-parcial="@ejRevision["parcial"]" data-ct-ej-devolucion="@ejRevision["devolucion"]" data-ct-ej-otra="@ejRevision["otra"]">@ejRevision[ej]</small></span>
                             </label>
                         </div>
                     </fieldset>

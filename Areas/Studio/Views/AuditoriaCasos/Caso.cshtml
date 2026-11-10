@@ -792,7 +792,8 @@
 
             @if (Model.Carta != null)
             {
-                @* La carta al cliente: para una negativa o un pago parcial que niega una parte (manda la revisión del auditor). *@
+                @* La carta al cliente: para una negativa, una devolución o un pago parcial que niega una parte (manda la revisión del
+                   auditor); si el dictamen escala el caso, el auditor elige qué se comunica. *@
                 @await Html.PartialAsync("_CartaCliente", Model, new Microsoft.AspNetCore.Mvc.ViewFeatures.ViewDataDictionary(ViewData) { ["parte"] = "tarjeta" })
             }
 

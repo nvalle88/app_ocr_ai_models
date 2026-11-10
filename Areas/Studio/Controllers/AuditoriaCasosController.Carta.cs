@@ -70,7 +70,9 @@ public sealed partial class AuditoriaCasosController
         var d = vm.Dictamen;
         if (d == null) return null;
         var (veredicto, fuente) = CartaCliente.ResolucionEfectiva(d.Recomendacion?.Resolucion, vm.Calidad?.De(vm.Yo), vm.Calidad?.DeLaVigente);
-        if (!CartaCliente.Aplica(veredicto, NiegaUnaParte(d))) return null;
+        var niega = NiegaUnaParte(d);
+        var escala = CartaCliente.Escala(veredicto);
+        if (!escala && !CartaCliente.Aplica(veredicto, niega)) return null;
         Agent? agente; bool dePrueba;
         try { (agente, dePrueba) = await AgenteCartaAsync(HttpContext.RequestAborted); }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -100,6 +102,16 @@ public sealed partial class AuditoriaCasosController
             TieneFormatos = CartaCliente.TieneFormatos(agente.OPAIModelPrompt.Select(p => (p.PromptCode, p.PromptCodeNavigation?.IsActive == true))),
             AgenteDePrueba = dePrueba,
         };
+        if (escala)
+        {
+            // La elige el auditor: viene puesta la de su última carta y, si no, la más probable en un caso escalado.
+            c.Escala = true;
+            c.Opciones = CartaCliente.ResolucionesAlEscalar(niega);
+            c.PropuestaRedactor = d.BloqueRedactor?.TipoResolucion;
+            var ya = CatalogoRevision.Canonico(mia?.Resolucion);
+            c.Resolucion = ya != null && c.Opciones.Contains(ya) ? ya : CartaCliente.MasProbableAlEscalar(niega);
+            c.ResolucionYaElegida = ya == c.Resolucion;
+        }
         if (f != null)
         {
             c.Titular = f.TitularNombre;
@@ -151,9 +163,11 @@ public sealed partial class AuditoriaCasosController
             catch (Exception ex) when (ex is not OperationCanceledException)
             { _logger.LogWarning(ex, "No se pudo leer la revisión del dictamen para la carta de {CaseCode}.", caso.CaseCode); }
         }
-        var (veredicto, fuente) = CartaCliente.ResolucionEfectiva(vm.Dictamen.Recomendacion?.Resolucion, cal?.De(yo), cal?.DeLaVigente);
-        if (!CartaCliente.Aplica(veredicto, NiegaUnaParte(vm.Dictamen)))
-            return Json(new { ok = false, error = $"La resolución es «{veredicto ?? "sin resolución"}» y el dictamen no niega ninguna parte: no hay carta que redactar." });
+        var (queManda, deDonde) = CartaCliente.ResolucionEfectiva(vm.Dictamen.Recomendacion?.Resolucion, cal?.De(yo), cal?.DeLaVigente);
+        // Si escala el caso, la resolución la elige el auditor (y se comprueba aquí, no en el navegador).
+        var (veredicto, fuente, noHay) = CartaCliente.ResolucionParaRedactar(queManda, deDonde, NiegaUnaParte(vm.Dictamen), req.Resolucion);
+        if (noHay != null) return Json(new { ok = false, error = noHay });
+        var escalaba = CartaCliente.Escala(queManda);
 
         var (agent, dePrueba) = await AgenteCartaAsync(ct);
         if (agent?.AgentConfig == null) return Json(new { ok = false, error = "La carta al cliente no está configurada en Nexus (agente AGENTE_CARTA_CLIENTE)." });
@@ -187,7 +201,8 @@ public sealed partial class AuditoriaCasosController
             await TextoPrestadoresAsync(caso.CaseCode, ct),
             await TextoLiquidacionesAsync(caso, ct),
             await TextoHistorialAsync(caso, ct),
-            DocumentosParaCopiloto.Armar(hojas, buscar));
+            DocumentosParaCopiloto.Armar(hojas, buscar),
+            escalaba);
 
         var aiRequest = new AiCompletionRequest
         {

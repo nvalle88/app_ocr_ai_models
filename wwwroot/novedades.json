@@ -226,6 +226,33 @@
   },
   "novedades": [
     {
+      "id": "caso-carta-en-casos-escalados-2026-11-10",
+      "fecha": "2026-11-10",
+      "titulo": "Caso: la carta al cliente también cuando el dictamen escala el caso",
+      "resumen": "Cuando el dictamen dice «Escalar», la IA no decidió el caso y la tarjeta «Carta al cliente» no aparecía. Ahora aparece: cuando lo resuelvas, eliges qué se comunica (Devolución, Negado o un Pago parcial que niega una parte) y Nexus redacta con tu decisión. Viene puesta la más frecuente en estos casos, pedir documentos, y al lado ves lo que dice el Bloque para redactor. Las cartas de Negado, Pago parcial y Devolución siguen igual.",
+      "pantalla": "/Studio/AuditoriaCasos/Caso",
+      "ir": null,
+      "irTexto": "Se muestra en el próximo caso escalado que abras.",
+      "requiere": ".ct-tarjeta[data-carta-escala]",
+      "requiereTexto": "Este caso no está escalado: la elección aparece solo cuando el dictamen dice «Escalar».",
+      "pasos": [
+        {
+          "el": ".ct-tarjeta[data-carta-escala]",
+          "titulo": "La carta, también en un caso escalado",
+          "texto": "Nuevo: el dictamen dice «Escalar», así que la IA no decidió. Cuando resuelvas el caso, la carta comunica tu decisión."
+        },
+        {
+          "el": ".ct-tarjeta[data-carta-escala] [data-carta-ir]",
+          "titulo": "Elige qué se comunica",
+          "texto": "Al abrirla, en «Resolución que se comunica» viene puesta la más frecuente en los casos escalados: pedir documentos. Cámbiala a Negado o Pago parcial (este, solo si el dictamen niega una parte) si resolviste otra cosa.",
+          "practica": {
+            "tipo": "click",
+            "pide": "Pulsa «Redactar carta»."
+          }
+        }
+      ]
+    },
+    {
       "id": "caso-sobres-posteriores-y-sobre-por-numero-2026-11-10",
       "fecha": "2026-11-10",
       "titulo": "Caso: también los sobres que llegaron después, y buscar un sobre por su número",
