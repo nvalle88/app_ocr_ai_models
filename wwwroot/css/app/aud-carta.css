@@ -55,11 +55,12 @@
 .ct-campo { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 6px 14px; align-items: start; padding: 8px 0; margin: 0; border: 0; min-width: 0; }
 .ct-campo + .ct-campo { border-top: 1px solid var(--st-line); }
 .ct-campo > legend, .ct-campo-tit { float: left; font-size: 12px; color: var(--st-muted); padding: 7px 0 0; margin: 0; font-weight: 400; border: 0; width: auto; }
-.ct-campo-tit small { display: block; font-size: 11px; }
+.ct-campo-tit small, .ct-campo > legend small { display: block; font-size: 11px; }
 fieldset.ct-campo { display: block; }
-/* Caso escalado: la resolución la elige el auditor; las notas van bajo el selector, en su columna. */
-.ct-campo select { max-width: 420px; }
-.ct-campo-nota { grid-column: 2; font-size: 11.5px; color: var(--st-muted); line-height: 1.4; }
+/* Caso escalado: el auditor marca qué comunica la carta; las notas van bajo las casillas, en su columna. */
+.ct-campo-nota { display: block; margin: 6px 0 0 164px; font-size: 11.5px; color: var(--st-muted); line-height: 1.4; }
+.ct-campo-falta { color: var(--st-err); font-weight: 700; }
+.ct-campo-falta:empty { display: none; }
 fieldset.ct-campo > legend { width: 150px; margin-right: 14px; }
 fieldset.ct-campo > .ct-opciones { margin-left: 164px; }
 .ct-opciones { display: grid; gap: 6px; }
@@ -74,8 +75,8 @@ fieldset.ct-campo > .ct-opciones { margin-left: 164px; }
 .ct-entrada:focus-within { border-color: var(--st-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--st-accent) 18%, transparent); }
 .ct-entrada small { display: block; font-size: 10.5px; color: var(--st-muted); }
 .ct-entrada input { width: 100%; border: 0; outline: 0; padding: 1px 0; font: inherit; font-size: 13px; color: var(--st-ink); background: transparent; }
-.ct-campo textarea, .ct-campo select { width: 100%; border: 1px solid #cfd7e3; border-radius: 8px; padding: 7px 10px; font: inherit; font-size: 13px; color: var(--st-ink); resize: vertical; }
-.ct-campo textarea:focus, .ct-campo select:focus { outline: 0; border-color: var(--st-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--st-accent) 18%, transparent); }
+.ct-campo textarea { width: 100%; border: 1px solid #cfd7e3; border-radius: 8px; padding: 7px 10px; font: inherit; font-size: 13px; color: var(--st-ink); resize: vertical; }
+.ct-campo textarea:focus { outline: 0; border-color: var(--st-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--st-accent) 18%, transparent); }
 
 /* Lo que Nexus toma del caso */
 .ct-toma { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; margin: 0; }
@@ -163,7 +164,7 @@ mark.ct-cita.is-mal { background: color-mix(in srgb, var(--st-warn) 16%, #fff); 
 
 @media (max-width: 900px) {
     .ct-campo { grid-template-columns: minmax(0, 1fr); }
-    .ct-campo-nota { grid-column: 1; }
+    .ct-campo-nota { margin-left: 0; }
     .ct-campo > legend, .ct-campo-tit { float: none; padding: 0; }
     fieldset.ct-campo > .ct-opciones { margin-left: 0; }
     .ct-dos, .ct-toma { grid-template-columns: minmax(0, 1fr); }

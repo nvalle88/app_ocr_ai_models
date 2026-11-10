@@ -229,7 +229,7 @@
       "id": "caso-carta-en-casos-escalados-2026-11-10",
       "fecha": "2026-11-10",
       "titulo": "Caso: la carta al cliente también cuando el dictamen escala el caso",
-      "resumen": "Cuando el dictamen dice «Escalar», la IA no decidió el caso y la tarjeta «Carta al cliente» no aparecía. Ahora aparece: cuando lo resuelvas, eliges qué se comunica (Devolución, Negado o un Pago parcial que niega una parte) y Nexus redacta con tu decisión. Viene puesta la más frecuente en estos casos, pedir documentos, y al lado ves lo que dice el Bloque para redactor. Las cartas de Negado, Pago parcial y Devolución siguen igual.",
+      "resumen": "Cuando el dictamen dice «Escalar», la IA no decidió el caso y la tarjeta «Carta al cliente» no aparecía. Ahora aparece: cuando lo resuelvas, marcas qué comunica la carta y Nexus la redacta con tu decisión. Puedes marcar varias cosas juntas: que se piden documentos, que se niega todo o una parte, y que se pagó una parte. Viene marcado lo más frecuente en estos casos, pedir documentos, y al lado ves lo que dice el Bloque para redactor. Las cartas de Negado, Pago parcial y Devolución siguen igual.",
       "pantalla": "/Studio/AuditoriaCasos/Caso",
       "ir": null,
       "irTexto": "Se muestra en el próximo caso escalado que abras.",
@@ -243,8 +243,8 @@
         },
         {
           "el": ".ct-tarjeta[data-carta-escala] [data-carta-ir]",
-          "titulo": "Elige qué se comunica",
-          "texto": "Al abrirla, en «Resolución que se comunica» viene puesta la más frecuente en los casos escalados: pedir documentos. Cámbiala a Negado o Pago parcial (este, solo si el dictamen niega una parte) si resolviste otra cosa.",
+          "titulo": "Marca qué comunica la carta",
+          "texto": "Al abrirla, en «Qué comunica la carta» viene marcado lo más frecuente en los casos escalados: pedir documentos. Marca todo lo que aplique: «Se niega, todo o una parte» y «Se pagó una parte» pueden ir juntas con los documentos.",
           "practica": {
             "tipo": "click",
             "pide": "Pulsa «Redactar carta»."

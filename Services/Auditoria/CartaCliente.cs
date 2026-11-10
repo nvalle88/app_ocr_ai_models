@@ -30,6 +30,8 @@ public sealed class CartaVersion
     /// <summary>La resolución que comunica («Negado», «Pago parcial») y de dónde salió («tu revisión», «el dictamen»).</summary>
     public string? Resolucion { get; set; }
     public string? FuenteResolucion { get; set; }
+    /// <summary>En un caso escalado, lo que marcó el auditor (Comunica.Codigo: «P,N,D»); null en los demás.</summary>
+    public string? Comunica { get; set; }
     public string? FirmaNombre { get; set; }
     public string? FirmaArea { get; set; }
     public string? Nota { get; set; }
@@ -95,10 +97,61 @@ public sealed record EntradaCarta(
     string? Ficha, string? Dictamen, string? Revision, string? Contratos, string? Antecedentes, string? Vinculo,
     string? Prestadores, string? Liquidaciones, string? Historial, string Documentos,
     // El dictamen escalaba el caso y la resolución la eligió el auditor: el dictamen que lee el modelo dice «Escalar».
-    bool DictamenEscalaba = false);
+    bool DictamenEscalaba = false,
+    // La decisión, cuando combina varias cosas (Comunica.Decision); null = el nombre de la resolución.
+    string? Decision = null);
 
 /// <summary>Lo que devolvió el modelo, leído.</summary>
 public sealed record RespuestaCarta(List<CorreccionCarta> Correcciones, List<PreguntaCarta> Preguntas, List<string> Avisos, string Carta, bool SinFormato);
+
+/// <summary>
+/// Lo que comunica la carta de un caso escalado. Son tres cosas que se pueden dar juntas, como en las macros de Zendesk
+/// (M1 a M4 y las combinadas): se pagó una parte, se niega (todo o una parte) y se piden documentos. Medido el 10-nov-2026 en
+/// 143 comunicaciones de casos de Nexus: 16 (11 %) mezclan decisiones y 39 (27 %) llevan dos o más motivos.
+/// </summary>
+public readonly record struct Comunica(bool Paga, bool Niega, bool Documentos)
+{
+    /// <summary>Solo pagar no lleva carta: lo comunica la liquidación.</summary>
+    public bool LlevaCarta => Niega || Documentos;
+
+    /// <summary>Como viaja y se guarda: «P», «N», «D» separadas por comas.</summary>
+    public string Codigo => string.Join(",", new[] { Paga ? "P" : null, Niega ? "N" : null, Documentos ? "D" : null }.Where(x => x != null));
+
+    /// <summary>La resolución de siempre que le corresponde: si faltan documentos manda la devolución; si no, pagar una parte
+    /// y negar otra es un pago parcial; negar sin pagar, una negativa.</summary>
+    public string Resolucion => Documentos ? CartaCliente.Devolucion : Paga ? "Pago parcial" : "Negado";
+
+    /// <summary>La frase de la decisión para el modelo cuando se combinan varias cosas, con el arranque de la macro que le
+    /// corresponde (M2, MC1). Null si es una sola: basta el nombre de la resolución.</summary>
+    public string? Decision => (Paga, Niega, Documentos) switch
+    {
+        (true, false, true) => "Devolución parcial: una parte se liquidó y el resto queda pendiente porque faltan documentos. Decisión: «…fue liquidada " +
+                               "parcialmente. Adjuntamos el soporte de liquidación correspondiente.» y, enseguida, que las facturas restantes no pudieron " +
+                               "liquidarse porque la documentación está incompleta. No es una negativa",
+        (false, true, true) => "Negativa de una parte y documentos pendientes para el resto. Decisión: «…no pudo ser liquidada.» Después, un párrafo " +
+                               "con lo que no tiene cobertura y su sustento, y al final los documentos que faltan para el resto",
+        (true, true, true)  => "Liquidación parcial, con una parte negada y documentos pendientes para el resto. Decisión: «…fue liquidada parcialmente. " +
+                               "Adjuntamos el soporte de liquidación correspondiente.» Después, un párrafo con lo que no tiene cobertura y su sustento, y " +
+                               "al final los documentos que faltan para el resto",
+        _ => null
+    };
+
+    /// <summary>Lee el código («P,N,D») o, de una versión guardada antes, el nombre de la resolución. Null si no dice nada.</summary>
+    public static Comunica? Leer(string? texto)
+    {
+        if (string.IsNullOrWhiteSpace(texto)) return null;
+        var partes = texto.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (partes.Length > 0 && partes.All(x => x is "P" or "N" or "D"))
+            return new Comunica(partes.Contains("P"), partes.Contains("N"), partes.Contains("D"));
+        return CatalogoRevision.Canonico(texto) switch
+        {
+            "Negado" => new Comunica(false, true, false),
+            "Pago parcial" => new Comunica(true, true, false),
+            CartaCliente.Devolucion => new Comunica(false, false, true),
+            _ => null
+        };
+    }
+}
 
 public static class CartaCliente
 {
@@ -151,40 +204,35 @@ public static class CartaCliente
     public static bool Escala(string? veredicto) => CatalogoRevision.Canonico(veredicto) == "Escalar";
 
     /// <summary>
-    /// Las resoluciones que el auditor puede comunicar en un caso escalado: las que llevan carta. El pago parcial, solo si el
-    /// dictamen niega una parte, por la misma razón que en <see cref="Aplica"/>: si solo aplica porcentaje, deducible o tope, lo
-    /// explica la liquidación y la carta no tendría qué explicar.
-    /// </summary>
-    public static IReadOnlyList<string> ResolucionesAlEscalar(bool niegaUnaParte) =>
-        niegaUnaParte ? new[] { "Pago parcial", "Negado", Devolucion } : new[] { "Negado", Devolucion };
-
-    /// <summary>
-    /// La resolución que viene puesta en un caso escalado: la más probable, que el auditor puede cambiar. Medido el 10-nov-2026
-    /// en los 20 dictámenes «Escalar» cuya comunicación al cliente llevaba carta: 12 fueron devoluciones para pedir documentos,
-    /// 6 negativas y 2 pagos parciales. Lo que nombra el «Bloque para redactor» («Escalar / Pago parcial con negativa…») acierta
+    /// La comunicación más probable de un caso escalado, que el auditor puede cambiar. Medido el 10-nov-2026 en los 20
+    /// dictámenes «Escalar» cuya comunicación al cliente llevaba carta: 12 fueron devoluciones para pedir documentos, 6
+    /// negativas y 2 pagos parciales. Lo que nombra el «Bloque para redactor» («Escalar / Pago parcial con negativa…») acierta
     /// menos que eso (9 de 20; de 5 que decían «Pago parcial», ninguno terminó así), así que no decide: se muestra al lado.
     /// </summary>
-    public static string MasProbableAlEscalar(bool niegaUnaParte) => Devolucion;
+    public static Comunica MasProbableAlEscalar() => new(Paga: false, Niega: false, Documentos: true);
 
     /// <summary>
-    /// La resolución con que se redacta la carta: la que manda (revisión o dictamen); si esa escala el caso, la que eligió el
-    /// auditor, que tiene que ser una de <see cref="ResolucionesAlEscalar"/>. Con error si no hay carta que redactar.
+    /// La resolución con que se redacta la carta: la que manda (revisión o dictamen); si esa escala el caso, lo que marcó el
+    /// auditor (<see cref="Comunica"/>), que tiene que llevar carta. Con error si no hay carta que redactar. <c>Decision</c> es
+    /// la frase para el modelo cuando la comunicación combina varias cosas; null si basta el nombre de la resolución.
     /// </summary>
-    public static (string? Veredicto, string Fuente, string? Error) ResolucionParaRedactar(string? queManda, string fuente, bool niegaUnaParte, string? elegida)
+    public static (string? Veredicto, string Fuente, string? Error, string? Decision) ResolucionParaRedactar(
+        string? queManda, string fuente, bool niegaUnaParte, string? elegida, string? nota = null)
     {
         if (Escala(queManda))
         {
-            var e = CatalogoRevision.Canonico(elegida);
-            if (e == null) return (null, fuente, "Elige la resolución que comunica la carta: el dictamen escala el caso y no la decide.");
-            if (!ResolucionesAlEscalar(niegaUnaParte).Contains(e))
-                return (null, fuente, e == "Pago parcial"
-                    ? "El dictamen no niega ninguna parte: un pago parcial que solo aplica porcentaje, deducible o tope no lleva carta."
-                    : $"«{e}» no lleva carta.");
-            return (e, $"la decisión del auditor ({fuente} escalaba el caso)", null);
+            if (Comunica.Leer(elegida) is not { } c)
+                return (null, fuente, "Marca qué comunica la carta: el dictamen escala el caso y no lo decide.", null);
+            if (!c.LlevaCarta)
+                return (null, fuente, "Si solo se pagó, no hay carta que redactar: lo comunica la liquidación. Marca también lo que se niega o los documentos que faltan.", null);
+            // Negar algo que el dictamen no niega: la carta no tendría de dónde sacar el motivo. Lo pone el auditor en su nota.
+            if (c.Niega && !niegaUnaParte && string.IsNullOrWhiteSpace(nota))
+                return (null, fuente, "El dictamen no niega nada: escribe en «Nota para la carta» qué se niega y por qué.", null);
+            return (c.Resolucion, $"la decisión del auditor ({fuente} escalaba el caso)", null, c.Decision);
         }
         if (!Aplica(queManda, niegaUnaParte))
-            return (null, fuente, $"La resolución es «{queManda ?? "sin resolución"}» y el dictamen no niega ninguna parte: no hay carta que redactar.");
-        return (queManda, fuente, null);
+            return (null, fuente, $"La resolución es «{queManda ?? "sin resolución"}» y el dictamen no niega ninguna parte: no hay carta que redactar.", null);
+        return (queManda, fuente, null, null);
     }
 
     /// <summary>
@@ -259,7 +307,7 @@ public static class CartaCliente
         var sb = new StringBuilder();
         sb.AppendLine("## Lo que eligió el auditor");
         sb.AppendLine($"- Tipo de comunicación: {NombreTipo(e.Tipo)}");
-        sb.AppendLine($"- Decisión a comunicar: {NombreDecision(e.Resolucion)} — la resolución sale de {e.FuenteResolucion}");
+        sb.AppendLine($"- Decisión a comunicar: {e.Decision ?? NombreDecision(e.Resolucion)} — la resolución sale de {e.FuenteResolucion}");
         if (e.DictamenEscalaba)
             sb.AppendLine("- El dictamen recomendaba escalar el caso y el auditor ya lo resolvió: comunica su decisión, aunque el dictamen diga " +
                           "«Escalar». No menciones el escalamiento ni áreas o revisiones internas.");

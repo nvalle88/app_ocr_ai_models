@@ -104,13 +104,14 @@ public sealed partial class AuditoriaCasosController
         };
         if (escala)
         {
-            // La elige el auditor: viene puesta la de su última carta y, si no, la más probable en un caso escalado.
+            // Lo marca el auditor: viene lo de su última carta y, si no, lo más probable en un caso escalado.
             c.Escala = true;
-            c.Opciones = CartaCliente.ResolucionesAlEscalar(niega);
+            c.DictamenNiega = niega;
             c.PropuestaRedactor = d.BloqueRedactor?.TipoResolucion;
-            var ya = CatalogoRevision.Canonico(mia?.Resolucion);
-            c.Resolucion = ya != null && c.Opciones.Contains(ya) ? ya : CartaCliente.MasProbableAlEscalar(niega);
-            c.ResolucionYaElegida = ya == c.Resolucion;
+            var ya = Comunica.Leer(mia?.Comunica ?? mia?.Resolucion);
+            c.Comunica = ya is { LlevaCarta: true } ? ya.Value : CartaCliente.MasProbableAlEscalar();
+            c.ResolucionYaElegida = ya is { LlevaCarta: true };
+            c.Resolucion = c.Comunica.Resolucion;
         }
         if (f != null)
         {
@@ -165,7 +166,7 @@ public sealed partial class AuditoriaCasosController
         }
         var (queManda, deDonde) = CartaCliente.ResolucionEfectiva(vm.Dictamen.Recomendacion?.Resolucion, cal?.De(yo), cal?.DeLaVigente);
         // Si escala el caso, la resolución la elige el auditor (y se comprueba aquí, no en el navegador).
-        var (veredicto, fuente, noHay) = CartaCliente.ResolucionParaRedactar(queManda, deDonde, NiegaUnaParte(vm.Dictamen), req.Resolucion);
+        var (veredicto, fuente, noHay, decision) = CartaCliente.ResolucionParaRedactar(queManda, deDonde, NiegaUnaParte(vm.Dictamen), req.Comunica, req.Nota);
         if (noHay != null) return Json(new { ok = false, error = noHay });
         var escalaba = CartaCliente.Escala(queManda);
 
@@ -202,7 +203,7 @@ public sealed partial class AuditoriaCasosController
             await TextoLiquidacionesAsync(caso, ct),
             await TextoHistorialAsync(caso, ct),
             DocumentosParaCopiloto.Armar(hojas, buscar),
-            escalaba);
+            escalaba, decision);
 
         var aiRequest = new AiCompletionRequest
         {
@@ -253,6 +254,7 @@ public sealed partial class AuditoriaCasosController
             Tipo = tipo,
             Resolucion = veredicto,
             FuenteResolucion = fuente,
+            Comunica = escalaba ? Comunica.Leer(req.Comunica)?.Codigo : null,
             FirmaNombre = firma,
             FirmaArea = area,
             Nota = nota,
