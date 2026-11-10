@@ -66,7 +66,7 @@
             badge.className = 'hp-tab-badge aud-visa-badge';
             if (hp.getAttribute('data-docprev-mismo') === '0') badge.style.background = 'var(--rc-circulo)';
             badge.textContent = String(total);
-            badge.setAttribute('aria-label', total + (total === 1 ? ' sobre anterior' : ' sobres anteriores'));
+            badge.setAttribute('aria-label', total + (total === 1 ? ' sobre' : ' sobres') + ' del paciente, antes y después de este');
             b.appendChild(badge);
         }
         tabs.appendChild(b);
@@ -604,10 +604,10 @@
             // No llegó el cajón: o no hay sobres, o no se pudieron leer (el chip lo dice, con «Reintentar»).
             var fallo = lugar && lugar.querySelector('.aud-hist-reintentar');
             nota(boton, fallo ? ' No se pudieron leer los sobres anteriores: usa «Reintentar» en su chip y vuelve a buscar.'
-                              : ' El paciente no tiene sobres anteriores en los últimos 12 meses.');
+                              : ' El paciente no tiene otros sobres: ni en los 12 meses antes de este ni después.');
             return;
         }
-        if (hp.getAttribute('data-docprev-total') === '0') { nota(boton, ' El paciente no tiene sobres anteriores en los últimos 12 meses.'); return; }
+        if (hp.getAttribute('data-docprev-total') === '0') { nota(boton, ' El paciente no tiene otros sobres: ni en los 12 meses antes de este ni después.'); return; }
         var abrir = function () { if (hp.hidden) { var abre = document.querySelector('[data-hist-abrir="' + ID + '"]'); if (abre) abre.click(); } };
         // Lo de adentro del cajón llega al abrirlo: se espera a que esté (o se dice que no se pudo traer).
         var listo = cuerpo(hp);

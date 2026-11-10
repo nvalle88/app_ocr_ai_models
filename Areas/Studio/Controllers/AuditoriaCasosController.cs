@@ -2049,6 +2049,11 @@ public sealed partial class AuditoriaCasosController : Controller
         var ctxHistorial = await TextoHistorialAsync(caso, ct);
         if (ctxHistorial != null) sb.AppendLine(ctxHistorial).AppendLine();
 
+        // El crédito de farmacia: lo que ya pagó o negó la farmacia por crédito, y lo que coincide con las facturas de este sobre.
+        await Paso(0, "Revisando el crédito de farmacia del paciente");
+        var ctxCredito = await TextoCreditoFarmaciaAsync(caso, ct);
+        if (ctxCredito != null) sb.AppendLine(ctxCredito).AppendLine();
+
         sb.AppendLine("## Documentos del caso (OCR)");
         if (caso.DataFile.Count == 0)
             sb.AppendLine("(el caso no tiene documentos adjuntos)");
@@ -2332,10 +2337,16 @@ public sealed partial class AuditoriaCasosController : Controller
             if (ctxL != null) sb.AppendLine(ctxL).AppendLine();
             var ctxH = await TextoHistorialAsync(caso, HttpContext.RequestAborted);
             if (ctxH != null) sb.AppendLine(ctxH).AppendLine();
+            var ctxCf = await TextoCreditoFarmaciaAsync(caso, HttpContext.RequestAborted);
+            if (ctxCf != null) sb.AppendLine(ctxCf).AppendLine();
             var ctxD = await TextoDeclaracionAsync(caso, HttpContext.RequestAborted);
             if (ctxD != null) sb.AppendLine(ctxD).AppendLine();
             var ctxDocPrev = await TextoDocumentosPreviosAsync(caso, HttpContext.RequestAborted);
             if (ctxDocPrev != null) sb.AppendLine(ctxDocPrev).AppendLine();
+            // El sobre que el auditor nombra (en esta pregunta o la anterior): el chat no lee sus documentos, le dice cómo agregarlos al caso.
+            var nombra = req.Pregunta + " " + req.Historial?.LastOrDefault(h => !string.Equals(h.Rol, "asistente", StringComparison.OrdinalIgnoreCase))?.Texto;
+            var ctxSobres = InstruccionSobresNombrados(caso, nombra);
+            if (ctxSobres != null) sb.AppendLine(ctxSobres).AppendLine();
         }
 
         var dictamen = caso.Notes.Where(n => n.Title == NoteAuditoriaCasos)

@@ -27,7 +27,47 @@ public sealed partial class AuditoriaCasosController
         }
     }
 
-    /// <summary>Los sobres anteriores del paciente del caso con soportes. Null si no hay paciente o el broker no responde.</summary>
+    /// <summary>
+    /// Los sobres que nombra un texto (lo que se busca en el cajón o la pregunta del chat) y que no están en la lista —más viejos que la
+    /// ventana—: se traen del broker si son del paciente (cualquiera de sus fichas) y se ponen primero. Devuelve los que no se hallaron.
+    /// </summary>
+    private async Task<List<string>> AgregarSobresNombradosAsync(ProcessCase caso, DocumentosPrevios d, IEnumerable<string> textos, CancellationToken ct)
+    {
+        var noEstan = new List<string>();
+        if (_documentosPrevios == null || LeerFicha(caso) is not { PacienteNumero: int persona, PacientePorIdentificar: not true }) return noEstan;
+        var propio = (OcrPromptHelper.ExtractStringFromCaseContext(caso.Notes, "numeroSobre") ?? "").Trim();
+        var faltan = DocumentosPreviosService.NumerosDeSobreEn(textos)
+            .Where(n => !n.Equals(propio, StringComparison.OrdinalIgnoreCase) && !d.Sobres.Any(s => s.NumeroSobre.Equals(n, StringComparison.OrdinalIgnoreCase)))
+            .Take(3).ToList();
+        if (faltan.Count == 0) return noEstan;
+        var fichas = await FichasDelPacienteAsync(persona, ct);
+        foreach (var n in faltan)
+            if (await _documentosPrevios.SobreDelPacienteAsync(fichas, n, d.Referencia, ct) is { } s) d.Sobres.Insert(0, s);
+            else noEstan.Add(n);
+        return noEstan;
+    }
+
+    /// <summary>
+    /// Para «Pregúntale al caso»: los sobres que nombra el auditor (en su pregunta o la anterior), sin el de este caso, y la instrucción
+    /// de cómo traerlos al caso. No lee nada: ni el broker ni M-Files.
+    /// </summary>
+    private static string? InstruccionSobresNombrados(ProcessCase caso, string? texto)
+    {
+        if (string.IsNullOrWhiteSpace(texto)) return null;
+        var propio = (OcrPromptHelper.ExtractStringFromCaseContext(caso.Notes, "numeroSobre") ?? "").Trim();
+        return DocumentosPreviosService.InstruccionSobresNombrados(DocumentosPreviosService.NumerosDeSobreEn(new[] { texto })
+            .Where(n => !n.Equals(propio, StringComparison.OrdinalIgnoreCase)).Take(3).ToList());
+    }
+
+    /// <summary>El visor de documentos de un sobre del paciente en Armonix web, con «{sobre}» para que la vista ponga el número.</summary>
+    private string? ArmonixSobreDelPaciente(ProcessCase caso)
+    {
+        var armonixWeb = (HttpContext.RequestServices.GetRequiredService<IConfiguration>()["Saludsa:BaseUrls:ArmonixWeb"] ?? "").TrimEnd('/');
+        return armonixWeb.Length > 0 && LeerFicha(caso) is { PacienteNumero: int persona, PacientePorIdentificar: not true }
+            ? app_ocr_ai_models.Services.EnlacesSistemas.ArmonixSobre(armonixWeb, "{sobre}", persona) : null;
+    }
+
+    /// <summary>Los otros sobres del paciente del caso (12 meses antes y los posteriores). Null si no hay paciente o el broker no responde.</summary>
     private async Task<DocumentosPrevios?> LeerDocumentosPreviosAsync(ProcessCase caso, CancellationToken ct, bool forzar = false)
     {
         if (_documentosPrevios == null || LeerFicha(caso) is not { PacienteNumero: int persona, PacientePorIdentificar: not true }) return null;
@@ -83,6 +123,7 @@ public sealed partial class AuditoriaCasosController
         if (d == null) return LeerFicha(caso)?.PacienteNumero is int ? StatusCode(503) : NoContent();
         ViewData["caseCode"] = caseCode;
         ViewData["parte"] = "cuerpo";
+        ViewData["armonixSobre"] = ArmonixSobreDelPaciente(caso);
         ViewData["tipos"] = await _documentosPrevios.TiposYaLeidosAsync(d, cts.Token);
         var busquedas = DocumentosPreviosService.LeerGuardadas(caso.Notes.FirstOrDefault(n => n.Title == DocumentosPreviosService.NotaBusquedas)?.Detail);
         ViewData["busquedas"] = busquedas;
@@ -314,6 +355,8 @@ public sealed partial class AuditoriaCasosController
         {
             var d = await LeerDocumentosPreviosAsync(caso, cts.Token);
             if (d == null) return StatusCode(503);
+            // Un sobre buscado por su número que no está en la lista (más viejo que la ventana): se trae si es del paciente.
+            var noEstan = await AgregarSobresNombradosAsync(caso, d, pedidos, cts.Token);
             if (d.Sobres.Count == 0) return NoContent();
             // También lo de Zendesk: las notas y respuestas de cada sobre y los documentos que llegaron después del envío.
             var reloj = System.Diagnostics.Stopwatch.StartNew();
@@ -330,8 +373,10 @@ public sealed partial class AuditoriaCasosController
             await _documentosPrevios.PonerNombresAsync(d, cts.Token, b.Pedidos.SelectMany(x => x.Hallazgos).Select(h => h.Sobre.NumeroSobre));
             _logger.LogInformation("Buscar en sobres anteriores de {CaseCode}: Zendesk {Zendesk} ms · {Leidos} documentos en {Lectura} ms · nombres {Nombres} ms.",
                 req.CaseCode, msZendesk, lectura.Revisados, msLectura, reloj.ElapsedMilliseconds - antesNombres);
+            DocumentosPreviosService.MarcarSobresNombrados(b, d, noEstan);
             ViewData["guardada"] = await GuardarBusquedaAsync(req.CaseCode, b);
             ViewData["caseCode"] = req.CaseCode;
+            ViewData["armonixSobre"] = ArmonixSobreDelPaciente(caso);
             ViewData["tickets"] = await _vinculo.TicketsDeSobresAsync(b.Pedidos.SelectMany(x => x.Hallazgos).Select(h => h.Sobre.NumeroSobre)
                 .Concat(b.Pedidos.SelectMany(x => x.Notas).Select(n => n.Sobre)).Distinct().ToList(), cts.Token);
             ViewData["yaEnElCaso"] = await NombresDocumentosDelCasoAsync(req.CaseCode, cts.Token);

@@ -64,8 +64,14 @@ public sealed class SobrePrevio
     public string Grupo { get; set; } = "otro";
     public bool MismoDx => Grupo == "mismo";
     public string? Estado { get; set; }
-    /// <summary>Días entre este sobre y el del caso.</summary>
+    /// <summary>Días entre este sobre y el del caso (antes o después).</summary>
     public int Dias { get; set; }
+    /// <summary>
+    /// Llegó DESPUÉS del sobre del caso: un caso que se audita tarde (o que se devolvió) puede tener lo que falta en un sobre que el
+    /// paciente envió luego. Liquidaciones ya los muestra (12 meses desde hoy); sin esto, el dictamen mandaba a buscar aquí un
+    /// sobre que este cajón no traía (NA-2887273, 10-nov-2026: NA-2995665 y NA-3033834).
+    /// </summary>
+    public bool Posterior { get; set; }
     public bool Vigente => Dias <= DocumentosPreviosService.DiasVigencia;
 }
 
@@ -138,6 +144,21 @@ public sealed class PedidoPrevio
     public List<HallazgoPrevio> Hallazgos { get; init; } = new();
     /// <summary>Lo que dicen de él las notas y respuestas de Zendesk de los sobres anteriores («se devuelve por falta de…»).</summary>
     public List<NotaHallazgo> Notas { get; init; } = new();
+    /// <summary>
+    /// El sobre del paciente que este pedido nombra por su número. Con él, «no se halló» se dice bien: es su sobre pero M-Files no
+    /// devolvió sus documentos (NA-2347252, 10-nov-2026), no «no está en sus reembolsos».
+    /// </summary>
+    public SobreNombrado? Sobre { get; set; }
+    /// <summary>Nombra con «NA-» un sobre que no es del paciente (o no existe).</summary>
+    public bool SobreAjeno { get; set; }
+}
+
+/// <summary>El sobre que nombra un pedido: su número, cuándo llegó y si fue después del sobre del caso.</summary>
+public sealed class SobreNombrado
+{
+    public string Numero { get; set; } = "";
+    public DateTime Enviado { get; set; }
+    public bool Posterior { get; set; }
 }
 
 /// <summary>Un documento que llegó por Zendesk DESPUÉS del envío del sobre: lo mandó el cliente cuando se lo pidieron, o lo
@@ -183,6 +204,8 @@ public sealed class HallazgoGuardado
     public DateTime Enviado { get; set; }
     public string Grupo { get; set; } = "otro";
     public int Dias { get; set; }
+    /// <summary>El sobre llegó después del del caso (las guardadas antes de esto no lo traen: false).</summary>
+    public bool Posterior { get; set; }
     public int Posicion { get; set; }
     public string Extension { get; set; } = "";
     public string? Nombre { get; set; }
@@ -198,6 +221,8 @@ public sealed class PedidoGuardado
     public string Texto { get; set; } = "";
     public List<HallazgoGuardado> Hallazgos { get; set; } = new();
     public List<NotaHallazgo> Notas { get; set; } = new();
+    public SobreNombrado? Sobre { get; set; }
+    public bool SobreAjeno { get; set; }
 }
 
 /// <summary>Una búsqueda guardada en el caso (nota «BusquedasSoportesPrevios»): no se pierde aunque el auditor la limpie.</summary>
@@ -258,7 +283,7 @@ public sealed class DocumentosPreviosService
 
     /// <summary>
     /// Los sobres del paciente, con todos sus documentos, en los <see cref="MesesBusqueda"/> meses antes de este sobre (o de hoy, si el broker no
-    /// lo tiene), de todas sus fichas (<paramref name="personas"/>: la del caso y las de su misma cédula). <paramref name="historial"/>:
+    /// lo tiene) y los que llegaron después, hasta hoy (<see cref="SobrePrevio.Posterior"/>), de todas sus fichas (<paramref name="personas"/>: la del caso y las de su misma cédula). <paramref name="historial"/>:
     /// su historial de Armonix, para el diagnóstico y el estado de cada sobre y los diagnósticos de este. Null si el broker no responde.
     /// </summary>
     public async Task<DocumentosPrevios?> DelPacienteAsync(IReadOnlyCollection<int> personas, string? numeroSobre, HistorialPaciente? historial,
@@ -268,7 +293,7 @@ public sealed class DocumentosPreviosService
         var ps = personas.Where(p => p > 0).Distinct().OrderBy(p => p).Take(10).ToList();
         if (string.IsNullOrWhiteSpace(cs) || ps.Count == 0) return null;
         var sobre = (numeroSobre ?? "").Trim().ToUpperInvariant();
-        var clave = $"docprev:v4:{string.Join(",", ps)}|{sobre}";
+        var clave = $"docprev:v5:{string.Join(",", ps)}|{sobre}";
         try
         {
             DocumentosPrevios? leido = null;
@@ -315,7 +340,7 @@ public sealed class DocumentosPreviosService
                FROM dbo.Sobre WITH (NOLOCK)
                WHERE NumeroPersonaBeneficiario IN ({string.Join(",", nombres)}) AND NumeroSobre <> @s
                  AND ISNULL(Estado, '') NOT IN ('Prerecibido', 'Reversado_Armonix', 'Reversado_Mfiles', 'Error_ReversandoMFiles')
-                 AND FechaCreacion < @ref AND FechaCreacion >= DATEADD(month, -@meses, @ref)
+                 AND FechaCreacion >= DATEADD(month, -@meses, @ref)
                ORDER BY FechaCreacion DESC", cn) { CommandTimeout = 30 };
         for (var i = 0; i < personas.Count; i++) cmd.Parameters.Add(new SqlParameter(nombres[i], System.Data.SqlDbType.Int) { Value = personas[i] });
         cmd.Parameters.Add(new SqlParameter("@s", System.Data.SqlDbType.NVarChar, 50) { Value = sobre });
@@ -335,6 +360,59 @@ public sealed class DocumentosPreviosService
             if (!res.Sobres.Any(x => x.NumeroSobre == s.NumeroSobre)) res.Sobres.Add(s);
         }
         return res;
+    }
+
+    /// <summary>
+    /// Los números de sobre que nombra una búsqueda («NA-2995665», «na 2995665» o solo «2995665»), como los guarda el broker
+    /// («NA-2995665»). El broker solo tiene «NA-» + 7 cifras (787.700 sobres desde 2025, medido el 10-nov-2026): cualquier otra
+    /// palabra delante no es prefijo («busca en el 2995665» no es «EL-2995665»). Una cédula (10 cifras), una factura o el contrato
+    /// pegado a un guion en el nombre de un archivo («…-IND-4330699-23.jpg») no entran. <paramref name="soloConPrefijo"/>: solo los
+    /// escritos con «NA», que son sin duda un sobre (un número suelto de 7 cifras puede ser un contrato).
+    /// </summary>
+    public static List<string> NumerosDeSobreEn(IEnumerable<string> pedidos, bool soloConPrefijo = false)
+    {
+        var res = new List<string>();
+        foreach (var pedido in pedidos)
+            foreach (Match m in RxNumeroSobre.Matches((pedido ?? "").ToUpperInvariant()))
+            {
+                if (soloConPrefijo && !m.Groups[1].Success) continue;
+                var n = "NA-" + m.Groups[2].Value.TrimStart('0');
+                if (!res.Contains(n)) res.Add(n);
+            }
+        return res;
+    }
+
+    private static readonly Regex RxNumeroSobre = new(@"(?<![A-Z0-9\-])(NA[\s\-]*)?(\d{7,8})(?!\d)", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+
+    /// <summary>
+    /// Un sobre del paciente buscado por su número aunque no esté en la lista del cajón (más viejo que la ventana): de cualquiera de
+    /// sus fichas, con todos sus documentos. Null si no existe o no es del paciente (no se dice cuál, para no mostrar sobres ajenos).
+    /// </summary>
+    public async Task<SobrePrevio?> SobreDelPacienteAsync(IReadOnlyCollection<int> personas, string numeroSobre, DateTime referencia, CancellationToken ct)
+    {
+        var cs = _config.GetConnectionString("SaludMessageBroker");
+        var ps = personas.Where(p => p > 0).Distinct().Take(10).ToList();
+        if (string.IsNullOrWhiteSpace(cs) || ps.Count == 0 || string.IsNullOrWhiteSpace(numeroSobre)) return null;
+        await using var cn = new SqlConnection(cs);
+        await cn.OpenAsync(ct);
+        var nombres = ps.Select((_, i) => "@p" + i).ToList();
+        await using var cmd = new SqlCommand(
+            $@"SELECT TOP 1 NumeroSobre, FechaCreacion, CONVERT(nvarchar(max), ListaFichero), DiagnosticoCliente FROM dbo.Sobre WITH (NOLOCK)
+               WHERE NumeroSobre = @s AND NumeroPersonaBeneficiario IN ({string.Join(",", nombres)})
+                 AND ISNULL(Estado, '') NOT IN ('Prerecibido', 'Reversado_Armonix', 'Reversado_Mfiles', 'Error_ReversandoMFiles')
+               ORDER BY FechaCreacion DESC", cn) { CommandTimeout = 20 };
+        cmd.Parameters.Add(new SqlParameter("@s", System.Data.SqlDbType.NVarChar, 50) { Value = numeroSobre.Trim().ToUpperInvariant() });
+        for (var i = 0; i < ps.Count; i++) cmd.Parameters.Add(new SqlParameter(nombres[i], System.Data.SqlDbType.Int) { Value = ps[i] });
+        await using var rd = await cmd.ExecuteReaderAsync(ct);
+        if (!await rd.ReadAsync(ct)) return null;
+        var enviado = rd.GetDateTime(1);
+        var cliente = rd.IsDBNull(3) ? null : Limpio(rd.GetString(3));
+        return new SobrePrevio
+        {
+            NumeroSobre = rd.GetString(0).Trim(), Enviado = enviado, DiagnosticoCliente = cliente,
+            Documentos = Archivos(rd.IsDBNull(2) ? null : rd.GetString(2)), Diagnosticos = CodigosDe(cliente),
+            Dias = Math.Abs((int)(referencia.Date - enviado.Date).TotalDays), Posterior = enviado > referencia,
+        };
     }
 
     /// <summary>Los documentos de la lista de archivos del broker, soportes y facturas (en orden: la posición es el N de M-Files).</summary>
@@ -388,7 +466,7 @@ public sealed class DocumentosPreviosService
                 NumeroSobre = s.NumeroSobre, Enviado = s.Enviado, DiagnosticoCliente = s.DiagnosticoCliente, Documentos = s.Documentos,
                 Diagnosticos = dx, Grupo = mismo ? "mismo" : relacionado ? "relacionado" : "otro",
                 Estado = at.Count == 0 ? null : at.All(a => a.Pagado <= 0 && a.NoCubierto > 0) ? "negado" : "liquidado",
-                Dias = Math.Max(0, (int)(d.Referencia.Date - s.Enviado.Date).TotalDays),
+                Dias = Math.Abs((int)(d.Referencia.Date - s.Enviado.Date).TotalDays), Posterior = s.Enviado > d.Referencia,
             });
         }
         copia.Sobres = copia.Sobres.OrderBy(s => s.Grupo switch { "mismo" => 0, "relacionado" => 1, _ => 2 }).ThenByDescending(s => s.Enviado).ToList();
@@ -656,7 +734,7 @@ public sealed class DocumentosPreviosService
     private static string PorSuSobre(LecturaPrevia l, SobrePrevio s, List<string> claves)
     {
         if (claves.Contains(NumeroDeSobre(s.NumeroSobre)))
-            return $"Es el sobre {s.NumeroSobre}, enviado el {s.Enviado.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}";
+            return $"Es el sobre {s.NumeroSobre}, enviado el {s.Enviado.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}{(s.Posterior ? ", después de este sobre" : "")}";
         string Nombre(string c) => l.NombresDx.TryGetValue(c, out var n) && n.Length > 0 ? $"{Oracion(n)} ({c})" : c;
         var buscados = s.Diagnosticos.Where(c => claves.Any(k => Aparece(SinAcentos(c + " " + l.NombresDx.GetValueOrDefault(c, "")), k))).ToList();
         return buscados.Count > 0 ? "Sobre por " + string.Join(", ", buscados.Take(3).Select(Nombre))
@@ -1050,11 +1128,12 @@ public sealed class DocumentosPreviosService
             Texto = p.Texto,
             Hallazgos = p.Hallazgos.Select(h => new HallazgoGuardado
             {
-                Sobre = h.Sobre.NumeroSobre, Enviado = h.Sobre.Enviado, Grupo = h.Sobre.Grupo, Dias = h.Sobre.Dias,
+                Sobre = h.Sobre.NumeroSobre, Enviado = h.Sobre.Enviado, Grupo = h.Sobre.Grupo, Dias = h.Sobre.Dias, Posterior = h.Sobre.Posterior,
                 Posicion = h.Soporte.Posicion, Extension = h.Soporte.Extension, Nombre = h.Soporte.Nombre, Adjunto = h.Soporte.AdjuntoZendesk,
                 Tipo = h.Tipo, Coincide = h.Coincide, Porque = h.Porque,
             }).ToList(),
             Notas = p.Notas,
+            Sobre = p.Sobre, SobreAjeno = p.SobreAjeno,
         }).ToList(),
     };
 
@@ -1068,13 +1147,31 @@ public sealed class DocumentosPreviosService
             Texto = p.Texto,
             Hallazgos = p.Hallazgos.Select(h => new HallazgoPrevio
             {
-                Sobre = new SobrePrevio { NumeroSobre = h.Sobre, Enviado = h.Enviado, Grupo = h.Grupo, Dias = h.Dias },
+                Sobre = new SobrePrevio { NumeroSobre = h.Sobre, Enviado = h.Enviado, Grupo = h.Grupo, Dias = h.Dias, Posterior = h.Posterior },
                 Soporte = new SoportePrevio { Posicion = h.Posicion, Extension = h.Extension, Nombre = h.Nombre, AdjuntoZendesk = h.Adjunto },
                 Tipo = h.Tipo, Coincide = h.Coincide, Porque = h.Porque,
             }).ToList(),
             Notas = p.Notas ?? new(),
+            Sobre = p.Sobre, SobreAjeno = p.SobreAjeno,
         }).ToList(),
     };
+
+    /// <summary>
+    /// A cada pedido que nombra un sobre por su número, ese sobre (si es del paciente: está en la lista) o la marca de que no es suyo
+    /// (solo si se escribió con «NA-»: un número suelto puede ser un contrato o una receta). <paramref name="noEstan"/>: los que se
+    /// buscaron en el broker y no son del paciente.
+    /// </summary>
+    public static void MarcarSobresNombrados(BusquedaPrevia b, DocumentosPrevios d, IReadOnlyCollection<string> noEstan)
+    {
+        foreach (var p in b.Pedidos)
+        {
+            var n = NumerosDeSobreEn(new[] { p.Texto }).FirstOrDefault();
+            if (n == null) continue;
+            if (d.Sobres.FirstOrDefault(s => s.NumeroSobre.Equals(n, StringComparison.OrdinalIgnoreCase)) is { } s)
+                p.Sobre = new SobreNombrado { Numero = s.NumeroSobre, Enviado = s.Enviado, Posterior = s.Posterior };
+            else p.SobreAjeno = noEstan.Contains(n) && NumerosDeSobreEn(new[] { p.Texto }, soloConPrefijo: true).Contains(n);
+        }
+    }
 
     /// <summary>Las búsquedas guardadas de la nota (vacía si no hay o no se lee).</summary>
     public static List<BusquedaGuardada> LeerGuardadas(string? json)
@@ -1097,17 +1194,35 @@ public sealed class DocumentosPreviosService
         var conSoportes = d?.Sobres.Where(s => s.Soportes.Count > 0).ToList() ?? new();
         if (d == null || conSoportes.Count == 0) return null;
         var sb = new StringBuilder();
-        sb.AppendLine($"## Soportes que el paciente envió en sus sobres de los últimos {d.Meses} meses (no leídos: el auditor los ve y los busca en «Documentos de sobres anteriores»)");
+        sb.AppendLine($"## Soportes que el paciente envió en sus otros sobres: los {d.Meses} meses antes de este y los que llegaron después, hasta hoy (no leídos: el auditor los ve y los busca en «Documentos de sobres anteriores»)");
         foreach (var s in conSoportes.Take(10))
             sb.AppendLine($"- {s.NumeroSobre} del {s.Enviado.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}: {s.Soportes.Count} soporte{(s.Soportes.Count == 1 ? "" : "s")}"
                           + (s.Grupo == "mismo" ? " · MISMO diagnóstico que este sobre"
                              : s.Grupo == "relacionado" ? " · diagnóstico RELACIONADO" + (s.Diagnosticos.Count > 0 ? $" ({string.Join(", ", s.Diagnosticos.Take(3))})" : "")
                              : s.Diagnosticos.Count > 0 ? $" · diagnóstico {string.Join(", ", s.Diagnosticos.Take(3))}" : "")
-                          + (s.Vigente ? "" : $" · hace {s.Dias} días (más de {DiasVigencia}: puede no valer)")
+                          + (s.Posterior ? $" · POSTERIOR a este sobre ({s.Dias} días después)" : s.Vigente ? "" : $" · hace {s.Dias} días (más de {DiasVigencia}: puede no valer)")
                           + (s.DiagnosticoCliente != null ? $" · el cliente escribió: «{Recortar(s.DiagnosticoCliente, 120)}»" : "") + ".");
         if (conSoportes.Count > 10) sb.AppendLine($"- y {conSoportes.Count - 10} sobre{(conSoportes.Count - 10 == 1 ? "" : "s")} más.");
         sb.AppendLine("- Si este sobre no trae la historia clínica, la receta, la orden o el informe, pudo enviarlos en esos sobres (sobre todo en los del mismo diagnóstico): NO pidas la devolución por ese documento; di que el auditor lo busque en «Documentos de sobres anteriores» (cita los sobres por su número y fecha).");
         return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// Para «Pregúntale al caso», cuando el auditor nombra un sobre («están en el NA-2995665»): el chat NO lee sus documentos —no están
+    /// en el caso y una respuesta con ellos no tendría su prueba a la vista—; dice si es uno de los sobres del paciente (la lista de
+    /// «Soportes que el paciente envió en sus otros sobres», que ya tiene) y cómo traerlos al caso. Null si no nombra ninguno.
+    /// </summary>
+    public static string? InstruccionSobresNombrados(IReadOnlyList<string> numeros)
+    {
+        if (numeros.Count == 0) return null;
+        var cuales = numeros.Count == 1 ? $"el sobre {numeros[0]}" : "los sobres " + string.Join(" y ", numeros);
+        return $"## El auditor nombró {cuales}\n" +
+               "No tienes sus documentos: no están en este caso y no se leyeron. No digas ni supongas qué traen, y no los pongas en «citas». " +
+               "Si está en la lista de «Soportes que el paciente envió en sus otros sobres», di cuándo llegó y si fue antes o después de este sobre; " +
+               "si no está, di que no aparece en esa lista y que igual se puede buscar por su número. " +
+               "Y dile cómo usarlos, en pasos: 1) abrir la pestaña «Previos» de la izquierda (Documentos de sobres anteriores); 2) escribir el " +
+               "número del sobre en la búsqueda y pulsar «Buscar»; 3) en cada documento que sirva, pulsar «Agregar al caso»; 4) pulsar " +
+               "«Regenerar dictamen» para que lo tome en cuenta. Ya en el caso, puede volver a preguntarte por ellos.";
     }
 
     /// <summary>«VAGINITIS AGUDA» → «Vaginitis aguda».</summary>

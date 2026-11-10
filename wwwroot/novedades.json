@@ -226,6 +226,76 @@
   },
   "novedades": [
     {
+      "id": "caso-sobres-posteriores-y-sobre-por-numero-2026-11-10",
+      "fecha": "2026-11-10",
+      "titulo": "Caso: también los sobres que llegaron después, y buscar un sobre por su número",
+      "resumen": "«Sobres anteriores» ahora trae también los sobres que el paciente envió después del sobre del caso, hasta hoy, cada uno con cuánto después llegó («llegó 3 meses después», en ámbar): un caso que se audita tarde puede tener ahí lo que falta. En la búsqueda del cajón puedes escribir el número de un sobre del paciente (NA-…) y lo trae con sus documentos, aunque sea de hace más de 12 meses. Y si en «Pregúntale al caso» nombras un sobre, el chat te dice si es uno de los sobres del paciente y cómo traer sus documentos al caso.",
+      "pantalla": "/Studio/AuditoriaCasos/Caso",
+      "ir": null,
+      "irTexto": "Se muestra en el próximo caso que abras.",
+      "requiere": "[data-docprev-slot]",
+      "requiereTexto": "Este caso no tiene al paciente identificado.",
+      "pasos": [
+        {
+          "el": "[data-docprev-slot=\"chip\"] .aud-visa-chip",
+          "esperar": 10000,
+          "titulo": "También los sobres que llegaron después",
+          "texto": "Nuevo: el chip cuenta los sobres de los 12 meses antes de este y los que el paciente envió después, hasta hoy. En el cajón, cada uno de esos dice en ámbar cuánto después llegó, por ejemplo «llegó 3 meses después»."
+        },
+        {
+          "el": "#audChatBtn",
+          "esperar": 3000,
+          "titulo": "Nombra un sobre en el chat",
+          "texto": "Si nombras un sobre, por ejemplo «los documentos están en el NA-…», el chat te dice si es uno de sus sobres, cuándo llegó y cómo traerlo al caso: búscalo en «Previos» y pulsa «Agregar al caso». El chat no lee documentos que no están en el caso."
+        },
+        {
+          "el": ".aud-reopen-docprev",
+          "esperar": 15000,
+          "titulo": "Busca un sobre por su número",
+          "texto": "En la búsqueda del cajón escribe el número del sobre (NA-…) y pulsa «Buscar»: trae sus documentos aunque sea de hace más de 12 meses, si es del paciente.",
+          "practica": {
+            "tipo": "click",
+            "pide": "Pulsa la pestaña Previos."
+          }
+        }
+      ]
+    },
+    {
+      "id": "caso-credito-farmacia-2026-11-06",
+      "fecha": "2026-11-06",
+      "titulo": "Caso: el crédito de farmacia del paciente, también en el dictamen",
+      "resumen": "Un chip nuevo, «Crédito farmacia», cuenta las ventas y negativas del paciente con el crédito de farmacia en 12 meses y avisa si una factura de este sobre ya la pagó el crédito o coincide con algo que se le despachó o negó. Su cajón muestra cada solicitud de la farmacia: si se vendió, qué aprobó o negó el crédito y por qué, cada medicina con su descripción y código de la farmacia y de Saludsa, y cómo se le pagó a la farmacia en Armonix, con su liquidación en PDF. El dictamen y «Pregúntale al caso» ya lo tienen en cuenta.",
+      "pantalla": "/Studio/AuditoriaCasos/Caso",
+      "ir": null,
+      "irTexto": "Se muestra en el próximo caso que abras.",
+      "requiere": "[data-cf-slot]",
+      "requiereTexto": "Este caso no tiene al paciente identificado.",
+      "pasos": [
+        {
+          "el": "[data-cf-slot=\"chip\"] .aud-visa-chip",
+          "esperar": 15000,
+          "titulo": "El crédito de farmacia del paciente",
+          "texto": "Nuevo: cuántas ventas y negativas tuvo con el crédito de farmacia en 12 meses. En rojo si una factura de este sobre ya la pagó el crédito; en ámbar si coincide la farmacia o el medicamento. Si no usó el crédito, el chip lo dice."
+        },
+        {
+          "el": "#audChatBtn",
+          "esperar": 3000,
+          "titulo": "También en el dictamen y el chat",
+          "texto": "El dictamen y «Pregúntale al caso» ya saben si una factura del sobre la pagó el crédito y qué negó por cobertura. Puedes preguntar, por ejemplo: ¿qué le negó el crédito de farmacia?"
+        },
+        {
+          "el": ".aud-reopen-cf",
+          "esperar": 15000,
+          "titulo": "Cada solicitud: ¿se vendió? ¿qué resolvió el crédito?",
+          "texto": "Cada tarjeta responde primero eso: venta con el crédito N° o no se vendió, y aprobación total, rechazo parcial o total. Debajo, las medicinas como «Farmacia» y «Saludsa» con su código, el motivo de lo negado y el pago a la farmacia en Armonix, con «Ver la liquidación (PDF)».",
+          "practica": {
+            "tipo": "click",
+            "pide": "Pulsa la pestaña Farmacia."
+          }
+        }
+      ]
+    },
+    {
       "id": "caso-quejas-y-zendesk-de-sobres-anteriores-2026-10-30",
       "fecha": "2026-10-30",
       "titulo": "Caso: las quejas del cliente y lo que pasó en Zendesk con sus sobres anteriores",

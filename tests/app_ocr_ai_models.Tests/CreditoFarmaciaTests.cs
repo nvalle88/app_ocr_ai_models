@@ -513,4 +513,43 @@ public class CreditoFarmaciaTests
         Assert.Equal(("BOROSAN SOB CA*10", "Prestación 3211"), (neg[0].DescripcionFarmacia, neg[0].DescripcionEnviada));
         Assert.Equal(((string?)null, "Prestación 5222"), (neg[1].DescripcionFarmacia, neg[1].DescripcionEnviada));
     }
+
+    [Fact]
+    public void El_modelo_recibe_los_avisos_y_solo_el_detalle_de_la_ventana_del_sobre()
+    {
+        var venta = new CompraCredito
+        {
+            Clave = "s1", Fecha = new DateTime(2026, 10, 21, 18, 37, 0), Farmacia = "Difare", Ciudad = "Portoviejo", Estado = CompraCredito.EstadoDespachada,
+            IdCredito = 1777507, Factura = "164-021-000373826", Cubierto = 35.76m, Copago = 8.94m,
+            Pago = new PagoFarmacia(2134085318, 0, new DateTime(2026, 10, 29), 35.76m, 2136690938, 135813, new DateTime(2026, 10, 30), null, null),
+            Diagnosticos = { new DiagnosticoCredito("E78", null) },
+            Medicinas = { new MedicinaCredito("XIGDUO XR", null, 30, 44.70m, true) { Saludsa = 35.76m, DescripcionSaludsa = "XIGDUO XR COM-LIB-PROx10/1000MGx30" } },
+        };
+        var negada = new CompraCredito
+        {
+            Clave = "r2", Fecha = new DateTime(2026, 10, 17), Farmacia = "Fybeca", Estado = CompraCredito.EstadoNegada, IdNegativa = 1892047, NegativaTotal = true,
+            Medicinas = { new MedicinaCredito("PREDNISONA", null, null, null, false, "Posible preexistencia", null, DeCobertura: true) },
+        };
+        var vieja = new CompraCredito { Clave = "s3", Fecha = new DateTime(2026, 1, 5), Farmacia = "Veris", Estado = CompraCredito.EstadoDespachada, IdCredito = 1, Cubierto = 10m };
+        var caso = new CreditoFarmaciaCaso
+        {
+            Buscado = true, Compras = { venta, negada, vieja }, VentanaDesde = new DateTime(2026, 8, 1), VentanaHasta = new DateTime(2026, 11, 15),
+            Alertas = { new AlertaCredito("Misma factura", "bad", "La factura 164-021-000373826 del sobre es la del crédito N° 1777507.", "s1") },
+        };
+        var texto = CreditoFarmaciaService.TextoParaModelo(caso)!;
+        Assert.Contains("ALERTA (Misma factura): La factura 164-021-000373826", texto);
+        Assert.Contains("2 ventas con crédito (Saludsa pagó US$ 45,76)", texto);
+        Assert.Contains("venta con el crédito N° 1777507", texto);
+        Assert.Contains("pagado a la farmacia en el reclamo 2134085318-0", texto);
+        Assert.Contains("XIGDUO XR COM-LIB-PROx10/1000MGx30 (despachada x30, Saludsa US$ 35,76)", texto);
+        Assert.Contains("PREDNISONA (negada: Posible preexistencia (de cobertura))", texto);
+        Assert.Contains("2 solicitudes", texto);                         // la de enero queda fuera de la ventana del sobre
+        Assert.DoesNotContain("05/01/2026", texto);
+        Assert.Contains("no se paga otra vez por reembolso", texto);
+
+        // Sin crédito: una línea, no un bloque vacío.
+        var nada = CreditoFarmaciaService.TextoParaModelo(new CreditoFarmaciaCaso { Buscado = true })!;
+        Assert.Contains("No usó el crédito de farmacia en 12 meses", nada);
+        Assert.Null(CreditoFarmaciaService.TextoParaModelo(null));
+    }
 }

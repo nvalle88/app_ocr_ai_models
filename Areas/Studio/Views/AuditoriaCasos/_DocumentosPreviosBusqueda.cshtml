@@ -23,8 +23,12 @@
     var caseCode = ViewData["caseCode"];
     var yaEnElCaso = ViewData["yaEnElCaso"] as HashSet<string> ?? new HashSet<string>();
     var tickets = ViewData["tickets"] as Dictionary<string, (long Ticket, string Url)> ?? new();
+    var armonixSobre = ViewData["armonixSobre"] as string;
     string F(DateTime f) => f.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
     string Hace(int dias) => dias < 45 ? $"hace {dias} días" : $"hace {Math.Round(dias / 30.4)} meses";
+    // Un sobre que llegó DESPUÉS del caso no es «vigente» ni «de hace N días»: se dice cuánto después llegó.
+    string Cuando(SobrePrevio s) => s.Posterior ? (s.Dias < 45 ? $"llegó {s.Dias} días después de este sobre" : $"llegó {Math.Round(s.Dias / 30.4)} meses después de este sobre")
+                                  : s.Vigente ? "vigente" : Hace(s.Dias);
     var conAlgo = b.Pedidos.Count(p => p.Hallazgos.Count > 0);
 }
 @* Recién hecha: lo que aud-docprevios.js necesita para pasarla a «Búsquedas guardadas» al limpiar (Razor omite los null). *@
@@ -44,7 +48,17 @@
         var hay = p.Hallazgos.Any(h => h.Coincide);
         <section class="dp-pedido@(hay ? " is-hay" : p.Hallazgos.Count > 0 ? " is-parcial" : " is-nada")">
             <h5><span class="dp-pedido-n">@(i + 1)</span> @p.Texto</h5>
-            @if (p.Hallazgos.Count == 0)
+            @if (p.Hallazgos.Count == 0 && p.Sobre is { } sn)
+            {
+                // Es su sobre, pero M-Files no devolvió sus documentos: no es «no está en sus reembolsos».
+                <p class="dp-res-nada"><i class="fa fa-exclamation-circle" aria-hidden="true"></i> Es el sobre @sn.Numero del paciente, enviado el @F(sn.Enviado)@(sn.Posterior ? ", después de este sobre" : ""), pero M-Files no devolvió sus documentos.@(armonixSobre != null ? " Míralos en Armonix:" : "")</p>
+                @if (armonixSobre != null) { @EnlacesSistemas.Boton(EnlacesSistemas.SobreArmonix(armonixSobre.Replace("{sobre}", sn.Numero), sn.Numero)) }
+            }
+            else if (p.Hallazgos.Count == 0 && p.SobreAjeno)
+            {
+                <p class="dp-res-nada"><i class="fa fa-times-circle" aria-hidden="true"></i> @p.Texto no es un sobre de este paciente.</p>
+            }
+            else if (p.Hallazgos.Count == 0)
             {
                 <p class="dp-res-nada"><i class="fa fa-times-circle" aria-hidden="true"></i> No está en sus reembolsos de los últimos @DocumentosPreviosService.MesesBusqueda meses@(b.SinTexto > 0 ? " (entre los que se pudieron leer)" : "")@(b.ConIa ? "" : " por sus palabras"). @(b.ConIa ? "Se le puede pedir al cliente." : "")</p>
             }
@@ -69,7 +83,7 @@
                         @if (h.Porque != null) { <q>@h.Porque</q> }
                         <span class="dp-hit-meta">
                             <b>@h.Sobre.NumeroSobre</b>
-                            <span>enviado el @F(h.Sobre.Enviado) · @(h.Sobre.Vigente ? "vigente" : Hace(h.Sobre.Dias))</span>
+                            <span>enviado el @F(h.Sobre.Enviado) · @Cuando(h.Sobre)</span>
                             @if (tickets.TryGetValue(h.Sobre.NumeroSobre, out var tk)) { @EnlacesSistemas.Boton(EnlacesSistemas.TicketZendesk(tk.Url, tk.Ticket, $"sobre {h.Sobre.NumeroSobre}")) }
                         </span>
                         @if (h.Soporte.Nombre != null) { <small class="dp-hit-mf">@h.Soporte.Nombre</small> }

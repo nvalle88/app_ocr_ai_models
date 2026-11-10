@@ -403,3 +403,6 @@ details.dp-grupo > summary:focus-visible { outline: 2px solid var(--st-blue); ou
 .dp-doc-txt small { font-size: 11px; color: var(--st-muted); }
 @media (max-width: 560px) { .dp-docs { grid-template-columns: 1fr; margin-left: 0; } }
 @media (max-width: 640px) { .dp-docs { margin-left: 0; } }
+
+/* El sobre que llegó DESPUÉS del del caso: puede traer lo que aquí falta. */
+.dp-vig.dp-posterior { font-weight: 700; background: var(--rc-ambar-fondo); color: var(--rc-ambar-texto); border-color: var(--rc-ambar-borde); }

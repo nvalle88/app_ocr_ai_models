@@ -1,3 +1,4 @@
+using app_tramites.Models.ModelAi;
 using app_ocr_ai_models.Services.Afiliado;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -38,6 +39,31 @@ public sealed partial class AuditoriaCasosController
             return PartialView("_CreditoFarmacia", r);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return StatusCode(503); }
+    }
+
+    /// <summary>
+    /// El crédito de farmacia para el modelo (dictamen y «Pregúntale al caso»): la misma lectura del cajón, que casi siempre ya está
+    /// guardada 30 min porque el cajón la pidió al abrir el caso. Null si está apagado, si el paciente no está identificado o si la
+    /// base no responde: el dictamen sigue sin este bloque.
+    /// </summary>
+    private async Task<string?> TextoCreditoFarmaciaAsync(ProcessCase caso, CancellationToken ct)
+    {
+        if (_creditoFarmacia == null || LeerFicha(caso) is not { PacienteNumero: int persona, PacientePorIdentificar: not true } ficha) return null;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(30));
+        try
+        {
+            var compras = await _creditoFarmacia.DelPacienteAsync(persona, ficha.PacienteCedula, cts.Token);
+            if (compras == null) return null;
+            var docs = await DocumentosDelSobreAsync(caso.CaseCode, cts.Token);
+            return CreditoFarmaciaService.TextoParaModelo(
+                CreditoFarmaciaService.Cruzar(compras.Value.Compras, compras.Value.SinDespachar, docs, caso.StartDate, compras.Value.Leido));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Crédito de farmacia no leído para el modelo en {CaseCode}.", caso.CaseCode);
+            return null;
+        }
     }
 
     /// <summary>El texto de las hojas del sobre (o del documento entero si no tiene hojas, como el XML del SRI).</summary>

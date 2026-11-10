@@ -206,6 +206,9 @@ public sealed class CreditoFarmaciaCaso
     /// <summary>Coberturas aprobadas que la farmacia no llegó a despachar: el crédito no las pagó y no se listan.</summary>
     public int SinDespachar { get; init; }
     public List<DateTime> FechasSobre { get; init; } = new();
+    /// <summary>La ventana del cruce: 90 días antes de la primera factura del sobre y 15 después de la última.</summary>
+    public DateTime VentanaDesde { get; init; }
+    public DateTime VentanaHasta { get; init; }
     public DateTime Leido { get; init; }
     public int Despachos => Compras.Count(c => c.Despachada);
     public int Negativas => Compras.Count(c => c.Aprobacion != CompraCredito.AprobacionTotal);
@@ -1207,10 +1210,10 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
         return c[48] - '0' == v;
     }
 
-    /// <summary>Sin tildes, en mayúsculas, solo letras y números separados por un espacio, con un espacio a cada lado.</summary>
     /// <summary>El mismo nombre aunque cambien mayúsculas, espacios o signos («DORIXINA GEL 5%x50GR» = «DORIXINA GEL 5%X50GR»).</summary>
     public static bool MismoNombre(string? a, string? b) => Normalizar(a).Replace(" ", "") == Normalizar(b).Replace(" ", "");
 
+    /// <summary>Sin tildes, en mayúsculas, solo letras y números separados por un espacio, con un espacio a cada lado.</summary>
     public static string Normalizar(string? s)
     {
         var sb = new StringBuilder(" ");
@@ -1250,6 +1253,73 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
     // ── El cruce con el sobre (puro: se prueba sin base) ──
 
     private static string Us(decimal v) => "US$ " + HistorialPacienteService.Dinero(v);
+
+    /// <summary>Máximo de solicitudes de la ventana del sobre que se le pasan al modelo (las más recientes).</summary>
+    public const int MaxParaModelo = 15;
+
+    /// <summary>
+    /// El crédito de farmacia para el modelo (dictamen y «Pregúntale al caso»): hechos de la base, en pocas líneas. Los avisos de
+    /// coincidencia con las facturas del sobre, un resumen de 12 meses y el detalle solo de la ventana del sobre (90 días antes, 15
+    /// después). Sin IA para armarlo. Null si no se buscó.
+    /// </summary>
+    public static string? TextoParaModelo(CreditoFarmaciaCaso? m)
+    {
+        if (m == null || !m.Buscado) return null;
+        var sb = new StringBuilder();
+        sb.AppendLine($"## Crédito de farmacia del paciente (últimos {m.Meses} meses; hechos de la base del crédito y de Armonix, no hipótesis)");
+        if (m.Compras.Count == 0)
+        {
+            sb.AppendLine($"- No usó el crédito de farmacia en {m.Meses} meses: ni ventas ni negativas.");
+            return sb.ToString().TrimEnd();
+        }
+        var ventas = m.Compras.Where(c => c.Despachada).ToList();
+        sb.AppendLine($"- {ventas.Count} ventas con crédito (Saludsa pagó {Us(ventas.Sum(c => c.Cubierto ?? 0))}), " +
+                      $"{m.Compras.Count(c => !c.ConVenta)} solicitudes sin venta y {m.Negativas} con rechazo " +
+                      $"({m.Compras.Sum(c => c.Medicinas.Count(x => x.Negada))} medicinas negadas).");
+        foreach (var a in m.Alertas) sb.AppendLine($"- {(a.Tono == "bad" ? "ALERTA" : "AVISO")} ({a.Manera}): {a.Texto}");
+        if (m.Alertas.Count == 0) sb.AppendLine("- Nada del crédito coincide con las facturas de este sobre (ni la misma factura, ni la misma farmacia a ±3 días, ni el mismo medicamento).");
+        var enVentana = m.Compras.Where(c => c.Fecha.Date >= m.VentanaDesde && c.Fecha.Date <= m.VentanaHasta).OrderByDescending(c => c.Fecha).ToList();
+        sb.AppendLine($"### En la ventana del sobre ({m.VentanaDesde:dd/MM/yyyy} a {m.VentanaHasta:dd/MM/yyyy}): {enVentana.Count} solicitudes");
+        foreach (var c in enVentana.Take(MaxParaModelo)) sb.AppendLine("- " + LineaParaModelo(c));
+        if (enVentana.Count > MaxParaModelo) sb.AppendLine($"- … y {enVentana.Count - MaxParaModelo} más, anteriores.");
+        sb.AppendLine("Cómo usarlo: una factura del sobre que ya pagó el crédito (misma factura) no se paga otra vez por reembolso. Una medicina " +
+                      "negada «de cobertura» (preexistencia, carencia, exclusión, tope agotado, mora) no debería pagarse por reembolso sin revisar; " +
+                      "las demás negativas (no está en el vademécum del crédito, diagnóstico que no lo justifica, deducible, datos) no impiden el " +
+                      "reembolso. Que la farmacia no vendiera algo no es un rechazo.");
+        return sb.ToString().TrimEnd();
+    }
+
+    private static string LineaParaModelo(CompraCredito c)
+    {
+        var venta = c.Despachada ? $"venta con el crédito N° {c.IdCredito}"
+                  : c.Estado == CompraCredito.EstadoAnulada ? $"venta anulada por la farmacia (crédito N° {c.IdCredito})"
+                  : c.VendidaEnCredito is int v ? $"no se vendió (la farmacia vendió lo mismo después con el crédito N° {v})"
+                  : "no se vendió";
+        var partes = new List<string> { $"{c.Fecha:dd/MM/yyyy} · {c.Farmacia}{(c.Ciudad != null ? ", " + c.Ciudad : "")}", venta, c.Aprobacion };
+        // Un reintento que no se vendió y cuya venta ya está en la lista: solo lo que negó (lo aprobado está en esa venta).
+        if (!c.ConVenta && c.VendidaEnCredito != null)
+        {
+            var neg = c.Medicinas.Where(x => x.Negada).Select(x => $"{x.Nombre ?? x.DescripcionEnviada ?? "código " + x.CodigoFarmacia} ({x.Motivo}{(x.DeCobertura ? ", de cobertura" : "")})").ToList();
+            if (neg.Count > 0) partes.Add("negadas: " + string.Join("; ", neg));
+            return string.Join(" · ", partes);
+        }
+        if (c.Factura != null) partes.Add("factura " + c.Factura);
+        if (c.Despachada && c.Cubierto is decimal cub) partes.Add($"Saludsa pagó {Us(cub)}" + (c.Copago is decimal pac ? $", el paciente {Us(pac)}" : ""));
+        if (c.Pago is { } pg) partes.Add($"pagado a la farmacia en el reclamo {pg.Reclamo}-{pg.Alcance}");
+        if (c.Diagnosticos.Count > 0) partes.Add("dx " + string.Join(", ", c.Diagnosticos.Select(d => d.Codigo)));
+        var meds = c.Medicinas.Take(8).Select(m =>
+        {
+            var nombre = m.Nombre ?? m.DescripcionEnviada ?? (m.CodigoFarmacia != null ? $"código {m.CodigoFarmacia} sin nombre" : "sin nombre");
+            var estado = m.Despachada ? (m.EnCredito ? $"despachada{(m.Cantidad is int q ? $" x{q}" : "")}{(m.Saludsa is decimal s ? $", Saludsa {Us(s)}" : "")}" : "fuera del crédito, la pagó el paciente")
+                       : m.AprobadaSinVenta ? $"aprobada{(m.Cobertura is decimal cb ? $" al {cb:0.#} %" : "")}, no se vendió"
+                       : m.Anulada ? "quitada por la farmacia"
+                       : $"negada: {m.Motivo}{(m.DeCobertura ? " (de cobertura)" : "")}";
+            return $"{nombre} ({estado})";
+        }).ToList();
+        if (c.Medicinas.Count > 8) meds.Add($"y {c.Medicinas.Count - 8} más");
+        partes.Add("medicinas: " + string.Join("; ", meds));
+        return string.Join(" · ", partes);
+    }
 
     /// <summary>
     /// Las cuatro maneras, de la más segura a la más débil. <paramref name="respaldo"/> es la fecha que se usa si el sobre no trae
@@ -1350,6 +1420,7 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
         return new CreditoFarmaciaCaso
         {
             Buscado = true, Compras = compras.ToList(), SinDespachar = sinDespachar, Coinciden = coinciden, FechasSobre = fechas, Leido = leido,
+            VentanaDesde = desde, VentanaHasta = hasta,
             Alertas = alertas.OrderBy(a => Array.IndexOf(orden, a.Manera)).ToList(),
         };
     }

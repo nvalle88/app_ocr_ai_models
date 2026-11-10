@@ -90,7 +90,7 @@ public class DocumentosPreviosTests
     {
         var d = DocumentosPreviosService.ConHistorial(Dos(), new List<AtencionPrevia> { new() { Sobre = "NA-2990001", Diagnosticos = { "E119" }, MismoDx = { "E119" } } });
         var t = DocumentosPreviosService.TextoParaModelo(d)!;
-        Assert.Contains("## Soportes que el paciente envió en sus sobres de los últimos 12 meses", t);
+        Assert.Contains("## Soportes que el paciente envió en sus otros sobres: los 12 meses antes de este y los que llegaron después, hasta hoy", t);
         Assert.Contains("- NA-2990001 del 15/08/2026: 2 soportes · MISMO diagnóstico que este sobre · el cliente escribió: «control de diabetes».", t);
         Assert.Contains("NO pidas la devolución por ese documento", t);
         Assert.Null(DocumentosPreviosService.TextoParaModelo(new DocumentosPrevios()));
@@ -348,5 +348,76 @@ public class DocumentosPreviosTests
         Assert.Equal($"p{DocumentosPreviosService.MaxBusquedasGuardadas + 4}", l[0].Pedidos[0].Texto);
         Assert.Empty(DocumentosPreviosService.LeerGuardadas("esto no es json"));   // una nota dañada no rompe el cajón
         Assert.Empty(DocumentosPreviosService.LeerGuardadas(null));
+    }
+
+    [Fact]
+    public void Un_numero_de_sobre_se_reconoce_en_lo_que_escribe_el_auditor_y_no_se_confunde_con_una_cedula_ni_una_factura()
+    {
+        // NA-2887273, 10-nov-2026: el auditor escribió esto en «Pregúntale al caso».
+        Assert.Equal(new[] { "NA-2995665", "NA-3033834" },
+            DocumentosPreviosService.NumerosDeSobreEn(new[] { "Estos documentos están en estos sobres NA-2995665 y NA-3033834" }));
+        Assert.Equal(new[] { "NA-2995665" }, DocumentosPreviosService.NumerosDeSobreEn(new[] { "busca en el 2995665", "na 2995665" }));
+        Assert.Empty(DocumentosPreviosService.NumerosDeSobreEn(new[] { "cédula 0951746817", "factura 001-001-000000498", "Historia clínica" }));
+        // El nombre de un archivo trae el contrato pegado a un guion: ese no es un sobre.
+        Assert.Equal(new[] { "NA-2995665" }, DocumentosPreviosService.NumerosDeSobreEn(new[] { "NA-2995665-Sierra-IND-4330699-23.jpg" }));
+        // Con «NA» es sin duda un sobre; un número suelto puede ser un contrato.
+        Assert.Equal(new[] { "NA-3033834" }, DocumentosPreviosService.NumerosDeSobreEn(new[] { "el NA-3033834 y el contrato 4330699" }, soloConPrefijo: true));
+    }
+
+    [Fact]
+    public void El_sobre_que_llego_despues_del_caso_se_marca_posterior_y_la_IA_lo_sabe()
+    {
+        var d = Dos();
+        d.Sobres.Insert(0, new SobrePrevio { NumeroSobre = "NA-3033834", Enviado = new DateTime(2026, 11, 3), DiagnosticoCliente = "N182 - INSUFICIENCIA RENAL CRONICA",
+                                             Documentos = { new SoportePrevio { Posicion = 1, Extension = "pdf" } } });
+        var r = DocumentosPreviosService.ConHistorial(d, null);
+        var despues = r.Sobres.Single(s => s.NumeroSobre == "NA-3033834");
+        Assert.True(despues.Posterior);
+        Assert.Equal(14, despues.Dias);                                     // 14 días DESPUÉS del 20/10 (no 0)
+        Assert.False(r.Sobres.Single(s => s.NumeroSobre == "NA-3000002").Posterior);
+        Assert.Contains("NA-3033834 del 03/11/2026: 1 soporte · diagnóstico N182 · POSTERIOR a este sobre (14 días después)",
+                        DocumentosPreviosService.TextoParaModelo(r));
+    }
+
+    [Fact]
+    public void El_chat_no_lee_el_sobre_que_nombra_el_auditor_le_dice_como_agregarlo_al_caso()
+    {
+        var t = DocumentosPreviosService.InstruccionSobresNombrados(new[] { "NA-2995665", "NA-3033834" })!;
+        Assert.StartsWith("## El auditor nombró los sobres NA-2995665 y NA-3033834", t);
+        Assert.Contains("No tienes sus documentos", t);
+        Assert.Contains("no los pongas en «citas»", t);
+        Assert.Contains("«Previos»", t);
+        Assert.Contains("«Agregar al caso»", t);
+        Assert.Contains("«Regenerar dictamen»", t);
+        Assert.StartsWith("## El auditor nombró el sobre NA-2995665\n", DocumentosPreviosService.InstruccionSobresNombrados(new[] { "NA-2995665" }));
+        Assert.Null(DocumentosPreviosService.InstruccionSobresNombrados(Array.Empty<string>()));
+    }
+
+    [Fact]
+    public void El_sobre_buscado_por_su_numero_dice_si_es_del_paciente_aunque_MFiles_no_devuelva_sus_documentos()
+    {
+        // NA-2347252, 10-nov-2026: es del paciente (06/06/2025) pero M-Files no lo tiene; la pantalla decía «no está en sus reembolsos».
+        var d = new DocumentosPrevios
+        {
+            Referencia = new DateTime(2026, 7, 28),
+            Sobres = { new SobrePrevio { NumeroSobre = "NA-2347252", Enviado = new DateTime(2025, 6, 6) },
+                       new SobrePrevio { NumeroSobre = "NA-3033834", Enviado = new DateTime(2026, 11, 3), Posterior = true, Dias = 98 } },
+        };
+        var b = new BusquedaPrevia { Pedidos = { new PedidoPrevio { Texto = "NA-2347252" }, new PedidoPrevio { Texto = "NA-1234567" },
+                                                 new PedidoPrevio { Texto = "4330699" }, new PedidoPrevio { Texto = "Receta" } } };
+        DocumentosPreviosService.MarcarSobresNombrados(b, d, new[] { "NA-1234567", "NA-4330699" });
+        Assert.Equal("NA-2347252", b.Pedidos[0].Sobre!.Numero);
+        Assert.False(b.Pedidos[0].Sobre!.Posterior);
+        Assert.True(b.Pedidos[1].SobreAjeno);                     // con «NA-»: no es un sobre suyo
+        Assert.False(b.Pedidos[2].SobreAjeno);                    // un número suelto puede ser un contrato: no se afirma nada
+        Assert.Null(b.Pedidos[3].Sobre);
+
+        // Guardada y vuelta a leer: lo mismo, y el hallazgo de un sobre posterior sigue siéndolo («llegó … después», no «vigente»).
+        b.Pedidos[3].Hallazgos.Add(new HallazgoPrevio { Sobre = d.Sobres[1], Soporte = new SoportePrevio { Posicion = 1, Extension = "jpg" }, Tipo = "Receta" });
+        var g = DocumentosPreviosService.DeGuardada(DocumentosPreviosService.LeerGuardadas(
+            DocumentosPreviosService.AgregarGuardada(null, DocumentosPreviosService.ParaGuardar(b, "yvalle", DateTime.UtcNow)))[0]);
+        Assert.Equal("NA-2347252", g.Pedidos[0].Sobre!.Numero);
+        Assert.True(g.Pedidos[1].SobreAjeno);
+        Assert.True(g.Pedidos[3].Hallazgos[0].Sobre.Posterior);
     }
 }

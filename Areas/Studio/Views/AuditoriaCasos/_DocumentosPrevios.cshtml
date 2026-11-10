@@ -20,17 +20,22 @@
     string DocUrl(SobrePrevio s, SoportePrevio p) =>
         Url.Action("SoportePrevio", "AuditoriaCasos", new { area = "Studio", caseCode, sobre = s.NumeroSobre, n = p.Posicion })!;
     string Hace(int dias) => dias < 45 ? $"hace {dias} días" : $"hace {Math.Round(dias / 30.4)} meses";
+    string Despues(int dias) => dias < 45 ? $"{dias} días después" : $"{Math.Round(dias / 30.4)} meses después";
     // «16 soportes y 26 facturas», «9 facturas, sin soportes», «14 soportes» o «sin documentos».
     var documentos = d.Soportes > 0 && d.Facturas > 0 ? $"{N(d.Soportes, "soporte")} y {N(d.Facturas, "factura")}"
                    : d.Soportes > 0 ? N(d.Soportes, "soporte")
                    : d.Facturas > 0 ? $"{N(d.Facturas, "factura")}, sin soportes" : "sin documentos";
     // Sin sobres también hay chip, cajón y pestaña (siempre en su lugar): el cajón dice que no hay y dónde se buscó.
+    // Los que llegaron DESPUÉS del sobre del caso también (un caso que se audita tarde puede tener lo que falta en uno posterior).
+    var despues = d.Sobres.Count(s => s.Posterior);
+    var antes = d.Sobres.Count - despues;
     var chip = d.Sobres.Count == 0 ? $"Sin sobres anteriores en los últimos {d.Meses} meses"
-             : $"Sobres anteriores: {N(d.Sobres.Count, "sobre")} · {documentos}" + (mismo > 0 ? $" · {mismo} del mismo diagnóstico" : "");
+             : (despues > 0 ? $"Sobres: {antes} anterior{(antes == 1 ? "" : "es")} y {despues} posterior{(despues == 1 ? "" : "es")}" : $"Sobres anteriores: {N(d.Sobres.Count, "sobre")}")
+               + $" · {documentos}" + (mismo > 0 ? $" · {mismo} del mismo diagnóstico" : "");
     var tono = mismo > 0 ? "warn" : "muted";
     var dxCaso = d.DxDelCaso.Take(4).Select(d.NombreDx).ToList();
     var gruposCaso = d.DxDelCaso.Select(c => d.GrupoDx.GetValueOrDefault(c)).Where(g => g != null).Distinct().Select(g => DocumentosPreviosService.Oracion(g!)).ToList();
-    var dondeSeBusco = $"los últimos {d.Meses} meses" + (d.Fichas > 1 ? $" · sus {d.Fichas} fichas de Armonix" : "");
+    var dondeSeBusco = $"los {d.Meses} meses antes de este sobre y los que llegaron después, hasta hoy" + (d.Fichas > 1 ? $" · sus {d.Fichas} fichas de Armonix" : "");
     // El ticket de Zendesk de cada sobre (broker): para abrirlo si se quiere ver la conversación con el cliente.
     var tickets = ViewData["tickets"] as Dictionary<string, (long Ticket, string Url)> ?? new();
     // Las búsquedas guardadas en el caso (nota «BusquedasSoportesPrevios»).
@@ -52,7 +57,15 @@
                     <span>enviado el @F(s.Enviado)@(s.Estado != null ? $" · {s.Estado}" : "")@(s.Soportes.Count == 0 && s.Facturas > 0 ? " · solo facturas" : "")</span>
                 </div>
                 <span class="dp-cab-der">
-                    <span class="dp-vig@(s.Vigente ? " is-vigente" : "")" title="@(s.Vigente ? $"Enviado hace {s.Dias} días: dentro de los {d.Dias} días de vigencia" : $"Enviado hace {s.Dias} días: más de {d.Dias}, puede no valer")">@(s.Vigente ? "vigente" : Hace(s.Dias))</span>
+                    @if (s.Posterior)
+                    {
+                        @* Llegó DESPUÉS del sobre del caso: en ámbar, porque puede traer lo que aquí falta. *@
+                        <span class="dp-vig dp-posterior" title="El paciente lo envió @s.Dias días después del sobre de este caso: puede traer lo que aquí falta">llegó @Despues(s.Dias)</span>
+                    }
+                    else
+                    {
+                        <span class="dp-vig@(s.Vigente ? " is-vigente" : "")" title="@(s.Vigente ? $"Enviado hace {s.Dias} días: dentro de los {d.Dias} días de vigencia" : $"Enviado hace {s.Dias} días: más de {d.Dias}, puede no valer")">@(s.Vigente ? "vigente" : Hace(s.Dias))</span>
+                    }
                     @if (tickets.TryGetValue(s.NumeroSobre, out var tk)) { @EnlacesSistemas.Boton(EnlacesSistemas.TicketZendesk(tk.Url, tk.Ticket, $"sobre {s.NumeroSobre}")) }
                 </span>
             </div>
@@ -130,7 +143,7 @@
             <button type="button" data-dp-q="Factura" aria-pressed="false">Factura</button>
         </div>
         <form class="dp-buscar-form" data-dp-form>
-            <input type="text" class="dp-buscar-q" placeholder="Otro: historia clínica de gastroenterología, un número de factura o de receta, un diagnóstico (M54, HTA)…" aria-label="Otro documento a buscar" maxlength="300" autocomplete="off" />
+            <input type="text" class="dp-buscar-q" placeholder="Otro: un sobre (NA-…), historia clínica de gastroenterología, un número de factura o de receta, un diagnóstico (M54, HTA)…" aria-label="Otro documento a buscar" maxlength="300" autocomplete="off" />
             <button type="button" class="dp-buscar-mas" data-dp-mas title="Agregarlo a la lista"><i class="fa fa-plus" aria-hidden="true"></i> Agregar</button>
             <button type="submit" class="dp-buscar-btn" data-dp-buscar-btn disabled><i class="fa fa-search" aria-hidden="true"></i> Buscar</button>
             <button type="button" class="dp-limpiar-btn is-oculto" data-dp-limpiar title="Quitar lo marcado y el resultado de la pantalla (la búsqueda queda guardada en el caso)"><i class="fa fa-eraser" aria-hidden="true"></i> Limpiar</button>
