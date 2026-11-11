@@ -64,7 +64,8 @@ public sealed partial class AuditoriaCasosController
                                    d.AnalisisContractual?.Cobertura?.Incluido, d.AnalisisContractual?.Preexistencias?.TipoNexo,
                                    d.AnalisisClinico?.Pertinencia);
 
-    /// <summary>La tarjeta y el panel de la carta. Null si no hay dictamen, si no hay nada que explicar o si el agente no está.</summary>
+    /// <summary>La tarjeta y el panel de la carta: en todo caso con dictamen (desde el 11-nov-2026). Null si no hay dictamen o si el
+    /// agente no está.</summary>
     private async Task<CartaClienteVm?> ArmarCartaVmAsync(AuditoriaCasoViewModel vm, ProcessCase caso)
     {
         var d = vm.Dictamen;
@@ -72,7 +73,6 @@ public sealed partial class AuditoriaCasosController
         var (veredicto, fuente) = CartaCliente.ResolucionEfectiva(d.Recomendacion?.Resolucion, vm.Calidad?.De(vm.Yo), vm.Calidad?.DeLaVigente);
         var niega = NiegaUnaParte(d);
         var escala = CartaCliente.Escala(veredicto);
-        if (!escala && !CartaCliente.Aplica(veredicto, niega)) return null;
         Agent? agente; bool dePrueba;
         try { (agente, dePrueba) = await AgenteCartaAsync(HttpContext.RequestAborted); }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -102,17 +102,16 @@ public sealed partial class AuditoriaCasosController
             TieneFormatos = CartaCliente.TieneFormatos(agente.OPAIModelPrompt.Select(p => (p.PromptCode, p.PromptCodeNavigation?.IsActive == true))),
             AgenteDePrueba = dePrueba,
         };
-        if (escala)
-        {
-            // Lo marca el auditor: viene lo de su última carta y, si no, lo más probable en un caso escalado.
-            c.Escala = true;
-            c.DictamenNiega = niega;
-            c.PropuestaRedactor = d.BloqueRedactor?.TipoResolucion;
-            var ya = Comunica.Leer(mia?.Comunica ?? mia?.Resolucion);
-            c.Comunica = ya is { LlevaCarta: true } ? ya.Value : CartaCliente.MasProbableAlEscalar();
-            c.ResolucionYaElegida = ya is { LlevaCarta: true };
-            c.Resolucion = c.Comunica.Resolucion;
-        }
+        // Qué comunica la carta: las casillas se ven siempre. Vienen marcadas con lo de su última carta o, si no, con lo que dice
+        // la resolución que manda (si escala, lo más frecuente: pedir documentos). El auditor las cambia si comunica otra cosa.
+        var sugerida = CartaCliente.Sugerida(veredicto, niega);
+        var ya = Comunica.Leer(mia?.Comunica ?? mia?.Resolucion);
+        c.Escala = escala;
+        c.DictamenNiega = CartaCliente.DictamenNiega(veredicto, niega);
+        c.PropuestaRedactor = escala ? d.BloqueRedactor?.TipoResolucion : null;
+        c.Comunica = ya is { LlevaCarta: true } ? ya.Value : sugerida;
+        c.ResolucionYaElegida = ya is { LlevaCarta: true } && ya.Value != sugerida;
+        if (escala) c.Resolucion = c.Comunica.Resolucion;
         if (f != null)
         {
             c.Titular = f.TitularNombre;
@@ -254,7 +253,7 @@ public sealed partial class AuditoriaCasosController
             Tipo = tipo,
             Resolucion = veredicto,
             FuenteResolucion = fuente,
-            Comunica = escalaba ? Comunica.Leer(req.Comunica)?.Codigo : null,
+            Comunica = Comunica.Leer(req.Comunica)?.Codigo,
             FirmaNombre = firma,
             FirmaArea = area,
             Nota = nota,

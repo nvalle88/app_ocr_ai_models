@@ -19,17 +19,30 @@ public class CartaClienteTests
     private static PaginaDoc Hoja(int doc, int pagina, string texto) =>
         new() { DataFileId = doc, Nombre = $"NA-123456-{doc}.pdf", Pagina = pagina, Norm = " " + CitasDocumentoService.Norm(texto) + " " };
 
+    // Desde el 11-nov-2026 la carta sale siempre, y las casillas «Qué comunica la carta» vienen marcadas con lo que dice la
+    // resolución que manda. En 331 casos de Nexus, lo que el auditor comunicó coincidió con el dictamen en uno de cada tres:
+    // por eso se ven siempre y se pueden cambiar.
+    [Theory]
+    [InlineData("Negado", false, "N")]
+    [InlineData("negado", true, "N")]
+    [InlineData("Pago parcial", true, "P,N")]
+    [InlineData("Pago parcial", false, "P")]   // solo el porcentaje, el deducible o el copago: la carta explica lo pagado
+    [InlineData("Aprobado", false, "P")]
+    [InlineData("Devolución para solicitar documentación", false, "D")]
+    [InlineData("Escalar", true, "D")]          // no decide: lo más frecuente en los escalados
+    [InlineData(null, false, "D")]
+    public void Las_casillas_vienen_marcadas_con_lo_que_dice_la_resolucion(string? veredicto, bool niegaUnaParte, string codigo) =>
+        Assert.Equal(codigo, CartaCliente.Sugerida(veredicto, niegaUnaParte).Codigo);
+
     [Theory]
     [InlineData("Negado", false, true)]
-    [InlineData("negado", false, true)]
     [InlineData("Pago parcial", true, true)]
-    [InlineData("Pago parcial", false, false)]   // solo el copago o el deducible: lo explica la liquidación
-    [InlineData("Aprobado", true, false)]
-    [InlineData("Devolución para solicitar documentación", false, true)]   // pide los documentos que faltan
-    [InlineData("Escalar", true, false)]   // no aplica sola: lo que se comunica lo marca el auditor (ResolucionParaRedactar)
-    [InlineData(null, true, false)]
-    public void La_carta_se_ofrece_para_una_negativa_una_devolucion_o_un_pago_parcial_que_niega_una_parte(string? veredicto, bool niegaUnaParte, bool aplica) =>
-        Assert.Equal(aplica, CartaCliente.Aplica(veredicto, niegaUnaParte));
+    [InlineData("Pago parcial", false, false)]
+    [InlineData("Aprobado", false, false)]
+    [InlineData("Devolución para solicitar documentación", false, false)]
+    [InlineData("Escalar", false, false)]
+    public void El_dictamen_niega_algo_si_es_una_negativa_o_un_pago_parcial_que_niega_una_parte(string veredicto, bool niegaUnaParte, bool niega) =>
+        Assert.Equal(niega, CartaCliente.DictamenNiega(veredicto, niegaUnaParte));
 
     [Theory]
     [InlineData(true, null, null, "No aplica", "Pertinente", true)]
@@ -55,6 +68,7 @@ public class CartaClienteTests
     [InlineData("D", false, false, true, "Devolución para solicitar documentación", false)]
     [InlineData("N", false, true, false, "Negado", false)]
     [InlineData("P,N", true, true, false, "Pago parcial", false)]
+    [InlineData("P", true, false, false, "Aprobado", true)]   // solo pagar: la liquidación, con su propia frase
     // Varias juntas: si faltan documentos manda la devolución, y la decisión se le dice al modelo con su propia frase.
     [InlineData("P,D", true, false, true, "Devolución para solicitar documentación", true)]
     [InlineData("N,D", false, true, true, "Devolución para solicitar documentación", true)]
@@ -64,7 +78,7 @@ public class CartaClienteTests
     [InlineData("Negado", false, true, false, "Negado", false)]
     [InlineData("pago parcial", true, true, false, "Pago parcial", false)]
     [InlineData("Devolución para solicitar documentación", false, false, true, "Devolución para solicitar documentación", false)]
-    [InlineData("Aprobado", null, null, null, null, false)]
+    [InlineData("Aprobado", true, false, false, "Aprobado", true)]
     [InlineData("Escalar", null, null, null, null, false)]
     [InlineData("", null, null, null, null, false)]
     [InlineData(null, null, null, null, null, false)]
@@ -88,8 +102,10 @@ public class CartaClienteTests
         Assert.Contains("no pudo ser liquidada", new Comunica(false, true, true).Decision);
         Assert.Contains("fue liquidada parcialmente", new Comunica(true, true, true).Decision);
         Assert.Contains("no tiene cobertura", new Comunica(true, true, true).Decision);
-        // Solo pagar no lleva carta: lo comunica la liquidación.
-        Assert.False(new Comunica(true, false, false).LlevaCarta);
+        // Solo pagar también lleva carta: la de la liquidación (M13a), que no es una negativa.
+        Assert.True(new Comunica(true, false, false).LlevaCarta);
+        Assert.Contains("ha sido liquidada de acuerdo con las condiciones de cobertura de su plan", new Comunica(true, false, false).Decision);
+        Assert.Contains("No es una negativa", new Comunica(true, false, false).Decision);
         Assert.False(new Comunica(false, false, false).LlevaCarta);
     }
 
@@ -109,11 +125,14 @@ public class CartaClienteTests
     [Fact]
     public void Al_redactar_un_caso_escalado_manda_lo_que_marco_el_auditor_y_se_comprueba()
     {
-        // Escalado: sin marcar, o marcando solo que se pagó, no se redacta.
-        Assert.NotNull(CartaCliente.ResolucionParaRedactar("Escalar", "el dictamen", true, null).Error);
+        // Escalado: sin marcar no se redacta; un caso escalado no tiene resolución de dónde sacar las casillas.
+        Assert.Contains("escala el caso", CartaCliente.ResolucionParaRedactar("Escalar", "el dictamen", true, null).Error);
         Assert.NotNull(CartaCliente.ResolucionParaRedactar("Escalar", "el dictamen", true, "  ").Error);
-        Assert.NotNull(CartaCliente.ResolucionParaRedactar("Escalar", "el dictamen", true, "Aprobado").Error);
-        Assert.Contains("lo comunica la liquidación", CartaCliente.ResolucionParaRedactar("Escalar", "el dictamen", true, "P").Error);
+        // Solo que se pagó: la carta de la liquidación.
+        var pago = CartaCliente.ResolucionParaRedactar("Escalar", "el dictamen", true, "P");
+        Assert.Null(pago.Error);
+        Assert.Equal("Aprobado", pago.Veredicto);
+        Assert.Contains("Liquidación", pago.Decision);
         // Negar algo que el dictamen no niega necesita que el auditor diga qué y por qué.
         Assert.Contains("Nota para la carta", CartaCliente.ResolucionParaRedactar("Escalar", "el dictamen", false, "N").Error);
         Assert.Contains("Nota para la carta", CartaCliente.ResolucionParaRedactar("Escalar", "el dictamen", false, "P,N,D", "  ").Error);
@@ -130,10 +149,25 @@ public class CartaClienteTests
         Assert.Equal(CartaCliente.Devolucion, veredicto);
         Assert.Contains("no pudo ser liquidada", decision);
 
-        // Sin escalar, lo marcado no cuenta: manda la resolución de siempre, con su regla, y sin frase propia.
-        Assert.Equal(("Negado", "el dictamen", (string?)null, (string?)null), CartaCliente.ResolucionParaRedactar("Negado", "el dictamen", false, "P,N,D"));
-        Assert.NotNull(CartaCliente.ResolucionParaRedactar("Pago parcial", "el dictamen", false, "N").Error);
-        Assert.NotNull(CartaCliente.ResolucionParaRedactar("Aprobado", "tu revisión", true, "N").Error);
+        // Sin escalar, igual que antes si se deja lo que viene marcado (o si la pantalla no manda casillas)...
+        Assert.Equal(("Negado", "el dictamen", (string?)null, (string?)null), CartaCliente.ResolucionParaRedactar("Negado", "el dictamen", false, "N"));
+        Assert.Equal(("Negado", "el dictamen", (string?)null, (string?)null), CartaCliente.ResolucionParaRedactar("Negado", "el dictamen", false, null));
+        Assert.Equal(("Pago parcial", "tu revisión", (string?)null, (string?)null), CartaCliente.ResolucionParaRedactar("Pago parcial", "tu revisión", true, "P,N"));
+        Assert.Equal((CartaCliente.Devolucion, "el dictamen", (string?)null, (string?)null), CartaCliente.ResolucionParaRedactar(CartaCliente.Devolucion, "el dictamen", false, "D"));
+        // ...y ahora también un pago parcial que no niega nada o una aprobación: la carta de la liquidación.
+        var parcial = CartaCliente.ResolucionParaRedactar("Pago parcial", "el dictamen", false, "P");
+        Assert.Equal(("Pago parcial", "el dictamen", (string?)null), (parcial.Veredicto, parcial.Fuente, parcial.Error));
+        Assert.Contains("ha sido liquidada", parcial.Decision);
+        Assert.Equal("Aprobado", CartaCliente.ResolucionParaRedactar("Aprobado", "tu revisión", false, null).Veredicto);
+        // Lo que el auditor cambia manda, y la carta dice de dónde venía.
+        var cambiada = CartaCliente.ResolucionParaRedactar("Negado", "el dictamen", false, "P,N,D");
+        Assert.Equal((CartaCliente.Devolucion, "la decisión del auditor (el dictamen decía «Negado»)", (string?)null), (cambiada.Veredicto, cambiada.Fuente, cambiada.Error));
+        Assert.Contains("liquidada parcialmente", cambiada.Decision);
+        Assert.Equal("Negado", CartaCliente.ResolucionParaRedactar("Aprobado", "tu revisión", true, "N").Veredicto);
+        // Negar lo que el dictamen no niega sigue pidiendo la nota.
+        Assert.Contains("Nota para la carta", CartaCliente.ResolucionParaRedactar("Pago parcial", "el dictamen", false, "N").Error);
+        Assert.Contains("Nota para la carta", CartaCliente.ResolucionParaRedactar("Aprobado", "el dictamen", false, "P,N").Error);
+        Assert.Null(CartaCliente.ResolucionParaRedactar("Aprobado", "el dictamen", false, "P,N", "La consulta nutricional está excluida.").Error);
     }
 
     [Fact]
@@ -243,6 +277,15 @@ public class CartaClienteTests
         Assert.Contains(avisos, a => a.Contains("canales"));
         Assert.Contains(avisos, a => a.Contains("[XX]"));
     }
+
+    // 11-nov-2026: en las pruebas de la carta, el modelo dejó dos veces un hueco con lo que faltaba decidir adentro
+    // («[XX: una vez confirmado…]», «[XX — los documentos…]»), y el aviso solo buscaba «[XX]» exacto.
+    [Theory]
+    [InlineData("necesitamos [XX: nombrar cada documento que debe aportar el cliente].")]
+    [InlineData("necesitamos [XX — los documentos que debe aportar el cliente].")]
+    [InlineData("necesitamos [ xx ].")]
+    public void Avisa_un_hueco_aunque_traiga_texto_adentro(string cuerpo) =>
+        Assert.Contains(CartaCliente.RevisarReglas("Estimado Juan Pérez:\n\n" + cuerpo + "\n\n" + Cierre), a => a.Contains("[XX]"));
 
     [Fact]
     public void Los_canales_y_el_numero_de_solicitud_no_se_toman_por_montos_ni_codigos()

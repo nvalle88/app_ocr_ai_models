@@ -56,7 +56,7 @@ public sealed class CartaClienteRequest
 {
     public Guid CaseCode { get; set; }
     public string? Tipo { get; set; }
-    /// <summary>Solo cuando el dictamen escala el caso: lo que el auditor marcó que comunica la carta (Comunica.Codigo, «P,N,D»).</summary>
+    /// <summary>Lo que el auditor marcó que comunica la carta (Comunica.Codigo, «P,N,D»).</summary>
     public string? Comunica { get; set; }
     public string? FirmaNombre { get; set; }
     public string? FirmaArea { get; set; }

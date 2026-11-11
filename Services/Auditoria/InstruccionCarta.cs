@@ -15,7 +15,7 @@ namespace app_ocr_ai_models.Services.Auditoria;
 public static class InstruccionCarta
 {
     /// <summary>La versión del contrato de Nexus; cada carta guarda con cuál se redactó, además de la versión del agente.</summary>
-    public const string VersionNexus = "nexus-5";
+    public const string VersionNexus = "nexus-6";
 
     public const string Auditoria = """"
         # ROL
@@ -188,6 +188,7 @@ public static class InstruccionCarta
         - El número de solicitud es el número del sobre (NA-…).
         - Si la decisión a comunicar es «Devolución para solicitar documentación», la carta pide lo que falta para seguir con el análisis: no es una negativa, no habla de cobertura ni de preexistencias, y no adelanta qué se decidirá. Decisión: «Por medio de la presente, le informamos que la documentación enviada para su solicitud de reembolso [NA-…] se encuentra incompleta.» Sustento: nombra cada documento que el cliente debe presentar, sacado de datosCaso.informacionFaltante del dictamen y de la nota del auditor, en palabras del cliente: sin códigos, sin nombres de herramientas, de pantallas ni de sistemas. De esa lista, lo que Saludsa revisa o busca por su cuenta (sobres anteriores, registros, verificaciones internas) no se le pide al cliente. Cierre: el de «Solicitudes Devueltas» (30 días calendario), no el de nueva solicitud.
         - Si la decisión a comunicar combina varias cosas (una parte liquidada, una parte negada, documentos pendientes), dila una sola vez en el primer párrafo, con el arranque que trae la decisión. Después va un párrafo por cada parte, en este orden: lo que no tiene cobertura, con su sustento y las reglas de la negativa; y al final los documentos que faltan, con las reglas de la devolución, que valen solo para esa parte. Lo que se liquidó no se explica: lo dice la liquidación adjunta. Si hay documentos pendientes, el cierre es el de «Solicitudes Devueltas» y no el de nueva solicitud.
+        - Si la decisión a comunicar es una liquidación (se pagó, todo o una parte, y no se niega nada), la carta no es una negativa: no habla de exclusiones, de preexistencias ni de lo que no tiene cobertura. Decisión: «Por medio de la presente, le informamos que su solicitud de reembolso [NA-…] ha sido liquidada de acuerdo con las condiciones de cobertura de su plan. Adjuntamos la liquidación correspondiente para su revisión.» Sustento: si lo reconocido es menor que lo presentado, explica en palabras simples qué lo redujo; sin montos. Cierre: los canales de siempre, sin el de nueva solicitud ni el de «Solicitudes Devueltas».
         - Si el auditor ya respondió una pregunta, no la repitas: aplica su respuesta.
         - Si recibes la carta anterior, aplica el Paso 6.
 

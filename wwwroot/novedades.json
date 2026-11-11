@@ -226,6 +226,33 @@
   },
   "novedades": [
     {
+      "id": "caso-carta-siempre-2026-11-11",
+      "fecha": "2026-11-11",
+      "titulo": "Caso: la carta al cliente sale en todos los casos",
+      "resumen": "La tarjeta «Carta al cliente» ya no depende de la resolución: sale en todo caso con dictamen, también cuando se pagó todo o una parte sin negar nada. Al abrirla, «Qué comunica la carta» viene marcado con lo que dice el dictamen o tu revisión; si vas a comunicar otra cosa, cámbialo antes de redactar. Pueden ir varias juntas. Si solo se pagó, la carta explica lo que redujo el pago, sin montos.",
+      "pantalla": "/Studio/AuditoriaCasos/Caso",
+      "ir": null,
+      "irTexto": "Se muestra en el próximo caso que abras.",
+      "requiere": ".ct-tarjeta",
+      "requiereTexto": "Este caso todavía no tiene dictamen: la carta sale cuando lo tenga.",
+      "pasos": [
+        {
+          "el": ".ct-tarjeta",
+          "titulo": "La carta, en todos los casos",
+          "texto": "Nuevo: la carta al cliente sale con cualquier resolución, también cuando se pagó."
+        },
+        {
+          "el": ".ct-tarjeta [data-carta-ir]",
+          "titulo": "Revisa qué comunica la carta",
+          "texto": "Al abrirla, en «Qué comunica la carta» viene marcado lo que dice el dictamen. Si vas a comunicar otra cosa, cámbialo: pueden ir varias juntas.",
+          "practica": {
+            "tipo": "click",
+            "pide": "Pulsa el botón de la carta."
+          }
+        }
+      ]
+    },
+    {
       "id": "caso-carta-en-casos-escalados-2026-11-10",
       "fecha": "2026-11-10",
       "titulo": "Caso: la carta al cliente también cuando el dictamen escala el caso",

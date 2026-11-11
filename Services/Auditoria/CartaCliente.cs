@@ -111,20 +111,24 @@ public sealed record RespuestaCarta(List<CorreccionCarta> Correcciones, List<Pre
 /// </summary>
 public readonly record struct Comunica(bool Paga, bool Niega, bool Documentos)
 {
-    /// <summary>Solo pagar no lleva carta: lo comunica la liquidación.</summary>
-    public bool LlevaCarta => Niega || Documentos;
+    /// <summary>Hay algo marcado. Desde el 11-nov-2026 la carta sale siempre, también para explicar lo que se pagó: de junio a
+    /// septiembre, 1.319 llamadas pidieron que se les explique la liquidación, cuatro veces las que preguntaron por una negativa.</summary>
+    public bool LlevaCarta => Paga || Niega || Documentos;
 
     /// <summary>Como viaja y se guarda: «P», «N», «D» separadas por comas.</summary>
     public string Codigo => string.Join(",", new[] { Paga ? "P" : null, Niega ? "N" : null, Documentos ? "D" : null }.Where(x => x != null));
 
     /// <summary>La resolución de siempre que le corresponde: si faltan documentos manda la devolución; si no, pagar una parte
-    /// y negar otra es un pago parcial; negar sin pagar, una negativa.</summary>
-    public string Resolucion => Documentos ? CartaCliente.Devolucion : Paga ? "Pago parcial" : "Negado";
+    /// y negar otra es un pago parcial; negar sin pagar, una negativa; solo pagar, la liquidación («Aprobado»).</summary>
+    public string Resolucion => Documentos ? CartaCliente.Devolucion : Niega ? (Paga ? "Pago parcial" : "Negado") : "Aprobado";
 
     /// <summary>La frase de la decisión para el modelo cuando se combinan varias cosas, con el arranque de la macro que le
-    /// corresponde (M2, MC1). Null si es una sola: basta el nombre de la resolución.</summary>
+    /// corresponde (M2, MC1), y la de la liquidación (M13a). Null si basta el nombre de la resolución.</summary>
     public string? Decision => (Paga, Niega, Documentos) switch
     {
+        (true, false, false) => "Liquidación: se pagó, todo o una parte, y no se niega nada. Decisión: «…ha sido liquidada de acuerdo con las " +
+                                "condiciones de cobertura de su plan. Adjuntamos la liquidación correspondiente para su revisión.» No es una negativa: " +
+                                "no hables de exclusiones ni de lo que no tiene cobertura",
         (true, false, true) => "Devolución parcial: una parte se liquidó y el resto queda pendiente porque faltan documentos. Decisión: «…fue liquidada " +
                                "parcialmente. Adjuntamos el soporte de liquidación correspondiente.» y, enseguida, que las facturas restantes no pudieron " +
                                "liquidarse porque la documentación está incompleta. No es una negativa",
@@ -148,6 +152,7 @@ public readonly record struct Comunica(bool Paga, bool Niega, bool Documentos)
             "Negado" => new Comunica(false, true, false),
             "Pago parcial" => new Comunica(true, true, false),
             CartaCliente.Devolucion => new Comunica(false, false, true),
+            "Aprobado" => new Comunica(true, false, false),
             _ => null
         };
     }
@@ -176,21 +181,23 @@ public static class CartaCliente
     private static readonly TimeSpan RxTiempo = TimeSpan.FromSeconds(1);
 
     /// <summary>
-    /// La carta solo se ofrece cuando hay algo que explicar: una negativa, o un pago parcial en el que el dictamen niega una
-    /// parte, por el contrato o porque una parte no es pertinente. Medido el 21-oct-2026 en 177 dictámenes de 30 días: de los
-    /// pagos parciales, los que solo aplican porcentaje, deducible o nivel del prestador (lo explica la liquidación) quedan
-    /// fuera; con esta regla la tarjeta sale en 70 (40 %). La primera versión solo miraba el contrato y dejaba fuera los
-    /// «Pertinente parcialmente» (NA-3005511: un medicamento sin sustento y la nutrición sobre el tope).
-    /// Desde el 4-nov-2026 también la devolución: la carta pide los documentos que faltan y cierra con «Solicitudes
-    /// Devueltas» (NA-3028033; 59 de 249 dictámenes desde el 5-oct eran devoluciones sin carta).
+    /// Con qué vienen marcadas las casillas «Qué comunica la carta»: lo que dice la resolución que manda (revisión o dictamen); si
+    /// escala, lo más frecuente (pedir documentos). Desde el 11-nov-2026 la carta sale siempre y las casillas se ven siempre: en
+    /// 331 casos de Nexus (1-oct a 10-nov-2026), lo que el auditor comunicó coincidió con la resolución del dictamen en uno de cada
+    /// tres (Devolución: 13 de 73 pidieron documentos; Negado: 26 de 57 negaron).
     /// </summary>
-    public static bool Aplica(string? veredicto, bool niegaUnaParte) => CatalogoRevision.Canonico(veredicto) switch
+    public static Comunica Sugerida(string? veredicto, bool niegaUnaParte) => CatalogoRevision.Canonico(veredicto) switch
     {
-        "Negado" => true,
-        "Devolución para solicitar documentación" => true,
-        "Pago parcial" => niegaUnaParte,
-        _ => false
+        "Negado" => new Comunica(false, true, false),
+        Devolucion => new Comunica(false, false, true),
+        "Pago parcial" => new Comunica(true, niegaUnaParte, false),
+        "Aprobado" => new Comunica(true, false, false),
+        _ => MasProbableAlEscalar()
     };
+
+    /// <summary>¿El dictamen niega algo? Una negativa, o un pago parcial que niega una parte. Si no, negar necesita la nota del
+    /// auditor: la carta no tendría de dónde sacar el motivo.</summary>
+    public static bool DictamenNiega(string? veredicto, bool niegaUnaParte) => niegaUnaParte || CatalogoRevision.Canonico(veredicto) == "Negado";
 
     public const string Devolucion = "Devolución para solicitar documentación";
 
@@ -212,27 +219,28 @@ public static class CartaCliente
     public static Comunica MasProbableAlEscalar() => new(Paga: false, Niega: false, Documentos: true);
 
     /// <summary>
-    /// La resolución con que se redacta la carta: la que manda (revisión o dictamen); si esa escala el caso, lo que marcó el
-    /// auditor (<see cref="Comunica"/>), que tiene que llevar carta. Con error si no hay carta que redactar. <c>Decision</c> es
-    /// la frase para el modelo cuando la comunicación combina varias cosas; null si basta el nombre de la resolución.
+    /// La resolución con que se redacta la carta: lo que marcó el auditor (<see cref="Comunica"/>). Si no llega nada marcado (una
+    /// pantalla abierta antes del 11-nov-2026), lo que dice la resolución que manda; un caso escalado no tiene esa salida. Con
+    /// error si no hay nada que comunicar o si se niega algo que el dictamen no niega sin decir por qué. <c>Decision</c> es la
+    /// frase para el modelo cuando la comunicación combina varias cosas o es una liquidación; null si basta el nombre.
     /// </summary>
     public static (string? Veredicto, string Fuente, string? Error, string? Decision) ResolucionParaRedactar(
         string? queManda, string fuente, bool niegaUnaParte, string? elegida, string? nota = null)
     {
-        if (Escala(queManda))
-        {
-            if (Comunica.Leer(elegida) is not { } c)
-                return (null, fuente, "Marca qué comunica la carta: el dictamen escala el caso y no lo decide.", null);
-            if (!c.LlevaCarta)
-                return (null, fuente, "Si solo se pagó, no hay carta que redactar: lo comunica la liquidación. Marca también lo que se niega o los documentos que faltan.", null);
-            // Negar algo que el dictamen no niega: la carta no tendría de dónde sacar el motivo. Lo pone el auditor en su nota.
-            if (c.Niega && !niegaUnaParte && string.IsNullOrWhiteSpace(nota))
-                return (null, fuente, "El dictamen no niega nada: escribe en «Nota para la carta» qué se niega y por qué.", null);
-            return (c.Resolucion, $"la decisión del auditor ({fuente} escalaba el caso)", null, c.Decision);
-        }
-        if (!Aplica(queManda, niegaUnaParte))
-            return (null, fuente, $"La resolución es «{queManda ?? "sin resolución"}» y el dictamen no niega ninguna parte: no hay carta que redactar.", null);
-        return (queManda, fuente, null, null);
+        var escala = Escala(queManda);
+        var sugerida = Sugerida(queManda, niegaUnaParte);
+        var marcada = Comunica.Leer(elegida) ?? (escala ? null : sugerida);
+        if (marcada is not { LlevaCarta: true } c)
+            return (null, fuente, escala ? "Marca qué comunica la carta: el dictamen escala el caso y no lo decide." : "Marca qué comunica la carta.", null);
+        if (c.Niega && !DictamenNiega(queManda, niegaUnaParte) && string.IsNullOrWhiteSpace(nota))
+            return (null, fuente, "El dictamen no niega nada: escribe en «Nota para la carta» qué se niega y por qué.", null);
+        var canonica = CatalogoRevision.Canonico(queManda);
+        // Solo pagar: si la resolución era un pago parcial (porcentaje, deducible, copago), sigue siéndolo.
+        var veredicto = c == new Comunica(true, false, false) && canonica == "Pago parcial" ? "Pago parcial" : c.Resolucion;
+        var deDonde = escala ? $"la decisión del auditor ({fuente} escalaba el caso)"
+                    : c == sugerida ? fuente
+                    : $"la decisión del auditor ({fuente} decía «{canonica ?? "sin resolución"}»)";
+        return (veredicto, deDonde, null, c.Decision);
     }
 
     /// <summary>
@@ -298,6 +306,7 @@ public static class CartaCliente
     {
         "Pago parcial" => "Cobertura parcial (Pago parcial)",
         "Devolución para solicitar documentación" => "Devolución para solicitar documentación (la documentación está incompleta: no es una negativa)",
+        "Aprobado" => "Liquidación (se pagó y no se niega nada: no es una negativa)",
         _ => "Negativa total (Negado)"
     };
 
@@ -549,7 +558,8 @@ public static class CartaCliente
             avisos.Add("«Prexistencias» está mal escrito: es «Preexistencias».");
         if (!carta.Contains("099 037 6254") || !carta.Contains("602 0920"))
             avisos.Add("Faltan los canales de atención (WhatsApp 099 037 6254 y PBX 602 0920).");
-        if (carta.Contains("[XX]") || carta.Contains("[xx]"))
+        // También «[XX: …]» o «[XX — …]»: el modelo a veces deja dentro lo que falta decidir, y eso no puede llegar al cliente.
+        if (Regex.IsMatch(carta, @"\[\s*XX\b", RegexOptions.IgnoreCase, RxTiempo))
             avisos.Add("Quedan datos por completar ([XX]).");
         return avisos;
     }

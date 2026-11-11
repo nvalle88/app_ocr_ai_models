@@ -6,10 +6,11 @@
     var c = Model.Carta!;
     var parte = ViewData["parte"] as string;
     var ultima = c.Ultima;
-    // El ejemplo bajo cada tipo de comunicación, según lo que comunica la carta (en un caso escalado lo cambia aud-carta.js
-    // al marcar las casillas). Las claves: una sola cosa (parcial, devolucion, otra = negativa) o varias juntas.
+    // El ejemplo bajo cada tipo de comunicación, según lo que comunica la carta (lo cambia aud-carta.js al marcar las casillas).
+    // Las claves: una sola cosa (pago, parcial, devolucion, otra = negativa) o varias juntas.
     var ejPrimera = new Dictionary<string, string>
     {
+        ["pago"] = "«…ha sido liquidada de acuerdo con las condiciones de cobertura de su plan.» Explica lo que redujo el pago, sin montos.",
         ["parcial"] = "«Por medio de la presente, le informamos que su solicitud de reembolso… fue cubierta de manera parcial.»",
         ["devolucion"] = "La carta pide los documentos que faltan: no es una negativa.",
         ["otra"] = "«Por medio de la presente, lamentamos comunicarle que su solicitud de reembolso… ha sido negada.»",
@@ -20,6 +21,7 @@
     };
     var ejRevision = new Dictionary<string, string>
     {
+        ["pago"] = "La carta responde a la revisión y explica cómo se liquidó.",
         ["parcial"] = "«En atención a su solicitud de revisión…»",
         ["devolucion"] = "La carta responde a la revisión y pide los documentos que faltan.",
         ["otra"] = "«En atención a su solicitud de revisión, ratificamos la negativa…»",
@@ -28,13 +30,11 @@
         ["todo"] = "La carta responde a la revisión: una parte se liquidó, otra no tiene cobertura y el resto queda pendiente de documentos.",
         ["nada"] = "Marca arriba qué comunica la carta.",
     };
-    var ej = c.Escala
-        ? (c.Comunica.Paga, c.Comunica.Niega, c.Comunica.Documentos) switch
-          {
-              (false, false, true) => "devolucion", (false, true, false) => "otra", (true, true, false) => "parcial",
-              (true, false, true) => "parcialdoc", (false, true, true) => "negdoc", (true, true, true) => "todo", _ => "nada"
-          }
-        : c.Resolucion == "Pago parcial" ? "parcial" : c.Resolucion == CartaCliente.Devolucion ? "devolucion" : "otra";
+    var ej = (c.Comunica.Paga, c.Comunica.Niega, c.Comunica.Documentos) switch
+    {
+        (true, false, false) => "pago", (false, false, true) => "devolucion", (false, true, false) => "otra", (true, true, false) => "parcial",
+        (true, false, true) => "parcialdoc", (false, true, true) => "negdoc", (true, true, true) => "todo", _ => "nada"
+    };
     string Ejemplos(Dictionary<string, string> d) => System.Text.Json.JsonSerializer.Serialize(d);
     string Hora(DateTime utc) => app_ocr_ai_models.Services.HoraEcuador.DeUtc(utc).ToString("dd/MM/yyyy HH:mm");
     string? Fecha(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
@@ -103,40 +103,40 @@ else
             <section class="ct-seccion" data-carta-vista="datos">
                 <div class="ct-bloque">
                     <h4>Antes de redactar <small>solo lo que Nexus no puede saber</small></h4>
-                    @if (c.Escala)
-                    {
-                        @* Lo que comunica la carta: tres cosas que se pueden dar juntas, como en las macros de Zendesk (M1 a M4 y las
-                           combinadas). Viene marcado lo más probable; el auditor marca todo lo que aplique. *@
-                        <fieldset class="ct-campo" id="ctComunica" data-dictamen-niega="@(c.DictamenNiega ? "1" : "0")">
-                            <legend>Qué comunica la carta <small>el dictamen escala el caso: decides tú</small></legend>
-                            <div class="ct-opciones">
-                                <label class="ct-op">
-                                    <input type="checkbox" value="D" checked="@c.Comunica.Documentos" />
-                                    <span><b>Se piden documentos</b>
-                                        <small>Falta algo para seguir con el análisis: la carta dice qué documento hace falta.</small></span>
-                                </label>
-                                <label class="ct-op">
-                                    <input type="checkbox" value="N" checked="@c.Comunica.Niega" />
-                                    <span><b>Se niega, todo o una parte</b>
-                                        <small>La carta explica por qué no tiene cobertura.</small></span>
-                                </label>
-                                <label class="ct-op">
-                                    <input type="checkbox" value="P" checked="@c.Comunica.Paga" />
-                                    <span><b>Se pagó una parte</b>
-                                        <small>Hay una liquidación: la carta lo dice al inicio y explica el resto.</small></span>
-                                </label>
-                            </div>
-                            @* Lo que falta marcar se dice aquí, junto a las casillas: el aviso del pie queda fuera de la vista. *@
-                            <small class="ct-campo-nota ct-campo-falta" role="alert" data-comunica-error></small>
-                            <small class="ct-campo-nota">@(c.ResolucionYaElegida
-                                ? "Viene marcado lo de tu última carta de este caso. Marca todo lo que aplique: pueden ir varias juntas."
-                                : "Viene marcado lo más frecuente en los casos escalados: pedir documentos. Marca todo lo que aplique: pueden ir varias juntas.")</small>
-                            @if (!string.IsNullOrWhiteSpace(c.PropuestaRedactor))
-                            {
-                                <small class="ct-campo-nota">El Bloque para redactor dice: «@c.PropuestaRedactor»</small>
-                            }
-                        </fieldset>
-                    }
+                    @* Lo que comunica la carta: tres cosas que se pueden dar juntas, como en las macros de Zendesk (M1 a M4, M13 y las
+                       combinadas). Se ven siempre: viene marcado lo que dice la resolución (o lo de la última carta) y el auditor lo
+                       cambia si comunica otra cosa. En un caso escalado viene lo más probable. *@
+                    <fieldset class="ct-campo" id="ctComunica" data-dictamen-niega="@(c.DictamenNiega ? "1" : "0")">
+                        <legend>Qué comunica la carta <small>@(c.Escala ? "el dictamen escala el caso: decides tú" : "cámbialo si comunicas otra cosa")</small></legend>
+                        <div class="ct-opciones">
+                            <label class="ct-op">
+                                <input type="checkbox" value="D" checked="@c.Comunica.Documentos" />
+                                <span><b>Se piden documentos</b>
+                                    <small>Falta algo para seguir con el análisis: la carta dice qué documento hace falta.</small></span>
+                            </label>
+                            <label class="ct-op">
+                                <input type="checkbox" value="N" checked="@c.Comunica.Niega" />
+                                <span><b>Se niega, todo o una parte</b>
+                                    <small>La carta explica por qué no tiene cobertura.</small></span>
+                            </label>
+                            <label class="ct-op">
+                                <input type="checkbox" value="P" checked="@c.Comunica.Paga" />
+                                <span><b>Se pagó, todo o una parte</b>
+                                    <small>Hay una liquidación: la carta lo dice al inicio y explica lo que redujo el pago, sin montos.</small></span>
+                            </label>
+                        </div>
+                        @* Lo que falta marcar se dice aquí, junto a las casillas: el aviso del pie queda fuera de la vista. *@
+                        <small class="ct-campo-nota ct-campo-falta" role="alert" data-comunica-error></small>
+                        <small class="ct-campo-nota">@(c.ResolucionYaElegida
+                            ? "Viene marcado lo de tu última carta de este caso. Marca todo lo que aplique: pueden ir varias juntas."
+                            : c.Escala
+                                ? "Viene marcado lo más frecuente en los casos escalados: pedir documentos. Marca todo lo que aplique: pueden ir varias juntas."
+                                : $"Viene marcado lo que dice {c.Fuente}: «{c.Resolucion}». Si comunicas otra cosa, cámbialo: pueden ir varias juntas.")</small>
+                        @if (!string.IsNullOrWhiteSpace(c.PropuestaRedactor))
+                        {
+                            <small class="ct-campo-nota">El Bloque para redactor dice: «@c.PropuestaRedactor»</small>
+                        }
+                    </fieldset>
                     <fieldset class="ct-campo">
                         <legend>Tipo de comunicación</legend>
                         <div class="ct-opciones">
