@@ -476,6 +476,10 @@
                         if (creditoFarmacia) { <div class="aud-visa-slot" data-cf-slot="chip"></div> }
                     }
                     <div class="aud-prest-slot" data-prest-slot="chip"></div>
+                    @* «Validar facturas»: cada factura del sobre buscada en todos los reclamos de Armonix (aud-facturas.js). *@
+                    <div class="aud-visa-slot" data-fact-slot="chip"></div>
+                    <div hidden data-facturas-url="@Url.Action("ValidarFacturas", new { caseCode = Model.CaseCode })" data-case="@Model.CaseCode"
+                         data-facturas-agregar="@Url.Action("AgregarFactura")" data-facturas-quitar="@Url.Action("QuitarFactura")"></div>
                     @* El historial del paciente en Armonix (12 meses), también si el sobre es nuevo: se pide en segundo plano. *@
                     <div class="aud-hist-slot" data-hist-slot="chip"></div>
                     @* lo que dice Zendesk de este sobre: se completa al refrescar *@
@@ -1378,6 +1382,7 @@
     <script src="~/js/app/aud-visacion.js" asp-append-version="true"></script>
     @if (docPrevios) { <script src="~/js/app/aud-docprevios.js" asp-append-version="true"></script> }
     @if (quejas) { <script src="~/js/app/aud-quejas.js" asp-append-version="true"></script> }
+    <script src="~/js/app/aud-facturas.js" asp-append-version="true"></script>
     @if (creditoFarmacia) { <script src="~/js/app/aud-credito-farmacia.js" asp-append-version="true"></script> }
     <script>
         (function () {

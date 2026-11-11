@@ -87,6 +87,55 @@ public static class FacturasEnOtrosReclamos
         return res;
     }
 
+    /// <summary>
+    /// Lo que escribe el auditor en «Buscar otra factura»: la clave de acceso, o el número de factura con el RUC. Devuelve la
+    /// factura o el motivo por el que no se puede buscar, en palabras del auditor.
+    /// </summary>
+    public static (FacturaParaBuscar? Factura, string? Error) LeerIngreso(string? clave, string? numero, string? ruc)
+    {
+        var c = new string((clave ?? "").Where(char.IsDigit).ToArray());
+        if (c.Length > 0)
+        {
+            if (c.Length != 49) return (null, $"La clave de acceso tiene 49 dígitos; escribiste {c.Length}.");
+            if (c.Substring(8, 2) != "01") return (null, "Esa clave no es de una factura (los dígitos 9 y 10 no son 01).");
+            if (!Prestadores.ExtractorFacturasOcr.EsRucValido(c.Substring(10, 13))) return (null, "El RUC que trae esa clave no es válido: revisa los dígitos.");
+            if (!DigitoVerificadorOk(c)) return (null, "El último dígito de la clave no cuadra con los demás: revisa que esté bien copiada.");
+            return (new FacturaParaBuscar(c, NumeroDeLaClave(c), RucDeLaClave(c)), null);
+        }
+        var m = RxFactura.Match(numero ?? "");
+        if (!m.Success) return (null, "Escribe la clave de acceso, o el número de factura (001-001-000000123) con el RUC del prestador.");
+        var r = new string((ruc ?? "").Where(char.IsDigit).ToArray());
+        if (!Prestadores.ExtractorFacturasOcr.EsRucValido(r)) return (null, "Con el número de factura hace falta el RUC del prestador: 13 dígitos, terminado en 001.");
+        return (new FacturaParaBuscar(null, $"{m.Groups[1].Value}-{m.Groups[2].Value}-{m.Groups[3].Value.PadLeft(9, '0')}", r), null);
+    }
+
+    /// <summary>Lo que dice el chip: cuántas facturas se pagaron antes o después en otro sobre, cuántas están en otro sin pago.</summary>
+    public sealed record ResumenFacturas(int Total, int PagadasAntes, int PagadasDespues, int EnOtroSinPago, int SinComprobar)
+    {
+        public bool Alerta => PagadasAntes > 0;
+        public int ConOtros => PagadasAntes + PagadasDespues + EnOtroSinPago;
+        public string Chip =>
+            Total == 0 ? "Facturas: no se leyó ninguna"
+            : PagadasAntes > 0 ? $"Facturas: {PagadasAntes} pagada{(PagadasAntes == 1 ? "" : "s")} antes en otro sobre"
+            : PagadasDespues > 0 ? $"Facturas: {PagadasDespues} pagada{(PagadasDespues == 1 ? "" : "s")} después (reingreso)"
+            : EnOtroSinPago > 0 ? $"Facturas: {EnOtroSinPago} en otro sobre sin pago"
+            : $"Facturas: {Total} revisada{(Total == 1 ? "" : "s")} · ninguna en otro reclamo";
+    }
+
+    public static ResumenFacturas Resumir(IReadOnlyList<FacturaComprobada> facturas, string? sobreActual)
+    {
+        int antes = 0, despues = 0, sinPago = 0, sin = 0;
+        foreach (var f in facturas)
+        {
+            if (!f.SePudoComprobar) { sin++; continue; }
+            var pagados = f.Otros.Where(PagadaConDinero).ToList();
+            if (pagados.Any(o => Orden(o.Sobre, sobreActual) <= 0)) antes++;
+            else if (pagados.Count > 0) despues++;
+            else if (f.Otros.Count > 0) sinPago++;
+        }
+        return new ResumenFacturas(facturas.Count, antes, despues, sinPago, sin);
+    }
+
     /// <summary>Junta las facturas de todo el sobre: una por número + RUC, con la clave si alguna fuente la trae.</summary>
     public static List<FacturaParaBuscar> Unir(IEnumerable<FacturaParaBuscar> facturas) =>
         facturas.GroupBy(f => (f.Numero, f.Ruc)).Select(g => g.FirstOrDefault(f => f.PorClave) ?? g.First()).ToList();

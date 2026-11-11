@@ -226,6 +226,33 @@
   },
   "novedades": [
     {
+      "id": "caso-validar-facturas-2026-11-11",
+      "fecha": "2026-11-11",
+      "titulo": "Caso: «Validar facturas», cada factura del sobre buscada en Armonix",
+      "resumen": "Nuevo chip y pestaña «Facturas»: cada factura del sobre buscada en todos los reclamos de Armonix, por su clave de acceso y por su número con el RUC del prestador, con lo que salió: pagada antes o después de este sobre, en otro sobre sin pago, anulada o en ningún otro reclamo. Si la lectura no captó una factura, la escribes en «Buscar otra factura» (clave, o número con RUC): se busca, queda en el caso y el dictamen también la busca al regenerarse.",
+      "pantalla": "/Studio/AuditoriaCasos/Caso",
+      "ir": null,
+      "irTexto": "Se muestra en el próximo caso que abras.",
+      "requiere": "[data-fact-slot] .aud-visa-chip",
+      "requiereTexto": "Las facturas de este caso todavía se están buscando: vuelve a intentarlo en unos segundos.",
+      "pasos": [
+        {
+          "el": "[data-fact-slot] .aud-visa-chip",
+          "titulo": "Validar facturas",
+          "texto": "Nuevo: este chip dice si alguna factura del sobre ya está en otro reclamo de Armonix. Primero lo que pide atención: «pagada antes en otro sobre».",
+          "practica": {
+            "tipo": "click",
+            "pide": "Pulsa el chip para abrirlo."
+          }
+        },
+        {
+          "el": "#audFacturas [data-fact-form]",
+          "titulo": "Buscar otra factura",
+          "texto": "Si la lectura no captó una factura, escribe su clave de acceso, o su número con el RUC del prestador, y pulsa «Buscar y agregar». Queda en el caso y el dictamen también la busca."
+        }
+      ]
+    },
+    {
       "id": "caso-dictamen-factura-pagada-y-carencia-2026-11-11",
       "fecha": "2026-11-11",
       "titulo": "Caso: el dictamen comprueba en Armonix si una factura ya se pagó",

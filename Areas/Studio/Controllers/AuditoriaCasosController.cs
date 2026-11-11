@@ -2795,24 +2795,13 @@ public sealed partial class AuditoriaCasosController : Controller
         cts.CancelAfter(TimeSpan.FromSeconds(40));
         try
         {
-            var ids = caso.DataFile.Select(d => d.Id).ToList();
-            // Las claves que guardó la clasificación (si pasó por ella) y, del texto de cada documento, las claves aunque
-            // vengan cortadas y, si no hay clave, el número de factura con el RUC del emisor.
-            var clasificadas = await _db.DocumentoClasificacion.AsNoTracking()
-                .Where(dc => ids.Contains(dc.DataFileId) && dc.IsCurrent && (dc.ClaveAcceso != null || dc.NumeroAutorizacion != null))
-                .Select(dc => new { dc.ClaveAcceso, dc.NumeroAutorizacion }).ToListAsync(cts.Token);
-            var facturas = clasificadas.SelectMany(dc => new[] { dc.ClaveAcceso, dc.NumeroAutorizacion })
-                .Select(c => new string((c ?? "").Where(char.IsDigit).ToArray()))
-                .Where(app_ocr_ai_models.Services.Auditoria.FacturasEnOtrosReclamos.EsClaveDeFactura)
-                .Select(c => new app_ocr_ai_models.Services.Auditoria.FacturaParaBuscar(c,
-                    app_ocr_ai_models.Services.Auditoria.FacturasEnOtrosReclamos.NumeroDeLaClave(c), app_ocr_ai_models.Services.Auditoria.FacturasEnOtrosReclamos.RucDeLaClave(c)))
-                .Concat(caso.DataFile.SelectMany(d => app_ocr_ai_models.Services.Auditoria.FacturasEnOtrosReclamos.DelTexto(d.Text)))
-                .ToList();
+            // Las mismas que muestra «Validar facturas»: clasificación, texto de cada documento y las que agregó el auditor.
+            var (facturas, _) = await FacturasDelCasoParaBuscarAsync(caso, cts.Token);
             var sobre = OcrPromptHelper.ExtractStringFromCaseContext(caso.Notes, "numeroSobre");
             var comprobadas = await _repetidas.ComprobarAsync(facturas, sobre, cts.Token);
             if (comprobadas == null) return null;
             if (comprobadas.Count == 0)
-                return "## La misma factura en OTROS reclamos de Armonix\n- En ninguna factura del sobre se leyó la clave de acceso ni el número con el RUC: "
+                return "## La misma factura en OTROS reclamos de Armonix\n- En ninguna factura del sobre se leyó la clave de acceso ni el número con el RUC: no se pudo "
                        + "comprobar si alguna ya se pagó en otro reclamo. No afirmes un doble pago por ver el documento en sobres anteriores: si lo "
                        + "sospechas, pide verificarlo.";
             return app_ocr_ai_models.Services.Auditoria.FacturasEnOtrosReclamos.TextoParaModelo(comprobadas, sobre);

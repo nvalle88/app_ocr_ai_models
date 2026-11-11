@@ -116,6 +116,38 @@ public class FacturasEnOtrosReclamosTests
             new FacturaComprobada("001-001-000000001", null, true, new[] { R("MISMA", false, sobre: "00002991406") }) })!);
     }
 
+    // «Validar facturas»: lo que escribe el auditor en «Buscar otra factura».
+    [Theory]
+    [InlineData(Clave, null, null, "773-003-000060428", true, null)]
+    [InlineData(" 0308 2026 0117 9071 0319 0012 7730 0300 0060 4285 6580 3231 9 ", null, null, "773-003-000060428", true, null)]
+    [InlineData("12345", null, null, null, false, "49 dígitos")]
+    [InlineData("0308202601179071031900127730030000604285658032310", null, null, null, false, "último dígito")]
+    [InlineData(null, "1-104-3454", null, null, false, "número de factura")]
+    [InlineData(null, "001-104-000003454", "123", null, false, "RUC del prestador")]
+    [InlineData(null, "001-104-000003454", "1790710319001", "001-104-000003454", false, null)]
+    [InlineData(null, "001 - 104 - 3454567", "1790710319001", "001-104-003454567", false, null)]
+    public void Lee_lo_que_escribe_el_auditor(string? clave, string? numero, string? ruc, string? esperado, bool porClave, string? error)
+    {
+        var (f, e) = FacturasEnOtrosReclamos.LeerIngreso(clave, numero, ruc);
+        Assert.Equal(esperado, f?.Numero);
+        if (f != null) Assert.Equal(porClave, f.PorClave);
+        if (error == null) Assert.Null(e); else Assert.Contains(error, e);
+    }
+
+    [Fact]
+    public void El_chip_dice_primero_lo_que_pide_atencion()
+    {
+        FacturaComprobada C(params FacturaEnReclamo[] o) => new("001-001-000000001", null, true, o);
+        Assert.Equal("Facturas: no se leyó ninguna", FacturasEnOtrosReclamos.Resumir(Array.Empty<FacturaComprobada>(), "NA-3000000").Chip);
+        Assert.Equal("Facturas: 2 revisadas · ninguna en otro reclamo", FacturasEnOtrosReclamos.Resumir(new[] { C(), C() }, "NA-3000000").Chip);
+        var r = FacturasEnOtrosReclamos.Resumir(new[] { C(R("MISMA", true, sobre: "NA-2900000")), C(R("MISMA", true, sobre: "NA-3100000")), C(R("MISMA", false)) }, "NA-3000000");
+        Assert.Equal((1, 1, 1, 3), (r.PagadasAntes, r.PagadasDespues, r.EnOtroSinPago, r.ConOtros));
+        Assert.True(r.Alerta);
+        Assert.Equal("Facturas: 1 pagada antes en otro sobre", r.Chip);
+        Assert.Equal("Facturas: 1 pagada después (reingreso)", FacturasEnOtrosReclamos.Resumir(new[] { C(R("MISMA", true, sobre: "NA-3100000")) }, "NA-3000000").Chip);
+        Assert.False(FacturasEnOtrosReclamos.Resumir(new[] { C(R("MISMA", true, sobre: "NA-3100000")) }, "NA-3000000").Alerta);
+    }
+
     [Fact]
     public void Sin_facturas_no_hay_bloque() => Assert.Null(FacturasEnOtrosReclamos.TextoParaModelo(Array.Empty<FacturaComprobada>()));
 }

@@ -1,0 +1,119 @@
+@using System.Globalization
+@using app_ocr_ai_models.Services.Auditoria
+@model app_ocr_ai_models.Areas.Studio.Models.ValidacionFacturasVm
+@{
+    // «Validar facturas»: el chip en la ficha y su cajón lateral (el mismo .hp de aud-historial.js). Cada factura del sobre
+    // buscada en todos los reclamos de Armonix —por su clave de acceso y por su número con el RUC— y lo que salió. El auditor
+    // puede agregar una que la lectura no captó: se guarda en el caso y el dictamen también la busca. aud-facturas.js.
+    var id = "audFacturas";
+    var m = Model;
+    var r = m.Resumen;
+    var tono = r.Alerta ? "warn" : "muted";
+    string F(DateTime d) => d.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+    string Usd(decimal v) => v.ToString("N2", CultureInfo.GetCultureInfo("es-EC"));
+    // Primero lo que pide atención: pagadas antes; después, pagadas después y en otro sin pago; al final, las limpias.
+    int Peso(FacturaComprobada f)
+    {
+        var pagados = f.Otros.Where(FacturasEnOtrosReclamos.PagadaConDinero).ToList();
+        if (pagados.Any(o => FacturasEnOtrosReclamos.Orden(o.Sobre, m.Sobre) <= 0)) return 0;
+        if (pagados.Count > 0) return 1;
+        if (f.Otros.Count > 0) return 2;
+        return f.SePudoComprobar ? 3 : 4;
+    }
+    var filas = m.Facturas.OrderBy(Peso).ThenBy(f => f.Numero).ToList();
+}
+<div data-facturas="chip">
+    <button type="button" class="aud-visa-chip aud-chip-@tono" data-hist-abrir="@id" aria-controls="@id" aria-expanded="false"
+            title="Cada factura del sobre buscada en todos los reclamos de Armonix · clic para verlas o buscar otra">
+        <i class="fa fa-check-square-o" aria-hidden="true"></i> @r.Chip
+        <i class="fa fa-caret-right aud-visa-flecha" aria-hidden="true"></i>
+    </button>
+</div>
+<div data-facturas="panel">
+    @* <div> y no <aside>: el tema de la app (SmartAdmin) les da fondo, ancho y posición a todos los aside. *@
+    <div class="hp hp-visa hp-facturas" id="@id" hidden role="dialog" aria-modal="false" aria-labelledby="@(id)-tit"
+         data-fact-con-otros="@r.ConOtros" data-fact-alerta="@(r.Alerta ? "1" : "0")" data-fact-chip="@r.Chip">
+        <header class="hp-cab">
+            <span class="hp-cab-ico"><i class="fa fa-check-square-o" aria-hidden="true"></i></span>
+            <div class="hp-cab-txt">
+                <h3 id="@(id)-tit">Validar facturas</h3>
+                <small>Cada factura del sobre buscada en todos los reclamos de Armonix, por su clave de acceso y por su número con el RUC</small>
+            </div>
+            <button type="button" class="hp-btn-ico" data-fact-reconsultar title="Volver a buscar" aria-label="Volver a buscar las facturas"><i class="fa fa-refresh" aria-hidden="true"></i></button>
+            <button type="button" class="hp-btn-ico" data-hist-ancho title="Más ancho / más angosto"><i class="fa fa-arrows-h" aria-hidden="true"></i></button>
+            <button type="button" class="hp-btn-ico" data-hist-cerrar title="Cerrar (Esc)" aria-label="Cerrar Validar facturas"><i class="fa fa-times" aria-hidden="true"></i></button>
+        </header>
+        <div class="hp-cuerpo aud-visa" aria-live="polite">
+            <form class="vf-buscar" data-fact-form novalidate>
+                <b class="vf-buscar-tit">Buscar otra factura</b>
+                <small>Si la lectura no captó una factura, escríbela: se busca y queda en el caso (el dictamen también la busca al regenerarse).</small>
+                <label class="vf-campo">
+                    <span>Clave de acceso</span>
+                    <input name="clave" inputmode="numeric" autocomplete="off" placeholder="49 dígitos" />
+                </label>
+                <span class="vf-o">o</span>
+                <div class="vf-par">
+                    <label class="vf-campo"><span>Número de factura</span><input name="numero" autocomplete="off" placeholder="001-001-000000123" /></label>
+                    <label class="vf-campo"><span>RUC del prestador</span><input name="ruc" inputmode="numeric" autocomplete="off" placeholder="13 dígitos" /></label>
+                </div>
+                <button type="submit" class="vf-btn"><i class="fa fa-search" aria-hidden="true"></i> Buscar y agregar</button>
+                @if (!string.IsNullOrWhiteSpace(m.Error))
+                {
+                    <p class="vf-error" role="alert"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> @m.Error</p>
+                }
+            </form>
+
+            @if (filas.Count == 0)
+            {
+                <p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> En los documentos del sobre no se leyó ninguna factura (ni clave de acceso ni número con RUC). Si hay facturas, búscalas arriba.</p>
+            }
+            @foreach (var f in filas)
+            {
+                var agregada = m.AgregadaDe(f);
+                var peso = Peso(f);
+                <article class="vs-persona vf-factura@(peso == 0 ? " is-alerta" : peso == 3 ? " is-limpia" : "")">
+                    <div class="vf-cab">
+                        <div class="vf-quien">
+                            <b>Factura @f.Numero</b>
+                            <span>RUC @f.Ruc · @(f.PorClave ? "buscada por su clave de acceso" : "sin clave legible: buscada por número y RUC")</span>
+                        </div>
+                        @if (agregada != null)
+                        {
+                            <span class="vf-agregada">
+                                agregada por @(agregada.Nombre ?? agregada.Usuario)
+                                <button type="button" class="vf-quitar" data-fact-quitar data-numero="@f.Numero" data-ruc="@f.Ruc" title="Quitar esta factura del caso">Quitar</button>
+                            </span>
+                        }
+                    </div>
+                    @if (!f.SePudoComprobar)
+                    {
+                        <p class="vf-res is-sin"><i class="fa fa-question-circle" aria-hidden="true"></i> No se pudo comprobar en Armonix.</p>
+                    }
+                    else if (f.Otros.Count == 0)
+                    {
+                        <p class="vf-res is-ok"><i class="fa fa-check" aria-hidden="true"></i> No está en ningún otro reclamo.</p>
+                    }
+                    @foreach (var o in f.Otros)
+                    {
+                        var orden = FacturasEnOtrosReclamos.Orden(o.Sobre, m.Sobre);
+                        var conDinero = FacturasEnOtrosReclamos.PagadaConDinero(o);
+                        var que = conDinero ? "Pagada" : o.YaPagado ? "Liquidada en USD 0,00" : o.Anulada ? "Anulada" : "Presentada sin pago";
+                        var cuando = conDinero ? (orden < 0 ? "antes de este sobre" : orden > 0 ? "después de este sobre (su reingreso)" : null) : null;
+                        <p class="vf-res @(conDinero && orden <= 0 ? "is-alerta" : conDinero ? "is-despues" : "is-info")">
+                            <i class="fa @(conDinero ? "fa-exclamation-circle" : "fa-info-circle")" aria-hidden="true"></i>
+                            <b>@que</b>@(cuando != null ? " " + cuando : "")
+                            · sobre @(FacturasEnOtrosReclamos.SobreParaMostrar(o.Sobre) ?? "sin número") · reclamo @o.NumeroReclamo@(o.Alcance > 0 ? $" alcance {o.Alcance}" : "")
+                            @if (o.FechaPago is DateTime p) { <span> · @F(p)</span> }
+                            @if (conDinero && o.MontoPagado is decimal mp) { <span> · el reclamo pagó USD @Usd(mp)</span> }
+                            @if (o.Coincidencia != "MISMA") { <span class="vf-posible" title="Mismo número del mismo prestador; la clave no coincide o no está guardada">posible</span> }
+                        </p>
+                    }
+                </article>
+            }
+            <p class="vf-pie">
+                @if (m.SinDatos > 0) { <span>@m.SinDatos documento@(m.SinDatos == 1 ? "" : "s") que parece@(m.SinDatos == 1 ? "" : "n") factura no dej@(m.SinDatos == 1 ? "ó" : "aron") ni clave ni número con RUC: revísal@(m.SinDatos == 1 ? "o" : "os") a mano. </span> }
+                «Pagada antes» puede ser un doble cobro o una reconsideración de lo que no se cubrió; «posible» quiere decir que coincide el número del mismo prestador pero no la clave. Solo se lee Armonix.
+            </p>
+        </div>
+    </div>
+</div>

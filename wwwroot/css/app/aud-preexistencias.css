@@ -40,8 +40,8 @@
 .aud-visa-chip.is-vacio { cursor: help; }
 .aud-visa-chip.is-vacio:hover { filter: none; text-decoration: none; }
 /* La pestaña lateral «Visación»: el número de preguntas donde el paciente dijo «sí», en ámbar. */
-.aud-reopen-visa, .aud-reopen-docprev, .aud-reopen-quejas, .aud-reopen-cf { position: relative; }
-.aud-reopen-visa .aud-visa-badge, .aud-reopen-docprev .aud-visa-badge, .aud-reopen-quejas .aud-visa-badge, .aud-reopen-cf .aud-visa-badge { position: absolute; top: -7px; right: -7px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px;
+.aud-reopen-visa, .aud-reopen-docprev, .aud-reopen-quejas, .aud-reopen-cf, .aud-reopen-fact { position: relative; }
+.aud-reopen-visa .aud-visa-badge, .aud-reopen-docprev .aud-visa-badge, .aud-reopen-quejas .aud-visa-badge, .aud-reopen-cf .aud-visa-badge, .aud-reopen-fact .aud-visa-badge { position: absolute; top: -7px; right: -7px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px;
                                    writing-mode: horizontal-tb; font-size: 11px; line-height: 19px; text-align: center; font-weight: 700;
                                    background: var(--zd-ambar); color: var(--st-ink); box-shadow: 0 0 0 2px #fff; font-variant-numeric: tabular-nums; }
 .hp-visa [hidden] { display: none !important; }
@@ -406,3 +406,31 @@ details.dp-grupo > summary:focus-visible { outline: 2px solid var(--st-blue); ou
 
 /* El sobre que llegó DESPUÉS del del caso: puede traer lo que aquí falta. */
 .dp-vig.dp-posterior { font-weight: 700; background: var(--rc-ambar-fondo); color: var(--rc-ambar-texto); border-color: var(--rc-ambar-borde); }
+
+/* «Validar facturas» (aud-facturas.js): cada factura del sobre buscada en todos los reclamos de Armonix. */
+.vf-buscar { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--st-line); border-radius: 12px; background: #fff; margin-bottom: 12px; }
+.vf-buscar-tit { font-size: 13px; color: var(--st-ink); }
+.vf-buscar > small { color: var(--st-muted); font-size: 12px; }
+.vf-campo { display: grid; gap: 4px; font-size: 12px; color: var(--st-muted); margin: 0; }
+.vf-campo input { font: inherit; font-size: 13px; color: var(--st-ink); padding: 6px 8px; border: 1px solid var(--st-line); border-radius: 8px; min-width: 0; }
+.vf-campo input:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 1px; }
+.vf-par { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.vf-o { font-size: 12px; color: var(--st-muted); text-align: center; }
+.vf-btn { justify-self: start; border: 0; border-radius: 8px; padding: 7px 14px; background: var(--st-blue); color: #fff; font-weight: 600; font-size: 13px; cursor: pointer; }
+.vf-btn[aria-busy="true"] { opacity: .7; cursor: progress; }
+.vf-error { margin: 0; font-size: 12.5px; color: var(--st-err); }
+.vf-factura { margin-bottom: 8px; }
+.vf-factura.is-alerta { border-color: var(--st-warn); }
+.vf-cab { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+.vf-quien { display: grid; gap: 2px; min-width: 0; }
+.vf-quien b { font-size: 13px; color: var(--st-ink); }
+.vf-quien span { font-size: 12px; color: var(--st-muted); overflow-wrap: anywhere; }
+.vf-agregada { font-size: 11.5px; color: var(--st-muted); white-space: nowrap; }
+.vf-quitar { border: 0; background: none; color: var(--st-blue); text-decoration: underline; font-size: 11.5px; cursor: pointer; padding: 0 0 0 4px; }
+.vf-res { margin: 6px 0 0; font-size: 12.5px; color: var(--st-ink); line-height: 1.45; }
+.vf-res.is-ok { color: var(--st-muted); }
+.vf-res.is-alerta i { color: var(--st-warn); }
+.vf-res.is-despues i, .vf-res.is-info i, .vf-res.is-sin i { color: var(--st-muted); }
+.vf-posible { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 10px; border: 1px solid var(--st-line); font-size: 11px; color: var(--st-muted); }
+.vf-pie { font-size: 11.5px; color: var(--st-muted); margin: 10px 2px 0; }
+@media (max-width: 520px) { .vf-par { grid-template-columns: 1fr; } }
