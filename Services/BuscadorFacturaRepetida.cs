@@ -48,11 +48,12 @@ public interface IBuscadorFacturaRepetida
                               CancellationToken ct = default);
 
     /// <summary>
-    /// Para el dictamen: cada factura (por su clave de 49 dígitos) y los OTROS reclamos donde está, con su sobre y si
-    /// se pagó. Se omiten los reclamos del propio sobre. Null si Armonix no respondió.
+    /// Para el dictamen: cada factura del sobre y los OTROS reclamos donde está, con su sobre y si se pagó. Las dos
+    /// búsquedas a la vez: por la clave (contra ClaveAcceso y NumeroAutorizacion) y por número de factura + RUC. Sin
+    /// clave legible, solo la segunda. Se omiten los reclamos del propio sobre. Null si Armonix no respondió.
     /// </summary>
-    Task<List<app_ocr_ai_models.Services.Auditoria.FacturaComprobada>?> ComprobarAsync(IEnumerable<string> claves, string? sobreActual,
-                                                                                      CancellationToken ct = default);
+    Task<List<app_ocr_ai_models.Services.Auditoria.FacturaComprobada>?> ComprobarAsync(
+        IEnumerable<app_ocr_ai_models.Services.Auditoria.FacturaParaBuscar> facturas, string? sobreActual, CancellationToken ct = default);
 }
 
 public sealed class BuscadorFacturaRepetida : IBuscadorFacturaRepetida
@@ -100,9 +101,35 @@ SELECT TOP 20
           CASE WHEN d.ClaveAcceso = @claveAcceso OR d.NumeroAutorizacion = @claveAcceso THEN 'MISMA' ELSE 'POSIBLE' END";
 
     // La misma consulta, con el sobre de cada reclamo: el dictamen tiene que poder decir «está en el sobre NA-… y no se pagó».
-    private static readonly string ConsultaConSobre = Consulta.Replace(
-        "MAX(r.MontoPagado)               AS MontoPagadoDelReclamo,",
-        "MAX(r.MontoPagado)               AS MontoPagadoDelReclamo,\n       MAX(r.NumeroSobre)               AS NumeroSobre,");
+    // Y para el dictamen, «posible» es todo reclamo con el mismo número del mismo emisor, tenga o no OTRA clave: el sobre
+    // puede traer un comprobante sin valor tributario o una reimpresión con otra clave mientras la factura real ya se pagó
+    // (NA-3006431, 11-nov-2026: «no consta» y estaba pagada en NA-3032081). El portal sigue con su consulta, que bloquea.
+    private static readonly string ConsultaConSobre = System.Text.RegularExpressions.Regex.Replace(
+        Consulta.Replace("MAX(r.MontoPagado)               AS MontoPagadoDelReclamo,",
+                         "MAX(r.MontoPagado)               AS MontoPagadoDelReclamo,\n       MAX(r.NumeroSobre)               AS NumeroSobre,"),
+        @"OR \(LEN\(ISNULL\(d\.ClaveAcceso, ''\)\) = 0 AND LEN\(ISNULL\(d\.NumeroAutorizacion, ''\)\) = 0\s+AND d\.NumeroConvenio IN",
+        "OR (d.NumeroConvenio IN");
+
+    // Sin clave legible en el sobre: solo número de factura + RUC (todas las líneas de ese número de ese emisor, tengan o no
+    // clave guardada). Nunca es «MISMA»: sin la clave no se sabe con certeza.
+    private const string ConsultaPorNumeroRuc = @"
+SELECT TOP 20
+       'POSIBLE' AS Coincidencia,
+       d.NumeroReclamo, d.NumeroAlcance, d.ContratoNumero, d.PersonaNumero,
+       MAX(r.EstadoReclamo)             AS EstadoReclamo,
+       MAX(r.FechaPresentacionReclamo)  AS FechaPresentacion,
+       MAX(r.FechaPagoReclamo)          AS FechaPago,
+       MAX(r.MontoPagado)               AS MontoPagadoDelReclamo,
+       MAX(r.NumeroSobre)               AS NumeroSobre,
+       MAX(CASE WHEN r.EstadoReclamo = 10 AND r.FechaAnulacion IS NULL THEN 1 ELSE 0 END) AS YaPagado,
+       MAX(CASE WHEN r.FechaAnulacion IS NOT NULL THEN 1 ELSE 0 END)                      AS Anulada
+  FROM Salud.dbo.Lr04DetalleReclamo d WITH (NOLOCK)
+  LEFT JOIN Salud.dbo.Lr02Reclamos r WITH (NOLOCK)
+         ON r.NumeroReclamo = d.NumeroReclamo AND r.NumeroAlcance = d.NumeroAlcance
+ WHERE d.NroFacturaPrestador = @numeroFactura
+   AND d.NumeroConvenio IN (SELECT c.NumeroConvenio FROM Salud.dbo.Co03Convenio c WITH (NOLOCK)
+                             WHERE REPLACE(RTRIM(LTRIM(c.Rucins)), ' ', '') = @rucEmisor)
+ GROUP BY d.NumeroReclamo, d.NumeroAlcance, d.ContratoNumero, d.PersonaNumero";
 
     private readonly IConfiguration _config;
     private readonly ILogger<BuscadorFacturaRepetida> _log;
@@ -114,9 +141,9 @@ SELECT TOP 20
     }
 
     public async Task<List<app_ocr_ai_models.Services.Auditoria.FacturaComprobada>?> ComprobarAsync(
-        IEnumerable<string> claves, string? sobreActual, CancellationToken ct = default)
+        IEnumerable<app_ocr_ai_models.Services.Auditoria.FacturaParaBuscar> facturas, string? sobreActual, CancellationToken ct = default)
     {
-        var lista = claves.Select(c => new string((c ?? "").Where(char.IsDigit).ToArray())).Where(c => c.Length == 49).Distinct().ToList();
+        var lista = app_ocr_ai_models.Services.Auditoria.FacturasEnOtrosReclamos.Unir(facturas).Take(40).ToList();
         if (lista.Count == 0) return new();
         var cs = _config.GetConnectionString(ConnName);
         if (string.IsNullOrWhiteSpace(cs))
@@ -129,15 +156,16 @@ SELECT TOP 20
         {
             await using var cn = new SqlConnection(cs);
             await cn.OpenAsync(ct);
-            foreach (var clave in lista)
+            foreach (var f in lista)
             {
-                var numero = app_ocr_ai_models.Services.Auditoria.FacturasEnOtrosReclamos.NumeroDeLaClave(clave);
-                var ruc = app_ocr_ai_models.Services.Auditoria.FacturasEnOtrosReclamos.RucDeLaClave(clave);
+                var (numero, ruc) = (f.Numero, f.Ruc);
                 var otros = new List<app_ocr_ai_models.Services.Auditoria.FacturaEnReclamo>();
-                await using (var cmd = new SqlCommand(ConsultaConSobre, cn) { CommandTimeout = 15 })
+                // Con clave: por la clave (ClaveAcceso o NumeroAutorizacion) y por número + RUC, en la misma consulta.
+                // Sin clave: solo por número + RUC.
+                await using (var cmd = new SqlCommand(f.PorClave ? ConsultaConSobre : ConsultaPorNumeroRuc, cn) { CommandTimeout = 15 })
                 {
                     cmd.Parameters.Add(new SqlParameter("@numeroFactura", SqlDbType.VarChar, 30) { Value = numero });
-                    cmd.Parameters.Add(new SqlParameter("@claveAcceso", SqlDbType.VarChar, 120) { Value = clave });
+                    if (f.PorClave) cmd.Parameters.Add(new SqlParameter("@claveAcceso", SqlDbType.VarChar, 120) { Value = f.Clave });
                     cmd.Parameters.Add(new SqlParameter("@rucEmisor", SqlDbType.VarChar, 20) { Value = ruc });
                     await using var rd = await cmd.ExecuteReaderAsync(ct);
                     while (await rd.ReadAsync(ct))
@@ -154,7 +182,7 @@ SELECT TOP 20
                             (Val<int>("YaPagado") ?? 0) == 1, (Val<int>("Anulada") ?? 0) == 1));
                     }
                 }
-                res.Add(new app_ocr_ai_models.Services.Auditoria.FacturaComprobada(numero, ruc, true, otros));
+                res.Add(new app_ocr_ai_models.Services.Auditoria.FacturaComprobada(numero, ruc, true, otros, f.PorClave));
             }
         }
         catch (OperationCanceledException) { throw; }
