@@ -88,7 +88,7 @@ IF NOT EXISTS (SELECT 1 FROM dbo.OPAIModelPrompt WHERE ModelCode = 'AGENTE_CARTA
     VALUES ('AGENTE_CARTA_CLIENTE', 'CARTA_CLIENTE_DOCUMENTOS', 2, 0, 1);
 DECLARE @carta_cliente_pago nvarchar(max) = N'# CÓMO SE EXPLICA LO QUE SE PAGÓ
 
-Este documento dice cómo explica la carta una liquidación: cuando se pagó, todo o una parte, y en la parte pagada de una carta que combina varias cosas. Sobre él mandan la instrucción de Auditoría Médica y las reglas de Nexus que vienen al final.
+Este documento dice cómo explica la carta una liquidación, y vale solo cuando lo único que comunica la carta es que se pagó, todo o una parte. Si la carta además niega algo o pide documentos, lo pagado no se explica, como dicen las reglas de Nexus: lo trae la liquidación adjunta. Sobre este documento mandan la instrucción de Auditoría Médica y las reglas de Nexus que vienen al final.
 
 Sale de lo que hoy reciben los clientes y de lo que preguntan después (es el porqué de las reglas; no va en la carta):
 - Hoy la comunicación de un reembolso liquidado dice solo que se liquidó «de acuerdo con las condiciones de cobertura de su plan» y remite a la liquidación adjunta. No dice por qué se pagó menos de lo presentado.
