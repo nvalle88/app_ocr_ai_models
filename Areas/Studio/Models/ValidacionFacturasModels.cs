@@ -3,6 +3,9 @@ using app_ocr_ai_models.Services.Auditoria;
 namespace app_ocr_ai_models.Areas.Studio.Models;
 
 /// <summary>El cajón «Validar facturas» del caso: cada factura del sobre y lo que dice Armonix de ella.</summary>
+/// <summary>El documento y la hoja del sobre donde está la factura (Pagina null: no se ubicó la hoja).</summary>
+public sealed record DondeFactura(int DataFileId, string Documento, int? Pagina, string? Evidencia);
+
 public sealed class ValidacionFacturasVm
 {
     public Guid CaseCode { get; set; }
@@ -15,6 +18,17 @@ public sealed class ValidacionFacturasVm
     public FacturasEnOtrosReclamos.ResumenFacturas Resumen { get; set; } = new(0, 0, 0, 0, 0);
     /// <summary>Por qué no se pudo agregar la factura que escribió el auditor (o no se guardó).</summary>
     public string? Error { get; set; }
+    /// <summary>Por qué no se pudo buscar en Armonix (el cajón lo dice y ofrece «Volver a buscar»).</summary>
+    public string? Fallo { get; set; }
+    /// <summary>El paciente del caso: la liquidación de un reclamo solo se abre si es suyo.</summary>
+    public int? Persona { get; set; }
+    public string? ArmonixWeb { get; set; }
+    public string? LiqUrl { get; set; }
+    public string? DocBase { get; set; }
+    /// <summary>Dónde se leyó cada factura en el sobre.</summary>
+    public Dictionary<FacturaComprobada, DondeFactura> Donde { get; } = new(ReferenceEqualityComparer.Instance);
+    /// <summary>El ticket de Zendesk de cada otro sobre (por «NA-…»).</summary>
+    public Dictionary<string, (long Ticket, string Url)> Tickets { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public app_ocr_ai_models.Areas.Studio.Controllers.AuditoriaCasosController.FacturaAgregada? AgregadaDe(FacturaComprobada f) =>
         Agregadas.FirstOrDefault(a => a.Numero == f.Numero && a.Ruc == f.Ruc);

@@ -229,7 +229,7 @@
       "id": "caso-validar-facturas-2026-11-11",
       "fecha": "2026-11-11",
       "titulo": "Caso: «Validar facturas», cada factura del sobre buscada en Armonix",
-      "resumen": "Nuevo chip y pestaña «Facturas»: cada factura del sobre buscada en todos los reclamos de Armonix, por su clave de acceso y por su número con el RUC del prestador, con lo que salió: pagada antes o después de este sobre, en otro sobre sin pago, anulada o en ningún otro reclamo. Si la lectura no captó una factura, la escribes en «Buscar otra factura» (clave, o número con RUC): se busca, queda en el caso y el dictamen también la busca al regenerarse.",
+      "resumen": "Nuevo chip y pestaña «Facturas»: cada factura del sobre buscada en todos los reclamos de Armonix, por su clave de acceso y por su número con el RUC del prestador, con lo que salió: pagada antes o después de este sobre, en otro sobre sin pago, anulada o en ningún otro reclamo. Cada factura dice en qué documento y hoja de este sobre se leyó («Ver factura»), y cada otro reclamo trae su liquidación en el visor, su ticket de Zendesk y su sobre en Armonix. Si la lectura no captó una factura, la escribes en «¿Falta una factura?» (clave, o número con RUC): se busca, queda en el caso y el dictamen también la busca al regenerarse.",
       "pantalla": "/Studio/AuditoriaCasos/Caso",
       "ir": null,
       "irTexto": "Se muestra en el próximo caso que abras.",
@@ -246,8 +246,13 @@
           }
         },
         {
+          "el": "#audFacturas .vf-factura",
+          "titulo": "Una factura de este sobre",
+          "texto": "Arriba, el sobre de este caso. Cada factura dice dónde se leyó («Ver factura» la abre en Soportes) y, si está en otro reclamo, ese sobre con su liquidación, su ticket de Zendesk y sus documentos en Armonix."
+        },
+        {
           "el": "#audFacturas [data-fact-form]",
-          "titulo": "Buscar otra factura",
+          "titulo": "¿Falta una factura?",
           "texto": "Si la lectura no captó una factura, escribe su clave de acceso, o su número con el RUC del prestador, y pulsa «Buscar y agregar». Queda en el caso y el dictamen también la busca."
         }
       ]

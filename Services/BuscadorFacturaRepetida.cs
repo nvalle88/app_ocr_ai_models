@@ -179,10 +179,11 @@ SELECT TOP 20
                         otros.Add(new app_ocr_ai_models.Services.Auditoria.FacturaEnReclamo(
                             rd["Coincidencia"]?.ToString() ?? "POSIBLE", Val<long>("NumeroReclamo") ?? 0, Val<int>("NumeroAlcance") ?? 0, sobre,
                             Val<int>("EstadoReclamo"), Val<DateTime>("FechaPago"), Val<decimal>("MontoPagadoDelReclamo"),
-                            (Val<int>("YaPagado") ?? 0) == 1, (Val<int>("Anulada") ?? 0) == 1));
+                            (Val<int>("YaPagado") ?? 0) == 1, (Val<int>("Anulada") ?? 0) == 1)
+                        { Contrato = Val<long>("ContratoNumero"), Persona = Val<int>("PersonaNumero") });
                     }
                 }
-                res.Add(new app_ocr_ai_models.Services.Auditoria.FacturaComprobada(numero, ruc, true, otros, f.PorClave));
+                res.Add(new app_ocr_ai_models.Services.Auditoria.FacturaComprobada(numero, ruc, true, otros, f.PorClave) { Origen = f });
             }
         }
         catch (OperationCanceledException) { throw; }

@@ -10,7 +10,7 @@
 
     function token() { var t = document.querySelector('input[name=__RequestVerificationToken]'); return t ? t.value : ''; }
 
-    function estado(lugar, clave) {
+    function estado(lugar, clave, detalle) {
         var viejo = lugar.querySelector('.aud-visa-estado-carga');
         if (viejo) viejo.remove();
         var m = {
@@ -22,6 +22,7 @@
         var s = document.createElement('span');
         s.className = 'aud-visa-estado-carga aud-hist-estado aud-chip-' + m.tono;
         s.setAttribute('role', 'status');
+        if (detalle) s.title = detalle;
         var i = document.createElement('i'); i.className = 'fa ' + m.icono; i.setAttribute('aria-hidden', 'true');
         s.appendChild(i); s.appendChild(document.createTextNode(' ' + m.texto));
         if (m.reintentar) {
@@ -81,11 +82,26 @@
         return nuevo;
     }
 
+    // Cada respuesta que no es el cajón dice POR QUÉ (antes todo era «no se pudo buscar en Armonix», aunque fuera la página vieja
+    // o el permiso). Armonix caído o lento ya no llega aquí: el servidor devuelve el cajón con el motivo.
     function respuesta(r) {
         if (r.redirected || r.status === 401) throw 'sesion';
         if (r.status === 204) return '';
-        if (r.status !== 200) throw 'fallo';
-        return r.text();
+        if (r.status === 200) return r.text();
+        return r.text().catch(function () { return ''; }).then(function (t) {
+            var txt = (t || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+            throw { motivo:
+                r.status === 400 ? 'La página quedó vieja (el formulario venció): recarga la página y vuelve a intentar.' :
+                r.status === 403 ? (txt || 'No tienes acceso a este caso.') :
+                r.status === 404 ? 'No se encontró el caso.' :
+                'El servidor respondió ' + r.status + (txt ? ': ' + txt : '') + '. Vuelve a intentar.' };
+        });
+    }
+    function motivo(e) {
+        if (e === 'sesion') return 'Tu sesión venció: recarga la página.';
+        if (e && e.motivo) return e.motivo;
+        if (e && e.name === 'AbortError') return 'La búsqueda tardó más de un minuto: vuelve a intentar.';
+        return 'No hubo respuesta del servidor (¿se cortó la red?): vuelve a intentar.';
     }
 
     function cargar() {
@@ -97,7 +113,7 @@
         fetch(marca.getAttribute('data-facturas-url'), { credentials: 'same-origin', signal: ctl ? ctl.signal : undefined, headers: { 'X-Requested-With': 'XMLHttpRequest' } })
             .then(respuesta)
             .then(pintar)
-            .catch(function (e) { lugar.innerHTML = ''; estado(lugar, e === 'sesion' ? 'sesion' : 'fallo'); })
+            .catch(function (e) { lugar.innerHTML = ''; estado(lugar, e === 'sesion' ? 'sesion' : 'fallo', motivo(e)); })
             .finally(function () { if (reloj) clearTimeout(reloj); });
     }
 
@@ -122,7 +138,7 @@
                 var f = hp.querySelector('[data-fact-form]');
                 var p = f.querySelector('.vf-error') || f.appendChild(document.createElement('p'));
                 p.className = 'vf-error'; p.setAttribute('role', 'alert');
-                p.textContent = e === 'sesion' ? 'Tu sesión venció: recarga la página.' : 'No se pudo buscar en Armonix en este momento. Vuelve a intentar.';
+                p.textContent = motivo(e);
             });
     }
 

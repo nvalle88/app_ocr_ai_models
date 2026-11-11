@@ -59,6 +59,18 @@ public class FacturasEnOtrosReclamosTests
         Assert.Equal(Clave, unidas.Single(u => u.Numero == "773-003-000060428").Clave);
     }
 
+    // El cajón dice en qué documento del sobre se leyó: la clave de la clasificación no lo sabe, el texto del documento sí.
+    [Fact]
+    public void Al_juntar_conserva_el_documento_donde_se_leyo()
+    {
+        var u = Assert.Single(FacturasEnOtrosReclamos.Unir(new[]
+        {
+            new FacturaParaBuscar(Clave, "773-003-000060428", "1790710319001"),
+            new FacturaParaBuscar(null, "773-003-000060428", "1790710319001") { DataFileId = 77, Documento = "factura.pdf" },
+        }));
+        Assert.Equal((Clave, 77, "factura.pdf"), (u.Clave, u.DataFileId, u.Documento));
+    }
+
     private static FacturaEnReclamo R(string coincidencia, bool pagado, bool anulada = false, string? sobre = "NA-2974250") =>
         new(coincidencia, 2133945662, 0, sobre, pagado ? 10 : 3, pagado ? new DateTime(2026, 10, 5) : null, pagado ? 123.61m : null, pagado, anulada);
 

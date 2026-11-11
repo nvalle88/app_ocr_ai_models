@@ -27,15 +27,27 @@ namespace app_ocr_ai_models.Services.Auditoria;
 public sealed record FacturaParaBuscar(string? Clave, string Numero, string Ruc)
 {
     public bool PorClave => Clave != null;
+    /// <summary>El documento del sobre donde se leyó (null si la agregó el auditor).</summary>
+    public int? DataFileId { get; init; }
+    public string? Documento { get; init; }
 }
 
 /// <summary>Un reclamo de Armonix en el que aparece una factura del sobre.</summary>
 public sealed record FacturaEnReclamo(string Coincidencia, long NumeroReclamo, int Alcance, string? Sobre, int? Estado,
-                                      DateTime? FechaPago, decimal? MontoPagado, bool YaPagado, bool Anulada);
+                                      DateTime? FechaPago, decimal? MontoPagado, bool YaPagado, bool Anulada)
+{
+    /// <summary>De qué contrato y persona es ese reclamo (la liquidación y Armonix se abren con la persona).</summary>
+    public long? Contrato { get; init; }
+    public int? Persona { get; init; }
+}
 
 /// <summary>Una factura del sobre y los OTROS reclamos donde está.</summary>
 public sealed record FacturaComprobada(string Numero, string? Ruc, bool SePudoComprobar, IReadOnlyList<FacturaEnReclamo> Otros,
-                                       bool PorClave = true);
+                                       bool PorClave = true)
+{
+    /// <summary>Lo que se buscó: dónde se leyó en el sobre.</summary>
+    public FacturaParaBuscar? Origen { get; init; }
+}
 
 public static class FacturasEnOtrosReclamos
 {
@@ -138,7 +150,12 @@ public static class FacturasEnOtrosReclamos
 
     /// <summary>Junta las facturas de todo el sobre: una por número + RUC, con la clave si alguna fuente la trae.</summary>
     public static List<FacturaParaBuscar> Unir(IEnumerable<FacturaParaBuscar> facturas) =>
-        facturas.GroupBy(f => (f.Numero, f.Ruc)).Select(g => g.FirstOrDefault(f => f.PorClave) ?? g.First()).ToList();
+        facturas.GroupBy(f => (f.Numero, f.Ruc)).Select(g =>
+        {
+            var f = g.FirstOrDefault(x => x.PorClave) ?? g.First();
+            var doc = g.FirstOrDefault(x => x.DataFileId != null);
+            return f.DataFileId == null && doc != null ? f with { DataFileId = doc.DataFileId, Documento = doc.Documento } : f;
+        }).ToList();
 
     /// <summary>
     /// El número de sobre comparable: Armonix lo guarda «00002991406» y Nexus «NA-2991406». Solo los dígitos, sin ceros a la

@@ -45,10 +45,11 @@ public sealed partial class AuditoriaCasosController
             .Where(FacturasEnOtrosReclamos.EsClaveDeFactura)
             .Select(c => new FacturaParaBuscar(c, FacturasEnOtrosReclamos.NumeroDeLaClave(c), FacturasEnOtrosReclamos.RucDeLaClave(c)))
             .ToList();
+        // (la clasificación no dice en qué documento: lo completa el texto, si la misma factura se lee ahí)
         var sinDatos = 0;
         foreach (var d in caso.DataFile)
         {
-            var delTexto = FacturasEnOtrosReclamos.DelTexto(d.Text);
+            var delTexto = FacturasEnOtrosReclamos.DelTexto(d.Text).Select(x => x with { DataFileId = d.Id, Documento = d.OriginalName }).ToList();
             lista.AddRange(delTexto);
             if (delTexto.Count == 0 && (d.Text ?? "").Contains("FACTURA", StringComparison.OrdinalIgnoreCase)) sinDatos++;
         }
@@ -72,24 +73,76 @@ public sealed partial class AuditoriaCasosController
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TimeSpan.FromSeconds(40));
-        var (facturas, sinDatos) = await FacturasDelCasoParaBuscarAsync(caso, cts.Token);
         var sobre = OcrPromptHelper.ExtractStringFromCaseContext(caso.Notes, "numeroSobre");
-        List<FacturaComprobada>? comprobadas;
-        try { comprobadas = await _repetidas!.ComprobarAsync(facturas, sobre, cts.Token); }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { comprobadas = null; }
-        if (comprobadas == null) return StatusCode(503);
-        var agregadas = LeerFacturasAgregadas(caso);
-        ViewData["caseCode"] = caso.CaseCode;
-        return PartialView("_ValidarFacturas", new app_ocr_ai_models.Areas.Studio.Models.ValidacionFacturasVm
+        List<FacturaComprobada>? comprobadas = null;
+        int sinDatos = 0;
+        string? fallo = null;
+        try
+        {
+            (var facturas, sinDatos) = await FacturasDelCasoParaBuscarAsync(caso, cts.Token);
+            comprobadas = await _repetidas!.ComprobarAsync(facturas, sobre, cts.Token);
+            if (comprobadas == null) fallo = "Armonix no respondió a la búsqueda.";
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { fallo = "Armonix tardó más de 40 segundos en responder."; }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Sin logs en el App Service: el motivo va a la pantalla (sin datos del paciente) y al log de la app.
+            _logger.LogWarning(ex, "Validar facturas de {CaseCode} falló.", caso.CaseCode);
+            fallo = $"Error al buscar ({ex.GetType().Name}): {Recortar(ex.Message, 160)}";
+        }
+        var vm = new app_ocr_ai_models.Areas.Studio.Models.ValidacionFacturasVm
         {
             CaseCode = caso.CaseCode,
             Sobre = sobre,
-            Facturas = comprobadas,
-            Agregadas = agregadas,
+            Facturas = comprobadas ?? new(),
+            Agregadas = LeerFacturasAgregadas(caso),
             SinDatos = sinDatos,
-            Resumen = FacturasEnOtrosReclamos.Resumir(comprobadas, sobre),
-            Error = error
-        });
+            Resumen = FacturasEnOtrosReclamos.Resumir(comprobadas ?? new(), sobre),
+            Error = error,
+            Fallo = fallo,
+            Persona = LeerFicha(caso) is { PacienteNumero: int per, PacientePorIdentificar: not true } ? per : null,
+            ArmonixWeb = (HttpContext.RequestServices.GetRequiredService<IConfiguration>()["Saludsa:BaseUrls:ArmonixWeb"] ?? "").TrimEnd('/') is { Length: > 0 } w ? w : null,
+            LiqUrl = _liquidacionPdf != null ? Url.Action("LiquidacionPdf", new { caseCode = caso.CaseCode }) : null,
+            DocBase = Url.Action("DownloadCaseDocument", "Nexus", new { area = "", caseCode = caso.CaseCode })
+        };
+        if (comprobadas is { Count: > 0 })
+        {
+            try
+            {
+                var paginas = await _citas.PaginasDelCasoAsync(caso, cts.Token);
+                foreach (var f in comprobadas) if (DondeSeLeyo(f, paginas) is { } d) vm.Donde[f] = d;
+                var otros = comprobadas.SelectMany(f => f.Otros).Select(o => FacturasEnOtrosReclamos.SobreParaMostrar(o.Sobre))
+                    .Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!).Distinct().ToList();
+                if (otros.Count > 0) vm.Tickets = await _vinculo.TicketsDeSobresAsync(otros, cts.Token);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            { _logger.LogWarning(ex, "Validar facturas de {CaseCode}: sin hojas o sin tickets.", caso.CaseCode); }
+        }
+        ViewData["caseCode"] = caso.CaseCode;
+        return PartialView("_ValidarFacturas", vm);
+    }
+
+
+    /// <summary>
+    /// En qué documento y hoja del sobre está la factura: la hoja donde aparece su clave (solo dígitos, aunque el OCR la corte)
+    /// o, si no, su secuencial junto al RUC. Si no se ubica la hoja, el documento donde se leyó (hoja 1). Null si la agregó el
+    /// auditor y no está en ningún documento.
+    /// </summary>
+    private static app_ocr_ai_models.Areas.Studio.Models.DondeFactura? DondeSeLeyo(FacturaComprobada f, IReadOnlyList<app_ocr_ai_models.Services.Documents.PaginaDoc> paginas)
+    {
+        string Dig(string s) => new string(s.Where(char.IsDigit).ToArray());
+        var clave = f.Origen?.Clave;
+        var partes = f.Numero.Split('-');
+        var sec = partes.Length == 3 ? partes[2].TrimStart('0') : "";
+        var ruc = f.Ruc ?? "";
+        app_ocr_ai_models.Services.Documents.PaginaDoc? hoja = null;
+        if (clave != null) hoja = paginas.FirstOrDefault(p => Dig(p.Norm).Contains(clave));
+        if (hoja == null && sec.Length > 0)
+            hoja = paginas.Where(p => f.Origen?.DataFileId == null || p.DataFileId == f.Origen.DataFileId)
+                          .FirstOrDefault(p => System.Text.RegularExpressions.Regex.IsMatch(p.Norm, $@" 0*{sec} ") && (ruc.Length == 0 || Dig(p.Norm).Contains(ruc)));
+        if (hoja != null) return new(hoja.DataFileId, hoja.Nombre, hoja.Pagina, clave ?? sec);
+        if (f.Origen?.DataFileId is int id) return new(id, f.Origen.Documento ?? "documento", null, null);
+        return null;
     }
 
     /// <summary>

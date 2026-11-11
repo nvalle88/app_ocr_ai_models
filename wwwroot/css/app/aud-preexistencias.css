@@ -408,7 +408,7 @@ details.dp-grupo > summary:focus-visible { outline: 2px solid var(--st-blue); ou
 .dp-vig.dp-posterior { font-weight: 700; background: var(--rc-ambar-fondo); color: var(--rc-ambar-texto); border-color: var(--rc-ambar-borde); }
 
 /* «Validar facturas» (aud-facturas.js): cada factura del sobre buscada en todos los reclamos de Armonix. */
-.vf-buscar { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--st-line); border-radius: 12px; background: #fff; margin-bottom: 12px; }
+.vf-buscar { display: grid; gap: 8px; padding: 12px 14px; border: 1px dashed var(--st-line); border-radius: 12px; background: #fff; margin: 14px 0 0; }
 .vf-buscar-tit { font-size: 13px; color: var(--st-ink); }
 .vf-buscar > small { color: var(--st-muted); font-size: 12px; }
 .vf-campo { display: grid; gap: 4px; font-size: 12px; color: var(--st-muted); margin: 0; }
@@ -419,18 +419,44 @@ details.dp-grupo > summary:focus-visible { outline: 2px solid var(--st-blue); ou
 .vf-btn { justify-self: start; border: 0; border-radius: 8px; padding: 7px 14px; background: var(--st-blue); color: #fff; font-weight: 600; font-size: 13px; cursor: pointer; }
 .vf-btn[aria-busy="true"] { opacity: .7; cursor: progress; }
 .vf-error { margin: 0; font-size: 12.5px; color: var(--st-err); }
-.vf-factura { margin-bottom: 8px; }
-.vf-factura.is-alerta { border-color: var(--st-warn); }
+/* Cada factura de este sobre: de dónde salió y en qué otros reclamos está, con lo necesario para comprobarlo. */
+.vf-sobre { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 10px 14px; margin-bottom: 12px; border-radius: 12px;
+            background: color-mix(in srgb, var(--st-blue) 6%, #fff); border: 1px solid color-mix(in srgb, var(--st-blue) 25%, #fff); }
+.vf-sobre > span { font-size: 12px; color: var(--st-muted); }
+.vf-sobre > b { font-size: 16px; color: var(--st-blue); letter-spacing: .2px; }
+.vf-sobre > small { margin-left: auto; font-size: 12px; color: var(--st-muted); }
+.vf-fallo { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; margin-bottom: 12px; border-radius: 12px; font-size: 12.5px; color: var(--st-ink);
+            background: color-mix(in srgb, var(--st-warn) 10%, #fff); border: 1px solid color-mix(in srgb, var(--st-warn) 45%, #fff); }
+.vf-fallo > i { color: var(--st-warn); margin-top: 2px; }
+.vf-btn-sec { display: inline-block; margin-left: 6px; border: 1px solid var(--st-blue); background: #fff; color: var(--st-blue); border-radius: 8px; padding: 2px 10px; font-size: 12px; cursor: pointer; }
+.vf-factura { background: #fff; border: 1px solid var(--st-line); border-radius: 12px; padding: 10px 14px 12px; margin-bottom: 10px; }
+.vf-factura.is-alerta { border: 2px solid var(--st-warn); }
 .vf-cab { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
 .vf-quien { display: grid; gap: 2px; min-width: 0; }
-.vf-quien b { font-size: 13px; color: var(--st-ink); }
-.vf-quien span { font-size: 12px; color: var(--st-muted); overflow-wrap: anywhere; }
-.vf-agregada { font-size: 11.5px; color: var(--st-muted); white-space: nowrap; }
+.vf-quien b { font-size: 14px; color: var(--st-ink); font-variant-numeric: tabular-nums; }
+.vf-quien span { font-size: 12px; color: var(--st-muted); font-variant-numeric: tabular-nums; }
+.vf-origen { flex: none; font-size: 11.5px; font-weight: 600; color: var(--st-blue); padding: 2px 8px; border-radius: 10px; background: color-mix(in srgb, var(--st-blue) 8%, #fff); white-space: nowrap; }
+.vf-origen.is-agregada { color: var(--st-muted); background: var(--st-bg-soft); font-weight: 400; }
 .vf-quitar { border: 0; background: none; color: var(--st-blue); text-decoration: underline; font-size: 11.5px; cursor: pointer; padding: 0 0 0 4px; }
-.vf-res { margin: 6px 0 0; font-size: 12.5px; color: var(--st-ink); line-height: 1.45; }
-.vf-res.is-ok { color: var(--st-muted); }
-.vf-res.is-alerta i { color: var(--st-warn); }
-.vf-res.is-despues i, .vf-res.is-info i, .vf-res.is-sin i { color: var(--st-muted); }
-.vf-posible { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 10px; border: 1px solid var(--st-line); font-size: 11px; color: var(--st-muted); }
+.vf-leida { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 6px; font-size: 12px; color: var(--st-muted); }
+.vf-leida b { color: var(--st-ink); font-weight: 600; overflow-wrap: anywhere; }
+.vf-como { flex-basis: 100%; font-size: 11.5px; }
+.vf-res { margin: 8px 0 0; font-size: 12.5px; color: var(--st-ink); line-height: 1.45; }
+.vf-res.is-ok { color: var(--st-ok); }
+.vf-res.is-sin i { color: var(--st-muted); }
+.vf-res-tit { margin: 10px 0 4px; font-size: 12px; font-weight: 600; color: var(--st-ink); }
+.vf-recs { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.vf-rec { border-left: 3px solid var(--st-line); padding: 6px 0 6px 10px; background: var(--st-bg-soft); border-radius: 0 8px 8px 0; }
+.vf-rec.is-alerta { border-left-color: var(--st-warn); background: color-mix(in srgb, var(--st-warn) 8%, #fff); }
+.vf-rec.is-despues { border-left-color: var(--st-blue-2); }
+.vf-rec-cab { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 13px; color: var(--st-ink); }
+.vf-estado { font-size: 11.5px; font-weight: 700; padding: 1px 8px; border-radius: 10px; background: #fff; border: 1px solid var(--st-line); color: var(--st-muted); }
+.vf-rec.is-alerta .vf-estado { border-color: var(--st-warn); color: var(--st-ink); }
+.vf-cuando { font-size: 12px; color: var(--st-muted); }
+.vf-rec-dato { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 2px; font-size: 12px; color: var(--st-muted); font-variant-numeric: tabular-nums; }
+.vf-rec-dato b { color: var(--st-ink); }
+.vf-otro { color: var(--st-ink); font-weight: 600; }
+.vf-rec .hp-acc { margin-top: 6px; }
+.vf-posible { display: inline-block; padding: 0 6px; border-radius: 10px; border: 1px solid var(--st-line); font-size: 11px; color: var(--st-muted); background: #fff; }
 .vf-pie { font-size: 11.5px; color: var(--st-muted); margin: 10px 2px 0; }
 @media (max-width: 520px) { .vf-par { grid-template-columns: 1fr; } }
