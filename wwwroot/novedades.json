@@ -226,6 +226,24 @@
   },
   "novedades": [
     {
+      "id": "caso-dictamen-factura-pagada-y-carencia-2026-11-11",
+      "fecha": "2026-11-11",
+      "titulo": "Caso: el dictamen comprueba en Armonix si una factura ya se pagó",
+      "resumen": "El dictamen ya no da por pagada una factura solo porque aparece en un sobre anterior: Nexus la busca por su clave de acceso en todos los reclamos de Armonix y le dice si está pagada, presentada sin pago (un reingreso), anulada o en ningún otro reclamo. Y una preexistencia declarada que está en carencia se propone como negativa: el monto máximo de esa preexistencia rige después de la carencia, no durante.",
+      "pantalla": "/Studio/AuditoriaCasos/Caso",
+      "ir": null,
+      "irTexto": "Se muestra en el próximo caso con dictamen que abras.",
+      "requiere": "#audDictBody",
+      "requiereTexto": "Este caso todavía no tiene dictamen.",
+      "pasos": [
+        {
+          "el": "#audDictBody",
+          "titulo": "Lo que cambió en el dictamen",
+          "texto": "Desde hoy, solo dice que una factura «ya fue pagada» si Armonix la muestra pagada en otro reclamo. Si estaba en un sobre anterior sin pago, la trata como un reingreso. Y si el gasto es de una preexistencia declarada todavía en carencia, propone la negativa. Al regenerar un dictamen viejo, sale con esto."
+        }
+      ]
+    },
+    {
       "id": "caso-carta-siempre-2026-11-11",
       "fecha": "2026-11-11",
       "titulo": "Caso: la carta al cliente sale en todos los casos",

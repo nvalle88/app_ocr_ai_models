@@ -48,7 +48,7 @@ public class PreexistenciasFichaTests
         Assert.Equal(600m, p.Tope);
         Assert.Equal("2028-01-29", p.Tope2Desde);
         Assert.Equal(9400m, p.Tope2);
-        Assert.Equal("Carencia 365 d · se cubre desde 29/01/2027 · tope USD 600,00 · desde 29/01/2028 hasta USD 9.400,00", Detalle(p));
+        Assert.Equal("Carencia 365 d · se cubre desde 29/01/2027 · desde entonces, hasta USD 600,00 · desde 29/01/2028 hasta USD 9.400,00", Detalle(p));
         Assert.Equal("warn", Tono(new[] { p }, new DateTime(2026, 10, 6)));   // aún en carencia
         Assert.Equal("ok", Tono(new[] { p }, new DateTime(2027, 2, 1)));
     }
@@ -112,6 +112,21 @@ public class PreexistenciasFichaTests
         var t = TextoParaModelo(new[] { Armar(Fila("L70", 3, nombre: "ACNE"), PlanEsenS, SinCl23, Inclusion) })!;
         Assert.Contains("L70 Acne — HALLAZGO: No se cubre", t);
         Assert.Contains("3 primeros caracteres", t);
+        Assert.DoesNotContain("CARENCIA DE UNA DECLARADA", t);   // un hallazgo no tiene carencia que explicar
+    }
+
+    // NA-3025744 (11-nov-2026, Freda): «carencia 365 d · se cubre desde 26/05/2027 · tope USD 700» y atención al día 92; el
+    // dictamen propuso pagar hasta los USD 700. El monto máximo rige DESPUÉS de la carencia, y el texto ya no lo deja en duda.
+    [Fact]
+    public void Una_declarada_en_carencia_no_se_paga_ni_siquiera_hasta_el_tope()
+    {
+        var p = Armar(Fila("C859", 1, 365, nombre: "LINFOMA NO HODGKIN"), PlanEsenS, SinCl23, Inclusion);
+        Assert.Contains("se cubre desde 29/01/2027 · desde entonces, hasta USD 600,00", Detalle(p));
+        Assert.DoesNotContain("tope USD", Detalle(p));
+        var t = TextoParaModelo(new[] { p })!;
+        Assert.Contains("CARENCIA DE UNA DECLARADA", t);
+        Assert.Contains("la resolución es «Negado» (preexistencia declarada en carencia), no un pago parcial", t);
+        Assert.Contains("durante la carencia no se paga nada", t);
     }
 
     // ── Lateralidad: salud.dbo.Cl07DiagnosticosNoCubiertosAdicional guarda DER, IZQ, BIL (y unas pocas con la palabra entera).

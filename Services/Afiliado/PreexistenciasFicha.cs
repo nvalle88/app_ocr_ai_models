@@ -209,7 +209,7 @@ public static class ReglasPreexistencias
             sb.Append($"Carencia {p.DiasAmb} d · se cubre desde {Fecha(p.CubreAmbDesde)}");
         else
             sb.Append($"Ambulatoria {p.DiasAmb} d (desde {Fecha(p.CubreAmbDesde)}) · hospitalaria {p.DiasHosp} d (desde {Fecha(p.CubreHospDesde)})");
-        if (p.Tope is decimal t && t > 0) sb.Append($" · tope USD {Usd(t)}");
+        if (p.Tope is decimal t && t > 0) sb.Append($" · desde entonces, hasta USD {Usd(t)}");
         if (p.Tope2 is decimal t2 && t2 > 0 && p.Tope2Desde != null) sb.Append($" · desde {Fecha(p.Tope2Desde)} hasta USD {Usd(t2)}");
         if (p.ExcluidaEnRegistro) sb.Append($" · en el registro de Armonix figura con {DiasNoCubre} días (exclusión)");
         return sb.ToString();
@@ -226,6 +226,14 @@ public static class ReglasPreexistencias
         foreach (var p in lista)
             sb.AppendLine($"  · {p.Codigo}{(p.Nombre != null ? " " + p.Nombre : "")}{(NombreLado(p.Lado) is string lado ? $" ({lado.ToUpperInvariant()})" : "")} — " +
                           $"{NombreTipo(p.Tipo).ToUpperInvariant()}{(p.Congenita ? " (congénita)" : "")}: {Detalle(p)}.");
+        // NA-3025744 (11-nov-2026, Freda): con «carencia 365 d · se cubre desde 26/05/2027 · tope USD 700» y una atención al día
+        // 92, el dictamen propuso pagar hasta los USD 700 «del primer año». El tope rige DESPUÉS de la carencia, no durante.
+        if (lista.Any(p => !p.NoSeCubre))
+            sb.AppendLine("- CARENCIA DE UNA DECLARADA: una preexistencia declarada se cubre SOLO desde su fecha «se cubre desde». Si la atención " +
+                          "es anterior, está en carencia y NO tiene cobertura: la resolución es «Negado» (preexistencia declarada en carencia), no un " +
+                          "pago parcial. El monto máximo («hasta USD …») es lo que se paga a partir de esa fecha; durante la carencia no se paga nada, " +
+                          "ni siquiera hasta ese monto. Lo mismo vale para los tramos de financiamiento de preexistencias del anexo («preexistencias " +
+                          "1 año», «mes 13 al 24»): cada uno paga solo después de su propia carencia.");
         if (lista.Any(p => NormalizarLado(p.Lado) != null))
             sb.AppendLine("- LATERALIDAD (regla de Armonix al liquidar): una preexistencia con lado NO aplica si la atención es del lado " +
                           "contrario (lado derecho frente a lado izquierdo). Si una de las dos es bilateral, o si la atención no dice el lado, " +

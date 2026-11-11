@@ -70,8 +70,10 @@ public sealed partial class AuditoriaCasosController : Controller
         app_ocr_ai_models.Services.Afiliado.VisacionZendeskService? visacionZendesk = null,
         app_ocr_ai_models.Services.Sobres.DocumentosPreviosService? documentosPrevios = null,
         app_ocr_ai_models.Services.Afiliado.QuejasClienteService? quejas = null,
-        app_ocr_ai_models.Services.Afiliado.CreditoFarmaciaService? creditoFarmacia = null)
+        app_ocr_ai_models.Services.Afiliado.CreditoFarmaciaService? creditoFarmacia = null,
+        app_ocr_ai_models.Services.IBuscadorFacturaRepetida? repetidas = null)
     {
+        _repetidas = repetidas;
         _documentosPrevios = documentosPrevios;
         _quejas = quejas;
         _creditoFarmacia = creditoFarmacia;
@@ -97,6 +99,7 @@ public sealed partial class AuditoriaCasosController : Controller
         _toolExecutor = toolExecutor;
     }
 
+    private readonly app_ocr_ai_models.Services.IBuscadorFacturaRepetida? _repetidas;
     private readonly app_ocr_ai_models.Services.Seguridad.AccesoCasos? _acceso;
     private readonly app_ocr_ai_models.Services.Seguridad.SeguridadNexus? _seguridad;
     private readonly app_ocr_ai_models.Services.Seguridad.BitacoraSeguridadService? _bitacora;
@@ -2001,7 +2004,8 @@ public sealed partial class AuditoriaCasosController : Controller
             if (fichaCaso.Preexistencias is { Count: > 0 } preex)
                 sb.AppendLine(ReglasPreexistencias.TextoParaModelo(preex)).AppendLine(
                     "  Si el diagnóstico facturado coincide con un HALLAZGO o una NO DECLARADA, no se cubre: dilo en el dictamen. "
-                    + "Si coincide con una declarada, compara la fecha de la atención con la fecha desde la que se cubre.");
+                    + "Si coincide con una declarada, compara la fecha de la atención con la fecha desde la que se cubre: si es anterior, "
+                    + "está en carencia y la resolución es «Negado» (preexistencia declarada en carencia), no un pago parcial.");
             else
                 sb.AppendLine(fichaCaso.PacientePreexistencias.Count > 0
                     ? $"- Preexistencias del PACIENTE: {string.Join(", ", fichaCaso.PacientePreexistencias)} (CIE-10). Verifica si el diagnóstico facturado coincide con alguna."
@@ -2035,6 +2039,12 @@ public sealed partial class AuditoriaCasosController : Controller
         // Si el sobre ya se liquidó: su reclamo con la factura de cada alcance (mismo reclamo ≠ duplicado; duplicado = misma factura).
         var ctxLiquidaciones = await TextoLiquidacionesAsync(caso, ct);
         if (ctxLiquidaciones != null) sb.AppendLine(ctxLiquidaciones).AppendLine();
+
+        // ¿Alguna factura de este sobre ya se pagó en OTRO reclamo? Por su clave, en toda la base: el dictamen afirmaba pagos
+        // solo porque el documento estaba en un sobre anterior (reingresos de devoluciones, misma factura en dos sobres sin pago).
+        await Paso(0, "Buscando las facturas del sobre en otros reclamos de Armonix");
+        var ctxRepetidas = await TextoFacturasEnOtrosReclamosAsync(caso, ct);
+        if (ctxRepetidas != null) sb.AppendLine(ctxRepetidas).AppendLine();
 
         // Lo que el cliente declaró al contratar y su visación: para preexistencias, es lo que se compara.
         var ctxDeclaracion = await TextoDeclaracionAsync(caso, ct);
@@ -2773,6 +2783,36 @@ public sealed partial class AuditoriaCasosController : Controller
     }
 
     /// <summary>Los prestadores verificados para el modelo (dictamen y copiloto): lo guardado, y en línea solo lo que falta. Null si no se pudo.</summary>
+    /// <summary>
+    /// Las facturas del sobre (por su clave de acceso: la que guardó la clasificación y las que aparecen en el texto de los
+    /// documentos) buscadas en todos los reclamos de Armonix: si están pagadas en otro sobre, sin pago, anuladas o en ninguno.
+    /// Null si no hay buscador o Armonix no respondió.
+    /// </summary>
+    private async Task<string?> TextoFacturasEnOtrosReclamosAsync(ProcessCase caso, CancellationToken ct)
+    {
+        if (_repetidas == null) return null;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(40));
+        try
+        {
+            var ids = caso.DataFile.Select(d => d.Id).ToList();
+            var claves = await _db.DocumentoClasificacion.AsNoTracking()
+                .Where(dc => ids.Contains(dc.DataFileId) && dc.IsCurrent && dc.ClaveAcceso != null)
+                .Select(dc => dc.ClaveAcceso!).ToListAsync(cts.Token);
+            claves.AddRange(caso.DataFile.SelectMany(d => app_ocr_ai_models.Services.Auditoria.FacturasEnOtrosReclamos.ClavesDelTexto(d.Text)));
+            var sobre = OcrPromptHelper.ExtractStringFromCaseContext(caso.Notes, "numeroSobre");
+            var comprobadas = await _repetidas.ComprobarAsync(claves, sobre, cts.Token);
+            if (comprobadas == null) return null;
+            if (comprobadas.Count == 0)
+                return "## La misma factura en OTROS reclamos de Armonix\n- Ninguna factura del sobre trae una clave de acceso legible: no se pudo "
+                       + "comprobar si alguna ya se pagó en otro reclamo. No afirmes un doble pago por ver el documento en sobres anteriores: si lo "
+                       + "sospechas, pide verificarlo.";
+            return app_ocr_ai_models.Services.Auditoria.FacturasEnOtrosReclamos.TextoParaModelo(comprobadas);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        { _logger.LogWarning(ex, "Facturas del sobre no comprobadas en otros reclamos para {CaseCode}.", caso.CaseCode); return null; }
+    }
+
     private async Task<string?> TextoPrestadoresAsync(Guid caseCode, CancellationToken ct)
     {
         if (_prestadores == null) return null;

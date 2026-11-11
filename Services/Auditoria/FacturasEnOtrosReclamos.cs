@@ -1,0 +1,101 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace app_ocr_ai_models.Services.Auditoria;
+
+// =============================================================================
+// ¿La factura de este sobre ya se pagó en otro reclamo? (11-nov-2026)
+//
+// El dictamen veía los documentos de los sobres anteriores del paciente, pero no si esa factura se liquidó y pagó en
+// otro reclamo: la consulta de liquidaciones solo mira los reclamos del MISMO sobre. Con eso, cuando un cliente
+// reingresa un sobre devuelto (y vuelve a cargar los documentos de antes) o presenta la misma factura en dos sobres
+// sin que ninguno se haya pagado, el dictamen afirmaba «ya fue pagada». Medido en los dictámenes desde el 15-oct-2026:
+// de 19 que afirmaban un pago con el número de la factura, 6 no tenían pago en Armonix (4 en ningún otro sobre, 2 en
+// otro sobre sin pago). Lo reportó Janina (Auditoría Médica) por Freda.
+//
+// Ahora Nexus busca cada factura del sobre por su clave de acceso en TODOS los reclamos (la misma consulta del portal,
+// BuscadorFacturaRepetida) y le dice al dictamen, factura por factura, si está pagada, presentada sin pago, anulada o
+// en ningún otro reclamo. Y la regla: solo se afirma un pago si aquí figura pagada.
+// =============================================================================
+
+/// <summary>Un reclamo de Armonix en el que aparece una factura del sobre.</summary>
+public sealed record FacturaEnReclamo(string Coincidencia, long NumeroReclamo, int Alcance, string? Sobre, int? Estado,
+                                      DateTime? FechaPago, decimal? MontoPagado, bool YaPagado, bool Anulada);
+
+/// <summary>Una factura del sobre y los OTROS reclamos donde está. Sin clave legible no se pudo comprobar.</summary>
+public sealed record FacturaComprobada(string Numero, string? Ruc, bool SePudoComprobar, IReadOnlyList<FacturaEnReclamo> Otros);
+
+public static class FacturasEnOtrosReclamos
+{
+    // 49 dígitos seguidos: la clave de acceso del SRI (fecha, tipo de comprobante, RUC, ambiente, serie, secuencial…).
+    private static readonly Regex RxClave = new(@"(?<!\d)\d{49}(?!\d)", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+
+    /// <summary>Las claves de acceso de FACTURAS (tipo de comprobante 01) que aparecen en un texto, sin repetir.</summary>
+    public static IEnumerable<string> ClavesDelTexto(string? texto) =>
+        string.IsNullOrEmpty(texto) ? Enumerable.Empty<string>()
+        : RxClave.Matches(texto).Select(m => m.Value).Where(c => c.Substring(8, 2) == "01").Distinct();
+
+    /// <summary>
+    /// El número de sobre comparable: Armonix lo guarda «00002991406» y Nexus «NA-2991406». Solo los dígitos, sin ceros a la
+    /// izquierda. Null si no trae dígitos.
+    /// </summary>
+    public static string? SobreComparable(string? sobre)
+    {
+        var d = new string((sobre ?? "").Where(char.IsDigit).ToArray()).TrimStart('0');
+        return d.Length == 0 ? null : d;
+    }
+
+    /// <summary>«00002991406» → «NA-2991406», como lo ve el auditor.</summary>
+    public static string? SobreParaMostrar(string? sobre) => SobreComparable(sobre) is string d ? "NA-" + d : sobre;
+
+    /// <summary>«001-001-000008979» desde la clave (posiciones 25-39).</summary>
+    public static string NumeroDeLaClave(string clave) => $"{clave.Substring(24, 3)}-{clave.Substring(27, 3)}-{clave.Substring(30, 9)}";
+
+    /// <summary>El RUC del emisor dentro de la clave (posiciones 11-23).</summary>
+    public static string RucDeLaClave(string clave) => clave.Substring(10, 13);
+
+    private static string F(DateTime d) => d.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+    private static string Usd(decimal v) => v.ToString("N2", CultureInfo.InvariantCulture);
+
+    private static string Reclamo(FacturaEnReclamo r) =>
+        $"el reclamo {r.NumeroReclamo}{(r.Alcance > 0 ? $" alcance {r.Alcance}" : "")}{(SobreParaMostrar(r.Sobre) is string s ? $" (sobre {s})" : "")}";
+
+    /// <summary>Pagada con dinero: el reclamo está pagado y pagó algo. Pagado en USD 0 (abonado al deducible o cerrado sin
+    /// pago) no es un doble pago de dinero (NA-3016373, 11-nov-2026).</summary>
+    public static bool PagadaConDinero(FacturaEnReclamo r) => r.YaPagado && r.MontoPagado is decimal m && m > 0;
+
+    private static string Estado(FacturaEnReclamo r) =>
+        r.YaPagado && !PagadaConDinero(r) ? $"liquidada en USD 0,00{(r.FechaPago is DateTime p0 ? " el " + F(p0) : "")}: no se pagó dinero (pudo abonarse al deducible o cerrarse sin pago)"
+        : r.YaPagado ? $"PAGADA{(r.FechaPago is DateTime p ? " el " + F(p) : "")}{(r.MontoPagado is decimal m && m > 0 ? $" (el reclamo pagó USD {Usd(m)})" : "")}"
+        : r.Anulada ? "ANULADA: no está pagada"
+        : "presentada SIN PAGO";
+
+    /// <summary>El bloque para el dictamen. Null si el sobre no tiene facturas que buscar.</summary>
+    public static string? TextoParaModelo(IReadOnlyList<FacturaComprobada>? facturas)
+    {
+        if (facturas == null || facturas.Count == 0) return null;
+        var sb = new StringBuilder();
+        sb.AppendLine("## La misma factura en OTROS reclamos de Armonix (consulta directa por la clave de acceso: es lo que dice si una factura YA SE PAGÓ)");
+        foreach (var f in facturas)
+        {
+            var quien = $"- Factura {f.Numero}{(f.Ruc != null ? $" (RUC {f.Ruc})" : "")}";
+            if (!f.SePudoComprobar) { sb.AppendLine($"{quien}: sin clave de acceso legible, no se pudo comprobar en Armonix."); continue; }
+            var mismas = f.Otros.Where(o => o.Coincidencia == "MISMA").ToList();
+            var posibles = f.Otros.Where(o => o.Coincidencia != "MISMA").ToList();
+            if (mismas.Count == 0 && posibles.Count == 0) { sb.AppendLine($"{quien}: no consta en ningún otro reclamo."); continue; }
+            foreach (var r in mismas)
+                sb.AppendLine($"{quien}: está en {Reclamo(r)}, {Estado(r)}." + (PagadaConDinero(r)
+                    ? " Si es la misma atención, este sobre la vuelve a cobrar."
+                    : r.YaPagado ? " No es un doble pago de dinero; si se abonó al deducible, no se vuelve a abonar."
+                    : " Es un reingreso o una presentación repetida: NO está pagada."));
+            foreach (var r in posibles)
+                sb.AppendLine($"{quien}: POSIBLE: el mismo número y el mismo prestador están en {Reclamo(r)}, guardado sin clave de acceso; ese reclamo está {(PagadaConDinero(r) ? "pagado" : r.YaPagado ? "liquidado en USD 0,00" : r.Anulada ? "anulado" : "sin pago")}. No es seguro que sea la misma factura: pide verificarlo.");
+        }
+        sb.AppendLine("- REGLA: solo afirma que una factura ya fue pagada, o que hay un doble pago, si aquí figura PAGADA. Que el mismo documento "
+                      + "aparezca en sobres anteriores del paciente NO prueba que se pagó: si aquí está sin pago, anulada o en ningún otro reclamo, "
+                      + "es un reingreso (por ejemplo, de una devolución) y se audita como cualquier gasto. Si una factura no se pudo comprobar, "
+                      + "no afirmes un doble pago: si lo sospechas, pide verificarlo.");
+        return sb.ToString().TrimEnd();
+    }
+}

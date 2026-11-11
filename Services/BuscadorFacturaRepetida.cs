@@ -46,6 +46,13 @@ public interface IBuscadorFacturaRepetida
     /// </summary>
     Task<string?> BuscarAsync(IEnumerable<(string? NumeroFactura, string? ClaveAcceso)> facturas,
                               CancellationToken ct = default);
+
+    /// <summary>
+    /// Para el dictamen: cada factura (por su clave de 49 dígitos) y los OTROS reclamos donde está, con su sobre y si
+    /// se pagó. Se omiten los reclamos del propio sobre. Null si Armonix no respondió.
+    /// </summary>
+    Task<List<app_ocr_ai_models.Services.Auditoria.FacturaComprobada>?> ComprobarAsync(IEnumerable<string> claves, string? sobreActual,
+                                                                                      CancellationToken ct = default);
 }
 
 public sealed class BuscadorFacturaRepetida : IBuscadorFacturaRepetida
@@ -92,6 +99,11 @@ SELECT TOP 20
  GROUP BY d.NumeroReclamo, d.NumeroAlcance, d.ContratoNumero, d.PersonaNumero,
           CASE WHEN d.ClaveAcceso = @claveAcceso OR d.NumeroAutorizacion = @claveAcceso THEN 'MISMA' ELSE 'POSIBLE' END";
 
+    // La misma consulta, con el sobre de cada reclamo: el dictamen tiene que poder decir «está en el sobre NA-… y no se pagó».
+    private static readonly string ConsultaConSobre = Consulta.Replace(
+        "MAX(r.MontoPagado)               AS MontoPagadoDelReclamo,",
+        "MAX(r.MontoPagado)               AS MontoPagadoDelReclamo,\n       MAX(r.NumeroSobre)               AS NumeroSobre,");
+
     private readonly IConfiguration _config;
     private readonly ILogger<BuscadorFacturaRepetida> _log;
 
@@ -99,6 +111,61 @@ SELECT TOP 20
     {
         _config = config;
         _log = log;
+    }
+
+    public async Task<List<app_ocr_ai_models.Services.Auditoria.FacturaComprobada>?> ComprobarAsync(
+        IEnumerable<string> claves, string? sobreActual, CancellationToken ct = default)
+    {
+        var lista = claves.Select(c => new string((c ?? "").Where(char.IsDigit).ToArray())).Where(c => c.Length == 49).Distinct().ToList();
+        if (lista.Count == 0) return new();
+        var cs = _config.GetConnectionString(ConnName);
+        if (string.IsNullOrWhiteSpace(cs))
+        {
+            _log.LogWarning("[FacturaRepetida] Falta ConnectionStrings:{Conn}. El dictamen no comprueba las facturas.", ConnName);
+            return null;
+        }
+        var res = new List<app_ocr_ai_models.Services.Auditoria.FacturaComprobada>();
+        try
+        {
+            await using var cn = new SqlConnection(cs);
+            await cn.OpenAsync(ct);
+            foreach (var clave in lista)
+            {
+                var numero = app_ocr_ai_models.Services.Auditoria.FacturasEnOtrosReclamos.NumeroDeLaClave(clave);
+                var ruc = app_ocr_ai_models.Services.Auditoria.FacturasEnOtrosReclamos.RucDeLaClave(clave);
+                var otros = new List<app_ocr_ai_models.Services.Auditoria.FacturaEnReclamo>();
+                await using (var cmd = new SqlCommand(ConsultaConSobre, cn) { CommandTimeout = 15 })
+                {
+                    cmd.Parameters.Add(new SqlParameter("@numeroFactura", SqlDbType.VarChar, 30) { Value = numero });
+                    cmd.Parameters.Add(new SqlParameter("@claveAcceso", SqlDbType.VarChar, 120) { Value = clave });
+                    cmd.Parameters.Add(new SqlParameter("@rucEmisor", SqlDbType.VarChar, 20) { Value = ruc });
+                    await using var rd = await cmd.ExecuteReaderAsync(ct);
+                    while (await rd.ReadAsync(ct))
+                    {
+                        T? Val<T>(string col) where T : struct => rd[col] is DBNull ? (T?)null : (T)Convert.ChangeType(rd[col], typeof(T), System.Globalization.CultureInfo.InvariantCulture);
+                        var sobre = rd["NumeroSobre"] is DBNull ? null : rd["NumeroSobre"]?.ToString()?.Trim();
+                        // El propio sobre no es «otro reclamo»: es su liquidación (o un alcance que la completa).
+                        // Armonix guarda «00003001781» y Nexus «NA-3001781»: se comparan solo los dígitos.
+                        var propio = app_ocr_ai_models.Services.Auditoria.FacturasEnOtrosReclamos.SobreComparable(sobreActual);
+                        if (propio != null && propio == app_ocr_ai_models.Services.Auditoria.FacturasEnOtrosReclamos.SobreComparable(sobre)) continue;
+                        otros.Add(new app_ocr_ai_models.Services.Auditoria.FacturaEnReclamo(
+                            rd["Coincidencia"]?.ToString() ?? "POSIBLE", Val<long>("NumeroReclamo") ?? 0, Val<int>("NumeroAlcance") ?? 0, sobre,
+                            Val<int>("EstadoReclamo"), Val<DateTime>("FechaPago"), Val<decimal>("MontoPagadoDelReclamo"),
+                            (Val<int>("YaPagado") ?? 0) == 1, (Val<int>("Anulada") ?? 0) == 1));
+                    }
+                }
+                res.Add(new app_ocr_ai_models.Services.Auditoria.FacturaComprobada(numero, ruc, true, otros));
+            }
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            // Sin respuesta, el dictamen no recibe el bloque y la regla de no afirmar pagos sin prueba sigue en el texto de
+            // los documentos previos. Queda en el log.
+            _log.LogWarning(ex, "[FacturaRepetida] No se pudieron comprobar las facturas del sobre {Sobre} para el dictamen.", sobreActual);
+            return null;
+        }
+        return res;
     }
 
     public async Task<string?> BuscarAsync(
