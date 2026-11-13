@@ -167,15 +167,15 @@ public static class FiltroHistorialCasos
         ), notas AS (
             -- Lo que se usa de cada nota se saca del JSON ANTES de ordenar: el orden no arrastra los documentos enteros.
             SELECT n.CaseCode, n.Title,
-                   CASE WHEN n.Title = N'ContextoSobre' THEN JSON_VALUE(n.Detail, '$.numeroSobre') END AS Sobre,
-                   CASE WHEN n.Title = N'ContextoSobre' THEN JSON_VALUE(n.Detail, '$.numeroContrato') END AS Contrato,
-                   CASE WHEN n.Title = N'ContextoSobre' THEN JSON_VALUE(n.Detail, '$.nombreTitular') END AS TitularCtx,
+                   CASE WHEN n.Title = N'ContextoSobre' AND ISJSON(n.Detail) = 1 THEN JSON_VALUE(n.Detail, '$.numeroSobre') END AS Sobre,
+                   CASE WHEN n.Title = N'ContextoSobre' AND ISJSON(n.Detail) = 1 THEN JSON_VALUE(n.Detail, '$.numeroContrato') END AS Contrato,
+                   CASE WHEN n.Title = N'ContextoSobre' AND ISJSON(n.Detail) = 1 THEN JSON_VALUE(n.Detail, '$.nombreTitular') END AS TitularCtx,
                    CASE WHEN n.Title = N'ContextoSobre' THEN n.CreatedBy END AS CreadoPor,
-                   CASE WHEN n.Title = N'FichaAfiliado' THEN JSON_VALUE(n.Detail, '$.TitularNombre') END AS TitularNombre,
-                   CASE WHEN n.Title = N'FichaAfiliado' THEN JSON_VALUE(n.Detail, '$.TitularCedula') END AS TitularCedula,
-                   CASE WHEN n.Title = N'FichaAfiliado' THEN JSON_VALUE(n.Detail, '$.PacienteNombre') END AS PacienteNombre,
-                   CASE WHEN n.Title = N'FichaAfiliado' THEN JSON_VALUE(n.Detail, '$.PacienteCedula') END AS PacienteCedula,
-                   CASE WHEN n.Title = N'FichaAfiliado' THEN JSON_VALUE(n.Detail, '$.PacienteRelacion') END AS PacienteRelacion,
+                   CASE WHEN n.Title = N'FichaAfiliado' AND ISJSON(n.Detail) = 1 THEN JSON_VALUE(n.Detail, '$.TitularNombre') END AS TitularNombre,
+                   CASE WHEN n.Title = N'FichaAfiliado' AND ISJSON(n.Detail) = 1 THEN JSON_VALUE(n.Detail, '$.TitularCedula') END AS TitularCedula,
+                   CASE WHEN n.Title = N'FichaAfiliado' AND ISJSON(n.Detail) = 1 THEN JSON_VALUE(n.Detail, '$.PacienteNombre') END AS PacienteNombre,
+                   CASE WHEN n.Title = N'FichaAfiliado' AND ISJSON(n.Detail) = 1 THEN JSON_VALUE(n.Detail, '$.PacienteCedula') END AS PacienteCedula,
+                   CASE WHEN n.Title = N'FichaAfiliado' AND ISJSON(n.Detail) = 1 THEN JSON_VALUE(n.Detail, '$.PacienteRelacion') END AS PacienteRelacion,
                    CASE WHEN n.Title = N'DuenoCaso' THEN CAST(n.Detail AS nvarchar(4000)) END AS Reasignado,
                    CASE WHEN n.Title = N'AuditoriaCasos' AND n.Detail IS NOT NULL THEN 1 ELSE 0 END AS TieneAuditoria,
                    ROW_NUMBER() OVER (PARTITION BY n.CaseCode, n.Title
@@ -191,8 +191,8 @@ public static class FiltroHistorialCasos
         ), legado AS (
             -- Resolución y riesgo de los casos dictaminados antes de las versiones: se ubica su último dictamen guardado sin
             -- abrirlo (NoteId) y solo ESOS se leen, por la clave primaria.
-            SELECT l.CaseCode, JSON_VALUE(d.Detail, '$.recomendacion.resolucion') AS ResolucionNota,
-                   JSON_VALUE(d.Detail, '$.recomendacion.riesgoLegal.nivel') AS RiesgoNota
+            SELECT l.CaseCode, CASE WHEN ISJSON(d.Detail) = 1 THEN JSON_VALUE(d.Detail, '$.recomendacion.resolucion') END AS ResolucionNota,
+                   CASE WHEN ISJSON(d.Detail) = 1 THEN JSON_VALUE(d.Detail, '$.recomendacion.riesgoLegal.nivel') END AS RiesgoNota
             FROM (SELECT n.CaseCode, n.NoteId, ROW_NUMBER() OVER (PARTITION BY n.CaseCode ORDER BY n.CreatedAt DESC) AS K
                   FROM dbo.Notes n JOIN casos c ON c.CaseCode = n.CaseCode AND c.LeerDictamen = 1
                   WHERE n.Title = N'AuditoriaCasos') l

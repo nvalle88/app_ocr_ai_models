@@ -2191,10 +2191,19 @@ public sealed partial class AuditoriaCasosController : Controller
         }
 
         var json = ExtractJson(texto);
+        // El modelo a veces cierra con su razonamiento en texto («Tengo suficiente para dictaminar…») y no con el dictamen.
+        // Eso NO se guarda: reemplazaba al dictamen vigente y su texto rompía el historial, que lee la nota como JSON
+        // (NA-3037204, 12-nov-2026). Se queda el anterior y el auditor vuelve a generar.
+        if (!EsJsonValido(json))
+        {
+            _logger.LogWarning("[REQ-046] El modelo no devolvió el dictamen en JSON para {CaseCode}: {Inicio}", caseCode, Recortar(texto ?? "", 120));
+            if (exec != null) await MarcarEjecucionFallidaAsync(exec, "El modelo respondió con texto y no con el dictamen.", consumo);
+            return "El modelo respondió con su análisis en texto y no entregó el dictamen. No se guardó nada (queda el dictamen anterior, si había): vuelve a generarlo.";
+        }
         var previas = await _db.Note.Where(n => n.CaseCode == caseCode && n.Title == NoteAuditoriaCasos).ToListAsync();
         var anterior = previas.OrderByDescending(n => n.CreatedAt).FirstOrDefault();
         if (previas.Count > 0) _db.Note.RemoveRange(previas);
-        var detalle = string.IsNullOrWhiteSpace(json) ? texto : json;
+        var detalle = json!;
         _db.Note.Add(new Note
         {
             CaseCode  = caseCode,
@@ -2537,6 +2546,14 @@ public sealed partial class AuditoriaCasosController : Controller
     /// Deja la ejecución como "Failed" (con el motivo y la hora de fin). Antes, cuando la
     /// llamada al modelo fallaba, la fila quedaba "Running" para siempre.
     /// </summary>
+    /// <summary>¿Es un objeto JSON? El dictamen siempre lo es; un texto suelto del modelo no.</summary>
+    internal static bool EsJsonValido(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return false;
+        try { using var d = System.Text.Json.JsonDocument.Parse(json); return d.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object; }
+        catch (System.Text.Json.JsonException) { return false; }
+    }
+
     private async Task MarcarEjecucionFallidaAsync(StepExecution? exec, string motivo, ConsumoParcial? consumo = null)
     {
         if (exec == null || exec.ExecutionId == 0) return;
