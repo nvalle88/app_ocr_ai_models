@@ -69,7 +69,7 @@
         {<small>@CreditoFarmaciaService.Bonito(pa)</small>}
     }
     var icono = new Dictionary<string, string> { ["Misma factura"] = "fa-files-o", ["Misma farmacia"] = "fa-building-o",
-                                                 ["Mismo medicamento despachado"] = "fa-medkit", ["Mismo medicamento negado"] = "fa-ban" };
+                                                 ["Misma medicina"] = "fa-clone", ["Mismo medicamento despachado"] = "fa-medkit", ["Mismo medicamento negado"] = "fa-ban" };
     string NombreDx(CompraCredito c, string cod) => c.Diagnosticos.FirstOrDefault(d => d.Codigo == cod)?.Nombre ?? "";
     string F(DateTime d) => d.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
     // El visor de la liquidación de un reclamo del paciente (el mismo del historial): el crédito se le paga a la farmacia con un

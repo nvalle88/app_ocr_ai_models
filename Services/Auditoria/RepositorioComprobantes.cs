@@ -37,6 +37,8 @@ public sealed record FacturaEnRepositorio(string Clave, bool? Existe, string? Ru
     /// <summary>El estado que devolvió el SRI («AUTORIZADO», «NO AUTORIZADO»…) y cuándo se autorizó.</summary>
     public string? EstadoSri { get; init; }
     public DateTime? FechaAutorizacion { get; init; }
+    /// <summary>Las líneas de la factura (descripción y cantidad), del XML del SRI que guarda el repositorio.</summary>
+    public IReadOnlyList<(string Descripcion, decimal? Cantidad)> Lineas { get; init; } = Array.Empty<(string, decimal?)>();
 
     /// <summary>En una frase, lo que dicen las dos fuentes juntas.</summary>
     public string Veredicto => (EnSri, Existe) switch
@@ -157,8 +159,13 @@ public sealed class RepositorioComprobantes
                 string? S(JsonElement o, string p) => o.ValueKind == JsonValueKind.Object && o.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
                 decimal? N(JsonElement o, string p) => o.ValueKind == JsonValueKind.Object && o.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDecimal() : null;
                 DateTime? fecha = DateTime.TryParse(S(f, "FechaEmision"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var x) ? x.Date : null;
+                var lineas = new List<(string, decimal?)>();
+                if (datos.TryGetProperty("InfoDetalle", out var det) && det.ValueKind == JsonValueKind.Object
+                    && det.TryGetProperty("Detalles", out var ds) && ds.ValueKind == JsonValueKind.Array)
+                    foreach (var l in ds.EnumerateArray())
+                        if (S(l, "Descripcion") is { Length: > 0 } desc) lineas.Add((desc, N(l, "Cantidad")));
                 return new(clave, true, S(it, "Ruc"), S(it, "RazonSocial"), S(it, "NumeroDocumento"), fecha, N(f, "ImporteTotal"),
-                           S(f, "IdentificacionComprador"), S(f, "RazonSocialComprador"));
+                           S(f, "IdentificacionComprador"), S(f, "RazonSocialComprador")) { Lineas = lineas };
             }
             var mensajes = r.TryGetProperty("Mensajes", out var m) ? m.ToString() : "";
             if (mensajes.Contains("No existen datos", StringComparison.OrdinalIgnoreCase)) return new(clave, false);

@@ -1138,6 +1138,10 @@
         .aud-gen-q-que { min-width:0; }
         .aud-gen-q.is-viva .aud-gen-q-que { color:var(--st-ink); font-weight:600; }
         .aud-gen-q-seg { font-size:11px; color:var(--st-muted); font-variant-numeric:tabular-nums; white-space:nowrap; }
+        /* Lo que salió de una verificación («1 misma medicina y cantidad esa semana · …») va en su renglón, debajo: a la derecha
+           aplastaba la pregunta en una columna de una palabra. */
+        .aud-gen-q.is-nota .aud-gen-q-seg { grid-column:2 / 4; grid-row:2; white-space:normal; color:var(--st-ink); }
+        .aud-gen-q.is-nota .aud-gen-q-datos { grid-row:3; }
         .aud-gen-q-datos { grid-column:2 / 4; font-size:11px; color:var(--st-muted); overflow-wrap:anywhere; }
         .aud-gen-q-datos b { font-weight:600; color:var(--st-ink); font-variant-numeric:tabular-nums; }
         .aud-gen-q-datos b[title] { cursor:help; border-bottom:1px dotted var(--st-line); }

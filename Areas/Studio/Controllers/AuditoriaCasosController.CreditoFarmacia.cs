@@ -50,7 +50,8 @@ public sealed partial class AuditoriaCasosController
         CreditoFarmaciaService.TextoParaModelo(await CreditoFarmaciaDelCasoAsync(caso, ct));
 
     /// <summary>El crédito de farmacia del paciente cruzado con las facturas del sobre. Null si no hay paciente, está apagado o no respondió.</summary>
-    private async Task<CreditoFarmaciaCaso?> CreditoFarmaciaDelCasoAsync(ProcessCase caso, CancellationToken ct)
+    private async Task<CreditoFarmaciaCaso?> CreditoFarmaciaDelCasoAsync(ProcessCase caso, CancellationToken ct,
+        IReadOnlyList<app_ocr_ai_models.Services.Auditoria.FacturaEnRepositorio>? enRepositorio = null)
     {
         if (_creditoFarmacia == null || LeerFicha(caso) is not { PacienteNumero: int persona, PacientePorIdentificar: not true } ficha) return null;
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -60,7 +61,15 @@ public sealed partial class AuditoriaCasosController
             var compras = await _creditoFarmacia.DelPacienteAsync(persona, ficha.PacienteCedula, cts.Token);
             if (compras == null) return null;
             var docs = await DocumentosDelSobreAsync(caso.CaseCode, cts.Token);
-            return CreditoFarmaciaService.Cruzar(compras.Value.Compras, compras.Value.SinDespachar, docs, caso.StartDate, compras.Value.Leido);
+            // Las líneas de cada factura del sobre (del XML del SRI, si el repositorio la tiene): el cruce va medicina por medicina.
+            var lineas = (enRepositorio ?? Array.Empty<app_ocr_ai_models.Services.Auditoria.FacturaEnRepositorio>())
+                .Where(f => f.Existe == true && f.Lineas.Count > 0)
+                .SelectMany(f => f.Lineas.Select(l => new LineaSobre(l.Descripcion, l.Cantidad,
+                    f.Fecha ?? (DateTime.TryParseExact(f.Clave[..8], "ddMMyyyy", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var fc) ? fc : caso.StartDate),
+                    f.Numero ?? app_ocr_ai_models.Services.Auditoria.FacturasEnOtrosReclamos.NumeroDeLaClave(f.Clave))))
+                .ToList();
+            var marcas = lineas.Count > 0 ? await _creditoFarmacia.PrincipioPorMarcaAsync(cts.Token) : null;
+            return CreditoFarmaciaService.Cruzar(compras.Value.Compras, compras.Value.SinDespachar, docs, caso.StartDate, compras.Value.Leido, lineas, marcas);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

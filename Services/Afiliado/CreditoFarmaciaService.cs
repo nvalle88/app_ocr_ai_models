@@ -216,6 +216,9 @@ public sealed class CreditoFarmaciaCaso
 }
 
 /// <summary>Lo que se lee de los documentos del sobre: claves de acceso, el texto entero y el de las hojas que son factura.</summary>
+/// <summary>Una línea de una factura del sobre, como la trae el XML del SRI (repositorio de comprobantes).</summary>
+public sealed record LineaSobre(string Descripcion, decimal? Cantidad, DateTime Fecha, string Factura);
+
 public sealed class DocumentosSobre
 {
     public HashSet<string> Claves { get; } = new();
@@ -232,6 +235,12 @@ public sealed class CreditoFarmaciaService
     public static readonly TimeSpan Vigencia = TimeSpan.FromMinutes(30);
     /// <summary>La ventana del mismo medicamento: de 90 días antes de la primera factura del sobre a 15 después de la última.</summary>
     public const int DiasAntes = 90, DiasDespues = 15, DiasMismaFarmacia = 3;
+    /// <summary>
+    /// La misma compra cobrada dos veces: la factura del reembolso de 3 días antes a 7 después del despacho del crédito. Medido el
+    /// 13-nov-2026 (ene-nov 2026, 69.920 pares crédito × factura de reembolso de la misma persona, con sus líneas): más allá, la
+    /// misma medicina aparece igual o más (la recompra del tratamiento del mes), así que no se marca.
+    /// </summary>
+    public const int DiasCompraAntes = 3, DiasCompraDespues = 7;
 
     // Convenios (el nombre comercial sale de CFPrestador; estos números solo eligen la fórmula de la cadena).
     public const int Veris = 11715, Farmaenlace = 1273, Difare = 52876, Fybeca = 51493, SanaSana = 5101976, SanaSanaViejo = 1848,
@@ -343,6 +352,42 @@ public sealed class CreditoFarmaciaService
     }
 
     private sealed record Limites(int IdRechazoDesde, int IdDxRechazoDesde, string Convenios, Dictionary<int, string> Farmacias);
+
+    /// <summary>
+    /// Marca → principio activo, del catálogo del crédito: los nombres de Saludsa (CFMedicina) y los de cada farmacia
+    /// (CFPrestador, por su vademécum). Sirve para saber el principio activo de una línea de la factura del sobre que solo trae la
+    /// marca («CONCOR TAB» → BISOPROLOL). Unas 36 mil filas, leídas una vez cada 12 h. Vacío si la base no respondió.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<string, string>> PrincipioPorMarcaAsync(CancellationToken ct)
+    {
+        const string clave = "cf:principio-por-marca";
+        if (_cache.TryGetValue(clave, out Dictionary<string, string>? d) && d != null) return d;
+        var cs = _config.GetConnectionString("SaludsaCreditoFarmacia");
+        d = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(cs)) return d;
+        try
+        {
+            await using var cn = new SqlConnection(new SqlConnectionStringBuilder(cs) { ApplicationIntent = ApplicationIntent.ReadOnly }.ConnectionString);
+            await cn.OpenAsync(ct);
+            foreach (var f in await FilasAsync(cn, SqlPrincipioPorMarca, ct))
+                if (Marca(Texto(f, "Descripcion")) is string m && Texto(f, "PrincipioActivo") is { Length: > 0 } pa) d.TryAdd(m, pa);
+            _cache.Set(clave, d, TimeSpan.FromHours(12));
+        }
+        catch (Exception e) when (e is SqlException or InvalidOperationException)
+        { _log.LogWarning(e, "No se pudo leer el catálogo marca → principio activo del crédito."); }
+        return d;
+    }
+
+    // Todo el catálogo (6.711 medicinas de Saludsa y unas 29 mil de las farmacias): una lectura cada 12 h, sin filtros por paciente.
+    private const string SqlPrincipioPorMarca = @"
+SELECT m.Descripcion, m.PrincipioActivo FROM CreditoFarmacia.CFMedicina m
+WHERE m.PrincipioActivo IS NOT NULL AND m.PrincipioActivo <> ''
+UNION
+SELECT p.Descripcion, m.PrincipioActivo
+FROM CreditoFarmacia.CFPrestador p
+JOIN CreditoFarmacia.CFMedicinaPrestadorVademecum v ON v.NumeroConvenio = p.NumeroConvenio AND v.CodigoMedicinaPrestador = p.CodigoMedicinaPrestador
+JOIN CreditoFarmacia.CFMedicina m ON m.CodigoMedicinaSaludsa = v.CodigoMedicinaSaludsa
+WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> '' AND m.PrincipioActivo IS NOT NULL AND m.PrincipioActivo <> ''";
 
     /// <summary>
     /// Cómo le pagó Saludsa cada crédito a la farmacia: la conciliación deja en CFConciliacionDetalle (salud34) la clave de su línea
@@ -1269,7 +1314,7 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
     public static string Nota(CreditoFarmaciaCaso m)
     {
         if (m.Compras.Count == 0) return $"no usó el crédito en {m.Meses} meses";
-        var orden = new[] { ("Misma factura", "misma factura ya pagada por crédito"), ("Misma farmacia", "misma farmacia a ±3 días"),
+        var orden = new[] { ("Misma factura", "misma factura ya pagada por crédito"), ("Misma medicina", "misma medicina y cantidad esa semana"), ("Misma farmacia", "misma farmacia a ±3 días"),
                             ("Mismo medicamento despachado", "mismo medicamento despachado"), ("Mismo medicamento negado", "mismo medicamento negado") };
         var partes = orden.Select(o => (n: m.Alertas.Count(a => a.Manera == o.Item1), o.Item2)).Where(x => x.n > 0).Select(x => $"{x.n} {x.Item2}").ToList();
         return partes.Count > 0 ? string.Join(" · ", partes)
@@ -1296,7 +1341,11 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
         sb.AppendLine($"### En la ventana del sobre ({m.VentanaDesde:dd/MM/yyyy} a {m.VentanaHasta:dd/MM/yyyy}): {enVentana.Count} solicitudes");
         foreach (var c in enVentana.Take(MaxParaModelo)) sb.AppendLine("- " + LineaParaModelo(c));
         if (enVentana.Count > MaxParaModelo) sb.AppendLine($"- … y {enVentana.Count - MaxParaModelo} más, anteriores.");
-        sb.AppendLine("Cómo usarlo: una factura del sobre que ya pagó el crédito (misma factura) no se paga otra vez por reembolso. Una medicina " +
+        sb.AppendLine("Cómo usarlo: una factura del sobre que ya pagó el crédito (misma factura) no se paga otra vez por reembolso. «Misma " +
+                      "medicina» (la misma marca y cantidad que el crédito despachó esa misma semana, en otra factura) es la misma compra " +
+                      "cobrada dos veces: repórtalo como alerta y no la pagues sin una receta que justifique las dos. «Mismo medicamento " +
+                      "despachado» (el mismo principio activo esa semana) se revisa, sin acusar: puede ser otro tratamiento. Lo que el crédito " +
+                      "despachó más de una semana antes es la recompra del tratamiento, no un doble cobro. Una medicina " +
                       "negada «de cobertura» (preexistencia, carencia, exclusión, tope agotado, mora) no debería pagarse por reembolso sin revisar; " +
                       "las demás negativas (no está en el vademécum del crédito, diagnóstico que no lo justifica, deducible, datos) no impiden el " +
                       "reembolso. Que la farmacia no vendiera algo no es un rechazo.");
@@ -1339,7 +1388,8 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
     /// Las cuatro maneras, de la más segura a la más débil. <paramref name="respaldo"/> es la fecha que se usa si el sobre no trae
     /// ninguna clave de acceso con fecha (la de creación del caso).
     /// </summary>
-    public static CreditoFarmaciaCaso Cruzar(IReadOnlyList<CompraCredito> compras, int sinDespachar, DocumentosSobre docs, DateTime respaldo, DateTime leido)
+    public static CreditoFarmaciaCaso Cruzar(IReadOnlyList<CompraCredito> compras, int sinDespachar, DocumentosSobre docs, DateTime respaldo, DateTime leido,
+                                             IReadOnlyList<LineaSobre>? lineas = null, IReadOnlyDictionary<string, string>? principioPorMarca = null)
     {
         var alertas = new List<AlertaCredito>();
         var coinciden = new HashSet<string>();
@@ -1388,14 +1438,56 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
                 $"El sobre trae la factura {f.Numero} de {c.Farmacia} del {f.Fecha:dd/MM/yyyy}; {(dias == 0 ? "ese mismo día" : $"con {dias} día{(dias == 1 ? "" : "s")} de diferencia")} {Credito(c)} le despachó en esa farmacia (factura {c.Factura}). Revisa que no sean las mismas medicinas.",
                 c.Clave));
         }
+        // 3a. Línea por línea (cuando el XML del SRI trae las líneas de la factura): cada medicina despachada por el crédito contra
+        //     cada línea, por su nombre (marca) y cantidad y por su principio activo, solo en la misma compra (de 3 días antes a 7
+        //     después del despacho). Lo que casa así no se busca otra vez en el texto.
+        var porLinea = new HashSet<string>();
+        var despachadasPorLinea = new HashSet<string>();
+        if (lineas is { Count: > 0 })
+            foreach (var c in compras.Where(c => c.Despachada && !conFacturaExacta.Contains(c.Clave)))
+            {
+                var iguales = new List<string>(); var parecidas = new List<string>();
+                for (var i = 0; i < c.Medicinas.Count; i++)
+                {
+                    var m = c.Medicinas[i];
+                    if (!m.Despachada || !m.EnCredito || m.Anulada) continue;
+                    foreach (var l in lineas)
+                    {
+                        var g = (l.Fecha.Date - c.Fecha.Date).TotalDays;
+                        if (g < -DiasCompraAntes || g > DiasCompraDespues) continue;
+                        var (nivel, _) = CompararLinea(m, l, principioPorMarca);
+                        if (nivel == 0) continue;
+                        coinciden.Add(c.Clave); coinciden.Add($"{c.Clave}#{i}"); porLinea.Add(c.Clave); despachadasPorLinea.Add(Normalizar(m.Producto));
+                        var dias = (int)g;
+                        var cuando = dias == 0 ? "el mismo día" : $"{Math.Abs(dias)} día{(Math.Abs(dias) == 1 ? "" : "s")} {(dias > 0 ? "después" : "antes")}";
+                        var txt = $"{m.Producto}{(m.Cantidad is int q ? $" x{q}" : "")} → «{l.Descripcion}»{(l.Cantidad is decimal lq ? $" x{lq:0.##}" : "")} en la factura {l.Factura} ({cuando})";
+                        (nivel == 2 ? iguales : parecidas).Add(txt);
+                        break;
+                    }
+                }
+                var pago = c.Medicinas.Where(x => x.Despachada && x.EnCredito).Sum(x => x.Saludsa ?? 0);
+                var que = $"{Credito(c)} le despachó en {c.Farmacia} el {c.Fecha:dd/MM/yyyy}{(pago > 0 ? $" (Saludsa pagó {Us(pago)})" : "")}";
+                if (iguales.Count > 0)
+                    alertas.Add(new AlertaCredito("Misma medicina", "bad",
+                        $"{que} la misma medicina y cantidad que el sobre cobra en otra factura: {string.Join("; ", iguales)}. Es la misma compra cobrada dos veces si no hay otra receta que la justifique.", c.Clave));
+                if (parecidas.Count > 0)
+                    alertas.Add(new AlertaCredito("Mismo medicamento despachado", "warn",
+                        $"{que} el mismo principio activo que el sobre cobra en otra factura esa misma semana: {string.Join("; ", parecidas)}. Revisa si es la misma compra o un tratamiento distinto.", c.Clave));
+            }
+
+        // La misma compra: la factura del sobre (su fecha, de la clave) de 3 días antes a 7 después del despacho. Sin fechas en el
+        // sobre no se puede saber: se usa la ventana larga.
+        bool MismaCompra(DateTime f) => fechas.Count == 0 ? f.Date >= desde && f.Date <= hasta
+            : fechas.Any(x => (x - f.Date).TotalDays >= -DiasCompraAntes && (x - f.Date).TotalDays <= DiasCompraDespues);
         var vistas = new HashSet<string>();
         var candidatos = new List<(CompraCredito c, MedicinaCredito m)>();
-        foreach (var c in compras.Where(c => c.Fecha.Date >= desde && c.Fecha.Date <= hasta && !conFacturaExacta.Contains(c.Clave)))
+        foreach (var c in compras.Where(c => c.Fecha.Date >= desde && c.Fecha.Date <= hasta && !conFacturaExacta.Contains(c.Clave) && !porLinea.Contains(c.Clave)))
         {
             for (var i = 0; i < c.Medicinas.Count; i++)
             {
                 var m = c.Medicinas[i];
                 if (m.Anulada || m.AprobadaSinVenta || !m.EnCredito || (c.Estado == CompraCredito.EstadoAnulada && m.Despachada)) continue;
+                if (m.Despachada && !MismaCompra(c.Fecha)) continue;   // lo despachado, solo en la misma compra (la recompra no)
                 var p = Palabras(m);
                 if (p.Count == 0 || !p.Any(w => docs.TextoFacturas.Contains(" " + w + " ", StringComparison.Ordinal))) continue;
                 coinciden.Add(c.Clave); coinciden.Add($"{c.Clave}#{i}");
@@ -1405,6 +1497,7 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
         // Si el crédito ya despachó esa medicina, su negativa (casi siempre «ya se le había despachado hace poco», el reintento de
         // la farmacia) no es otro aviso: la compra negada queda marcada igual en la lista.
         var yaDespachadas = candidatos.Where(x => x.m.Despachada).Select(x => Normalizar(x.m.Producto)).ToHashSet();
+        yaDespachadas.UnionWith(despachadasPorLinea);
         // Un aviso por crédito (o negativa), con todas sus medicinas: tres avisos del mismo crédito se leen como tres problemas.
         static string Lista(IReadOnlyList<string> xs) => xs.Count == 1 ? xs[0] : string.Join(", ", xs.Take(xs.Count - 1)) + " y " + xs[^1];
         foreach (var g in candidatos.GroupBy(x => (x.c.Clave, x.m.Despachada)))
@@ -1430,7 +1523,7 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
                     c.Clave));
             }
         }
-        var orden = new[] { "Misma factura", "Misma farmacia", "Mismo medicamento despachado", "Mismo medicamento negado" };
+        var orden = new[] { "Misma factura", "Misma medicina", "Misma farmacia", "Mismo medicamento despachado", "Mismo medicamento negado" };
         return new CreditoFarmaciaCaso
         {
             Buscado = true, Compras = compras.ToList(), SinDespachar = sinDespachar, Coinciden = coinciden, FechasSobre = fechas, Leido = leido,
@@ -1438,6 +1531,44 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
             Alertas = alertas.OrderBy(a => Array.IndexOf(orden, a.Manera)).ToList(),
         };
     }
+
+    /// <summary>
+    /// Una medicina del crédito frente a una línea de la factura del sobre: 2 = la misma (misma marca y misma cantidad), 1 = el mismo
+    /// principio activo (otra marca, presentación o cantidad; el de la línea sale de su texto o de su marca en el catálogo del
+    /// crédito) o la misma marca con otra cantidad, 0 = nada.
+    /// </summary>
+    public static (int Nivel, string? Por) CompararLinea(MedicinaCredito m, LineaSobre l, IReadOnlyDictionary<string, string>? principioPorMarca)
+    {
+        var mc = Marca(m.DescripcionFarmacia ?? m.Producto); var ml = Marca(l.Descripcion);
+        if (mc != null && mc == ml)
+        {
+            if (m.Cantidad is int q && l.Cantidad is decimal lq && lq == q) return (2, "marca y cantidad");
+            // La misma descripción, o la factura cobra una fracción de la caja (COMBIVENT x0.25 = las 5 ampollas que despachó el crédito).
+            if (Normalizar(m.DescripcionFarmacia ?? m.Producto) == Normalizar(l.Descripcion) || l.Cantidad is > 0 and < 1) return (2, "misma descripción");
+        }
+        HashSet<string> Pa(string? s) => new(Normalizar(s).Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                                                .Where(w => w.Length >= 5 && !w.Any(char.IsDigit) && !Genericas.Contains(w) && !Formas.Contains(w)));
+        var pa = Pa(m.PrincipioActivo ?? (mc != null && principioPorMarca != null && principioPorMarca.TryGetValue(mc, out var x) ? x : null));
+        var enLinea = Pa(l.Descripcion);
+        if (ml != null && principioPorMarca != null && principioPorMarca.TryGetValue(ml, out var pl)) enLinea.UnionWith(Pa(pl));
+        if (pa.Count > 0 && pa.Overlaps(enLinea)) return (1, "principio activo");
+        return mc != null && mc == ml ? (1, "marca") : (0, null);
+    }
+
+    /// <summary>La marca: la primera palabra que no es una forma, un número ni una palabra genérica («CONCOR TAB 1.25MG» → CONCOR).</summary>
+    public static string? Marca(string? descripcion) =>
+        Normalizar(descripcion).Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .FirstOrDefault(w => w.Length >= 4 && !w.Any(char.IsDigit) && !Formas.Contains(w) && !Genericas.Contains(w));
+
+    /// <summary>Palabras de forma farmacéutica y presentación: no identifican la medicina.</summary>
+    private static readonly HashSet<string> Formas = new(StringComparer.Ordinal)
+    {
+        "TABLETAS", "TABLETA", "CAPSULAS", "CAPSULA", "RECUBIERTAS", "RECUBIERTA", "SOLUCION", "SUSPENSION", "JARABE", "CREMA", "ORAL",
+        "GOTAS", "INYECTABLE", "FRASCO", "CAJAS", "CAJA", "COMPRIMIDOS", "COMPRIMIDO", "SOBRES", "UNIDAD", "LIBERACION", "PROLONGADA",
+        "BLANDAS", "SUELTAS", "GENERICO", "GENERICA", "TOPICO", "TOPICA", "POLVO", "AMPOLLA", "AMPOLLAS", "VIAL", "MASTICABLES",
+        "MASTICABLE", "EFERVESCENTE", "PEDIATRICO", "ADULTO", "FORTE", "PLUS", "RETARD", "ACIDO", "SODICO", "SODIO", "POTASICO",
+        "POTASIO", "CLORHIDRATO", "MALEATO", "BESILATO", "PRESTACION", "COMP", "CAPS", "SUSP", "AMPOLLETA",
+    };
 
     /// <summary>«207-005-000135662» en el texto, con guiones o espacios, y con o sin los ceros del secuencial.</summary>
     public static bool NumeroEnTexto(string numero, string texto)

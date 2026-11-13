@@ -2047,7 +2047,7 @@ public sealed partial class AuditoriaCasosController : Controller
         // solo porque el documento estaba en un sobre anterior (reingresos de devoluciones, misma factura en dos sobres sin pago).
         // Y si EXISTE: cada factura con clave en el repositorio de comprobantes. Las dos se ven en la pantalla de avance,
         // dentro de «Verificando las facturas», con lo que salió.
-        var (ctxRepetidas, ctxRepositorio) = await VerificarFacturasParaDictamenAsync(caso, Emitir, T, ct);
+        var (ctxRepetidas, ctxRepositorio, facturasEnRepositorio) = await VerificarFacturasParaDictamenAsync(caso, Emitir, T, ct);
         if (ctxRepetidas != null) sb.AppendLine(ctxRepetidas).AppendLine();
         if (ctxRepositorio != null) sb.AppendLine(ctxRepositorio).AppendLine();
 
@@ -2070,9 +2070,9 @@ public sealed partial class AuditoriaCasosController : Controller
         if (_creditoFarmacia != null)
         {
             await Emitir("paso", new { paso = app_ocr_ai_models.Areas.Studio.Models.PasosDelDictamen.Medicinas, fija = true, t = T(),
-                                       texto = "¿Entraron por Milena? Cada medicina despachada o negada por el crédito de farmacia, buscada en las facturas del sobre" });
+                                       texto = "¿Entraron por Milena? Las medicinas del sobre en el crédito" });
             var inicioCf = T();
-            credito = await CreditoFarmaciaDelCasoAsync(caso, ct);
+            credito = await CreditoFarmaciaDelCasoAsync(caso, ct, facturasEnRepositorio);
             await Emitir("respuesta", new { ok = credito != null, seg = Math.Round(T() - inicioCf, 1), t = T(),
                                             nota = credito == null ? (LeerFicha(caso)?.PacienteNumero is int ? null : "sin paciente identificado") : CreditoFarmaciaService.Nota(credito) });
         }

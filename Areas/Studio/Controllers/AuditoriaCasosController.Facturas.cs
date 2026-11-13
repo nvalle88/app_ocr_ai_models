@@ -62,7 +62,7 @@ public sealed partial class AuditoriaCasosController
     /// «Verificando las facturas») y lo que salió: ¿ya se pagó? (en los demás reclamos de Armonix) y ¿existe? (en el
     /// repositorio de comprobantes, solo las que tienen clave). Devuelve los dos bloques del modelo (null el que no se pudo).
     /// </summary>
-    private async Task<(string? Pagos, string? Existencia)> VerificarFacturasParaDictamenAsync(ProcessCase caso,
+    private async Task<(string? Pagos, string? Existencia, List<FacturaEnRepositorio>? EnRepositorio)> VerificarFacturasParaDictamenAsync(ProcessCase caso,
         Func<string, object, Task> emitir, Func<double> t, CancellationToken ct)
     {
         const int Paso = app_ocr_ai_models.Areas.Studio.Models.PasosDelDictamen.Facturas;
@@ -71,7 +71,7 @@ public sealed partial class AuditoriaCasosController
         List<FacturaParaBuscar> facturas;
         try { facturas = FacturasEnOtrosReclamos.Unir((await FacturasDelCasoParaBuscarAsync(caso, cts.Token)).Facturas); }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        { _logger.LogWarning(ex, "Facturas del sobre no leídas para el dictamen de {CaseCode}.", caso.CaseCode); return (null, null); }
+        { _logger.LogWarning(ex, "Facturas del sobre no leídas para el dictamen de {CaseCode}.", caso.CaseCode); return (null, null, null); }
         var sobre = OcrPromptHelper.ExtractStringFromCaseContext(caso.Notes, "numeroSobre");
 
         string? pagos = null;
@@ -95,18 +95,19 @@ public sealed partial class AuditoriaCasosController
         }
 
         string? existencia = null;
+        List<FacturaEnRepositorio>? enRepo = null;
         if (_repositorio != null && facturas.Count > 0)
         {
             var claves = facturas.Where(f => f.PorClave).Select(f => f.Clave!).ToList();
             await emitir("paso", new { paso = Paso, fija = true, texto = "¿Existen? Las facturas en el SRI y en el repositorio de comprobantes", t = t(),
                                        datos = new[] { new { e = "con clave de acceso", v = $"{claves.Count} de {facturas.Count}", c = (string?)null } } });
             var inicio = t();
-            var enRepo = await ConsultarRepositorioAsync(caso, claves, cts.Token);
+            enRepo = await ConsultarRepositorioAsync(caso, claves, cts.Token);
             await emitir("respuesta", new { ok = enRepo != null, seg = Math.Round(t() - inicio, 1), t = t(),
                                             nota = enRepo == null ? null : RepositorioComprobantes.Resumir(enRepo).Nota });
             if (enRepo != null) existencia = RepositorioComprobantes.TextoParaModelo(enRepo, facturas.Count - claves.Count);
         }
-        return (pagos, existencia);
+        return (pagos, existencia, enRepo);
     }
 
     /// <summary>Las claves en el repositorio, con a nombre de quién está cada una frente al caso. Null si no se pudo consultar.</summary>
