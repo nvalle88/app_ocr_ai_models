@@ -93,6 +93,7 @@ public class CreditoFarmaciaLineasTests
         Assert.Equal("Misma medicina", a.Manera);
         Assert.Contains("crédito N° 1276123 (a nombre del titular, no del paciente)", a.Texto);
         Assert.Equal(1, r.VentasDeOtros);
+        Assert.Equal("1 misma medicina y cantidad esa semana (crédito del titular)", CreditoFarmaciaService.Nota(r));
         Assert.Empty(r.Compras);   // la lista y el resumen siguen siendo los del paciente
     }
 

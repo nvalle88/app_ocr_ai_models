@@ -22,18 +22,16 @@ public sealed partial class AuditoriaCasosController
         { var a = await AccesoAsync(caseCode); if (!a.puede) return SinAcceso(a.dueno); }
         if (_creditoFarmacia == null) return NoContent();
         var ct = HttpContext.RequestAborted;
-        var caso = await _db.ProcessCase.AsNoTracking().Include(c => c.Notes).FirstOrDefaultAsync(c => c.CaseCode == caseCode, ct);
+        var caso = await _db.ProcessCase.AsNoTracking().Include(c => c.Notes).Include(c => c.DataFile).FirstOrDefaultAsync(c => c.CaseCode == caseCode, ct);
         if (caso == null) return NotFound();
-        if (LeerFicha(caso) is not { PacienteNumero: int persona, PacientePorIdentificar: not true } ficha) return NoContent();
+        if (LeerFicha(caso) is not { PacienteNumero: int, PacientePorIdentificar: not true }) return NoContent();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(TimeSpan.FromSeconds(40));
+        cts.CancelAfter(TimeSpan.FromSeconds(45));
         try
         {
-            // Con la cédula de la ficha, los créditos se buscan por índice (ver CreditoFarmaciaService).
-            var compras = await _creditoFarmacia.DelPacienteAsync(persona, ficha.PacienteCedula, cts.Token, forzar);
-            if (compras == null) return StatusCode(503);
-            var docs = await DocumentosDelSobreAsync(caseCode, cts.Token);
-            var r = CreditoFarmaciaService.Cruzar(compras.Value.Compras, compras.Value.SinDespachar, docs, caso.StartDate, compras.Value.Leido);
+            // El mismo cruce del dictamen: el crédito del paciente y del resto del contrato, medicina por medicina con las líneas del SRI.
+            var r = await CreditoFarmaciaDelCasoAsync(caso, cts.Token, forzar: forzar, buscarLineas: true);
+            if (r == null) return StatusCode(503);
             ViewData["caseCode"] = caseCode;
             if (_liquidacionPdf != null) ViewData["liqUrl"] = Url.Action("LiquidacionPdf", new { caseCode });
             return PartialView("_CreditoFarmacia", r);
@@ -49,19 +47,52 @@ public sealed partial class AuditoriaCasosController
     private async Task<string?> TextoCreditoFarmaciaAsync(ProcessCase caso, CancellationToken ct) =>
         CreditoFarmaciaService.TextoParaModelo(await CreditoFarmaciaDelCasoAsync(caso, ct));
 
-    /// <summary>El crédito de farmacia del paciente cruzado con las facturas del sobre. Null si no hay paciente, está apagado o no respondió.</summary>
+    /// <summary>
+    /// El crédito de farmacia (Milena) cruzado con las facturas del sobre: el del paciente y el del resto del contrato (la medicina
+    /// pudo sacarse a nombre del titular o de otro beneficiario: NA-2616084), medicina por medicina con las líneas del XML del SRI.
+    /// Lo usan el dictamen, «Pregúntale al caso» y el cajón «Farmacia». Con <paramref name="emitir"/> (la pantalla «Auditando el
+    /// caso») cada revisión sale como una línea fija con su resultado. Sin <paramref name="enRepositorio"/>, si se pide
+    /// (<paramref name="buscarLineas"/>), las líneas se traen aquí. Null si no hay paciente, está apagado o no respondió.
+    /// </summary>
     private async Task<CreditoFarmaciaCaso?> CreditoFarmaciaDelCasoAsync(ProcessCase caso, CancellationToken ct,
-        IReadOnlyList<app_ocr_ai_models.Services.Auditoria.FacturaEnRepositorio>? enRepositorio = null)
+        IReadOnlyList<app_ocr_ai_models.Services.Auditoria.FacturaEnRepositorio>? enRepositorio = null,
+        Func<string, object, Task>? emitir = null, Func<double>? t = null, bool forzar = false, bool buscarLineas = false)
     {
         if (_creditoFarmacia == null || LeerFicha(caso) is not { PacienteNumero: int persona, PacientePorIdentificar: not true } ficha) return null;
+        const int Paso = app_ocr_ai_models.Areas.Studio.Models.PasosDelDictamen.Medicinas;
+        double T() => t?.Invoke() ?? 0;
+        // Una revisión a la vista: la pregunta y, al terminar, lo que salió.
+        async Task<X> Linea<X>(string texto, Func<Task<X>> trabajo, Func<X, (bool Ok, string? Nota)> resultado)
+        {
+            if (emitir == null) return await trabajo();
+            await emitir("paso", new { paso = Paso, fija = true, texto, t = T() });
+            var inicio = T();
+            X r = default!;
+            var ok = true; string? nota = null;
+            try { r = await trabajo(); (ok, nota) = resultado(r); }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested) { ok = false; _logger.LogInformation(ex, "Milena: {Texto}", texto); }
+            await emitir("respuesta", new { ok, nota, seg = Math.Round(T() - inicio, 1), t = T() });
+            return r;
+        }
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(TimeSpan.FromSeconds(30));
+        cts.CancelAfter(TimeSpan.FromSeconds(40));
         try
         {
-            var compras = await _creditoFarmacia.DelPacienteAsync(persona, ficha.PacienteCedula, cts.Token);
+            // 1. El crédito del paciente.
+            var compras = await Linea("Crédito de farmacia (Milena) del paciente: últimos 12 meses",
+                () => _creditoFarmacia.DelPacienteAsync(persona, ficha.PacienteCedula, cts.Token, forzar),
+                r => r == null ? (false, null) : (true, r.Value.Compras.Count == 0 ? "no usó el crédito"
+                    : $"{r.Value.Compras.Count(c => c.Despachada)} venta{(r.Value.Compras.Count(c => c.Despachada) == 1 ? "" : "s")} · {r.Value.Compras.Count(c => c.Aprobacion != CompraCredito.AprobacionTotal)} con rechazo"));
             if (compras == null) return null;
             var docs = await DocumentosDelSobreAsync(caso.CaseCode, cts.Token);
+
             // Las líneas de cada factura del sobre (del XML del SRI, si el repositorio la tiene): el cruce va medicina por medicina.
+            if (enRepositorio == null && buscarLineas && _repositorio != null)
+            {
+                var claves = app_ocr_ai_models.Services.Auditoria.FacturasEnOtrosReclamos.Unir((await FacturasDelCasoParaBuscarAsync(caso, cts.Token)).Facturas)
+                    .Where(f => f.PorClave).Select(f => f.Clave!).ToList();
+                enRepositorio = await ConsultarRepositorioAsync(caso, claves, cts.Token);
+            }
             var lineas = (enRepositorio ?? Array.Empty<app_ocr_ai_models.Services.Auditoria.FacturaEnRepositorio>())
                 .Where(f => f.Existe == true && f.Lineas.Count > 0)
                 .SelectMany(f => f.Lineas.Select(l => new LineaSobre(l.Descripcion, l.Cantidad,
@@ -70,30 +101,46 @@ public sealed partial class AuditoriaCasosController
                 .Take(600)
                 .ToList();
             var marcas = lineas.Count > 0 ? await _creditoFarmacia.PrincipioPorMarcaAsync(cts.Token) : null;
-            // Las ventas de las OTRAS personas del contrato (titular, otros beneficiarios): la medicina pudo sacarse a nombre de otro.
+
+            // 2. El resto del contrato (titular, otros beneficiarios). Solo con el CodigoContrato de la ficha (nunca otro número: son
+            //    claves distintas y podrían ser de otra familia), solo si el sobre trae facturas que cruzar, y solo si el contrato es
+            //    el del caso: el paciente o el titular de la ficha tienen que estar entre sus personas. La ficha lo guarda como
+            //    «41315543.00»: se lee como número con decimales.
             var deOtros = new List<(CompraCredito, string)>();
-            // Solo con el CodigoContrato de la ficha (nunca otro número: son claves distintas y podrían ser de otra familia), solo si
-            // el sobre trae facturas que cruzar, y solo si el contrato es el del caso: el paciente o el titular de la ficha tienen que
-            // estar entre sus personas. La ficha lo guarda como «41315543.00»: se lee como número con decimales.
-            if ((lineas.Count > 0 || docs.Facturas.Count > 0)
-                && decimal.TryParse(ficha.CodigoContrato, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var cc) && cc > 0)
-            {
-                var personas = await _creditoFarmacia.PersonasDelContratoAsync((long)cc, cts.Token);
-                var esDelCaso = personas.Any(x => x.Persona == persona
-                    || (!string.IsNullOrEmpty(x.Documento) && (x.Documento == ficha.PacienteCedula || x.Documento == ficha.TitularCedula)));
-                foreach (var (otra, doc) in esDelCaso ? personas.Where(x => x.Persona != persona).Take(4) : Enumerable.Empty<(int, string?)>())
+            int? personasOtras = null;
+            var hayFacturas = lineas.Count > 0 || docs.Facturas.Count > 0;
+            if (decimal.TryParse(ficha.CodigoContrato, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var cc) && cc > 0)
+                await Linea("Crédito del resto del contrato: titular y beneficiarios", async () =>
                 {
-                    var suyas = await _creditoFarmacia.DelPacienteAsync(otra, doc, cts.Token);
-                    if (suyas == null) continue;
-                    var esTitular = !string.IsNullOrEmpty(doc) && doc == ficha.TitularCedula;
-                    deOtros.AddRange(suyas.Value.Compras.Select(c => (c, esTitular ? "del titular" : "de otro beneficiario del contrato")));
-                }
-            }
-            return CreditoFarmaciaService.Cruzar(compras.Value.Compras, compras.Value.SinDespachar, docs, caso.StartDate, compras.Value.Leido, lineas, marcas, deOtros);
+                    if (!hayFacturas) return -1;
+                    var personas = await _creditoFarmacia.PersonasDelContratoAsync((long)cc, cts.Token);
+                    var esDelCaso = personas.Any(x => x.Persona == persona
+                        || (!string.IsNullOrEmpty(x.Documento) && (x.Documento == ficha.PacienteCedula || x.Documento == ficha.TitularCedula)));
+                    var otras = esDelCaso ? personas.Where(x => x.Persona != persona).Take(4).ToList() : new();
+                    foreach (var (otra, doc) in otras)
+                    {
+                        var suyas = await _creditoFarmacia.DelPacienteAsync(otra, doc, cts.Token);
+                        if (suyas == null) continue;
+                        var esTitular = !string.IsNullOrEmpty(doc) && doc == ficha.TitularCedula;
+                        deOtros.AddRange(suyas.Value.Compras.Select(c => (c, esTitular ? "del titular" : "de otro beneficiario del contrato")));
+                    }
+                    personasOtras = otras.Count;
+                    return otras.Count;
+                }, n => n < 0 ? (true, "no aplica: el sobre no trae facturas")
+                     : (true, n == 0 ? "nadie más del contrato usó el crédito"
+                        : $"{deOtros.Count(x => x.Item1.Despachada)} venta{(deOtros.Count(x => x.Item1.Despachada) == 1 ? "" : "s")} de {n} persona{(n == 1 ? "" : "s")}"));
+
+            // 3. Medicina por medicina contra las facturas del sobre.
+            var r = await Linea(lineas.Count > 0 ? $"Medicina por medicina contra las {lineas.Count} líneas de las facturas del sobre"
+                                                 : "Medicinas contra el texto de las facturas del sobre",
+                () => Task.FromResult(CreditoFarmaciaService.Cruzar(compras.Value.Compras, compras.Value.SinDespachar, docs, caso.StartDate, compras.Value.Leido, lineas, marcas, deOtros)),
+                x => (true, CreditoFarmaciaService.Nota(x)));
+            if (r != null) r.PersonasDeOtros = personasOtras;
+            return r;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _logger.LogWarning(ex, "Crédito de farmacia no leído para el modelo en {CaseCode}.", caso.CaseCode);
+            _logger.LogWarning(ex, "Crédito de farmacia no leído en {CaseCode}.", caso.CaseCode);
             return null;
         }
     }

@@ -2066,15 +2066,17 @@ public sealed partial class AuditoriaCasosController : Controller
 
         // El crédito de farmacia: lo que ya pagó o negó la farmacia por crédito, y lo que coincide con las facturas de este sobre.
         // Se ve fija en «Verificando si las medicinas entraron por Milena (crédito de farmacia)», con lo que salió.
+        // Cada revisión (el crédito del paciente, el del resto del contrato y medicina por medicina) sale fija en «Verificando si las
+        // medicinas entraron por Milena», con lo que salió.
         CreditoFarmaciaCaso? credito = null;
         if (_creditoFarmacia != null)
         {
-            await Emitir("paso", new { paso = app_ocr_ai_models.Areas.Studio.Models.PasosDelDictamen.Medicinas, fija = true, t = T(),
-                                       texto = "¿Entraron por Milena? Las medicinas del sobre en el crédito" });
-            var inicioCf = T();
-            credito = await CreditoFarmaciaDelCasoAsync(caso, ct, facturasEnRepositorio);
-            await Emitir("respuesta", new { ok = credito != null, seg = Math.Round(T() - inicioCf, 1), t = T(),
-                                            nota = credito == null ? (LeerFicha(caso)?.PacienteNumero is int ? null : "sin paciente identificado") : CreditoFarmaciaService.Nota(credito) });
+            if (LeerFicha(caso)?.PacienteNumero is not int)
+            {
+                await Emitir("paso", new { paso = app_ocr_ai_models.Areas.Studio.Models.PasosDelDictamen.Medicinas, fija = true, t = T(), texto = "Crédito de farmacia (Milena)" });
+                await Emitir("respuesta", new { ok = true, nota = "sin paciente identificado", seg = 0, t = T() });
+            }
+            else credito = await CreditoFarmaciaDelCasoAsync(caso, ct, facturasEnRepositorio, Emitir, T);
         }
         var ctxCredito = CreditoFarmaciaService.TextoParaModelo(credito);
         if (ctxCredito != null) sb.AppendLine(ctxCredito).AppendLine();

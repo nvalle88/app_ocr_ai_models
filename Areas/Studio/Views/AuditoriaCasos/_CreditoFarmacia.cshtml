@@ -22,11 +22,15 @@
     var misma = m.Compras.Where(c => clavesMisma.Contains(c.Clave)).ToList();
     var nCoincide = m.Compras.Count(c => m.Coinciden.Contains(c.Clave));
     var porClave = m.Compras.ToDictionary(c => c.Clave);
-    var chip = total == 0 ? $"Crédito farmacia: sin movimientos en {m.Meses} meses"
+    var deOtros = m.Alertas.Where(a => a.AQuien != null).Select(a => a.AQuien!).Distinct().ToList();
+    var chip = total == 0 && m.Alertas.Count == 0 ? $"Crédito farmacia: sin movimientos en {m.Meses} meses"
+             : total == 0 ? $"Crédito farmacia: {N(m.Alertas.Count, "coincidencia", "coincidencias")} con el crédito {string.Join(" y ", deOtros)}"
              : $"Crédito farmacia: {N(m.Despachos, "despacho", "despachos")} · {N(m.Negativas, "negativa", "negativas")}"
                + (misma.Count > 0 ? " · una factura del sobre ya la pagó el crédito"
-                  : m.Alertas.Count > 0 ? $" · {N(m.Alertas.Count, "coincidencia", "coincidencias")} con el sobre" : "");
+                  : m.Alertas.Count > 0 ? $" · {N(m.Alertas.Count, "coincidencia", "coincidencias")} con el sobre" : "")
+               + (total > 0 && deOtros.Count > 0 ? $" (crédito {string.Join(" y ", deOtros)})" : "");
     var tono = m.MismaFactura ? "bad" : m.Alertas.Count > 0 ? "warn" : "muted";
+
     var farmacias = m.Compras.GroupBy(c => c.Farmacia).Select(g => (Nombre: g.Key, Veces: g.Count())).OrderByDescending(x => x.Veces).ToList();
     string Buscable(CompraCredito c) => CreditoFarmaciaService.Normalizar(string.Join(" ", new[]
         {
@@ -286,6 +290,33 @@
             </div>
         </article>
     }
+    // Las señales (lo que coincide con el sobre), arriba del cajón: también cuando el paciente no usó el crédito, porque pueden venir
+    // del crédito del titular o de otro beneficiario del contrato.
+    void Senales()
+    {
+        foreach (var a in m.Alertas)
+        {
+            var c = porClave.GetValueOrDefault(a.CompraClave);
+                    <div class="hp-senal is-@a.Tono cf-senal" role="note">
+                        <i class="fa @(icono.GetValueOrDefault(a.Manera, "fa-exclamation-triangle"))" aria-hidden="true"></i>
+                        <div>
+                            <b>@a.Manera</b>@if (a.AQuien != null) {<span class="cf-de-otro">Crédito @a.AQuien</span>}
+                            <p>@a.Texto</p>
+                            @if (a.Tono == "bad" && c != null && (c.Cubierto != null || c.Total != null))
+                            {
+                                <dl class="cf-cifras">
+                                    @if (c.Total is decimal t) {<div><dt>@(c.FacturaNeta ? "Total de la venta" : "Total de la factura")</dt><dd>@U(t)</dd></div>}
+                                    @if (c.Cubierto is decimal cub) {<div class="is-bad"><dt>Ya pagó Saludsa</dt><dd>@U(cub)</dd></div>}
+                                    @if (c.Copago is decimal pac) {<div><dt>@(c.FacturaNeta ? "Pagó el paciente (lo que dice su factura)" : "Pagó el paciente")</dt><dd>@U(pac)</dd></div>}
+                                    @if (c.FueraDelCredito > 0) {<div><dt>Fuera del crédito</dt><dd>@U(c.FueraDelCredito)</dd></div>}
+                                    @if (c.AbonoDeducible is decimal ab) {<div><dt>Abonó a su deducible</dt><dd>@U(ab)</dd></div>}
+                                </dl>
+                            }
+                            @if (c != null) {<button type="button" class="cf-ir" data-cf-ir="cf-@a.CompraClave">@(c?.IdCredito is int n ? $"Ver el crédito N° {n}" : c?.IdNegativa is int ng ? $"Ver la negativa N° {ng}" : "Ver en la lista")</button>}
+                        </div>
+                    </div>
+        }
+    }
 }
 <div data-cf="chip">
     <button type="button" class="aud-visa-chip aud-chip-@tono" data-hist-abrir="@id" aria-controls="@id" aria-expanded="false"
@@ -307,6 +338,11 @@
                     <p class="cf-paciente">@(paciente.Paciente ?? "Paciente sin nombre")@if (paciente.DocumentoPaciente is { } dpc) {<span>@Doc(dpc)</span>}</p>
                 }
                 <small>Últimos @m.Meses meses · leído a las @m.Leido.ToString("HH:mm", CultureInfo.InvariantCulture)</small>
+                @if (m.PersonasDeOtros is int po)
+                {
+                    <small class="cf-contrato"><i class="fa fa-users" aria-hidden="true"></i> @(po == 0 ? "Revisado el contrato: nadie más usó el crédito"
+                        : $"Revisado también el crédito de {N(po, "persona más", "personas más")} del contrato (titular y beneficiarios): {N(m.VentasDeOtros, "venta", "ventas")}")</small>
+                }
             </div>
             <button type="button" class="hp-btn-ico" data-cf-reconsultar title="Volver a consultar" aria-label="Volver a consultar el crédito de farmacia"><i class="fa fa-refresh" aria-hidden="true"></i></button>
             <button type="button" class="hp-btn-ico" data-hist-ancho title="Más ancho / más angosto"><i class="fa fa-arrows-h" aria-hidden="true"></i></button>
@@ -316,6 +352,7 @@
             @if (total == 0)
             {
                 <p class="hp-vacio">El paciente no usó el crédito de farmacia en los últimos @m.Meses meses: no tiene despachos ni negativas.</p>
+                Senales();
             }
             else
             {
@@ -327,34 +364,14 @@
                         <small>@(misma.Count > 0 ? $"{U(misma.Sum(c => c.Cubierto ?? 0))} ya pagado por el crédito" : m.Alertas.Count > 0 ? "revisa los avisos" : "nada coincide")</small></div>
                 </div>
 
-                @foreach (var a in m.Alertas)
-                {
-                    var c = porClave.GetValueOrDefault(a.CompraClave);
-                    <div class="hp-senal is-@a.Tono cf-senal" role="note">
-                        <i class="fa @(icono.GetValueOrDefault(a.Manera, "fa-exclamation-triangle"))" aria-hidden="true"></i>
-                        <div>
-                            <b>@a.Manera</b>
-                            <p>@a.Texto</p>
-                            @if (a.Tono == "bad" && c != null && (c.Cubierto != null || c.Total != null))
-                            {
-                                <dl class="cf-cifras">
-                                    @if (c.Total is decimal t) {<div><dt>@(c.FacturaNeta ? "Total de la venta" : "Total de la factura")</dt><dd>@U(t)</dd></div>}
-                                    @if (c.Cubierto is decimal cub) {<div class="is-bad"><dt>Ya pagó Saludsa</dt><dd>@U(cub)</dd></div>}
-                                    @if (c.Copago is decimal pac) {<div><dt>@(c.FacturaNeta ? "Pagó el paciente (lo que dice su factura)" : "Pagó el paciente")</dt><dd>@U(pac)</dd></div>}
-                                    @if (c.FueraDelCredito > 0) {<div><dt>Fuera del crédito</dt><dd>@U(c.FueraDelCredito)</dd></div>}
-                                    @if (c.AbonoDeducible is decimal ab) {<div><dt>Abonó a su deducible</dt><dd>@U(ab)</dd></div>}
-                                </dl>
-                            }
-                            <button type="button" class="cf-ir" data-cf-ir="cf-@a.CompraClave">@(c?.IdCredito is int n ? $"Ver el crédito N° {n}" : c?.IdNegativa is int ng ? $"Ver la negativa N° {ng}" : "Ver en la lista")</button>
-                        </div>
-                    </div>
-                }
+                Senales();
                 @if (m.Alertas.Count == 0)
                 {
                     <div class="hp-senal cf-senal-ok" role="note"><i class="fa fa-check" aria-hidden="true"></i>
                         <div><b>Nada del crédito coincide con este sobre</b>
-                            <p>Ni la misma factura, ni otra de la misma farmacia a ±@CreditoFarmaciaService.DiasMismaFarmacia días, ni el mismo medicamento despachado o negado entre @CreditoFarmaciaService.DiasAntes días antes y @CreditoFarmaciaService.DiasDespues después de las facturas del sobre.</p></div></div>
+                            <p>Ni la misma factura, ni otra de la misma farmacia a ±@CreditoFarmaciaService.DiasMismaFarmacia días, ni la misma medicina o el mismo principio activo en la misma compra (de @CreditoFarmaciaService.DiasCompraAntes días antes a @CreditoFarmaciaService.DiasCompraDespues después del despacho)@(m.PersonasDeOtros > 0 ? ", tampoco en el crédito del resto del contrato" : "").</p></div></div>
                 }
+
 
                 <div class="hp-barra">
                     <div class="hp-filtros" role="search" aria-label="Buscar y filtrar el crédito de farmacia">

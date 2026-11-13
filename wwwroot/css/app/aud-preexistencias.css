@@ -465,3 +465,10 @@ details.dp-grupo > summary:focus-visible { outline: 2px solid var(--st-blue); ou
 .vf-posible { display: inline-block; padding: 0 6px; border-radius: 10px; border: 1px solid var(--st-line); font-size: 11px; color: var(--st-muted); background: #fff; }
 .vf-pie { font-size: 11.5px; color: var(--st-muted); margin: 10px 2px 0; }
 @media (max-width: 520px) { .vf-par { grid-template-columns: 1fr; } }
+
+/* Crédito de farmacia: lo que vino del crédito de OTRO miembro del contrato (titular, beneficiario) y la línea del contrato revisado. */
+.cf-de-otro { display: inline-block; margin-left: 8px; padding: 0 8px; border-radius: 10px; font-size: 11px; font-weight: 600;
+              color: var(--st-ink); background: color-mix(in srgb, var(--st-warn) 14%, #fff); border: 1px solid color-mix(in srgb, var(--st-warn) 45%, #fff); }
+.cf-contrato { display: block; margin-top: 2px; color: var(--st-muted); }
+.cf-contrato i { margin-right: 4px; }
+

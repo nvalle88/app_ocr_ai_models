@@ -192,7 +192,11 @@ public sealed record PagoFarmacia(long Reclamo, int Alcance, DateTime? Liquidado
                                   DateTime? FechaPago, DateTime? Acreditado, DateTime? Anulado);
 
 /// <summary>Una coincidencia con el sobre. Tono «bad» (la misma factura) o «warn».</summary>
-public sealed record AlertaCredito(string Manera, string Tono, string Texto, string CompraClave);
+public sealed record AlertaCredito(string Manera, string Tono, string Texto, string CompraClave)
+{
+    /// <summary>«del titular» / «de otro beneficiario del contrato» si el crédito no era del paciente; null si era suyo.</summary>
+    public string? AQuien { get; init; }
+}
 
 /// <summary>Lo que se muestra en el caso: las compras de 12 meses y lo que coincide con el sobre.</summary>
 public sealed class CreditoFarmaciaCaso
@@ -207,6 +211,8 @@ public sealed class CreditoFarmaciaCaso
     public int SinDespachar { get; init; }
     /// <summary>Ventas con crédito de OTRAS personas del contrato (titular, otros beneficiarios) revisadas contra el sobre.</summary>
     public int VentasDeOtros { get; init; }
+    /// <summary>Cuántas otras personas del contrato se revisaron (null: no se revisó el contrato).</summary>
+    public int? PersonasDeOtros { get; set; }
     public List<DateTime> FechasSobre { get; init; } = new();
     /// <summary>La ventana del cruce: 90 días antes de la primera factura del sobre y 15 después de la última.</summary>
     public DateTime VentanaDesde { get; init; }
@@ -1350,10 +1356,15 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
     /// </summary>
     public static string Nota(CreditoFarmaciaCaso m)
     {
-        if (m.Compras.Count == 0) return $"no usó el crédito en {m.Meses} meses";
+        if (m.Compras.Count == 0 && m.Alertas.Count == 0) return m.VentasDeOtros > 0 ? "nada coincide" : $"no usó el crédito en {m.Meses} meses";
         var orden = new[] { ("Misma factura", "misma factura ya pagada por crédito"), ("Misma medicina", "misma medicina y cantidad esa semana"), ("Misma farmacia", "misma farmacia a ±3 días"),
                             ("Mismo medicamento despachado", "mismo medicamento despachado"), ("Mismo medicamento negado", "mismo medicamento negado") };
-        var partes = orden.Select(o => (n: m.Alertas.Count(a => a.Manera == o.Item1), o.Item2)).Where(x => x.n > 0).Select(x => $"{x.n} {x.Item2}").ToList();
+        var partes = orden.Select(o => (Manera: o.Item1, N: m.Alertas.Count(a => a.Manera == o.Item1), Texto: o.Item2)).Where(x => x.N > 0)
+            .Select(x =>
+            {
+                var de = m.Alertas.Where(a => a.Manera == x.Manera && a.AQuien != null).Select(a => a.AQuien!).Distinct().ToList();
+                return $"{x.N} {x.Texto}" + (de.Count > 0 ? $" (crédito {string.Join(" y ", de)})" : "");
+            }).ToList();
         return partes.Count > 0 ? string.Join(" · ", partes)
              : $"nada coincide · {m.Compras.Count(c => c.Despachada)} venta{(m.Compras.Count(c => c.Despachada) == 1 ? "" : "s")} en {m.Meses} meses";
     }
@@ -1575,7 +1586,8 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
             Buscado = true, Compras = compras.ToList(), SinDespachar = sinDespachar, Coinciden = coinciden, FechasSobre = fechas, Leido = leido,
             VentasDeOtros = otros.Count,
             VentanaDesde = desde, VentanaHasta = hasta,
-            Alertas = alertas.OrderBy(a => Array.IndexOf(orden, a.Manera)).ToList(),
+            Alertas = alertas.Select(a => aNombreDe.TryGetValue(a.CompraClave, out var q) ? a with { AQuien = q } : a)
+                             .OrderBy(a => Array.IndexOf(orden, a.Manera)).ToList(),
         };
     }
 

@@ -226,6 +226,24 @@
   },
   "novedades": [
     {
+      "id": "caso-milena-todo-el-contrato-2026-11-13",
+      "fecha": "2026-11-13",
+      "titulo": "Caso: el crédito de farmacia se revisa en todo el contrato",
+      "resumen": "Una medicina puede sacarse por crédito de farmacia (Milena) a nombre del titular o de otro beneficiario y cobrarse después por reembolso a nombre del paciente. Ahora se revisa el crédito de todo el contrato, medicina por medicina contra las facturas del sobre. Se ve en el cajón «Farmacia» (cuántas personas y ventas del contrato se revisaron, y la marca «Crédito del titular» en cada coincidencia) y, al generar el dictamen, en «Verificando si las medicinas entraron por Milena», con tres líneas: el crédito del paciente, el del resto del contrato y la comparación medicina por medicina.",
+      "pantalla": "/Studio/AuditoriaCasos/Caso",
+      "ir": null,
+      "irTexto": "Se muestra en el próximo caso que abras.",
+      "requiere": "[data-cf-slot] .aud-visa-chip",
+      "requiereTexto": "El crédito de farmacia de este caso todavía se está buscando: vuelve a intentarlo en unos segundos.",
+      "pasos": [
+        {
+          "el": "[data-cf-slot] .aud-visa-chip",
+          "titulo": "Crédito de farmacia del contrato",
+          "texto": "Ábrelo: arriba dice cuántas personas más del contrato se revisaron, y cada coincidencia dice si el crédito era del paciente, del titular o de otro beneficiario."
+        }
+      ]
+    },
+    {
       "id": "caso-previos-listos-al-abrir-2026-11-13",
       "fecha": "2026-11-13",
       "titulo": "Caso: «Previos» ya está cargado al abrirlo",
