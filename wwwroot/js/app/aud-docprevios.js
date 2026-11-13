@@ -114,6 +114,8 @@
         if (hp._cuerpo) return hp._cuerpo;
         var caja = hp.querySelector('[data-dp-cuerpo]');
         if (!caja) { hp.dataset.cuerpo = 'listo'; return Promise.resolve(true); }   // sin sobres: el cajón ya trae su aviso
+        // Si el adelanto falló, al abrir se vuelve a pedir: mientras llega, se dice (no queda el aviso del fallo anterior).
+        if (hp.dataset.cuerpo === 'fallo') zdLinea(caja, 'dp-zd-cargando dp-cuerpo-estado', 'fa-spinner fa-spin', 'Trayendo los sobres anteriores…');
         hp.dataset.cuerpo = 'cargando';
         caja.setAttribute('aria-busy', 'true');
         zdLinea(caja, 'dp-zd-cargando dp-cuerpo-estado', 'fa-spinner fa-spin', 'Trayendo los sobres y sus documentos…');
@@ -260,8 +262,8 @@
         var c = hp.querySelector('.hp-cuerpo').getBoundingClientRect(), r = (el.closest('.dp-sobre') || el).getBoundingClientRect();
         return r.height > 0 && r.bottom > c.top && r.top < c.bottom;
     }
-    function gestiones(hp) {
-        if (!hp || hp.hidden) return;
+    function gestiones(hp, previo) {
+        if (!hp || (hp.hidden && !previo)) return;
         var nuevos = Array.prototype.slice.call(hp.querySelectorAll('[data-dp-zd]:not([data-estado])'));
         if (nuevos.length === 0) return;
         nuevos.forEach(function (el) { el.setAttribute('data-estado', 'en-cola'); zdLinea(el, 'dp-zd-espera', 'fa-clock-o', 'Zendesk: en espera'); });
@@ -269,10 +271,12 @@
         var primero = nuevos.filter(function (el) { return seVe(hp, el); }).slice(0, 6);
         if (primero.length === 0) primero = nuevos.slice(0, 6);
         var resto = nuevos.filter(function (el) { return primero.indexOf(el) < 0; });
-        zdLote(hp, primero);
-        if (resto.length) zdLote(hp, resto);
+        zdLote(hp, primero, previo);
+        if (resto.length) zdLote(hp, resto, previo);
     }
-    function zdLote(hp, els) {
+    // Lo que no llegó en el adelanto (previo) no queda como fallo: vuelve a la cola y se pide al abrir el cajón, como siempre.
+    function zdDevolver(el) { el.removeAttribute('data-estado'); el.innerHTML = ''; }
+    function zdLote(hp, els, previo) {
         var base = hp.querySelector('[data-dp-gestiones]');
         if (!base) { els.forEach(function (el) { zdPedir(el, false); }); return; }
         els.forEach(function (el) {
@@ -296,10 +300,12 @@
                     var estado = b ? b.getAttribute('data-estado') : 'fallo';
                     if (estado === 'ok') { el.innerHTML = b.innerHTML; el.setAttribute('data-estado', 'listo'); }
                     else if (estado === 'sin-ticket') { el.setAttribute('data-estado', 'listo'); zdLinea(el, 'dp-zd-vacio', 'fa-ticket', 'Este sobre no tiene ticket en Zendesk.'); }
+                    else if (previo) zdDevolver(el);
                     else { el.setAttribute('data-estado', 'fallo'); zdLinea(el, 'dp-zd-fallo', 'fa-exclamation-triangle', 'No se pudo leer Zendesk para este sobre.', true); }
                 });
             }).catch(function (e) {
                 els.forEach(function (el) {
+                    if (previo && e !== 'sesion') { zdDevolver(el); return; }
                     el.setAttribute('data-estado', 'fallo');
                     if (e === 'sesion') zdLinea(el, 'dp-zd-fallo', 'fa-exclamation-triangle', 'Tu sesión venció: recarga la página.');
                     else zdLinea(el, 'dp-zd-fallo', 'fa-exclamation-triangle', 'No se pudo leer Zendesk para este sobre.', true);
@@ -308,6 +314,8 @@
                 if (reloj) clearTimeout(reloj);
                 els.forEach(function (el) { el.removeAttribute('aria-busy'); });
                 avanceZd(hp);
+                // Lo devuelto a la cola, si el auditor ya abrió el cajón, se pide ahora (normal: con su «Reintentar» si falla).
+                if (previo && !hp.hidden) gestiones(hp);
             });
     }
 
@@ -346,6 +354,16 @@
         });
     }
 
+    // ── Al abrir el caso, el cajón se llena POR DETRÁS (un momento después, para no competir con lo que se ve): lo de adentro
+    //    (sobres y soportes de M-Files, con su lectura) y lo de Zendesk de cada sobre. Al abrirlo ya está, o casi. Si algo falla,
+    //    no se dice nada aquí: al abrir el cajón se pide como siempre y, si vuelve a fallar, ahí sale «Reintentar» ──
+    function adelantar(hp) {
+        setTimeout(function () {
+            if (!document.body.contains(hp) || hp.dataset.cuerpo) return;
+            cuerpo(hp).then(function (ok) { if (ok && hp.hidden) gestiones(hp, true); });
+        }, 2500);
+    }
+
     function cargar(forzar, boton) {
         var lugar = document.querySelector('[data-docprev-slot="chip"]');
         if (!lugar || !url) return;
@@ -381,8 +399,9 @@
                     viejo.replaceWith(nuevo);
                 } else document.body.appendChild(nuevo);
                 vigilar(nuevo);
-                // Si el cajón estaba abierto (↻ desde adentro), lo de adentro se vuelve a pedir ya; si no, al abrirlo.
+                // Si el cajón estaba abierto (↻ desde adentro), lo de adentro se vuelve a pedir ya; si no, se adelanta por detrás.
                 if (!nuevo.hidden) cuerpo(nuevo);
+                else adelantar(nuevo);
                 pestanaLateral(nuevo);
                 document.querySelectorAll('[data-hist-abrir="' + ID + '"]').forEach(function (x) { x.setAttribute('aria-expanded', nuevo.classList.contains('is-abierto') ? 'true' : 'false'); });
             }).catch(function (e) {

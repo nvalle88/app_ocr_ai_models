@@ -597,11 +597,56 @@ public sealed partial class AuditoriaCasosController
     }
 
     /// <summary>Los soportes de sobres anteriores para el modelo (dictamen y chat). Null si no hay.</summary>
+    /// <summary>
+    /// Lo que el cajón «Previos» lee al abrirse, empezado por detrás cuando el dictamen ya consultó los sobres anteriores: los
+    /// soportes (de M-Files, y el OCR de los escaneados; se leen UNA vez y quedan guardados) y lo de Zendesk de cada sobre (se
+    /// guarda 30 min). Así, al abrir el caso, el cajón está listo o casi. No espera nada ni falla el dictamen: si algo no se pudo,
+    /// el cajón lo lee al abrirse, como antes, con su «Reintentar».
+    /// </summary>
+    private void AdelantarCajonPrevios(Guid caseCode, DocumentosPrevios? d)
+    {
+        if (d == null || d.Sobres.Count == 0) return;
+        try
+        {
+            var preparacion = HttpContext.RequestServices.GetService<PreparacionDocumentosPrevios>();
+            var docs = DocumentosPreviosService.SoportesParaPreparar(d);
+            if (preparacion != null && docs.Count > 0 && preparacion.Ver(caseCode) == null) preparacion.Empezar(caseCode, docs);
+            var scopes = HttpContext.RequestServices.GetRequiredService<IServiceScopeFactory>();
+            var sobres = d.Sobres.Select(s => s.NumeroSobre).Distinct().Take(40).ToList();
+            var log = _logger;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    using var scope = scopes.CreateScope();
+                    var vinculo = scope.ServiceProvider.GetRequiredService<VinculoSobreService>();
+                    using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+                    var tickets = await vinculo.TicketsDeSobresAsync(sobres, cts.Token);
+                    using var cupo = new SemaphoreSlim(3);   // como el cajón: de a 3, para no cargar a Zendesk
+                    await Task.WhenAll(tickets.Values.Select(t => t.Ticket).Distinct().Select(async t =>
+                    {
+                        await cupo.WaitAsync(cts.Token);
+                        try { await vinculo.GestionDelTicketAsync(t, cts.Token); }
+                        finally { cupo.Release(); }
+                    }));
+                }
+                catch (Exception ex) { log.LogInformation(ex, "Zendesk de los sobres anteriores de {CaseCode} no adelantado: se lee al abrir el cajón.", caseCode); }
+            });
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        { _logger.LogInformation(ex, "El cajón «Previos» de {CaseCode} no se adelantó: se lee al abrirlo.", caseCode); }
+    }
+
     private async Task<string?> TextoDocumentosPreviosAsync(ProcessCase caso, CancellationToken ct)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TimeSpan.FromSeconds(30));
-        try { return DocumentosPreviosService.TextoParaModelo(await LeerDocumentosPreviosAsync(caso, cts.Token)); }
+        try
+        {
+            var d = await LeerDocumentosPreviosAsync(caso, cts.Token);
+            AdelantarCajonPrevios(caso.CaseCode, d);
+            return DocumentosPreviosService.TextoParaModelo(d);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "Documentos anteriores no leídos para el modelo en {CaseCode}.", caso.CaseCode);

@@ -226,6 +226,24 @@
   },
   "novedades": [
     {
+      "id": "caso-previos-listos-al-abrir-2026-11-13",
+      "fecha": "2026-11-13",
+      "titulo": "Caso: «Previos» ya está cargado al abrirlo",
+      "resumen": "Los documentos de sobres anteriores se cargan por detrás desde que se genera el dictamen y apenas abres el caso: los sobres con sus soportes (leídos de M-Files) y lo que pasó con cada uno en Zendesk. Al abrir «Previos» ya está listo, o casi, y la búsqueda es inmediata. Si algo no llegó, se carga al abrirlo, como antes, con su «Reintentar».",
+      "pantalla": "/Studio/AuditoriaCasos/Caso",
+      "ir": null,
+      "irTexto": "Se muestra en el próximo caso que abras.",
+      "requiere": "[data-docprev-slot] .aud-visa-chip",
+      "requiereTexto": "Los sobres anteriores de este caso todavía se están buscando: vuelve a intentarlo en unos segundos.",
+      "pasos": [
+        {
+          "el": "[data-docprev-slot] .aud-visa-chip",
+          "titulo": "Previos, ya cargado",
+          "texto": "Ábrelo: los sobres, sus documentos y lo de Zendesk ya se cargaron por detrás mientras revisabas el caso."
+        }
+      ]
+    },
+    {
       "id": "caso-facturas-existen-repositorio-2026-11-12",
       "fecha": "2026-11-12",
       "titulo": "Caso: cada factura dice si existe en el SRI y si está en el repositorio",
