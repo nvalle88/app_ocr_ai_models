@@ -111,7 +111,9 @@
         </tr>
     }
 
-    void Tarjeta(CompraCredito c)
+    // soloLoQueCoincide: el crédito es de OTRA persona del contrato (titular, beneficiario). Se muestra lo mínimo para validar: el
+    // crédito y las medicinas que coinciden con el sobre (todas, si coincide la factura entera), sin sus diagnósticos.
+    void Tarjeta(CompraCredito c, bool soloLoQueCoincide = false)
     {
         var coincide = m.Coinciden.Contains(c.Clave);
         var esMisma = clavesMisma.Contains(c.Clave);
@@ -121,6 +123,8 @@
         var suc = c.Sucursal != null && c.Sucursal.StartsWith(c.Farmacia, StringComparison.OrdinalIgnoreCase) ? c.Sucursal[c.Farmacia.Length..].TrimStart(' ', '-', '–') : c.Sucursal;
         var lugar = string.Join(", ", new[] { suc, c.Ciudad }.Where(x => !string.IsNullOrWhiteSpace(x)));
         var indices = c.Medicinas.Select((x, i) => (x, i)).ToList();
+        if (soloLoQueCoincide && indices.Any(t => m.Coinciden.Contains($"{c.Clave}#{t.i}")))
+            indices = indices.Where(t => m.Coinciden.Contains($"{c.Clave}#{t.i}")).ToList();
         var enCredito = indices.Where(t => t.x.Despachada && t.x.EnCredito).ToList();
         var fuera = indices.Where(t => t.x.Despachada && !t.x.EnCredito).ToList();
         var negadas = indices.Where(t => t.x.Negada).ToList();
@@ -207,7 +211,11 @@
                     @if (c.TratamientoContinuo) {<div><dt>Tratamiento</dt><dd>Continuo</dd></div>}
                 </dl>
 
-                @if (c.Diagnosticos.Count > 0)
+                @if (soloLoQueCoincide)
+                {
+                    <p class="cf-solo-coincide"><i class="fa fa-lock" aria-hidden="true"></i> Crédito de otra persona del contrato: solo se muestra lo que coincide con el sobre (sin sus diagnósticos ni sus otras medicinas).</p>
+                }
+                @if (c.Diagnosticos.Count > 0 && !soloLoQueCoincide)
                 {
                     <ul class="cf-dx" aria-label="Diagnósticos">
                         @foreach (var d in c.Diagnosticos) {<li><b>@d.Codigo</b>@if (d.Nombre != null) {<span>@d.Nombre</span>}</li>}
@@ -415,7 +423,7 @@
                     @foreach (var (oc, quien) in m.DeOtrosQueCoinciden)
                     {
                         <p class="cf-de-otro-cab"><span class="cf-de-otro">Crédito @quien</span></p>
-                        Tarjeta(oc);
+                        Tarjeta(oc, soloLoQueCoincide: true);
                     }
                 </div>
             }

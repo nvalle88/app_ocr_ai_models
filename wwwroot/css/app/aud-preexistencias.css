@@ -475,4 +475,5 @@ details.dp-grupo > summary:focus-visible { outline: 2px solid var(--st-blue); ou
 .cf-otros-tit i { color: var(--st-warn); margin-right: 4px; }
 .cf-de-otro-cab { margin: 10px 0 4px; }
 .cf-de-otro-cab .cf-de-otro { margin-left: 0; }
-
+.cf-solo-coincide { margin: 6px 0; font-size: 12px; color: var(--st-muted); }
+.cf-solo-coincide i { margin-right: 4px; }
