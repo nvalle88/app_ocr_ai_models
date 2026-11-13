@@ -72,16 +72,23 @@ public sealed partial class AuditoriaCasosController
             var marcas = lineas.Count > 0 ? await _creditoFarmacia.PrincipioPorMarcaAsync(cts.Token) : null;
             // Las ventas de las OTRAS personas del contrato (titular, otros beneficiarios): la medicina pudo sacarse a nombre de otro.
             var deOtros = new List<(CompraCredito, string)>();
-            // La ficha lo guarda como «41315543.00»: se lee como número con decimales.
-            if (decimal.TryParse(ficha.CodigoContrato ?? ficha.NumeroContrato, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var cc) && cc > 0
-                && (long)cc is var codigoContrato)
-                foreach (var (otra, doc) in await _creditoFarmacia.OtrasPersonasDelContratoAsync(codigoContrato, persona, cts.Token))
+            // Solo con el CodigoContrato de la ficha (nunca otro número: son claves distintas y podrían ser de otra familia), solo si
+            // el sobre trae facturas que cruzar, y solo si el contrato es el del caso: el paciente o el titular de la ficha tienen que
+            // estar entre sus personas. La ficha lo guarda como «41315543.00»: se lee como número con decimales.
+            if ((lineas.Count > 0 || docs.Facturas.Count > 0)
+                && decimal.TryParse(ficha.CodigoContrato, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var cc) && cc > 0)
+            {
+                var personas = await _creditoFarmacia.PersonasDelContratoAsync((long)cc, cts.Token);
+                var esDelCaso = personas.Any(x => x.Persona == persona
+                    || (!string.IsNullOrEmpty(x.Documento) && (x.Documento == ficha.PacienteCedula || x.Documento == ficha.TitularCedula)));
+                foreach (var (otra, doc) in esDelCaso ? personas.Where(x => x.Persona != persona).Take(4) : Enumerable.Empty<(int, string?)>())
                 {
                     var suyas = await _creditoFarmacia.DelPacienteAsync(otra, doc, cts.Token);
                     if (suyas == null) continue;
                     var esTitular = !string.IsNullOrEmpty(doc) && doc == ficha.TitularCedula;
                     deOtros.AddRange(suyas.Value.Compras.Select(c => (c, esTitular ? "del titular" : "de otro beneficiario del contrato")));
                 }
+            }
             return CreditoFarmaciaService.Cruzar(compras.Value.Compras, compras.Value.SinDespachar, docs, caso.StartDate, compras.Value.Leido, lineas, marcas, deOtros);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

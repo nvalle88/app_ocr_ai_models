@@ -356,32 +356,35 @@ public sealed class CreditoFarmaciaService
     private sealed record Limites(int IdRechazoDesde, int IdDxRechazoDesde, string Convenios, Dictionary<int, string> Farmacias);
 
     /// <summary>
-    /// Las OTRAS personas del contrato que usaron el crédito en 12 meses (titular, cónyuge, hijos), con su documento: por el índice
-    /// (CodigoContrato, NumeroPersona), unas pocas filas. Hasta 6. Guardado 30 min. Vacío si la base no respondió.
+    /// TODAS las personas del contrato (por su CodigoContrato, nunca por otro número) que usaron el crédito en 12 meses, con su
+    /// documento: por el índice (CodigoContrato, NumeroPersona), unas pocas filas. Quien llama verifica que el contrato sea el del
+    /// caso antes de usar a los demás. Dentro del turno que cuida a salud34 (2 lecturas a la vez). Guardado 30 min. Vacío si la base
+    /// no respondió.
     /// </summary>
-    public async Task<List<(int Persona, string? Documento)>> OtrasPersonasDelContratoAsync(long codigoContrato, int personaPaciente, CancellationToken ct)
+    public async Task<List<(int Persona, string? Documento)>> PersonasDelContratoAsync(long codigoContrato, CancellationToken ct)
     {
-        var res = new List<(int, string?)>();
         var cs = _config.GetConnectionString("SaludsaCreditoFarmacia");
-        if (string.IsNullOrWhiteSpace(cs) || codigoContrato <= 0) return res;
+        if (string.IsNullOrWhiteSpace(cs) || codigoContrato <= 0) return new();
         var clave = $"cf:contrato:{codigoContrato}";
-        if (!_cache.TryGetValue(clave, out List<(int, string?)>? todas) || todas == null)
+        if (_cache.TryGetValue(clave, out List<(int, string?)>? todas) && todas != null) return todas;
+        await Turno.WaitAsync(ct);
+        try
         {
-            try
-            {
-                await using var cn = new SqlConnection(new SqlConnectionStringBuilder(cs) { ApplicationIntent = ApplicationIntent.ReadOnly }.ConnectionString);
-                await cn.OpenAsync(ct);
-                todas = (await FilasAsync(cn, SqlPersonasDelContrato, ct, ("@cc", codigoContrato), ("@desde", DateTime.Today.AddMonths(-Meses))))
-                    .Select(f => (Entero(f, "NumeroPersona"), Texto(f, "NumeroDocumento"))).Where(x => x.Item1 > 0).ToList();
-                _cache.Set(clave, todas, Vigencia);
-            }
-            catch (Exception e) when (e is SqlException or InvalidOperationException)
-            { _log.LogWarning(e, "No se pudieron leer las personas del contrato en el crédito."); return res; }
+            if (_cache.TryGetValue(clave, out todas) && todas != null) return todas;
+            await using var cn = new SqlConnection(new SqlConnectionStringBuilder(cs) { ApplicationIntent = ApplicationIntent.ReadOnly }.ConnectionString);
+            await cn.OpenAsync(ct);
+            todas = (await FilasAsync(cn, SqlPersonasDelContrato, ct, ("@cc", codigoContrato), ("@desde", DateTime.Today.AddMonths(-Meses))))
+                .Select(f => (Entero(f, "NumeroPersona"), Texto(f, "NumeroDocumento"))).Where(x => x.Item1 > 0).ToList();
+            _cache.Set(clave, todas, Vigencia);
+            return todas;
         }
-        return todas.Where(x => x.Item1 != personaPaciente).Take(6).ToList();
+        catch (Exception e) when (e is SqlException or InvalidOperationException)
+        { _log.LogWarning(e, "No se pudieron leer las personas del contrato en el crédito."); return new(); }
+        finally { Turno.Release(); }
     }
 
     private const string SqlPersonasDelContrato = @"
+SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT s.NumeroPersona, MAX(s.NumeroDocumento) AS NumeroDocumento
 FROM CreditoFarmacia.CFSolicitud s
 WHERE s.CodigoContrato = @cc AND s.FechaCreacion >= @desde
