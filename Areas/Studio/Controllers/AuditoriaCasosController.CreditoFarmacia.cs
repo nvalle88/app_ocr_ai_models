@@ -78,21 +78,29 @@ public sealed partial class AuditoriaCasosController
         cts.CancelAfter(TimeSpan.FromSeconds(40));
         try
         {
+            // Lo que no depende de nada se pide ya, en paralelo con el crédito del paciente: las líneas de las facturas (solo el
+            // repositorio: el cruce de medicinas no necesita el SRI) y las personas del contrato.
+            // (Lo de la base del caso va primero y en orden: el DbContext no admite dos consultas a la vez. En paralelo, solo lo de afuera.)
+            var docs = await DocumentosDelSobreAsync(caso.CaseCode, cts.Token);
+            Task<List<app_ocr_ai_models.Services.Auditoria.FacturaEnRepositorio>?>? lineasTask = null;
+            if (enRepositorio == null && buscarLineas && _repositorio != null)
+            {
+                var claves = app_ocr_ai_models.Services.Auditoria.FacturasEnOtrosReclamos.Unir((await FacturasDelCasoParaBuscarAsync(caso, cts.Token)).Facturas)
+                    .Where(f => f.PorClave).Select(f => f.Clave!).ToList();
+                lineasTask = ConsultarRepositorioAsync(caso, claves, cts.Token, conSri: false);
+            }
+            var codigoContrato = decimal.TryParse(ficha.CodigoContrato, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var ccd) && ccd > 0 ? (long)ccd : 0;
+            var personasTask = codigoContrato > 0 ? _creditoFarmacia.PersonasDelContratoAsync(codigoContrato, cts.Token) : null;
+
             // 1. El crédito del paciente.
             var compras = await Linea("Crédito de farmacia (Milena) del paciente: últimos 12 meses",
                 () => _creditoFarmacia.DelPacienteAsync(persona, ficha.PacienteCedula, cts.Token, forzar),
                 r => r == null ? (false, null) : (true, r.Value.Compras.Count == 0 ? "no usó el crédito"
                     : $"{r.Value.Compras.Count(c => c.Despachada)} venta{(r.Value.Compras.Count(c => c.Despachada) == 1 ? "" : "s")} · {r.Value.Compras.Count(c => c.Aprobacion != CompraCredito.AprobacionTotal)} con rechazo"));
             if (compras == null) return null;
-            var docs = await DocumentosDelSobreAsync(caso.CaseCode, cts.Token);
 
             // Las líneas de cada factura del sobre (del XML del SRI, si el repositorio la tiene): el cruce va medicina por medicina.
-            if (enRepositorio == null && buscarLineas && _repositorio != null)
-            {
-                var claves = app_ocr_ai_models.Services.Auditoria.FacturasEnOtrosReclamos.Unir((await FacturasDelCasoParaBuscarAsync(caso, cts.Token)).Facturas)
-                    .Where(f => f.PorClave).Select(f => f.Clave!).ToList();
-                enRepositorio = await ConsultarRepositorioAsync(caso, claves, cts.Token);
-            }
+            if (lineasTask != null) enRepositorio = await lineasTask;
             var lineas = (enRepositorio ?? Array.Empty<app_ocr_ai_models.Services.Auditoria.FacturaEnRepositorio>())
                 .Where(f => f.Existe == true && f.Lineas.Count > 0)
                 .SelectMany(f => f.Lineas.Select(l => new LineaSobre(l.Descripcion, l.Cantidad,
@@ -109,20 +117,21 @@ public sealed partial class AuditoriaCasosController
             var deOtros = new List<(CompraCredito, string)>();
             int? personasOtras = null;
             var hayFacturas = lineas.Count > 0 || docs.Facturas.Count > 0;
-            if (decimal.TryParse(ficha.CodigoContrato, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var cc) && cc > 0)
+            if (personasTask != null)
                 await Linea("Crédito del resto del contrato: titular y beneficiarios", async () =>
                 {
                     if (!hayFacturas) return -1;
-                    var personas = await _creditoFarmacia.PersonasDelContratoAsync((long)cc, cts.Token);
+                    var personas = await personasTask;
                     var esDelCaso = personas.Any(x => x.Persona == persona
                         || (!string.IsNullOrEmpty(x.Documento) && (x.Documento == ficha.PacienteCedula || x.Documento == ficha.TitularCedula)));
                     var otras = esDelCaso ? personas.Where(x => x.Persona != persona).Take(4).ToList() : new();
-                    foreach (var (otra, doc) in otras)
+                    // Solo sus ventas, en paralelo (el turno de salud34 limita a 2 lecturas a la vez).
+                    var suyas = await Task.WhenAll(otras.Select(o => _creditoFarmacia.DelPacienteAsync(o.Persona, o.Documento, cts.Token, soloVentas: true)));
+                    for (var i = 0; i < otras.Count; i++)
                     {
-                        var suyas = await _creditoFarmacia.DelPacienteAsync(otra, doc, cts.Token);
-                        if (suyas == null) continue;
-                        var esTitular = !string.IsNullOrEmpty(doc) && doc == ficha.TitularCedula;
-                        deOtros.AddRange(suyas.Value.Compras.Select(c => (c, esTitular ? "del titular" : "de otro beneficiario del contrato")));
+                        if (suyas[i] == null) continue;
+                        var esTitular = !string.IsNullOrEmpty(otras[i].Documento) && otras[i].Documento == ficha.TitularCedula;
+                        deOtros.AddRange(suyas[i]!.Value.Compras.Select(c => (c, esTitular ? "del titular" : "de otro beneficiario del contrato")));
                     }
                     personasOtras = otras.Count;
                     return otras.Count;

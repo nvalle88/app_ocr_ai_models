@@ -1,4 +1,5 @@
 using System.Globalization;
+using Microsoft.Extensions.Caching.Memory;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -63,17 +64,24 @@ public sealed class RepositorioComprobantes
     private readonly IConfiguration _config;
     private readonly ILogger<RepositorioComprobantes> _log;
 
-    public RepositorioComprobantes(IHttpClientFactory http, ISaludsaTokenProvider token, IConfiguration config, ILogger<RepositorioComprobantes> log)
-    { _http = http; _token = token; _config = config; _log = log; }
+    private readonly Microsoft.Extensions.Caching.Memory.IMemoryCache _cache;
+    /// <summary>Lo que respondió cada fuente se guarda 30 min por clave: «Validar facturas», el dictamen y el cajón «Farmacia» del
+    /// mismo caso no vuelven a preguntar. Lo que no respondió no se guarda.</summary>
+    private static readonly TimeSpan Vigencia = TimeSpan.FromMinutes(30);
 
-    /// <summary>Cada clave en el SRI y en el repositorio (de a 4). Nunca null: lo que no se pudo preguntar queda en null.</summary>
-    public async Task<List<FacturaEnRepositorio>> ConsultarAsync(IEnumerable<string> claves, CancellationToken ct)
+    public RepositorioComprobantes(IHttpClientFactory http, ISaludsaTokenProvider token, IConfiguration config, ILogger<RepositorioComprobantes> log,
+                                   Microsoft.Extensions.Caching.Memory.IMemoryCache cache)
+    { _http = http; _token = token; _config = config; _log = log; _cache = cache; }
+
+    /// <summary>Cada clave en el SRI y en el repositorio (de a 4). Nunca null: lo que no se pudo preguntar queda en null. Sin
+    /// <paramref name="conSri"/>, solo el repositorio (las líneas de la factura para el cruce de medicinas).</summary>
+    public async Task<List<FacturaEnRepositorio>> ConsultarAsync(IEnumerable<string> claves, CancellationToken ct, bool conSri = true)
     {
         var lista = claves.Where(c => !string.IsNullOrWhiteSpace(c)).Distinct().Take(20).ToList();
         if (lista.Count == 0) return new();
         var baseUrl = (_config["Saludsa:BaseUrls:ApiRepositorio"] ?? "").TrimEnd('/');
         IReadOnlyDictionary<string, string>? cab = null;
-        if (baseUrl.Length > 0)
+        if (baseUrl.Length > 0 && lista.Any(c => !_cache.TryGetValue("repo:" + c, out _)))
             try { cab = await _token.GetAuthHeadersAsync(ct); }
             catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogWarning(ex, "[Repositorio] Sin token."); }
         using var sem = new SemaphoreSlim(4);
@@ -82,9 +90,18 @@ public sealed class RepositorioComprobantes
             await sem.WaitAsync(ct);
             try
             {
-                var repo = cab == null ? new FacturaEnRepositorio(c, null) : await RepositorioAsync(baseUrl, cab, c, ct);
-                var (enSri, estado, fecha) = await SriAsync(c, ct);
-                return repo with { EnSri = enSri, EstadoSri = estado, FechaAutorizacion = fecha };
+                if (!_cache.TryGetValue("repo:" + c, out FacturaEnRepositorio? repo) || repo == null)
+                {
+                    repo = cab == null ? new FacturaEnRepositorio(c, null) : await RepositorioAsync(baseUrl, cab, c, ct);
+                    if (repo.Existe != null) _cache.Set("repo:" + c, repo, Vigencia);
+                }
+                if (!conSri) return repo;
+                if (!_cache.TryGetValue("sri:" + c, out (bool? EnSri, string? Estado, DateTime? Fecha) sri))
+                {
+                    sri = await SriAsync(c, ct);
+                    if (sri.EnSri != null) _cache.Set("sri:" + c, sri, Vigencia);
+                }
+                return repo with { EnSri = sri.EnSri, EstadoSri = sri.Estado, FechaAutorizacion = sri.Fecha };
             }
             finally { sem.Release(); }
         });

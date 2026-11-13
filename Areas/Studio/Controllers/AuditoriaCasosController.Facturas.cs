@@ -111,13 +111,13 @@ public sealed partial class AuditoriaCasosController
     }
 
     /// <summary>Las claves en el repositorio, con a nombre de quién está cada una frente al caso. Null si no se pudo consultar.</summary>
-    private async Task<List<FacturaEnRepositorio>?> ConsultarRepositorioAsync(ProcessCase caso, List<string> claves, CancellationToken ct)
+    private async Task<List<FacturaEnRepositorio>?> ConsultarRepositorioAsync(ProcessCase caso, List<string> claves, CancellationToken ct, bool conSri = true)
     {
         if (_repositorio == null) return null;
         if (claves.Count == 0) return new();
         try
         {
-            var r = await _repositorio.ConsultarAsync(claves, ct);
+            var r = await _repositorio.ConsultarAsync(claves, ct, conSri);
             var ficha = LeerFicha(caso);
             return r?.Select(x => x with { ANombreDe = RepositorioComprobantes.QuienCompra(x.Comprador, ficha?.TitularCedula, ficha?.PacienteCedula) }).ToList();
         }

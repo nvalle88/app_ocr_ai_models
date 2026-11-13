@@ -291,11 +291,14 @@ public sealed class CreditoFarmaciaService
     /// índice (farmacia, documento); sin ella, por número de persona. Guardados 30 min; null si la base no respondió (el chip
     /// ofrece «Reintentar»).
     /// </summary>
-    public async Task<(List<CompraCredito> Compras, int SinDespachar, DateTime Leido)?> DelPacienteAsync(int numeroPersona, string? cedula, CancellationToken ct, bool forzar = false)
+    public async Task<(List<CompraCredito> Compras, int SinDespachar, DateTime Leido)?> DelPacienteAsync(int numeroPersona, string? cedula, CancellationToken ct, bool forzar = false,
+        bool soloVentas = false)
     {
         var cs = _config.GetConnectionString("SaludsaCreditoFarmacia");
         if (string.IsNullOrWhiteSpace(cs) || numeroPersona <= 0) return null;
-        var clave = $"cf:v4:{numeroPersona}";
+        // soloVentas (las otras personas del contrato): sin negativas ni pagos en Armonix. Si ya está lo completo, sirve igual.
+        var clave = soloVentas ? $"cf:v4v:{numeroPersona}" : $"cf:v4:{numeroPersona}";
+        if (soloVentas && _cache.TryGetValue($"cf:v4:{numeroPersona}", out (List<CompraCredito>, int, DateTime) completo) && completo.Item1 != null) return completo;
         if (!forzar && _cache.TryGetValue(clave, out (List<CompraCredito>, int, DateTime) guardado) && guardado.Item1 != null) return guardado;
         var pedido = DateTime.Now;
         await Turno.WaitAsync(ct);
@@ -312,7 +315,8 @@ public sealed class CreditoFarmaciaService
             var sol = ced != null
                 ? await FilasAsync(cn, SqlSolicitudesPorCedula, ct, ("@ced", ced), ("@conv", lim.Convenios), ("@p", numeroPersona), ("@desde", desde))
                 : await FilasAsync(cn, SqlSolicitudes, ct, ("@p", numeroPersona), ("@desde", desde));
-            var rec = await FilasAsync(cn, SqlRechazos, ct, ("@idr", lim.IdRechazoDesde), ("@p", numeroPersona), ("@desde", desde));
+            var rec = soloVentas ? new List<Dictionary<string, object?>>()
+                    : await FilasAsync(cn, SqlRechazos, ct, ("@idr", lim.IdRechazoDesde), ("@p", numeroPersona), ("@desde", desde));
             foreach (var f in sol.Concat(rec)) f["Farmacia"] = lim.Farmacias.GetValueOrDefault(Entero(f, "NumeroConvenio"));
             var idsSol = string.Join(",", sol.Select(r => Entero(r, "Id")));
             var idsRec = string.Join(",", rec.Select(r => Entero(r, "Id")));
@@ -327,7 +331,7 @@ public sealed class CreditoFarmaciaService
             var codigos = CodigosParaCatalogo(sol, meds, medsRec);
             var cat = codigos.Length == 0 ? vacio : await FilasAsync(cn, SqlCatalogo, ct, ("@cod", codigos));
             var r = Armar(sol, meds, rec, medsRec, dx, dxRec, ded, cat);
-            await PagosAsync(cn, r.Compras, ct);
+            if (!soloVentas) await PagosAsync(cn, r.Compras, ct);
             var res = (r.Compras, r.SinDespachar, DateTime.Now);
             _cache.Set(clave, res, Vigencia);
             _log.LogInformation("Crédito de farmacia de la persona {Persona}: {Compras} compras en {Ms} ms (incluye la espera del turno).",
