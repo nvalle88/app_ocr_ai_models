@@ -2472,7 +2472,9 @@
                     li.querySelector('.aud-gen-cuenta').textContent = !ahora && n ? n + (n === 1 ? ' consulta' : ' consultas') : '';
                     // Solo el tema en curso muestra sus líneas, y las tres últimas: lo demás queda contado. Si la última ya
                     // respondió y no hay otra, el modelo está pensando con lo que trajo: se dice, con su reloj.
-                    li.querySelector('.aud-gen-log').innerHTML = !ahora ? '' : t.lineas.slice(-3).map(linea).join('')
+                    // Las verificaciones fijas (¿ya se pagó? ¿existe?) se quedan a la vista con su resultado aunque el tema no esté en curso.
+                    li.querySelector('.aud-gen-log').innerHTML = !ahora ? t.lineas.filter(function (l) { return l.fija; }).map(linea).join('')
+                        : t.lineas.filter(function (l) { return l.fija; }).concat(t.lineas.filter(function (l) { return !l.fija; }).slice(-3)).map(linea).join('')
                         + (respondioEn != null && !viva ? '<li class="aud-gen-q"><span class="aud-gen-q-ico"><span class="aud-gen-q-pulso"></span></span>'
                             + '<span class="aud-gen-q-que aud-gen-puntos">Analizando lo encontrado</span><span class="aud-gen-q-seg js-seg-piensa"></span></li>' : '');
                 });
@@ -2495,7 +2497,7 @@
                 var n = typeof d.paso === 'number' && d.paso >= 0 && d.paso < lis.length ? d.paso : (activo >= 0 ? activo : 0);
                 activo = n; temas[n].tocado = true;
                 if (d.consulta) consultas = Math.max(consultas, d.consulta);
-                if (d.texto) { viva = { texto: d.texto, datos: d.datos || null, desde: ms, fin: null, consulta: d.consulta || 0, nueva: true }; temas[n].lineas.push(viva); }
+                if (d.texto) { viva = { texto: d.texto, datos: d.datos || null, desde: ms, fin: null, consulta: d.consulta || 0, nueva: true, fija: !!d.fija }; temas[n].lineas.push(viva); }
                 dibuja();
             }
             function respuesta(d) {

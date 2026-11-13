@@ -57,6 +57,73 @@ public sealed partial class AuditoriaCasosController
         return (lista, sinDatos);
     }
 
+    /// <summary>
+    /// Para el dictamen, las dos preguntas de cada factura del sobre, con su línea en la pantalla de avance (dentro de
+    /// «Verificando facturas y medicinas») y lo que salió: ¿ya se pagó? (en los demás reclamos de Armonix) y ¿existe? (en el
+    /// repositorio de comprobantes, solo las que tienen clave). Devuelve los dos bloques del modelo (null el que no se pudo).
+    /// </summary>
+    private async Task<(string? Pagos, string? Existencia)> VerificarFacturasParaDictamenAsync(ProcessCase caso,
+        Func<string, object, Task> emitir, Func<double> t, CancellationToken ct)
+    {
+        const int Paso = app_ocr_ai_models.Areas.Studio.Models.PasosDelDictamen.Facturas;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(60));
+        List<FacturaParaBuscar> facturas;
+        try { facturas = FacturasEnOtrosReclamos.Unir((await FacturasDelCasoParaBuscarAsync(caso, cts.Token)).Facturas); }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        { _logger.LogWarning(ex, "Facturas del sobre no leídas para el dictamen de {CaseCode}.", caso.CaseCode); return (null, null); }
+        var sobre = OcrPromptHelper.ExtractStringFromCaseContext(caso.Notes, "numeroSobre");
+
+        string? pagos = null;
+        if (_repetidas != null)
+        {
+            await emitir("paso", new { paso = Paso, fija = true, texto = "¿Ya se pagaron? Las facturas del sobre en los demás reclamos de Armonix", t = t(),
+                                       datos = new[] { new { e = "facturas", v = facturas.Count.ToString(), c = (string?)null } } });
+            var inicio = t();
+            List<FacturaComprobada>? comprobadas = null;
+            try { comprobadas = await _repetidas.ComprobarAsync(facturas, sobre, cts.Token); }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            { _logger.LogWarning(ex, "Facturas no comprobadas en otros reclamos para {CaseCode}.", caso.CaseCode); }
+            await emitir("respuesta", new { ok = comprobadas != null, seg = Math.Round(t() - inicio, 1), t = t(),
+                                            nota = comprobadas == null ? null : FacturasEnOtrosReclamos.Resumir(comprobadas, sobre).Chip.Replace("Facturas: ", "") });
+            if (comprobadas != null)
+                pagos = comprobadas.Count == 0
+                    ? "## La misma factura en OTROS reclamos de Armonix\n- En ninguna factura del sobre se leyó la clave de acceso ni el número con el RUC: no se pudo "
+                      + "comprobar si alguna ya se pagó en otro reclamo. No afirmes un doble pago por ver el documento en sobres anteriores: si lo "
+                      + "sospechas, pide verificarlo."
+                    : FacturasEnOtrosReclamos.TextoParaModelo(comprobadas, sobre);
+        }
+
+        string? existencia = null;
+        if (_repositorio != null && facturas.Count > 0)
+        {
+            var claves = facturas.Where(f => f.PorClave).Select(f => f.Clave!).ToList();
+            await emitir("paso", new { paso = Paso, fija = true, texto = "¿Existen? Las facturas en el repositorio de comprobantes del SRI", t = t(),
+                                       datos = new[] { new { e = "con clave de acceso", v = $"{claves.Count} de {facturas.Count}", c = (string?)null } } });
+            var inicio = t();
+            var enRepo = await ConsultarRepositorioAsync(caso, claves, cts.Token);
+            await emitir("respuesta", new { ok = enRepo != null, seg = Math.Round(t() - inicio, 1), t = t(),
+                                            nota = enRepo == null ? null : RepositorioComprobantes.Resumir(enRepo).Nota });
+            if (enRepo != null) existencia = RepositorioComprobantes.TextoParaModelo(enRepo, facturas.Count - claves.Count);
+        }
+        return (pagos, existencia);
+    }
+
+    /// <summary>Las claves en el repositorio, con a nombre de quién está cada una frente al caso. Null si no se pudo consultar.</summary>
+    private async Task<List<FacturaEnRepositorio>?> ConsultarRepositorioAsync(ProcessCase caso, List<string> claves, CancellationToken ct)
+    {
+        if (_repositorio == null) return null;
+        if (claves.Count == 0) return new();
+        try
+        {
+            var r = await _repositorio.ConsultarAsync(claves, ct);
+            var ficha = LeerFicha(caso);
+            return r?.Select(x => x with { ANombreDe = RepositorioComprobantes.QuienCompra(x.Comprador, ficha?.TitularCedula, ficha?.PacienteCedula) }).ToList();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        { _logger.LogWarning(ex, "Repositorio no consultado para {CaseCode}.", caso.CaseCode); return null; }
+    }
+
     /// <summary>El chip y el cajón «Validar facturas». 503 si Armonix no respondió (la pantalla ofrece «Reintentar»).</summary>
     [HttpGet]
     public async Task<IActionResult> ValidarFacturas(Guid caseCode)
@@ -114,6 +181,9 @@ public sealed partial class AuditoriaCasosController
                 var otros = comprobadas.SelectMany(f => f.Otros).Select(o => FacturasEnOtrosReclamos.SobreParaMostrar(o.Sobre))
                     .Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!).Distinct().ToList();
                 if (otros.Count > 0) vm.Tickets = await _vinculo.TicketsDeSobresAsync(otros, cts.Token);
+                var claves = comprobadas.Select(f => f.Origen?.Clave).Where(c => c != null).Select(c => c!).Distinct().ToList();
+                var enRepo = await ConsultarRepositorioAsync(caso, claves, cts.Token);
+                if (enRepo != null) { vm.Repositorio = enRepo.ToDictionary(x => x.Clave); vm.ResumenRepositorio = RepositorioComprobantes.Resumir(enRepo); }
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             { _logger.LogWarning(ex, "Validar facturas de {CaseCode}: sin hojas o sin tickets.", caso.CaseCode); }

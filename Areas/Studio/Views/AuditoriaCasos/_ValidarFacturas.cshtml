@@ -10,8 +10,12 @@
     var id = "audFacturas";
     var m = Model;
     var r = m.Resumen;
-    var tono = m.Fallo != null || r.Alerta ? "warn" : "muted";
-    var chip = m.Fallo != null ? "Facturas: no se pudo buscar en Armonix" : r.Chip;
+    var rr = m.ResumenRepositorio;
+    var tono = m.Fallo != null || r.Alerta || rr?.Alerta == true ? "warn" : "muted";
+    var chip = m.Fallo != null ? "Facturas: no se pudo buscar en Armonix"
+             : !r.Alerta && rr is { NoExisten: > 0 } ? $"Facturas: {rr.NoExisten} no existe{(rr.NoExisten == 1 ? "" : "n")} en el repositorio del SRI"
+             : r.Chip;
+    string F2(DateTime d) => d.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
     var esteSobre = FacturasEnOtrosReclamos.SobreParaMostrar(m.Sobre);
     string F(DateTime d) => d.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
     string Usd(decimal v) => v.ToString("N2", CultureInfo.GetCultureInfo("es-EC"));
@@ -97,7 +101,7 @@
                 <b>@(esteSobre ?? "sin número")</b>
                 @if (m.Fallo == null)
                 {
-                    <small>@filas.Count factura@(filas.Count == 1 ? "" : "s") · @r.ConOtros en otro reclamo</small>
+                    <small>@filas.Count factura@(filas.Count == 1 ? "" : "s") · @r.ConOtros en otro reclamo@(rr is { Consultadas: > 0 } ? $" · {rr.Existen} de {rr.Consultadas} en el repositorio del SRI" : "")</small>
                 }
             </div>
 
@@ -118,7 +122,8 @@
                 var agregada = m.AgregadaDe(f);
                 var peso = Peso(f);
                 m.Donde.TryGetValue(f, out var donde);
-                <article class="vf-factura@(peso == 0 ? " is-alerta" : peso == 3 ? " is-limpia" : "")">
+                var repAlerta = f.Origen?.Clave is string ck && m.Repositorio != null && m.Repositorio.TryGetValue(ck, out var rx) && (rx.Existe == false || rx.ANombreDe == "otra persona");
+                <article class="vf-factura@(peso == 0 || repAlerta ? " is-alerta" : peso == 3 ? " is-limpia" : "")">
                     <div class="vf-cab">
                         <div class="vf-quien">
                             <b>Factura @f.Numero</b>
@@ -148,6 +153,33 @@
                         }
                         <span class="vf-como">@(f.PorClave ? "Buscada por clave de acceso y por número + RUC" : "Sin clave legible: buscada por número + RUC")</span>
                     </div>
+                    @{
+                        var clave = f.Origen?.Clave;
+                        app_ocr_ai_models.Services.Auditoria.FacturaEnRepositorio? rep = null;
+                        if (clave != null && m.Repositorio != null) m.Repositorio.TryGetValue(clave, out rep);
+                    }
+                    @if (clave == null)
+                    {
+                        <p class="vf-repo is-sin"><i class="fa fa-minus-circle" aria-hidden="true"></i> Sin clave de acceso: no se puede consultar en el repositorio del SRI.</p>
+                    }
+                    else if (rep?.Existe == true)
+                    {
+                        <p class="vf-repo @(rep.ANombreDe == "otra persona" ? "is-alerta" : "is-ok")"><i class="fa @(rep.ANombreDe == "otra persona" ? "fa-exclamation-circle" : "fa-check-circle")" aria-hidden="true"></i>
+                            <b>Existe en el repositorio del SRI</b>
+                            <span>@rep.Emisor</span>
+                            @if (rep.Fecha is DateTime fe) { <span>emitida el @F2(fe)</span> }
+                            @if (rep.Total is decimal tt) { <span>total USD @Usd(tt)</span> }
+                            @if (rep.ANombreDe != null) { <span class="@(rep.ANombreDe == "otra persona" ? "vf-otro" : "")">a nombre @(rep.ANombreDe == "otra persona" ? "de otra persona" : "del " + rep.ANombreDe)</span> }
+                        </p>
+                    }
+                    else if (rep?.Existe == false)
+                    {
+                        <p class="vf-repo is-alerta"><i class="fa fa-exclamation-circle" aria-hidden="true"></i> <b>No existe en el repositorio del SRI.</b> <span>Verifícala: puede no haberse cargado todavía o no ser válida.</span></p>
+                    }
+                    else
+                    {
+                        <p class="vf-repo is-sin"><i class="fa fa-question-circle" aria-hidden="true"></i> No se pudo consultar el repositorio del SRI.</p>
+                    }
                     @if (!f.SePudoComprobar)
                     {
                         <p class="vf-res is-sin"><i class="fa fa-question-circle" aria-hidden="true"></i> No se pudo comprobar en Armonix.</p>
@@ -186,7 +218,7 @@
             </form>
             <p class="vf-pie">
                 @if (m.SinDatos > 0) { <span>@m.SinDatos documento@(m.SinDatos == 1 ? "" : "s") que parece@(m.SinDatos == 1 ? "" : "n") factura no dej@(m.SinDatos == 1 ? "ó" : "aron") ni clave ni número con RUC: revísal@(m.SinDatos == 1 ? "o" : "os") a mano. </span> }
-                «Pagada» en un sobre anterior puede ser un doble cobro o una reconsideración de lo que no se cubrió; «posible» quiere decir que coincide el número del mismo prestador pero no la clave. La liquidación se abre solo si el reclamo es del mismo paciente. Solo se lee Armonix.
+                El repositorio del SRI dice si la factura existe; Armonix, si ya se pagó. «Pagada» en un sobre anterior puede ser un doble cobro o una reconsideración de lo que no se cubrió; «posible» quiere decir que coincide el número del mismo prestador pero no la clave. La liquidación se abre solo si el reclamo es del mismo paciente. Solo se lee Armonix.
             </p>
         </div>
     </div>

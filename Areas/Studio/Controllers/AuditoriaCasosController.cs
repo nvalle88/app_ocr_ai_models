@@ -71,9 +71,11 @@ public sealed partial class AuditoriaCasosController : Controller
         app_ocr_ai_models.Services.Sobres.DocumentosPreviosService? documentosPrevios = null,
         app_ocr_ai_models.Services.Afiliado.QuejasClienteService? quejas = null,
         app_ocr_ai_models.Services.Afiliado.CreditoFarmaciaService? creditoFarmacia = null,
-        app_ocr_ai_models.Services.IBuscadorFacturaRepetida? repetidas = null)
+        app_ocr_ai_models.Services.IBuscadorFacturaRepetida? repetidas = null,
+        app_ocr_ai_models.Services.Auditoria.RepositorioComprobantes? repositorio = null)
     {
         _repetidas = repetidas;
+        _repositorio = repositorio;
         _documentosPrevios = documentosPrevios;
         _quejas = quejas;
         _creditoFarmacia = creditoFarmacia;
@@ -100,6 +102,7 @@ public sealed partial class AuditoriaCasosController : Controller
     }
 
     private readonly app_ocr_ai_models.Services.IBuscadorFacturaRepetida? _repetidas;
+    private readonly app_ocr_ai_models.Services.Auditoria.RepositorioComprobantes? _repositorio;
     private readonly app_ocr_ai_models.Services.Seguridad.AccesoCasos? _acceso;
     private readonly app_ocr_ai_models.Services.Seguridad.SeguridadNexus? _seguridad;
     private readonly app_ocr_ai_models.Services.Seguridad.BitacoraSeguridadService? _bitacora;
@@ -2042,9 +2045,11 @@ public sealed partial class AuditoriaCasosController : Controller
 
         // ¿Alguna factura de este sobre ya se pagó en OTRO reclamo? Por su clave, en toda la base: el dictamen afirmaba pagos
         // solo porque el documento estaba en un sobre anterior (reingresos de devoluciones, misma factura en dos sobres sin pago).
-        await Paso(0, "Buscando las facturas del sobre en otros reclamos de Armonix");
-        var ctxRepetidas = await TextoFacturasEnOtrosReclamosAsync(caso, ct);
+        // Y si EXISTE: cada factura con clave en el repositorio de comprobantes. Las dos se ven en la pantalla de avance,
+        // dentro de «Verificando facturas y medicinas», con lo que salió.
+        var (ctxRepetidas, ctxRepositorio) = await VerificarFacturasParaDictamenAsync(caso, Emitir, T, ct);
         if (ctxRepetidas != null) sb.AppendLine(ctxRepetidas).AppendLine();
+        if (ctxRepositorio != null) sb.AppendLine(ctxRepositorio).AppendLine();
 
         // Lo que el cliente declaró al contratar y su visación: para preexistencias, es lo que se compara.
         var ctxDeclaracion = await TextoDeclaracionAsync(caso, ct);
@@ -2800,33 +2805,6 @@ public sealed partial class AuditoriaCasosController : Controller
     }
 
     /// <summary>Los prestadores verificados para el modelo (dictamen y copiloto): lo guardado, y en línea solo lo que falta. Null si no se pudo.</summary>
-    /// <summary>
-    /// Las facturas del sobre (por su clave de acceso: la que guardó la clasificación y las que aparecen en el texto de los
-    /// documentos) buscadas en todos los reclamos de Armonix: si están pagadas en otro sobre, sin pago, anuladas o en ninguno.
-    /// Null si no hay buscador o Armonix no respondió.
-    /// </summary>
-    private async Task<string?> TextoFacturasEnOtrosReclamosAsync(ProcessCase caso, CancellationToken ct)
-    {
-        if (_repetidas == null) return null;
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(TimeSpan.FromSeconds(40));
-        try
-        {
-            // Las mismas que muestra «Validar facturas»: clasificación, texto de cada documento y las que agregó el auditor.
-            var (facturas, _) = await FacturasDelCasoParaBuscarAsync(caso, cts.Token);
-            var sobre = OcrPromptHelper.ExtractStringFromCaseContext(caso.Notes, "numeroSobre");
-            var comprobadas = await _repetidas.ComprobarAsync(facturas, sobre, cts.Token);
-            if (comprobadas == null) return null;
-            if (comprobadas.Count == 0)
-                return "## La misma factura en OTROS reclamos de Armonix\n- En ninguna factura del sobre se leyó la clave de acceso ni el número con el RUC: no se pudo "
-                       + "comprobar si alguna ya se pagó en otro reclamo. No afirmes un doble pago por ver el documento en sobres anteriores: si lo "
-                       + "sospechas, pide verificarlo.";
-            return app_ocr_ai_models.Services.Auditoria.FacturasEnOtrosReclamos.TextoParaModelo(comprobadas, sobre);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        { _logger.LogWarning(ex, "Facturas del sobre no comprobadas en otros reclamos para {CaseCode}.", caso.CaseCode); return null; }
-    }
-
     private async Task<string?> TextoPrestadoresAsync(Guid caseCode, CancellationToken ct)
     {
         if (_prestadores == null) return null;

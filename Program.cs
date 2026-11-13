@@ -84,6 +84,8 @@ namespace app_ocr_ai_models
             // pregunta directamente, en cuanto el documento se identifica.
             builder.Services.AddScoped<app_ocr_ai_models.Services.IBuscadorFacturaRepetida,
                                        app_ocr_ai_models.Services.BuscadorFacturaRepetida>();
+            // ¿Existe la factura? El repositorio de comprobantes, solo lectura (RepositorioComprobantes.cs).
+            builder.Services.AddScoped<app_ocr_ai_models.Services.Auditoria.RepositorioComprobantes>();
 
             // Comprobar la factura contra el SRI. El BLOQUEO por "no existe en el
             // SRI" esta apagado por defecto -Saludsa:BloquearSiNoEstaEnSri- porque

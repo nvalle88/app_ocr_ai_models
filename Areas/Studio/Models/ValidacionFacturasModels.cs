@@ -27,6 +27,9 @@ public sealed class ValidacionFacturasVm
     public string? DocBase { get; set; }
     /// <summary>Dónde se leyó cada factura en el sobre.</summary>
     public Dictionary<FacturaComprobada, DondeFactura> Donde { get; } = new(ReferenceEqualityComparer.Instance);
+    /// <summary>Lo que dice el repositorio de comprobantes de cada clave (null: no se pudo consultar).</summary>
+    public Dictionary<string, FacturaEnRepositorio>? Repositorio { get; set; }
+    public RepositorioComprobantes.Resumen? ResumenRepositorio { get; set; }
     /// <summary>El ticket de Zendesk de cada otro sobre (por «NA-…»).</summary>
     public Dictionary<string, (long Ticket, string Url)> Tickets { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
