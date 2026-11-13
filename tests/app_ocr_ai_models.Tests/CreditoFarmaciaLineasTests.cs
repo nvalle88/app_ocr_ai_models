@@ -79,6 +79,23 @@ public class CreditoFarmaciaLineasTests
         Assert.Equal(("Misma medicina", "bad"), (a.Manera, a.Tono));
     }
 
+    // NA-2616084 (13-nov-2026): la ENTEROGERMINA del hijo se sacó por crédito A NOMBRE DEL TITULAR y al día siguiente se cobró por
+    // reembolso a nombre del hijo. El hijo no tenía nada en el crédito esa semana: hay que revisar a todo el contrato.
+    [Fact]
+    public void La_medicina_sacada_a_nombre_de_otro_del_contrato_tambien_se_detecta()
+    {
+        var delTitular = new CompraCredito { Clave = "s3265768", IdCredito = 1276123, Fecha = new DateTime(2026, 1, 9), Farmacia = "Difare",
+            Estado = CompraCredito.EstadoDespachada, Medicinas = { new MedicinaCredito("ENTEROGERMINA AMP-BEBx2BILLx5MLx10", "BACILLUS CLAUSII", 10, 14.19m, true) } };
+        var r = CreditoFarmaciaService.Cruzar(Array.Empty<CompraCredito>(), 0, new DocumentosSobre(), new DateTime(2026, 1, 15), DateTime.Now,
+            new[] { new LineaSobre("ENTEROGERMINA AMP-BEBx2BILLx5MLx10", 1, new DateTime(2026, 1, 10), "647-022-000200619") }, null,
+            new[] { (delTitular, "del titular") });
+        var a = Assert.Single(r.Alertas);
+        Assert.Equal("Misma medicina", a.Manera);
+        Assert.Contains("crédito N° 1276123 (a nombre del titular, no del paciente)", a.Texto);
+        Assert.Equal(1, r.VentasDeOtros);
+        Assert.Empty(r.Compras);   // la lista y el resumen siguen siendo los del paciente
+    }
+
     // La descripción viene del XML de un tercero: al aviso y al dictamen va limpia y corta.
     [Fact]
     public void El_texto_de_la_factura_va_limpio_y_corto()

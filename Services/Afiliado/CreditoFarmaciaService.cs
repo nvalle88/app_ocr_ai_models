@@ -205,6 +205,8 @@ public sealed class CreditoFarmaciaCaso
     public HashSet<string> Coinciden { get; init; } = new();
     /// <summary>Coberturas aprobadas que la farmacia no llegó a despachar: el crédito no las pagó y no se listan.</summary>
     public int SinDespachar { get; init; }
+    /// <summary>Ventas con crédito de OTRAS personas del contrato (titular, otros beneficiarios) revisadas contra el sobre.</summary>
+    public int VentasDeOtros { get; init; }
     public List<DateTime> FechasSobre { get; init; } = new();
     /// <summary>La ventana del cruce: 90 días antes de la primera factura del sobre y 15 después de la última.</summary>
     public DateTime VentanaDesde { get; init; }
@@ -352,6 +354,38 @@ public sealed class CreditoFarmaciaService
     }
 
     private sealed record Limites(int IdRechazoDesde, int IdDxRechazoDesde, string Convenios, Dictionary<int, string> Farmacias);
+
+    /// <summary>
+    /// Las OTRAS personas del contrato que usaron el crédito en 12 meses (titular, cónyuge, hijos), con su documento: por el índice
+    /// (CodigoContrato, NumeroPersona), unas pocas filas. Hasta 6. Guardado 30 min. Vacío si la base no respondió.
+    /// </summary>
+    public async Task<List<(int Persona, string? Documento)>> OtrasPersonasDelContratoAsync(long codigoContrato, int personaPaciente, CancellationToken ct)
+    {
+        var res = new List<(int, string?)>();
+        var cs = _config.GetConnectionString("SaludsaCreditoFarmacia");
+        if (string.IsNullOrWhiteSpace(cs) || codigoContrato <= 0) return res;
+        var clave = $"cf:contrato:{codigoContrato}";
+        if (!_cache.TryGetValue(clave, out List<(int, string?)>? todas) || todas == null)
+        {
+            try
+            {
+                await using var cn = new SqlConnection(new SqlConnectionStringBuilder(cs) { ApplicationIntent = ApplicationIntent.ReadOnly }.ConnectionString);
+                await cn.OpenAsync(ct);
+                todas = (await FilasAsync(cn, SqlPersonasDelContrato, ct, ("@cc", codigoContrato), ("@desde", DateTime.Today.AddMonths(-Meses))))
+                    .Select(f => (Entero(f, "NumeroPersona"), Texto(f, "NumeroDocumento"))).Where(x => x.Item1 > 0).ToList();
+                _cache.Set(clave, todas, Vigencia);
+            }
+            catch (Exception e) when (e is SqlException or InvalidOperationException)
+            { _log.LogWarning(e, "No se pudieron leer las personas del contrato en el crédito."); return res; }
+        }
+        return todas.Where(x => x.Item1 != personaPaciente).Take(6).ToList();
+    }
+
+    private const string SqlPersonasDelContrato = @"
+SELECT s.NumeroPersona, MAX(s.NumeroDocumento) AS NumeroDocumento
+FROM CreditoFarmacia.CFSolicitud s
+WHERE s.CodigoContrato = @cc AND s.FechaCreacion >= @desde
+GROUP BY s.NumeroPersona";
 
     /// <summary>
     /// Marca → principio activo, del catálogo del crédito: los nombres de Saludsa (CFMedicina) y los de cada farmacia
@@ -1335,6 +1369,8 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
         sb.AppendLine($"- {ventas.Count} ventas con crédito (Saludsa pagó {Us(ventas.Sum(c => c.Cubierto ?? 0))}), " +
                       $"{m.Compras.Count(c => !c.ConVenta)} solicitudes sin venta y {m.Negativas} con rechazo " +
                       $"({m.Compras.Sum(c => c.Medicinas.Count(x => x.Negada))} medicinas negadas).");
+        if (m.VentasDeOtros > 0)
+            sb.AppendLine($"- También se revisaron {m.VentasDeOtros} ventas con crédito a nombre de otras personas del mismo contrato (titular u otros beneficiarios): una medicina sacada a nombre de otro y cobrada por reembolso para el paciente es la misma compra cobrada dos veces.");
         foreach (var a in m.Alertas) sb.AppendLine($"- {(a.Tono == "bad" ? "ALERTA" : "AVISO")} ({a.Manera}): {a.Texto}");
         if (m.Alertas.Count == 0) sb.AppendLine("- Nada del crédito coincide con las facturas de este sobre (ni la misma factura, ni la misma farmacia a ±3 días, ni el mismo medicamento).");
         var enVentana = m.Compras.Where(c => c.Fecha.Date >= m.VentanaDesde && c.Fecha.Date <= m.VentanaHasta).OrderByDescending(c => c.Fecha).ToList();
@@ -1389,8 +1425,14 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
     /// ninguna clave de acceso con fecha (la de creación del caso).
     /// </summary>
     public static CreditoFarmaciaCaso Cruzar(IReadOnlyList<CompraCredito> compras, int sinDespachar, DocumentosSobre docs, DateTime respaldo, DateTime leido,
-                                             IReadOnlyList<LineaSobre>? lineas = null, IReadOnlyDictionary<string, string>? principioPorMarca = null)
+                                             IReadOnlyList<LineaSobre>? lineas = null, IReadOnlyDictionary<string, string>? principioPorMarca = null,
+                                             IReadOnlyList<(CompraCredito Compra, string Quien)>? deOtros = null)
     {
+        // Las ventas de OTRAS personas del contrato también se revisan (NA-2616084, 13-nov-2026: la medicina del hijo se sacó por
+        // crédito a nombre del titular y se cobró por reembolso a nombre del hijo). Solo lo despachado: sus negativas no importan aquí.
+        var otros = (deOtros ?? Array.Empty<(CompraCredito, string)>()).Where(o => o.Compra.Despachada).ToList();
+        var aNombreDe = otros.GroupBy(o => o.Compra.Clave).ToDictionary(g => g.Key, g => g.First().Quien);
+        var todas = compras.Concat(otros.Select(o => o.Compra)).ToList();
         var alertas = new List<AlertaCredito>();
         var coinciden = new HashSet<string>();
         var fechas = docs.Facturas.Select(f => f.Fecha.Date).Where(f => f > respaldo.AddYears(-2) && f <= respaldo.AddDays(1)).Distinct().OrderBy(f => f).ToList();
@@ -1404,10 +1446,11 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
             return dias == 0 ? $"el {f:dd/MM/yyyy}, el mismo día de la factura del sobre"
                  : $"el {f:dd/MM/yyyy}, {Math.Abs(dias)} día{(Math.Abs(dias) == 1 ? "" : "s")} {(dias < 0 ? "antes" : "después")} de la factura del sobre";
         }
-        static string Credito(CompraCredito c) => c.IdCredito is int n ? $"el crédito N° {n}" : "el crédito";
+        string Credito(CompraCredito c) => (c.IdCredito is int n ? $"el crédito N° {n}" : "el crédito")
+            + (aNombreDe.TryGetValue(c.Clave, out var q) ? $" (a nombre {q}, no del paciente)" : "");
 
         var conFacturaExacta = new HashSet<string>();
-        foreach (var c in compras.Where(c => c.Despachada))
+        foreach (var c in todas.Where(c => c.Despachada))
         {
             // 1. La misma factura: la clave de acceso, o el número EEE-PPP-SSSSSSSSS en cualquier hoja del sobre.
             var porClave = c.ClaveAcceso is { Length: 49 } k && docs.Claves.Contains(k);
@@ -1425,7 +1468,7 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
                     c.Clave));
             }
         }
-        foreach (var c in compras.Where(c => c.Despachada && !conFacturaExacta.Contains(c.Clave) && c.ClaveAcceso is { Length: 49 }))
+        foreach (var c in todas.Where(c => c.Despachada && !conFacturaExacta.Contains(c.Clave) && c.ClaveAcceso is { Length: 49 }))
         {
             // 2. Una factura del sobre de la misma farmacia (RUC de la clave) a ±3 días del despacho.
             var ruc = c.ClaveAcceso!.Substring(10, 13);
@@ -1444,7 +1487,7 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
         var porLinea = new HashSet<string>();
         var despachadasPorLinea = new HashSet<string>();
         if (lineas is { Count: > 0 })
-            foreach (var c in compras.Where(c => c.Despachada && !conFacturaExacta.Contains(c.Clave)))
+            foreach (var c in todas.Where(c => c.Despachada && !conFacturaExacta.Contains(c.Clave)))
             {
                 var iguales = new List<string>(); var parecidas = new List<string>();
                 for (var i = 0; i < c.Medicinas.Count; i++)
@@ -1481,7 +1524,7 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
             : fechas.Any(x => (x - f.Date).TotalDays >= -DiasCompraAntes && (x - f.Date).TotalDays <= DiasCompraDespues);
         var vistas = new HashSet<string>();
         var candidatos = new List<(CompraCredito c, MedicinaCredito m)>();
-        foreach (var c in compras.Where(c => c.Fecha.Date >= desde && c.Fecha.Date <= hasta && !conFacturaExacta.Contains(c.Clave) && !porLinea.Contains(c.Clave)))
+        foreach (var c in todas.Where(c => c.Fecha.Date >= desde && c.Fecha.Date <= hasta && !conFacturaExacta.Contains(c.Clave) && !porLinea.Contains(c.Clave)))
         {
             for (var i = 0; i < c.Medicinas.Count; i++)
             {
@@ -1527,6 +1570,7 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
         return new CreditoFarmaciaCaso
         {
             Buscado = true, Compras = compras.ToList(), SinDespachar = sinDespachar, Coinciden = coinciden, FechasSobre = fechas, Leido = leido,
+            VentasDeOtros = otros.Count,
             VentanaDesde = desde, VentanaHasta = hasta,
             Alertas = alertas.OrderBy(a => Array.IndexOf(orden, a.Manera)).ToList(),
         };
