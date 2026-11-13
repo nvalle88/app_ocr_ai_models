@@ -13,7 +13,7 @@
     var rr = m.ResumenRepositorio;
     var tono = m.Fallo != null || r.Alerta || rr?.Alerta == true ? "warn" : "muted";
     var chip = m.Fallo != null ? "Facturas: no se pudo buscar en Armonix"
-             : !r.Alerta && rr is { NoEnSri: > 0 } ? $"Facturas: {rr.NoEnSri} no existe{(rr.NoEnSri == 1 ? "" : "n")} en el SRI"
+             : !r.Alerta && rr is { SinConfirmar: > 0 } ? $"Facturas: {rr.SinConfirmar} sin confirmar en el SRI"
              : r.Chip;
     string F2(DateTime d) => d.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
     var esteSobre = FacturasEnOtrosReclamos.SobreParaMostrar(m.Sobre);
@@ -101,7 +101,7 @@
                 <b>@(esteSobre ?? "sin número")</b>
                 @if (m.Fallo == null)
                 {
-                    <small>@filas.Count factura@(filas.Count == 1 ? "" : "s") · @r.ConOtros en otro reclamo@(rr is { Consultadas: > 0 } ? $" · {rr.EnSri} de {rr.Consultadas} autorizada{(rr.EnSri == 1 ? "" : "s")} en el SRI" : "")</small>
+                    <small>@filas.Count factura@(filas.Count == 1 ? "" : "s") · @r.ConOtros en otro reclamo@(rr is { Consultadas: > 0 } ? $" · {rr.Confirmadas} de {rr.Consultadas} existe{(rr.Confirmadas == 1 ? "" : "n")}" : "")</small>
                 }
             </div>
 
@@ -122,7 +122,7 @@
                 var agregada = m.AgregadaDe(f);
                 var peso = Peso(f);
                 m.Donde.TryGetValue(f, out var donde);
-                var repAlerta = f.Origen?.Clave is string ck && m.Repositorio != null && m.Repositorio.TryGetValue(ck, out var rx) && (rx.EnSri == false || rx.ANombreDe == "otra persona");
+                var repAlerta = f.Origen?.Clave is string ck && m.Repositorio != null && m.Repositorio.TryGetValue(ck, out var rx) && (rx.SinConfirmar || rx.ANombreDe == "otra persona");
                 <article class="vf-factura@(peso == 0 || repAlerta ? " is-alerta" : peso == 3 ? " is-limpia" : "")">
                     <div class="vf-cab">
                         <div class="vf-quien">
@@ -168,25 +168,27 @@
                     }
                     else
                     {
-                        <p class="vf-repo @(rep.EnSri == false ? "is-alerta" : rep.EnSri == true ? "is-ok" : "is-sin")">
-                            <i class="fa @(rep.EnSri == false ? "fa-exclamation-circle" : rep.EnSri == true ? "fa-check-circle" : "fa-question-circle")" aria-hidden="true"></i>
-                            <b>SRI:</b>
-                            @if (rep.EnSri == true) { <span>autorizada@(rep.FechaAutorizacion is DateTime fa ? " el " + F2(fa) : "")</span> }
-                            else if (rep.EnSri == false) { <span class="vf-otro">@(rep.EstadoSri != null ? "no autorizada (" + rep.EstadoSri + ")" : "no existe")</span> }
-                            else { <span>no respondió</span> }
-                        </p>
-                        <p class="vf-repo @(rep.ANombreDe == "otra persona" ? "is-alerta" : rep.Existe == true ? "is-ok" : "is-sin")">
-                            <i class="fa @(rep.ANombreDe == "otra persona" ? "fa-exclamation-circle" : rep.Existe == true ? "fa-check-circle" : rep.Existe == false ? "fa-minus-circle" : "fa-question-circle")" aria-hidden="true"></i>
-                            <b>Repositorio de Saludsa:</b>
+                        <p class="vf-repo @(rep.SinConfirmar || rep.ANombreDe == "otra persona" ? "is-alerta" : rep.Confirmada ? "is-ok" : "is-sin")">
+                            <i class="fa @(rep.SinConfirmar || rep.ANombreDe == "otra persona" ? "fa-exclamation-circle" : rep.Confirmada ? "fa-check-circle" : "fa-question-circle")" aria-hidden="true"></i>
                             @if (rep.Existe == true)
                             {
-                                <span>cargada · @rep.Emisor</span>
+                                <b>Existe:</b> <span>está en el repositorio de comprobantes (autorizada por el SRI) · @rep.Emisor</span>
                                 @if (rep.Fecha is DateTime fe) { <span>emitida el @F2(fe)</span> }
                                 @if (rep.Total is decimal tt) { <span>total USD @Usd(tt)</span> }
                                 @if (rep.ANombreDe != null) { <span class="@(rep.ANombreDe == "otra persona" ? "vf-otro" : "")">a nombre @(rep.ANombreDe == "otra persona" ? "de otra persona" : "del " + rep.ANombreDe)</span> }
                             }
-                            else if (rep.Existe == false) { <span>no está cargada@(rep.EnSri == true ? " (existe en el SRI: solo falta cargarla)" : "")</span> }
-                            else { <span>no respondió</span> }
+                            else if (rep.EnSri == true)
+                            {
+                                <b>Existe:</b> <span>autorizada en el SRI@(rep.FechaAutorizacion is DateTime fa ? " el " + F2(fa) : "") (no está cargada en el repositorio)</span>
+                            }
+                            else if (rep.SinConfirmar)
+                            {
+                                <b>No se pudo confirmar:</b> <span>no está en el repositorio y el SRI no la devolvió. Verifícala en el portal del SRI (ese servicio a veces responde vacío).</span>
+                            }
+                            else
+                            {
+                                <b>No se pudo consultar:</b> <span>el repositorio o el SRI no respondieron.</span>
+                            }
                         </p>
                     }
                     @if (!f.SePudoComprobar)

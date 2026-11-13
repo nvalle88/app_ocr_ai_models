@@ -56,10 +56,13 @@ public class RepositorioComprobantesTests
         Assert.False(RepositorioComprobantes.LeerSri("<numeroComprobantes>1</numeroComprobantes><estado>NO AUTORIZADO</estado>").EnSri);
     }
 
+    // NA-2896224 (13-nov-2026): 8 facturas cargadas en el repositorio salieron «0 comprobantes» o «RECHAZADA» en el servicio del
+    // SRI. El repositorio solo guarda facturas autorizadas: si está ahí, existe. Que el SRI no la devuelva no prueba que no exista.
     [Theory]
     [InlineData(true, true, "existe")]
+    [InlineData(false, true, "existe")]                       // el SRI respondió «0», pero está en el repositorio
     [InlineData(true, false, "existe en el SRI; falta cargarla en el repositorio")]
-    [InlineData(false, false, "no existe en el SRI")]
+    [InlineData(false, false, "no se pudo confirmar: no está en el repositorio y el SRI no la devolvió")]
     [InlineData(null, false, "no está en el repositorio (el SRI no respondió)")]
     public void Junta_lo_que_dicen_el_SRI_y_el_repositorio(bool? enSri, bool? enRepo, string esperado) =>
         Assert.Equal(esperado, new FacturaEnRepositorio(Clave, enRepo) { EnSri = enSri }.Veredicto);
@@ -69,21 +72,22 @@ public class RepositorioComprobantesTests
     {
         var lista = new[]
         {
-            RepositorioComprobantes.Leer(Clave, Existe) with { ANombreDe = "paciente", EnSri = true, FechaAutorizacion = new DateTime(2026, 8, 3) },
+            RepositorioComprobantes.Leer(Clave, Existe) with { ANombreDe = "paciente", EnSri = false },   // el SRI dijo «0»: existe igual
             new FacturaEnRepositorio("0308202601179071031900127730030009999995658032319", false) { EnSri = false },
         };
         var r = RepositorioComprobantes.Resumir(lista);
-        Assert.Equal("1 no existe en el SRI", r.Nota);
+        Assert.Equal("1 sin confirmar: verificar en el SRI", r.Nota);
         Assert.True(r.Alerta);
         var soloSinCargar = new FacturaEnRepositorio(Clave, false) { EnSri = true };
-        Assert.Equal("1 de 1 autorizada en el SRI · 1 sin cargar en el repositorio", RepositorioComprobantes.Resumir(new[] { soloSinCargar }).Nota);
-        Assert.False(RepositorioComprobantes.Resumir(new[] { soloSinCargar }).Alerta);   // existe: solo falta cargarla
+        Assert.Equal("1 de 1 existe", RepositorioComprobantes.Resumir(new[] { soloSinCargar }).Nota);
+        Assert.False(RepositorioComprobantes.Resumir(new[] { soloSinCargar }).Alerta);
+        Assert.Equal("1 de 1 existe", RepositorioComprobantes.Resumir(new[] { lista[0] }).Nota);
         var t = RepositorioComprobantes.TextoParaModelo(lista, sinClave: 1)!;
-        Assert.Contains("Factura 773-003-000060428: AUTORIZADA en el SRI el 03/08/2026; en el repositorio de Saludsa: emisor FARMACIA X S.A. (RUC 1790710319001), emitida el 03/08/2026, total USD 123.61, a nombre del paciente.", t);
-        Assert.Contains("Factura 773-003-000999999: NO EXISTE en el SRI", t);
-        Assert.Contains("NO está cargada en el repositorio de Saludsa", t);
+        Assert.Contains("Factura 773-003-000060428: EXISTE: está en el repositorio de comprobantes de Saludsa (que solo guarda facturas autorizadas por el SRI). Emisor FARMACIA X S.A. (RUC 1790710319001), emitida el 03/08/2026, total USD 123.61, a nombre del paciente.", t);
+        Assert.Contains("Factura 773-003-000999999: NO SE PUDO CONFIRMAR", t);
+        Assert.DoesNotContain("NO EXISTE", t);
         Assert.Contains("1 factura sin clave de acceso legible", t);
-        Assert.Contains("NO EXISTE en el SRI = alerta seria", t);
+        Assert.Contains("NO afirmes que no existe", t);
         Assert.Null(RepositorioComprobantes.TextoParaModelo(Array.Empty<FacturaEnRepositorio>(), 0));
     }
 }

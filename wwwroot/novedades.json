@@ -265,7 +265,7 @@
       "id": "caso-facturas-existen-repositorio-2026-11-12",
       "fecha": "2026-11-12",
       "titulo": "Caso: cada factura dice si existe en el SRI y si está en el repositorio",
-      "resumen": "Además de si ya se pagó en otro reclamo de Armonix, cada factura con clave de acceso se consulta en el SRI (¿está autorizada?) y en el repositorio de comprobantes de Saludsa (¿está cargada?, con su emisor, fecha, total y a nombre de quién está). Si existe en el SRI y solo falta cargarla, no es alerta; si no existe en el SRI, sí. Se ve en «Validar facturas» y, al generar el dictamen, en «Verificando las facturas». Las medicinas tienen su propio paso, «Verificando si las medicinas entraron por Milena (crédito de farmacia)», que busca medicina por medicina (las líneas de la factura del SRI contra lo que despachó el crédito del paciente, por nombre, cantidad y principio activo): la misma factura ya pagada por crédito; la misma medicina y cantidad esa misma semana en otra factura (alerta: la misma compra cobrada dos veces); o el mismo principio activo esa semana (a revisar). Lo que el crédito despachó más de una semana antes es la recompra del tratamiento y no se marca. El dictamen también lo recibe.",
+      "resumen": "Además de si ya se pagó en otro reclamo de Armonix, cada factura con clave de acceso se consulta en el SRI (¿está autorizada?) y en el repositorio de comprobantes de Saludsa (¿está cargada?, con su emisor, fecha, total y a nombre de quién está). Si está en el repositorio o el SRI la devuelve autorizada, existe. Si no está en el repositorio y el SRI no la devuelve, queda «sin confirmar» para verificarla en el portal del SRI (ese servicio a veces responde vacío). Se ve en «Validar facturas» y, al generar el dictamen, en «Verificando las facturas». Las medicinas tienen su propio paso, «Verificando si las medicinas entraron por Milena (crédito de farmacia)», que busca medicina por medicina (las líneas de la factura del SRI contra lo que despachó el crédito del paciente, por nombre, cantidad y principio activo): la misma factura ya pagada por crédito; la misma medicina y cantidad esa misma semana en otra factura (alerta: la misma compra cobrada dos veces); o el mismo principio activo esa semana (a revisar). Lo que el crédito despachó más de una semana antes es la recompra del tratamiento y no se marca. El dictamen también lo recibe.",
       "pantalla": "/Studio/AuditoriaCasos/Caso",
       "ir": null,
       "irTexto": "Se muestra en el próximo caso que abras.",
@@ -284,7 +284,7 @@
         {
           "el": "#audFacturas .vf-repo",
           "titulo": "SRI y repositorio",
-          "texto": "SRI: si la factura está autorizada. Repositorio de Saludsa: si está cargada, con emisor, fecha, total y a nombre de quién está. Si no existe en el SRI o está a nombre de otra persona, se marca para revisarla."
+          "texto": "SRI: si la factura está autorizada. Repositorio de Saludsa: si está cargada, con emisor, fecha, total y a nombre de quién está. Si queda sin confirmar o está a nombre de otra persona, se marca para revisarla."
         }
       ]
     },

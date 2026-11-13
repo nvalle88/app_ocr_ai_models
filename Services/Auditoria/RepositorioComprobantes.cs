@@ -41,18 +41,21 @@ public sealed record FacturaEnRepositorio(string Clave, bool? Existe, string? Ru
     /// <summary>Las líneas de la factura (descripción y cantidad), del XML del SRI que guarda el repositorio.</summary>
     public IReadOnlyList<(string Descripcion, decimal? Cantidad)> Lineas { get; init; } = Array.Empty<(string, decimal?)>();
 
+    /// <summary>
+    /// ¿Existe? Sí, si está en el repositorio (solo guarda facturas autorizadas por el SRI) o si el SRI la devolvió AUTORIZADA.
+    /// Que el servicio del SRI no la devuelva NO prueba que no exista: medido el 13-nov-2026 (NA-2896224), 8 facturas cargadas en
+    /// el repositorio salieron «0 comprobantes» o «RECHAZADA» en ese servicio, que a veces responde vacío.
+    /// </summary>
+    public bool Confirmada => Existe == true || EnSri == true;
+    /// <summary>No está en el repositorio y el SRI no la devolvió: hay que verificarla (no se afirma que no exista).</summary>
+    public bool SinConfirmar => Existe == false && EnSri == false;
+
     /// <summary>En una frase, lo que dicen las dos fuentes juntas.</summary>
-    public string Veredicto => (EnSri, Existe) switch
-    {
-        (true, true)   => "existe",
-        (true, false)  => "existe en el SRI; falta cargarla en el repositorio",
-        (true, null)   => "existe en el SRI",
-        (false, true)  => "está en el repositorio pero el SRI no la tiene autorizada",
-        (false, _)     => "no existe en el SRI",
-        (null, true)   => "está en el repositorio (el SRI no respondió)",
-        (null, false)  => "no está en el repositorio (el SRI no respondió)",
-        (null, null)   => "no se pudo consultar",
-    };
+    public string Veredicto => Existe == true ? "existe"
+        : EnSri == true ? "existe en el SRI; falta cargarla en el repositorio"
+        : SinConfirmar ? "no se pudo confirmar: no está en el repositorio y el SRI no la devolvió"
+        : Existe == false ? "no está en el repositorio (el SRI no respondió)"
+        : "no se pudo consultar";
 }
 
 public sealed class RepositorioComprobantes
@@ -209,21 +212,20 @@ public sealed class RepositorioComprobantes
         return Ced(cedulaPaciente) == null && Ced(cedulaTitular) == null ? null : "otra persona";
     }
 
-    public sealed record Resumen(int Consultadas, int EnSri, int NoEnSri, int SriSinRespuesta, int EnRepositorio, int NoEnRepositorio, int AOtraPersona)
+    public sealed record Resumen(int Consultadas, int Confirmadas, int SinConfirmar, int SinRespuesta, int AOtraPersona)
     {
         public string Nota => Consultadas == 0 ? "ninguna factura con clave de acceso"
-            : NoEnSri > 0 ? $"{NoEnSri} no existe{(NoEnSri == 1 ? "" : "n")} en el SRI"
-            : SriSinRespuesta == Consultadas && EnRepositorio == 0 ? "el SRI y el repositorio no respondieron"
-            : $"{EnSri} de {Consultadas} autorizada{(EnSri == 1 ? "" : "s")} en el SRI"
-              + (SriSinRespuesta > 0 ? $" ({SriSinRespuesta} sin respuesta del SRI)" : "")
-              + (NoEnRepositorio > 0 ? $" · {NoEnRepositorio} sin cargar en el repositorio" : "")
+            : SinConfirmar > 0 ? $"{SinConfirmar} sin confirmar: verificar en el SRI"
+            : Confirmadas == 0 && SinRespuesta == Consultadas ? "el SRI y el repositorio no respondieron"
+            : $"{Confirmadas} de {Consultadas} existe{(Confirmadas == 1 ? "" : "n")}"
+              + (SinRespuesta > 0 ? $" ({SinRespuesta} sin respuesta)" : "")
               + (AOtraPersona > 0 ? $" · {AOtraPersona} a nombre de otra persona" : "");
-        public bool Alerta => NoEnSri > 0 || AOtraPersona > 0;
+        public bool Alerta => SinConfirmar > 0 || AOtraPersona > 0;
     }
 
     public static Resumen Resumir(IReadOnlyCollection<FacturaEnRepositorio> r) =>
-        new(r.Count, r.Count(x => x.EnSri == true), r.Count(x => x.EnSri == false), r.Count(x => x.EnSri == null),
-            r.Count(x => x.Existe == true), r.Count(x => x.Existe == false), r.Count(x => x.ANombreDe == "otra persona"));
+        new(r.Count, r.Count(x => x.Confirmada), r.Count(x => x.SinConfirmar), r.Count(x => !x.Confirmada && !x.SinConfirmar),
+            r.Count(x => x.ANombreDe == "otra persona"));
 
     /// <summary>El bloque del dictamen. Null si no hay nada que decir.</summary>
     public static string? TextoParaModelo(IReadOnlyList<FacturaEnRepositorio> facturas, int sinClave)
@@ -235,31 +237,25 @@ public sealed class RepositorioComprobantes
         {
             var num = f.Numero ?? FacturasEnOtrosReclamos.NumeroDeLaClave(f.Clave);
             sb.Append($"- Factura {num}: ");
-            sb.Append(f.EnSri switch
-            {
-                true  => $"AUTORIZADA en el SRI{(f.FechaAutorizacion is DateTime fa ? $" el {F(fa)}" : "")}",
-                false => f.EstadoSri != null ? $"NO AUTORIZADA en el SRI (estado «{f.EstadoSri}»)" : "NO EXISTE en el SRI (la consulta de autorización no devolvió ningún comprobante con su clave)",
-                null  => "el SRI no respondió",
-            });
-            sb.Append(f.Existe switch
-            {
-                true  => $"; en el repositorio de Saludsa: emisor {f.Emisor} (RUC {f.Ruc})"
-                         + (f.Fecha is DateTime d ? $", emitida el {F(d)}" : "")
-                         + (f.Total is decimal t ? $", total USD {t.ToString("0.00", CultureInfo.InvariantCulture)}" : "")
-                         + (f.ANombreDe switch { "paciente" => ", a nombre del paciente", "titular" => ", a nombre del titular", "otra persona" => ", a nombre de OTRA PERSONA (ni el titular ni el paciente)", _ => "" }),
-                false => "; NO está cargada en el repositorio de Saludsa",
-                null  => "; el repositorio de Saludsa no respondió",
-            });
+            if (f.Existe == true)
+                sb.Append($"EXISTE: está en el repositorio de comprobantes de Saludsa (que solo guarda facturas autorizadas por el SRI). Emisor {f.Emisor} (RUC {f.Ruc})")
+                  .Append(f.Fecha is DateTime d ? $", emitida el {F(d)}" : "")
+                  .Append(f.Total is decimal t ? $", total USD {t.ToString("0.00", CultureInfo.InvariantCulture)}" : "")
+                  .Append(f.ANombreDe switch { "paciente" => ", a nombre del paciente", "titular" => ", a nombre del titular", "otra persona" => ", a nombre de OTRA PERSONA (ni el titular ni el paciente)", _ => "" });
+            else if (f.EnSri == true)
+                sb.Append($"EXISTE: AUTORIZADA en el SRI{(f.FechaAutorizacion is DateTime fa ? $" el {F(fa)}" : "")} (no está cargada en el repositorio de Saludsa)");
+            else if (f.SinConfirmar)
+                sb.Append("NO SE PUDO CONFIRMAR: no está en el repositorio de Saludsa y el servicio del SRI no la devolvió (ese servicio a veces responde vacío)");
+            else
+                sb.Append("no se pudo consultar (el repositorio o el SRI no respondieron)");
             sb.AppendLine(".");
         }
         if (sinClave > 0)
             sb.AppendLine($"- {sinClave} factura{(sinClave == 1 ? "" : "s")} sin clave de acceso legible: no se pudo{(sinClave == 1 ? "" : "ieron")} consultar.");
-        sb.AppendLine("REGLA: lo que dice si una factura existe es el SRI. AUTORIZADA en el SRI y no cargada en el repositorio = existe (solo falta "
-                    + "cargarla): no es alerta. NO EXISTE en el SRI = alerta seria: el documento no es una factura autorizada (puede ser una "
-                    + "proforma, un documento sin valor tributario o un documento alterado); repórtalo y pide la factura autorizada, sin pagarla "
-                    + "por ese documento. Si el SRI no respondió, no afirmes nada sobre su existencia. Si el repositorio trae emisor, fecha y "
-                    + "total, compáralos con el documento del sobre: si no coinciden, el documento pudo ser alterado. Una factura a nombre de "
-                    + "otra persona se menciona como hallazgo.");
+        sb.AppendLine("REGLA: EXISTE = la factura existe y está autorizada: no es alerta. NO SE PUDO CONFIRMAR = pide verificarla en el "
+                    + "portal del SRI; NO afirmes que no existe ni que es falsa, y no la niegues solo por esto (el servicio del SRI a veces no "
+                    + "devuelve facturas que sí están autorizadas). Si el repositorio trae emisor, fecha y total, compáralos con el documento "
+                    + "del sobre: si no coinciden, el documento pudo ser alterado. Una factura a nombre de otra persona se menciona como hallazgo.");
         return sb.ToString().TrimEnd();
     }
 }
