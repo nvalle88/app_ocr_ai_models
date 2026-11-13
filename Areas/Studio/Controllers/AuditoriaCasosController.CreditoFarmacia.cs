@@ -67,6 +67,7 @@ public sealed partial class AuditoriaCasosController
                 .SelectMany(f => f.Lineas.Select(l => new LineaSobre(l.Descripcion, l.Cantidad,
                     f.Fecha ?? (DateTime.TryParseExact(f.Clave[..8], "ddMMyyyy", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var fc) ? fc : caso.StartDate),
                     f.Numero ?? app_ocr_ai_models.Services.Auditoria.FacturasEnOtrosReclamos.NumeroDeLaClave(f.Clave))))
+                .Take(600)
                 .ToList();
             var marcas = lineas.Count > 0 ? await _creditoFarmacia.PrincipioPorMarcaAsync(cts.Token) : null;
             return CreditoFarmaciaService.Cruzar(compras.Value.Compras, compras.Value.SinDespachar, docs, caso.StartDate, compras.Value.Leido, lineas, marcas);

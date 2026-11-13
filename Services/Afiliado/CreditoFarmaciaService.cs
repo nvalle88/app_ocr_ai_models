@@ -1460,7 +1460,7 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
                         coinciden.Add(c.Clave); coinciden.Add($"{c.Clave}#{i}"); porLinea.Add(c.Clave); despachadasPorLinea.Add(Normalizar(m.Producto));
                         var dias = (int)g;
                         var cuando = dias == 0 ? "el mismo día" : $"{Math.Abs(dias)} día{(Math.Abs(dias) == 1 ? "" : "s")} {(dias > 0 ? "después" : "antes")}";
-                        var txt = $"{m.Producto}{(m.Cantidad is int q ? $" x{q}" : "")} → «{l.Descripcion}»{(l.Cantidad is decimal lq ? $" x{lq:0.##}" : "")} en la factura {l.Factura} ({cuando})";
+                        var txt = $"{m.Producto}{(m.Cantidad is int q ? $" x{q}" : "")} → «{TextoExterno(l.Descripcion)}»{(l.Cantidad is decimal lq ? $" x{lq:0.##}" : "")} en la factura {TextoExterno(l.Factura, 20)} ({cuando})";
                         (nivel == 2 ? iguales : parecidas).Add(txt);
                         break;
                     }
@@ -1469,10 +1469,10 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
                 var que = $"{Credito(c)} le despachó en {c.Farmacia} el {c.Fecha:dd/MM/yyyy}{(pago > 0 ? $" (Saludsa pagó {Us(pago)})" : "")}";
                 if (iguales.Count > 0)
                     alertas.Add(new AlertaCredito("Misma medicina", "bad",
-                        $"{que} la misma medicina y cantidad que el sobre cobra en otra factura: {string.Join("; ", iguales)}. Es la misma compra cobrada dos veces si no hay otra receta que la justifique.", c.Clave));
+                        $"{que} la misma medicina y cantidad que el sobre cobra en otra factura: {Algunas(iguales)}. Es la misma compra cobrada dos veces si no hay otra receta que la justifique.", c.Clave));
                 if (parecidas.Count > 0)
                     alertas.Add(new AlertaCredito("Mismo medicamento despachado", "warn",
-                        $"{que} el mismo principio activo que el sobre cobra en otra factura esa misma semana: {string.Join("; ", parecidas)}. Revisa si es la misma compra o un tratamiento distinto.", c.Clave));
+                        $"{que} el mismo principio activo que el sobre cobra en otra factura esa misma semana: {Algunas(parecidas)}. Revisa si es la misma compra o un tratamiento distinto.", c.Clave));
             }
 
         // La misma compra: la factura del sobre (su fecha, de la clave) de 3 días antes a 7 después del despacho. Sin fechas en el
@@ -1554,6 +1554,20 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
         if (pa.Count > 0 && pa.Overlaps(enLinea)) return (1, "principio activo");
         return mc != null && mc == ml ? (1, "marca") : (0, null);
     }
+
+    /// <summary>
+    /// Texto de un tercero (la descripción del XML de la factura) para el aviso y el dictamen: sin saltos ni caracteres de control,
+    /// sin comillas que cierren la cita, y corto.
+    /// </summary>
+    public static string TextoExterno(string? s, int max = 80)
+    {
+        var t = Regex.Replace(s ?? "", @"[\p{C}«»""`]+", " ").Trim();
+        t = Regex.Replace(t, @"\s{2,}", " ");
+        return t.Length > max ? t[..max] + "…" : t;
+    }
+
+    /// <summary>Las primeras 5 y cuántas más.</summary>
+    private static string Algunas(List<string> xs) => string.Join("; ", xs.Take(5)) + (xs.Count > 5 ? $"; y {xs.Count - 5} más" : "");
 
     /// <summary>La marca: la primera palabra que no es una forma, un número ni una palabra genérica («CONCOR TAB 1.25MG» → CONCOR).</summary>
     public static string? Marca(string? descripcion) =>

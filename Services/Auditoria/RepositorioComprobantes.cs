@@ -162,8 +162,9 @@ public sealed class RepositorioComprobantes
                 var lineas = new List<(string, decimal?)>();
                 if (datos.TryGetProperty("InfoDetalle", out var det) && det.ValueKind == JsonValueKind.Object
                     && det.TryGetProperty("Detalles", out var ds) && ds.ValueKind == JsonValueKind.Array)
-                    foreach (var l in ds.EnumerateArray())
-                        if (S(l, "Descripcion") is { Length: > 0 } desc) lineas.Add((desc, N(l, "Cantidad")));
+                    // Topes: el XML es de un tercero (una factura de farmacia trae decenas de líneas, no miles).
+                    foreach (var l in ds.EnumerateArray().Take(200))
+                        if (S(l, "Descripcion") is { Length: > 0 } desc) lineas.Add((desc.Length > 200 ? desc[..200] : desc, N(l, "Cantidad")));
                 return new(clave, true, S(it, "Ruc"), S(it, "RazonSocial"), S(it, "NumeroDocumento"), fecha, N(f, "ImporteTotal"),
                            S(f, "IdentificacionComprador"), S(f, "RazonSocialComprador")) { Lineas = lineas };
             }
