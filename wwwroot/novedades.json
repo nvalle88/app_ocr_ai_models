@@ -239,7 +239,7 @@
         {
           "el": "[data-cf-slot] .aud-visa-chip",
           "titulo": "Crédito de farmacia del contrato",
-          "texto": "Ábrelo: arriba dice cuántas personas más del contrato se revisaron, y cada coincidencia dice si el crédito era del paciente, del titular o de otro beneficiario."
+          "texto": "Ábrelo: arriba dice cuántas personas más del contrato se revisaron, y cada coincidencia dice si el crédito era del paciente, del titular o de otro beneficiario, con «Ver el crédito N°» que lleva a su tarjeta. El buscador de arriba busca en las alertas y en todos los créditos, por texto o por número de crédito."
         }
       ]
     },

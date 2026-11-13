@@ -471,4 +471,8 @@ details.dp-grupo > summary:focus-visible { outline: 2px solid var(--st-blue); ou
               color: var(--st-ink); background: color-mix(in srgb, var(--st-warn) 14%, #fff); border: 1px solid color-mix(in srgb, var(--st-warn) 45%, #fff); }
 .cf-contrato { display: block; margin-top: 2px; color: var(--st-muted); }
 .cf-contrato i { margin-right: 4px; }
+.cf-otros-tit { margin: 18px 0 8px; font-size: 13px; color: var(--st-ink); }
+.cf-otros-tit i { color: var(--st-warn); margin-right: 4px; }
+.cf-de-otro-cab { margin: 10px 0 4px; }
+.cf-de-otro-cab .cf-de-otro { margin-left: 0; }
 

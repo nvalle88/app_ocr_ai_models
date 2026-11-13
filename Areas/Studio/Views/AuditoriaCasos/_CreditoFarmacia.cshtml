@@ -19,9 +19,11 @@
     var pagoPaciente = desp.Sum(c => c.Copago ?? 0);
     var medsNegadas = m.Compras.Sum(c => c.Medicinas.Count(x => x.Negada));
     var clavesMisma = m.Alertas.Where(a => a.Tono == "bad").Select(a => a.CompraClave).ToHashSet();
+    // La etiqueta de la tarjeta dice cuál de las dos es: la misma factura, o la misma medicina en otra factura.
+    var clavesMismaFactura = m.Alertas.Where(a => a.Manera == "Misma factura").Select(a => a.CompraClave).ToHashSet();
     var misma = m.Compras.Where(c => clavesMisma.Contains(c.Clave)).ToList();
     var nCoincide = m.Compras.Count(c => m.Coinciden.Contains(c.Clave));
-    var porClave = m.Compras.ToDictionary(c => c.Clave);
+    var porClave = m.Compras.Concat(m.DeOtrosQueCoinciden.Select(o => o.Compra)).GroupBy(c => c.Clave).ToDictionary(g => g.Key, g => g.First());
     var deOtros = m.Alertas.Where(a => a.AQuien != null).Select(a => a.AQuien!).Distinct().ToList();
     var chip = total == 0 && m.Alertas.Count == 0 ? $"Crédito farmacia: sin movimientos en {m.Meses} meses"
              : total == 0 ? $"Crédito farmacia: {N(m.Alertas.Count, "coincidencia", "coincidencias")} con el crédito {string.Join(" y ", deOtros)}"
@@ -142,7 +144,7 @@
                             @if (c.Intentos > 1) {<span>@c.Intentos intentos iguales</span>}
                         </p>
                     </div>
-                    @if (coincide) {<div class="cf-estados"><span class="cf-tag @(esMisma ? "is-misma" : "is-coincide")">@(esMisma ? "Misma factura del sobre" : "Coincide con el sobre")</span></div>}
+                    @if (coincide) {<div class="cf-estados"><span class="cf-tag @(esMisma ? "is-misma" : "is-coincide")">@(clavesMismaFactura.Contains(c.Clave) ? "Misma factura del sobre" : esMisma ? "Misma medicina del sobre" : "Coincide con el sobre")</span></div>}
                 </header>
 
                 @* Las dos preguntas de cada solicitud, primero y con palabras: ¿se vendió? y ¿qué resolvió el crédito? *@
@@ -297,7 +299,8 @@
         foreach (var a in m.Alertas)
         {
             var c = porClave.GetValueOrDefault(a.CompraClave);
-                    <div class="hp-senal is-@a.Tono cf-senal" role="note">
+                    <div class="hp-senal is-@a.Tono cf-senal" role="note"
+                         data-cf-texto="@CreditoFarmaciaService.Normalizar(string.Join(" ", a.Manera, a.Texto, a.AQuien, c != null ? Buscable(c) : ""))">
                         <i class="fa @(icono.GetValueOrDefault(a.Manera, "fa-exclamation-triangle"))" aria-hidden="true"></i>
                         <div>
                             <b>@a.Manera</b>@if (a.AQuien != null) {<span class="cf-de-otro">Crédito @a.AQuien</span>}
@@ -349,6 +352,33 @@
             <button type="button" class="hp-btn-ico" data-hist-cerrar title="Cerrar (Esc)" aria-label="Cerrar el crédito de farmacia"><i class="fa fa-times" aria-hidden="true"></i></button>
         </header>
         <div class="hp-cuerpo cf-cuerpo">
+            @if (total > 0 || m.Alertas.Count > 0)
+            {
+                <div class="hp-barra">
+                    <div class="hp-filtros" role="search" aria-label="Buscar y filtrar el crédito de farmacia">
+                        <label class="hp-buscar"><i class="fa fa-search" aria-hidden="true"></i>
+                            <input type="search" data-cf-buscar placeholder="Busca lo que sea: medicina, principio activo, N° de crédito, factura, diagnóstico, farmacia…" aria-label="Buscar en las alertas y en el crédito de farmacia" autocomplete="off" />
+                        </label>
+                        @if (total > 0) {
+                        <div class="hp-chips" role="group" aria-label="Mostrar solo">
+                            @if (nCoincide > 0) {<button type="button" class="hp-chip cf-chip-coincide" data-cf-filtro="coincide" aria-pressed="false">Coincide con el sobre · @nCoincide</button>}
+                            <button type="button" class="hp-chip" data-cf-filtro="venta" aria-pressed="false">Con venta · @m.Compras.Count(c => c.ConVenta)</button>
+                            <button type="button" class="hp-chip" data-cf-filtro="sinventa" aria-pressed="false">Sin venta · @m.Compras.Count(c => !c.ConVenta)</button>
+                            <button type="button" class="hp-chip" data-cf-filtro="neg" aria-pressed="false">Con rechazo · @m.Negativas</button>
+                        </div>
+                        }
+                        @if (farmacias.Count > 1)
+                        {
+                            <select class="hp-sel" data-cf-farmacia aria-label="Filtrar por farmacia">
+                                <option value="">Todas las farmacias</option>
+                                @foreach (var f in farmacias) {<option value="@f.Nombre">@f.Nombre (@f.Veces)</option>}
+                            </select>
+                        }
+                        <span class="hp-filtros-n" data-cf-n aria-live="polite"></span>
+                        <button type="button" class="hp-limpiar" data-cf-limpiar hidden>Limpiar</button>
+                    </div>
+                </div>
+            }
             @if (total == 0)
             {
                 <p class="hp-vacio">El paciente no usó el crédito de farmacia en los últimos @m.Meses meses: no tiene despachos ni negativas.</p>
@@ -373,33 +403,21 @@
                 }
 
 
-                <div class="hp-barra">
-                    <div class="hp-filtros" role="search" aria-label="Buscar y filtrar el crédito de farmacia">
-                        <label class="hp-buscar"><i class="fa fa-search" aria-hidden="true"></i>
-                            <input type="search" data-cf-buscar placeholder="Medicina, código, diagnóstico, factura o N° de crédito" aria-label="Buscar en el crédito de farmacia" autocomplete="off" />
-                        </label>
-                        <div class="hp-chips" role="group" aria-label="Mostrar solo">
-                            @if (nCoincide > 0) {<button type="button" class="hp-chip cf-chip-coincide" data-cf-filtro="coincide" aria-pressed="false">Coincide con el sobre · @nCoincide</button>}
-                            <button type="button" class="hp-chip" data-cf-filtro="venta" aria-pressed="false">Con venta · @m.Compras.Count(c => c.ConVenta)</button>
-                            <button type="button" class="hp-chip" data-cf-filtro="sinventa" aria-pressed="false">Sin venta · @m.Compras.Count(c => !c.ConVenta)</button>
-                            <button type="button" class="hp-chip" data-cf-filtro="neg" aria-pressed="false">Con rechazo · @m.Negativas</button>
-                        </div>
-                        @if (farmacias.Count > 1)
-                        {
-                            <select class="hp-sel" data-cf-farmacia aria-label="Filtrar por farmacia">
-                                <option value="">Todas las farmacias</option>
-                                @foreach (var f in farmacias) {<option value="@f.Nombre">@f.Nombre (@f.Veces)</option>}
-                            </select>
-                        }
-                        <span class="hp-filtros-n" data-cf-n aria-live="polite"></span>
-                        <button type="button" class="hp-limpiar" data-cf-limpiar hidden>Limpiar</button>
-                    </div>
-                </div>
-
                 <div class="cf-lista">
                     @foreach (var c in m.Compras) { Tarjeta(c); }
                 </div>
-                <p class="hp-vacio cf-vacio" hidden>Nada del crédito coincide con la búsqueda o los filtros.</p>
+            }
+            <p class="hp-vacio cf-vacio" hidden>Nada coincide con la búsqueda o los filtros.</p>
+            @if (m.DeOtrosQueCoinciden.Count > 0)
+            {
+                <h4 class="cf-otros-tit"><i class="fa fa-users" aria-hidden="true"></i> Créditos de otras personas del contrato que coinciden con el sobre</h4>
+                <div class="cf-lista cf-lista-otros">
+                    @foreach (var (oc, quien) in m.DeOtrosQueCoinciden)
+                    {
+                        <p class="cf-de-otro-cab"><span class="cf-de-otro">Crédito @quien</span></p>
+                        Tarjeta(oc);
+                    }
+                </div>
             }
             <p class="hp-nota cf-nota">
                 Cada tarjeta es una solicitud de la farmacia al crédito (Armonix, buscado por el número de persona del paciente): si terminó en

@@ -211,6 +211,9 @@ public sealed class CreditoFarmaciaCaso
     public int SinDespachar { get; init; }
     /// <summary>Ventas con crédito de OTRAS personas del contrato (titular, otros beneficiarios) revisadas contra el sobre.</summary>
     public int VentasDeOtros { get; init; }
+    /// <summary>Los créditos de OTRAS personas del contrato que coinciden con el sobre, con a nombre de quién: el cajón los lista
+    /// para que «Ver el crédito N°» lleve a ellos (no están en la lista del paciente).</summary>
+    public List<(CompraCredito Compra, string Quien)> DeOtrosQueCoinciden { get; init; } = new();
     /// <summary>Cuántas otras personas del contrato se revisaron (null: no se revisó el contrato).</summary>
     public int? PersonasDeOtros { get; set; }
     public List<DateTime> FechasSobre { get; init; } = new();
@@ -1585,6 +1588,7 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
         {
             Buscado = true, Compras = compras.ToList(), SinDespachar = sinDespachar, Coinciden = coinciden, FechasSobre = fechas, Leido = leido,
             VentasDeOtros = otros.Count,
+            DeOtrosQueCoinciden = otros.Where(o => coinciden.Contains(o.Compra.Clave)).GroupBy(o => o.Compra.Clave).Select(g => g.First()).ToList(),
             VentanaDesde = desde, VentanaHasta = hasta,
             Alertas = alertas.Select(a => aNombreDe.TryGetValue(a.CompraClave, out var q) ? a with { AQuien = q } : a)
                              .OrderBy(a => Array.IndexOf(orden, a.Manera)).ToList(),

@@ -122,13 +122,30 @@
                 tr.classList.toggle('is-hallado', palabras.length > 0 && palabras.every(function (w) { return t.indexOf(w) >= 0; }));
             });
         });
+        // Las alertas de arriba también se buscan (por texto o N° de crédito); los filtros rápidos son de la lista.
+        var senales = hp.querySelectorAll('.cf-senal[data-cf-texto]');
+        var senalesVisibles = 0;
+        senales.forEach(function (sx) {
+            var texto = ' ' + (sx.getAttribute('data-cf-texto') || '') + ' ';
+            sx.hidden = !palabras.every(function (w) { return texto.indexOf(w) >= 0; });
+            if (!sx.hidden) senalesVisibles++;
+        });
         var filtrado = !!(f || farmacia || palabras.length);
         var n = hp.querySelector('[data-cf-n]');
-        if (n) n.textContent = filtrado ? visibles + ' de ' + tarjetas.length : '';
+        if (n) n.textContent = filtrado ? (palabras.length && senales.length ? senalesVisibles + ' alerta' + (senalesVisibles === 1 ? '' : 's') + ' · ' : '')
+                                          + visibles + ' de ' + tarjetas.length + ' créditos' : '';
         var limpiar = hp.querySelector('[data-cf-limpiar]');
         if (limpiar) limpiar.hidden = !filtrado;
         var vacio = hp.querySelector('.cf-vacio');
-        if (vacio) vacio.hidden = visibles > 0;
+        if (vacio) vacio.hidden = !filtrado || visibles > 0 || senalesVisibles > 0;
+        // Los créditos de otras personas del contrato: su etiqueta y el título de la sección se esconden con sus tarjetas.
+        hp.querySelectorAll('.cf-de-otro-cab').forEach(function (p) { var c = p.nextElementSibling; p.hidden = !!(c && c.hidden); });
+        var otros = hp.querySelector('.cf-lista-otros');
+        if (otros) {
+            var alguno = Array.prototype.some.call(otros.querySelectorAll('.cf-cred'), function (c) { return !c.hidden; });
+            otros.hidden = !alguno;
+            var tit = otros.previousElementSibling; if (tit && tit.classList.contains('cf-otros-tit')) tit.hidden = !alguno;
+        }
     }
     function filtro(hp, nombre) {
         hp.querySelectorAll('[data-cf-filtro]').forEach(function (b) {
