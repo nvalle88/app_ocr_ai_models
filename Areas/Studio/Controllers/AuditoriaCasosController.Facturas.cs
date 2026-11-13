@@ -98,7 +98,7 @@ public sealed partial class AuditoriaCasosController
         if (_repositorio != null && facturas.Count > 0)
         {
             var claves = facturas.Where(f => f.PorClave).Select(f => f.Clave!).ToList();
-            await emitir("paso", new { paso = Paso, fija = true, texto = "¿Existen? Las facturas en el repositorio de comprobantes del SRI", t = t(),
+            await emitir("paso", new { paso = Paso, fija = true, texto = "¿Existen? Las facturas en el SRI y en el repositorio de comprobantes", t = t(),
                                        datos = new[] { new { e = "con clave de acceso", v = $"{claves.Count} de {facturas.Count}", c = (string?)null } } });
             var inicio = t();
             var enRepo = await ConsultarRepositorioAsync(caso, claves, cts.Token);

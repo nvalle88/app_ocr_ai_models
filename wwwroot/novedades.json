@@ -228,8 +228,8 @@
     {
       "id": "caso-facturas-existen-repositorio-2026-11-12",
       "fecha": "2026-11-12",
-      "titulo": "Caso: cada factura dice si existe en el repositorio del SRI",
-      "resumen": "Además de si ya se pagó en otro reclamo de Armonix, cada factura con clave de acceso se busca en el repositorio de comprobantes electrónicos: si existe, con su emisor, fecha, total y a nombre de quién está (paciente, titular u otra persona); si no existe, queda como alerta para verificarla. Se ve en «Validar facturas» y, al generar el dictamen, en «Verificando facturas y medicinas». El dictamen también lo recibe.",
+      "titulo": "Caso: cada factura dice si existe en el SRI y si está en el repositorio",
+      "resumen": "Además de si ya se pagó en otro reclamo de Armonix, cada factura con clave de acceso se consulta en el SRI (¿está autorizada?) y en el repositorio de comprobantes de Saludsa (¿está cargada?, con su emisor, fecha, total y a nombre de quién está). Si existe en el SRI y solo falta cargarla, no es alerta; si no existe en el SRI, sí. Se ve en «Validar facturas» y, al generar el dictamen, en «Verificando facturas y medicinas». El dictamen también lo recibe.",
       "pantalla": "/Studio/AuditoriaCasos/Caso",
       "ir": null,
       "irTexto": "Se muestra en el próximo caso que abras.",
@@ -239,7 +239,7 @@
         {
           "el": "[data-fact-slot] .aud-visa-chip",
           "titulo": "¿Existe? ¿Ya se pagó?",
-          "texto": "Abre «Validar facturas»: cada factura dice si existe en el repositorio del SRI y si ya se pagó en otro reclamo.",
+          "texto": "Abre «Validar facturas»: cada factura dice si existe en el SRI, si está en el repositorio y si ya se pagó en otro reclamo.",
           "practica": {
             "tipo": "click",
             "pide": "Pulsa el chip para abrirlo."
@@ -247,8 +247,8 @@
         },
         {
           "el": "#audFacturas .vf-repo",
-          "titulo": "En el repositorio del SRI",
-          "texto": "Si existe: emisor, fecha, total y a nombre de quién está. Si no existe o está a nombre de otra persona, la factura se marca para revisarla."
+          "titulo": "SRI y repositorio",
+          "texto": "SRI: si la factura está autorizada. Repositorio de Saludsa: si está cargada, con emisor, fecha, total y a nombre de quién está. Si no existe en el SRI o está a nombre de otra persona, se marca para revisarla."
         }
       ]
     },

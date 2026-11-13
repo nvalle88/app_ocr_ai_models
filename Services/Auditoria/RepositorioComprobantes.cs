@@ -1,33 +1,61 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using app_tramites.Services.Ai.Tools;
 
 namespace app_ocr_ai_models.Services.Auditoria;
 
 // =============================================================================
 // ¿EXISTE la factura? (12-nov-2026). «Validar facturas» y el dictamen ya decían si una factura del sobre se PAGÓ en otro
-// reclamo de Armonix; esto dice si EXISTE: si está en el repositorio de comprobantes electrónicos de Saludsa (las facturas
-// autorizadas por el SRI) y qué dice ahí — emisor, fecha, total y a nombre de quién —, para compararlo con el documento.
+// reclamo de Armonix; esto dice si EXISTE, preguntando a DOS fuentes por separado, porque dicen cosas distintas:
 //
-// SOLO LEE: GET /api/Documento/ObtenerFactura. Nunca el POST /api/Sri, que pide la factura al SRI y la GUARDA en el
-// repositorio (VerificadorSri lo hace; aquí no).
+//   · El SRI (servicio web oficial de autorización, público): ¿la factura está AUTORIZADA? Es lo que dice si existe de verdad.
+//   · El repositorio de comprobantes de Saludsa: ¿la tenemos cargada? Si está, trae emisor, fecha, total y comprador.
 //
-// Medido el 12-nov-2026 con 12 claves de sobres recientes contra el repositorio de producción: 12 de 12 estaban, 0,75 s cada
-// una. La que no existe contesta 200 con Estado «Error» y «No existen datos de: documento electrónico»: eso es «no está», no
-// una falla. Solo se pueden consultar las facturas con clave de acceso (las que solo traen número y RUC, no).
+//   SRI autorizada + repositorio sí  → existe.
+//   SRI autorizada + repositorio no  → existe; solo falta cargarla en el repositorio.
+//   SRI no existe  + repositorio no  → NO EXISTE: alerta seria.
+//
+// SOLO LEE. Al repositorio: GET /api/Documento/ObtenerFactura, nunca el POST /api/Sri, que pide la factura al SRI y la GUARDA
+// (VerificadorSri lo hace; aquí no). Al SRI: la consulta de autorización por clave, que no escribe nada.
+//
+// Medido el 12-nov-2026: 12 de 12 claves de sobres recientes estaban en el repositorio (0,75 s cada una). La factura de
+// NA-3006431 (clave bien formada, dígito verificador correcto) no estaba en el repositorio y el SRI devolvió 0 comprobantes:
+// no existe. Una consulta al SRI se quedó colgada (el SRI redirige a veces a un servidor que no contesta): eso es «el SRI no
+// respondió», NUNCA «no existe».
 // =============================================================================
 
-/// <summary>Lo que dice el repositorio de una clave. Existe null = no se pudo preguntar.</summary>
+/// <summary>Lo que dicen el SRI y el repositorio de una clave. null = no se pudo preguntar.</summary>
 public sealed record FacturaEnRepositorio(string Clave, bool? Existe, string? Ruc = null, string? Emisor = null, string? Numero = null,
                                           DateTime? Fecha = null, decimal? Total = null, string? Comprador = null, string? CompradorNombre = null)
 {
     /// <summary>A nombre de quién está, frente al caso: «titular», «paciente», «otra persona» o null si no se sabe.</summary>
     public string? ANombreDe { get; init; }
+    /// <summary>¿Autorizada en el SRI? null = el SRI no respondió.</summary>
+    public bool? EnSri { get; init; }
+    /// <summary>El estado que devolvió el SRI («AUTORIZADO», «NO AUTORIZADO»…) y cuándo se autorizó.</summary>
+    public string? EstadoSri { get; init; }
+    public DateTime? FechaAutorizacion { get; init; }
+
+    /// <summary>En una frase, lo que dicen las dos fuentes juntas.</summary>
+    public string Veredicto => (EnSri, Existe) switch
+    {
+        (true, true)   => "existe",
+        (true, false)  => "existe en el SRI; falta cargarla en el repositorio",
+        (true, null)   => "existe en el SRI",
+        (false, true)  => "está en el repositorio pero el SRI no la tiene autorizada",
+        (false, _)     => "no existe en el SRI",
+        (null, true)   => "está en el repositorio (el SRI no respondió)",
+        (null, false)  => "no está en el repositorio (el SRI no respondió)",
+        (null, null)   => "no se pudo consultar",
+    };
 }
 
 public sealed class RepositorioComprobantes
 {
+    public const string UrlSri = "https://cel.sri.gob.ec/comprobantes-electronicos-ws/AutorizacionComprobantesOffline";
+
     private readonly IHttpClientFactory _http;
     private readonly ISaludsaTokenProvider _token;
     private readonly IConfiguration _config;
@@ -36,27 +64,32 @@ public sealed class RepositorioComprobantes
     public RepositorioComprobantes(IHttpClientFactory http, ISaludsaTokenProvider token, IConfiguration config, ILogger<RepositorioComprobantes> log)
     { _http = http; _token = token; _config = config; _log = log; }
 
-    /// <summary>Cada clave en el repositorio (de a 4). Null si no hay dirección del repositorio o no se pudo obtener el token.</summary>
-    public async Task<List<FacturaEnRepositorio>?> ConsultarAsync(IEnumerable<string> claves, CancellationToken ct)
+    /// <summary>Cada clave en el SRI y en el repositorio (de a 4). Nunca null: lo que no se pudo preguntar queda en null.</summary>
+    public async Task<List<FacturaEnRepositorio>> ConsultarAsync(IEnumerable<string> claves, CancellationToken ct)
     {
         var lista = claves.Where(c => !string.IsNullOrWhiteSpace(c)).Distinct().Take(20).ToList();
         if (lista.Count == 0) return new();
         var baseUrl = (_config["Saludsa:BaseUrls:ApiRepositorio"] ?? "").TrimEnd('/');
-        if (baseUrl.Length == 0) return null;
-        IReadOnlyDictionary<string, string> cab;
-        try { cab = await _token.GetAuthHeadersAsync(ct); }
-        catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogWarning(ex, "[Repositorio] Sin token."); return null; }
+        IReadOnlyDictionary<string, string>? cab = null;
+        if (baseUrl.Length > 0)
+            try { cab = await _token.GetAuthHeadersAsync(ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogWarning(ex, "[Repositorio] Sin token."); }
         using var sem = new SemaphoreSlim(4);
         var tareas = lista.Select(async c =>
         {
             await sem.WaitAsync(ct);
-            try { return await UnaAsync(baseUrl, cab, c, ct); }
+            try
+            {
+                var repo = cab == null ? new FacturaEnRepositorio(c, null) : await RepositorioAsync(baseUrl, cab, c, ct);
+                var (enSri, estado, fecha) = await SriAsync(c, ct);
+                return repo with { EnSri = enSri, EstadoSri = estado, FechaAutorizacion = fecha };
+            }
             finally { sem.Release(); }
         });
         return (await Task.WhenAll(tareas)).ToList();
     }
 
-    private async Task<FacturaEnRepositorio> UnaAsync(string baseUrl, IReadOnlyDictionary<string, string> cab, string clave, CancellationToken ct)
+    private async Task<FacturaEnRepositorio> RepositorioAsync(string baseUrl, IReadOnlyDictionary<string, string> cab, string clave, CancellationToken ct)
     {
         try
         {
@@ -75,7 +108,41 @@ public sealed class RepositorioComprobantes
         }
     }
 
-    /// <summary>La respuesta del repositorio: «OK» con Datos = existe; «Error» con «No existen datos» = no existe; otra cosa = no se sabe.</summary>
+    /// <summary>La consulta de autorización del SRI, con un reintento (a veces no contesta). (null, …) si no respondió.</summary>
+    private async Task<(bool? EnSri, string? Estado, DateTime? Fecha)> SriAsync(string clave, CancellationToken ct)
+    {
+        var sobre = "<soapenv:Envelope xmlns:soapenv=\"http://schemas.xmlsoap.org/soap/envelope/\" xmlns:ec=\"http://ec.gob.sri.ws.autorizacion\">"
+                  + $"<soapenv:Header/><soapenv:Body><ec:autorizacionComprobante><claveAccesoComprobante>{clave}</claveAccesoComprobante>"
+                  + "</ec:autorizacionComprobante></soapenv:Body></soapenv:Envelope>";
+        for (var intento = 0; intento < 2; intento++)
+        {
+            try
+            {
+                var cli = _http.CreateClient();
+                cli.Timeout = TimeSpan.FromSeconds(12);
+                using var cont = new StringContent(sobre, Encoding.UTF8, "text/xml");
+                using var resp = await cli.PostAsync(_config["Saludsa:Sri:UrlAutorizacion"] is { Length: > 0 } u ? u : UrlSri, cont, ct);
+                if (resp.IsSuccessStatusCode) return LeerSri(await resp.Content.ReadAsStringAsync(ct));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            { _log.LogInformation("[SRI] Sin respuesta ({Intento}): {Tipo}", intento + 1, ex.GetType().Name); }
+        }
+        return (null, null, null);
+    }
+
+    /// <summary>La respuesta del SRI: «numeroComprobantes» 0 = no existe; si hay, su «estado» (AUTORIZADO = existe) y la fecha.</summary>
+    public static (bool? EnSri, string? Estado, DateTime? Fecha) LeerSri(string xml)
+    {
+        string? Tag(string n) { var m = Regex.Match(xml, $"<{n}>(.*?)</{n}>", RegexOptions.Singleline); return m.Success ? m.Groups[1].Value.Trim() : null; }
+        var n = Tag("numeroComprobantes");
+        if (n == null) return (null, null, null);
+        if (n == "0") return (false, null, null);
+        var estado = Tag("estado");
+        DateTime? fecha = DateTimeOffset.TryParse(Tag("fechaAutorizacion"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var f) ? f.Date : null;
+        return (string.Equals(estado, "AUTORIZADO", StringComparison.OrdinalIgnoreCase), estado, fecha);
+    }
+
+    /// <summary>La respuesta del repositorio: «OK» con Datos = está; «Error» con «No existen datos» = no está; otra cosa = no se sabe.</summary>
     public static FacturaEnRepositorio Leer(string clave, string json)
     {
         try
@@ -117,44 +184,57 @@ public sealed class RepositorioComprobantes
         return Ced(cedulaPaciente) == null && Ced(cedulaTitular) == null ? null : "otra persona";
     }
 
-    public sealed record Resumen(int Consultadas, int Existen, int NoExisten, int SinComprobar, int AOtraPersona)
+    public sealed record Resumen(int Consultadas, int EnSri, int NoEnSri, int SriSinRespuesta, int EnRepositorio, int NoEnRepositorio, int AOtraPersona)
     {
         public string Nota => Consultadas == 0 ? "ninguna factura con clave de acceso"
-            : NoExisten > 0 ? $"{NoExisten} no existe{(NoExisten == 1 ? "" : "n")} en el repositorio"
-            : SinComprobar == Consultadas ? "no se pudo consultar"
-            : $"{Existen} de {Consultadas} existe{(Existen == 1 ? "" : "n")}" + (AOtraPersona > 0 ? $" · {AOtraPersona} a nombre de otra persona" : "");
-        public bool Alerta => NoExisten > 0 || AOtraPersona > 0;
+            : NoEnSri > 0 ? $"{NoEnSri} no existe{(NoEnSri == 1 ? "" : "n")} en el SRI"
+            : SriSinRespuesta == Consultadas && EnRepositorio == 0 ? "el SRI y el repositorio no respondieron"
+            : $"{EnSri} de {Consultadas} autorizada{(EnSri == 1 ? "" : "s")} en el SRI"
+              + (SriSinRespuesta > 0 ? $" ({SriSinRespuesta} sin respuesta del SRI)" : "")
+              + (NoEnRepositorio > 0 ? $" · {NoEnRepositorio} sin cargar en el repositorio" : "")
+              + (AOtraPersona > 0 ? $" · {AOtraPersona} a nombre de otra persona" : "");
+        public bool Alerta => NoEnSri > 0 || AOtraPersona > 0;
     }
 
     public static Resumen Resumir(IReadOnlyCollection<FacturaEnRepositorio> r) =>
-        new(r.Count, r.Count(x => x.Existe == true), r.Count(x => x.Existe == false), r.Count(x => x.Existe == null), r.Count(x => x.ANombreDe == "otra persona"));
+        new(r.Count, r.Count(x => x.EnSri == true), r.Count(x => x.EnSri == false), r.Count(x => x.EnSri == null),
+            r.Count(x => x.Existe == true), r.Count(x => x.Existe == false), r.Count(x => x.ANombreDe == "otra persona"));
 
     /// <summary>El bloque del dictamen. Null si no hay nada que decir.</summary>
     public static string? TextoParaModelo(IReadOnlyList<FacturaEnRepositorio> facturas, int sinClave)
     {
         if (facturas.Count == 0 && sinClave == 0) return null;
-        var sb = new StringBuilder("## ¿Existe la factura? Repositorio de comprobantes electrónicos (facturas autorizadas por el SRI)\n");
+        var sb = new StringBuilder("## ¿Existe la factura? En el SRI (autorización oficial) y en el repositorio de comprobantes de Saludsa\n");
         string F(DateTime d) => d.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
         foreach (var f in facturas)
         {
             var num = f.Numero ?? FacturasEnOtrosReclamos.NumeroDeLaClave(f.Clave);
-            if (f.Existe == true)
-                sb.Append($"- Factura {num}: EXISTE en el repositorio. Emisor {f.Emisor} (RUC {f.Ruc})")
-                  .Append(f.Fecha is DateTime d ? $", emitida el {F(d)}" : "")
-                  .Append(f.Total is decimal t ? $", total USD {t.ToString("0.00", CultureInfo.InvariantCulture)}" : "")
-                  .Append(f.ANombreDe switch { "paciente" => ", a nombre del paciente", "titular" => ", a nombre del titular", "otra persona" => ", a nombre de OTRA PERSONA (ni el titular ni el paciente)", _ => "" })
-                  .AppendLine(".");
-            else if (f.Existe == false)
-                sb.AppendLine($"- Factura {num}: NO EXISTE en el repositorio de comprobantes (clave {f.Clave}).");
-            else
-                sb.AppendLine($"- Factura {num}: no se pudo consultar el repositorio.");
+            sb.Append($"- Factura {num}: ");
+            sb.Append(f.EnSri switch
+            {
+                true  => $"AUTORIZADA en el SRI{(f.FechaAutorizacion is DateTime fa ? $" el {F(fa)}" : "")}",
+                false => f.EstadoSri != null ? $"NO AUTORIZADA en el SRI (estado «{f.EstadoSri}»)" : "NO EXISTE en el SRI (la consulta de autorización no devolvió ningún comprobante con su clave)",
+                null  => "el SRI no respondió",
+            });
+            sb.Append(f.Existe switch
+            {
+                true  => $"; en el repositorio de Saludsa: emisor {f.Emisor} (RUC {f.Ruc})"
+                         + (f.Fecha is DateTime d ? $", emitida el {F(d)}" : "")
+                         + (f.Total is decimal t ? $", total USD {t.ToString("0.00", CultureInfo.InvariantCulture)}" : "")
+                         + (f.ANombreDe switch { "paciente" => ", a nombre del paciente", "titular" => ", a nombre del titular", "otra persona" => ", a nombre de OTRA PERSONA (ni el titular ni el paciente)", _ => "" }),
+                false => "; NO está cargada en el repositorio de Saludsa",
+                null  => "; el repositorio de Saludsa no respondió",
+            });
+            sb.AppendLine(".");
         }
         if (sinClave > 0)
-            sb.AppendLine($"- {sinClave} factura{(sinClave == 1 ? "" : "s")} sin clave de acceso legible: no se pudo{(sinClave == 1 ? "" : "ieron")} consultar en el repositorio.");
-        sb.AppendLine("REGLA: compara la fecha, el total y el emisor del repositorio con lo que dice el documento del sobre: si no coinciden, el documento "
-                    + "pudo ser alterado y se reporta como alerta. Una factura que NO EXISTE en el repositorio no es por eso falsa (puede no haberse "
-                    + "cargado todavía): se reporta como alerta y se pide verificarla, sin negarla solo por eso. Una factura a nombre de otra persona "
-                    + "se menciona como hallazgo.");
+            sb.AppendLine($"- {sinClave} factura{(sinClave == 1 ? "" : "s")} sin clave de acceso legible: no se pudo{(sinClave == 1 ? "" : "ieron")} consultar.");
+        sb.AppendLine("REGLA: lo que dice si una factura existe es el SRI. AUTORIZADA en el SRI y no cargada en el repositorio = existe (solo falta "
+                    + "cargarla): no es alerta. NO EXISTE en el SRI = alerta seria: el documento no es una factura autorizada (puede ser una "
+                    + "proforma, un documento sin valor tributario o un documento alterado); repórtalo y pide la factura autorizada, sin pagarla "
+                    + "por ese documento. Si el SRI no respondió, no afirmes nada sobre su existencia. Si el repositorio trae emisor, fecha y "
+                    + "total, compáralos con el documento del sobre: si no coinciden, el documento pudo ser alterado. Una factura a nombre de "
+                    + "otra persona se menciona como hallazgo.");
         return sb.ToString().TrimEnd();
     }
 }
