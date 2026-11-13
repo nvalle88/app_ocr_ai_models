@@ -14,7 +14,7 @@ public class PasosDelDictamenTests
     [InlineData("verificar_titulos_acess", PasosDelDictamen.Prestador)]
     [InlineData("resolver_convenio_por_ruc", PasosDelDictamen.Prestador)]
     [InlineData("factura_ya_pagada_bd", PasosDelDictamen.Facturas)]
-    [InlineData("buscar_medicina_catalogo_cf", PasosDelDictamen.Facturas)]
+    [InlineData("buscar_medicina_catalogo_cf", PasosDelDictamen.Medicinas)]
     [InlineData("anexo_por_plan", PasosDelDictamen.Cobertura)]
     [InlineData("anexo_carencias", PasosDelDictamen.Condiciones)]
     [InlineData("consultar_preexistencias_por_cedula", PasosDelDictamen.Condiciones)]

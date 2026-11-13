@@ -2046,7 +2046,7 @@ public sealed partial class AuditoriaCasosController : Controller
         // ¿Alguna factura de este sobre ya se pagó en OTRO reclamo? Por su clave, en toda la base: el dictamen afirmaba pagos
         // solo porque el documento estaba en un sobre anterior (reingresos de devoluciones, misma factura en dos sobres sin pago).
         // Y si EXISTE: cada factura con clave en el repositorio de comprobantes. Las dos se ven en la pantalla de avance,
-        // dentro de «Verificando facturas y medicinas», con lo que salió.
+        // dentro de «Verificando las facturas», con lo que salió.
         var (ctxRepetidas, ctxRepositorio) = await VerificarFacturasParaDictamenAsync(caso, Emitir, T, ct);
         if (ctxRepetidas != null) sb.AppendLine(ctxRepetidas).AppendLine();
         if (ctxRepositorio != null) sb.AppendLine(ctxRepositorio).AppendLine();
@@ -2065,8 +2065,18 @@ public sealed partial class AuditoriaCasosController : Controller
         if (ctxHistorial != null) sb.AppendLine(ctxHistorial).AppendLine();
 
         // El crédito de farmacia: lo que ya pagó o negó la farmacia por crédito, y lo que coincide con las facturas de este sobre.
-        await Paso(0, "Revisando el crédito de farmacia del paciente");
-        var ctxCredito = await TextoCreditoFarmaciaAsync(caso, ct);
+        // Se ve fija en «Verificando si las medicinas entraron por Milena (crédito de farmacia)», con lo que salió.
+        CreditoFarmaciaCaso? credito = null;
+        if (_creditoFarmacia != null)
+        {
+            await Emitir("paso", new { paso = app_ocr_ai_models.Areas.Studio.Models.PasosDelDictamen.Medicinas, fija = true, t = T(),
+                                       texto = "¿Entraron por Milena? Cada medicina despachada o negada por el crédito de farmacia, buscada en las facturas del sobre" });
+            var inicioCf = T();
+            credito = await CreditoFarmaciaDelCasoAsync(caso, ct);
+            await Emitir("respuesta", new { ok = credito != null, seg = Math.Round(T() - inicioCf, 1), t = T(),
+                                            nota = credito == null ? (LeerFicha(caso)?.PacienteNumero is int ? null : "sin paciente identificado") : CreditoFarmaciaService.Nota(credito) });
+        }
+        var ctxCredito = CreditoFarmaciaService.TextoParaModelo(credito);
         if (ctxCredito != null) sb.AppendLine(ctxCredito).AppendLine();
 
         sb.AppendLine("## Documentos del caso (OCR)");

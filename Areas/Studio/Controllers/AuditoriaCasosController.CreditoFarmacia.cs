@@ -46,7 +46,11 @@ public sealed partial class AuditoriaCasosController
     /// guardada 30 min porque el cajón la pidió al abrir el caso. Null si está apagado, si el paciente no está identificado o si la
     /// base no responde: el dictamen sigue sin este bloque.
     /// </summary>
-    private async Task<string?> TextoCreditoFarmaciaAsync(ProcessCase caso, CancellationToken ct)
+    private async Task<string?> TextoCreditoFarmaciaAsync(ProcessCase caso, CancellationToken ct) =>
+        CreditoFarmaciaService.TextoParaModelo(await CreditoFarmaciaDelCasoAsync(caso, ct));
+
+    /// <summary>El crédito de farmacia del paciente cruzado con las facturas del sobre. Null si no hay paciente, está apagado o no respondió.</summary>
+    private async Task<CreditoFarmaciaCaso?> CreditoFarmaciaDelCasoAsync(ProcessCase caso, CancellationToken ct)
     {
         if (_creditoFarmacia == null || LeerFicha(caso) is not { PacienteNumero: int persona, PacientePorIdentificar: not true } ficha) return null;
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -56,8 +60,7 @@ public sealed partial class AuditoriaCasosController
             var compras = await _creditoFarmacia.DelPacienteAsync(persona, ficha.PacienteCedula, cts.Token);
             if (compras == null) return null;
             var docs = await DocumentosDelSobreAsync(caso.CaseCode, cts.Token);
-            return CreditoFarmaciaService.TextoParaModelo(
-                CreditoFarmaciaService.Cruzar(compras.Value.Compras, compras.Value.SinDespachar, docs, caso.StartDate, compras.Value.Leido));
+            return CreditoFarmaciaService.Cruzar(compras.Value.Compras, compras.Value.SinDespachar, docs, caso.StartDate, compras.Value.Leido);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

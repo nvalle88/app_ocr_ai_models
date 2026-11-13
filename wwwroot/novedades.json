@@ -229,7 +229,7 @@
       "id": "caso-facturas-existen-repositorio-2026-11-12",
       "fecha": "2026-11-12",
       "titulo": "Caso: cada factura dice si existe en el SRI y si está en el repositorio",
-      "resumen": "Además de si ya se pagó en otro reclamo de Armonix, cada factura con clave de acceso se consulta en el SRI (¿está autorizada?) y en el repositorio de comprobantes de Saludsa (¿está cargada?, con su emisor, fecha, total y a nombre de quién está). Si existe en el SRI y solo falta cargarla, no es alerta; si no existe en el SRI, sí. Se ve en «Validar facturas» y, al generar el dictamen, en «Verificando facturas y medicinas». El dictamen también lo recibe.",
+      "resumen": "Además de si ya se pagó en otro reclamo de Armonix, cada factura con clave de acceso se consulta en el SRI (¿está autorizada?) y en el repositorio de comprobantes de Saludsa (¿está cargada?, con su emisor, fecha, total y a nombre de quién está). Si existe en el SRI y solo falta cargarla, no es alerta; si no existe en el SRI, sí. Se ve en «Validar facturas» y, al generar el dictamen, en «Verificando las facturas». Las medicinas tienen su propio paso, «Verificando si las medicinas entraron por Milena (crédito de farmacia)», con lo que coincide con el crédito del paciente: la misma factura ya pagada por crédito, la misma farmacia a ±3 días o el mismo medicamento despachado o negado. El dictamen también lo recibe.",
       "pantalla": "/Studio/AuditoriaCasos/Caso",
       "ir": null,
       "irTexto": "Se muestra en el próximo caso que abras.",

@@ -9,7 +9,7 @@ namespace app_ocr_ai_models.Areas.Studio.Models;
 /// </summary>
 public static class PasosDelDictamen
 {
-    public const int Documentos = 0, Cobertura = 1, Condiciones = 2, Facturas = 3, Prestador = 4, Historial = 5, Redactando = 6;
+    public const int Documentos = 0, Cobertura = 1, Condiciones = 2, Facturas = 3, Medicinas = 4, Prestador = 5, Historial = 6, Redactando = 7;
 
     private static readonly Dictionary<string, (int Paso, string Frase)> Tools = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -29,10 +29,10 @@ public static class PasosDelDictamen
         ["buscar_factura_repetida_bd"]           = (Facturas, "Buscando facturas repetidas"),
         ["obtener_factura_repositorio"]          = (Facturas, "Trayendo la factura electrónica del repositorio"),
         ["cargar_factura_desde_sri"]             = (Facturas, "Validando la factura en el SRI"),
-        ["buscar_medicina"]                      = (Facturas, "Buscando la medicina en el catálogo"),
-        ["buscar_medicina_catalogo_cf"]          = (Facturas, "Buscando la medicina en el catálogo de crédito farmacia"),
-        ["buscar_medicina_prestador_vademecum"]  = (Facturas, "Buscando la medicina en el vademécum del prestador"),
-        ["validar_medicina_vademecum"]           = (Facturas, "Validando medicinas contra el vademécum"),
+        ["buscar_medicina"]                      = (Medicinas, "Buscando la medicina en el catálogo"),
+        ["buscar_medicina_catalogo_cf"]          = (Medicinas, "Buscando la medicina en el catálogo de crédito farmacia"),
+        ["buscar_medicina_prestador_vademecum"]  = (Medicinas, "Buscando la medicina en el vademécum del prestador"),
+        ["validar_medicina_vademecum"]           = (Medicinas, "Validando medicinas contra el vademécum"),
         ["resolver_convenio_por_ruc"]            = (Prestador, "Buscando el convenio del prestador en nuestra base"),
         ["buscar_prestador_convenio"]            = (Prestador, "Verificando el prestador y su convenio"),
         ["verificar_ruc_sri"]                    = (Prestador, "Verificando el RUC del prestador en el SRI"),
@@ -56,7 +56,8 @@ public static class PasosDelDictamen
         var m = n.ToLowerInvariant();
         var paso = m.Contains("carencia") || m.Contains("preexist") || m.Contains("exclus") || m.Contains("clausula") ? Condiciones
                  : m.Contains("cobertura") || m.Contains("anexo") || m.Contains("tarifa") || m.Contains("copago") ? Cobertura
-                 : m.Contains("factura") || m.Contains("medicina") || m.Contains("vademecum") ? Facturas
+                 : m.Contains("medicina") || m.Contains("vademecum") || m.Contains("farmacia") ? Medicinas
+                 : m.Contains("factura") ? Facturas
                  : m.Contains("ruc") || m.Contains("sri") || m.Contains("arcsa") || m.Contains("acess") || m.Contains("prestador") || m.Contains("convenio") ? Prestador
                  : m.Contains("historial") || m.Contains("sobre") || m.Contains("reclamo") || m.Contains("autoriz") ? Historial
                  : -1;

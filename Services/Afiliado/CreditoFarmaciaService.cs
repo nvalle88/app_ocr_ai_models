@@ -1262,6 +1262,20 @@ WHERE p.Descripcion IS NOT NULL AND p.Descripcion <> ''";
     /// coincidencia con las facturas del sobre, un resumen de 12 meses y el detalle solo de la ventana del sobre (90 días antes, 15
     /// después). Sin IA para armarlo. Null si no se buscó.
     /// </summary>
+    /// <summary>
+    /// En pocas palabras, para la pantalla de avance del dictamen: lo que coincide con el sobre, de lo más grave a lo más débil
+    /// («1 misma factura ya pagada por crédito · 2 mismo medicamento despachado»), o que nada coincide.
+    /// </summary>
+    public static string Nota(CreditoFarmaciaCaso m)
+    {
+        if (m.Compras.Count == 0) return $"no usó el crédito en {m.Meses} meses";
+        var orden = new[] { ("Misma factura", "misma factura ya pagada por crédito"), ("Misma farmacia", "misma farmacia a ±3 días"),
+                            ("Mismo medicamento despachado", "mismo medicamento despachado"), ("Mismo medicamento negado", "mismo medicamento negado") };
+        var partes = orden.Select(o => (n: m.Alertas.Count(a => a.Manera == o.Item1), o.Item2)).Where(x => x.n > 0).Select(x => $"{x.n} {x.Item2}").ToList();
+        return partes.Count > 0 ? string.Join(" · ", partes)
+             : $"nada coincide · {m.Compras.Count(c => c.Despachada)} venta{(m.Compras.Count(c => c.Despachada) == 1 ? "" : "s")} en {m.Meses} meses";
+    }
+
     public static string? TextoParaModelo(CreditoFarmaciaCaso? m)
     {
         if (m == null || !m.Buscado) return null;

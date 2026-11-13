@@ -59,7 +59,7 @@ public sealed partial class AuditoriaCasosController
 
     /// <summary>
     /// Para el dictamen, las dos preguntas de cada factura del sobre, con su línea en la pantalla de avance (dentro de
-    /// «Verificando facturas y medicinas») y lo que salió: ¿ya se pagó? (en los demás reclamos de Armonix) y ¿existe? (en el
+    /// «Verificando las facturas») y lo que salió: ¿ya se pagó? (en los demás reclamos de Armonix) y ¿existe? (en el
     /// repositorio de comprobantes, solo las que tienen clave). Devuelve los dos bloques del modelo (null el que no se pudo).
     /// </summary>
     private async Task<(string? Pagos, string? Existencia)> VerificarFacturasParaDictamenAsync(ProcessCase caso,
