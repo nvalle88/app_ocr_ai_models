@@ -19,7 +19,7 @@
     var quien = (User.Identity?.Name ?? "").Split('\\').Last().Split('@')[0];
     var buscados = string.Join(" · ", b.Pedidos.Select(x => x.Texto));
     if (buscados.Length > 90) buscados = buscados[..90].TrimEnd() + "…";
-    var resumen = $"{(quien.Length > 0 ? quien + " · " : "")}{(b.ConIa ? "con IA" : "por palabras")} · «{buscados}» · {b.Pedidos.Count(x => x.Hallazgos.Count > 0)} de {b.Pedidos.Count} con algo";
+    var resumen = $"{(quien.Length > 0 ? quien + " · " : "")}{(b.ConIa ? "con IA" : "por palabras")} · «{buscados}» · {b.Pedidos.Count(x => x.ConAlgo)} de {b.Pedidos.Count} con algo";
     var caseCode = ViewData["caseCode"];
     var yaEnElCaso = ViewData["yaEnElCaso"] as HashSet<string> ?? new HashSet<string>();
     var tickets = ViewData["tickets"] as Dictionary<string, (long Ticket, string Url)> ?? new();
@@ -29,7 +29,7 @@
     // Un sobre que llegó DESPUÉS del caso no es «vigente» ni «de hace N días»: se dice cuánto después llegó.
     string Cuando(SobrePrevio s) => s.Posterior ? (s.Dias < 45 ? $"llegó {s.Dias} días después de este sobre" : $"llegó {Math.Round(s.Dias / 30.4)} meses después de este sobre")
                                   : s.Vigente ? "vigente" : Hace(s.Dias);
-    var conAlgo = b.Pedidos.Count(p => p.Hallazgos.Count > 0);
+    var conAlgo = b.Pedidos.Count(p => p.ConAlgo);
 }
 @* Recién hecha: lo que aud-docprevios.js necesita para pasarla a «Búsquedas guardadas» al limpiar (Razor omite los null). *@
 <div class="dp-res" data-dp-res="@(soloVer ? null : "1")" data-dp-guardada="@(soloVer ? null : guardada == true ? "1" : "0")"
@@ -46,7 +46,9 @@
     {
         var p = b.Pedidos[i];
         var hay = p.Hallazgos.Any(h => h.Coincide);
-        <section class="dp-pedido@(hay ? " is-hay" : p.Hallazgos.Count > 0 ? " is-parcial" : " is-nada")">
+        var soloZendesk = p.Hallazgos.Count > 0 && p.Hallazgos.All(h => h.PorZendesk);
+        var sobresNotas = p.Notas.Select(n => n.Sobre).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        <section class="dp-pedido@(hay ? " is-hay" : p.ConAlgo ? " is-parcial" : " is-nada")">
             <h5><span class="dp-pedido-n">@(i + 1)</span> @p.Texto</h5>
             @if (p.Hallazgos.Count == 0 && p.Sobre is { } sn)
             {
@@ -57,6 +59,14 @@
             else if (p.Hallazgos.Count == 0 && p.SobreAjeno)
             {
                 <p class="dp-res-nada"><i class="fa fa-times-circle" aria-hidden="true"></i> @p.Texto no es un sobre de este paciente.</p>
+            }
+            else if (p.Hallazgos.Count == 0 && p.Notas.Count > 0)
+            {
+                <p class="dp-res-zd"><i class="fa fa-ticket" aria-hidden="true"></i> Ningún documento lo dice, pero Zendesk lo menciona en @sobresNotas sobre@(sobresNotas == 1 ? "" : "s") (abajo). Sus documentos no se pudieron leer.</p>
+            }
+            else if (soloZendesk)
+            {
+                <p class="dp-res-zd"><i class="fa fa-ticket" aria-hidden="true"></i> Ningún documento lo dice, pero Zendesk lo menciona en @sobresNotas sobre@(sobresNotas == 1 ? "" : "s"). Estos son sus documentos: pueden servir.</p>
             }
             else if (p.Hallazgos.Count == 0)
             {

@@ -155,7 +155,7 @@
             <div class="dp-guardadas-lista" data-dp-guardadas-lista>
                 @foreach (var g in busquedas)
                 {
-                    var con = g.Pedidos.Count(p => p.Hallazgos.Count > 0);
+                    var con = g.Pedidos.Count(p => p.Hallazgos.Count > 0 || p.Notas?.Count > 0);
                     <details class="dp-guardada">
                         <summary>
                             <b>@g.FechaUtc.AddHours(-5).ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture)</b>

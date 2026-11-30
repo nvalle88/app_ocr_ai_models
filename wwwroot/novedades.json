@@ -226,6 +226,24 @@
   },
   "novedades": [
     {
+      "id": "caso-previos-lo-que-dice-zendesk-2026-11-30",
+      "fecha": "2026-11-30",
+      "titulo": "Previos: lo que solo dice Zendesk también cuenta",
+      "resumen": "Si buscas algo que no escribe ningún documento pero sí una nota de Zendesk (por ejemplo «alto costo»), ya no sale «No está en sus reembolsos». Dice en cuántos sobres lo menciona Zendesk, trae los documentos de esos sobres como «pueden servir» para agregarlos al caso, y la búsqueda cuenta como «con algo».",
+      "pantalla": "/Studio/AuditoriaCasos/Caso",
+      "ir": null,
+      "irTexto": "Se muestra en el próximo caso que abras.",
+      "requiere": "[data-docprev-slot] .aud-visa-chip",
+      "requiereTexto": "Los sobres anteriores de este caso todavía se están buscando: vuelve a intentarlo en unos segundos.",
+      "pasos": [
+        {
+          "el": "[data-docprev-slot] .aud-visa-chip",
+          "titulo": "Busca en Previos",
+          "texto": "Ábrelo y busca algo como «alto costo»: si Zendesk lo dice, verás esos sobres y sus documentos."
+        }
+      ]
+    },
+    {
       "id": "caso-milena-todo-el-contrato-2026-11-13",
       "fecha": "2026-11-13",
       "titulo": "Caso: el crédito de farmacia se revisa en todo el contrato",

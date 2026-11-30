@@ -135,6 +135,8 @@ public sealed class HallazgoPrevio
     /// <summary>Lo cumple (coincide) o puede servir (parcial).</summary>
     public bool Coincide { get; init; }
     public int Puntos { get; init; }
+    /// <summary>Ningún documento lo dice: salió porque una nota de Zendesk de su sobre lo nombra («medicina de alto costo»).</summary>
+    public bool PorZendesk { get; init; }
 }
 
 /// <summary>Uno de los documentos que se buscan y lo que se encontró para él.</summary>
@@ -144,6 +146,8 @@ public sealed class PedidoPrevio
     public List<HallazgoPrevio> Hallazgos { get; init; } = new();
     /// <summary>Lo que dicen de él las notas y respuestas de Zendesk de los sobres anteriores («se devuelve por falta de…»).</summary>
     public List<NotaHallazgo> Notas { get; init; } = new();
+    /// <summary>Encontró algo: un documento o una nota de Zendesk que lo dice. «No está» solo si no hay ninguno de los dos.</summary>
+    public bool ConAlgo => Hallazgos.Count > 0 || Notas.Count > 0;
     /// <summary>
     /// El sobre del paciente que este pedido nombra por su número. Con él, «no se halló» se dice bien: es su sobre pero M-Files no
     /// devolvió sus documentos (NA-2347252, 10-nov-2026), no «no está en sus reembolsos».
@@ -151,6 +155,16 @@ public sealed class PedidoPrevio
     public SobreNombrado? Sobre { get; set; }
     /// <summary>Nombra con «NA-» un sobre que no es del paciente (o no existe).</summary>
     public bool SobreAjeno { get; set; }
+}
+
+/// <summary>Completa un pedido sin documentos con los de los sobres que sus notas de Zendesk nombran.</summary>
+public static class PedidoPrevioExtensiones
+{
+    public static PedidoPrevio ConDocumentosDeSusNotas(this PedidoPrevio p, LecturaPrevia l, IReadOnlyCollection<string> tipos)
+    {
+        if (p.Hallazgos.Count == 0 && p.Notas.Count > 0) p.Hallazgos.AddRange(DocumentosPreviosService.DocumentosDeSusNotas(l, p.Notas, tipos));
+        return p;
+    }
 }
 
 /// <summary>El sobre que nombra un pedido: su número, cuándo llegó y si fue después del sobre del caso.</summary>
@@ -211,6 +225,8 @@ public sealed class HallazgoGuardado
     public string? Nombre { get; set; }
     /// <summary>Si llegó por Zendesk: el id del adjunto en el ticket del sobre.</summary>
     public long? Adjunto { get; set; }
+    /// <summary>Salió porque una nota de Zendesk de su sobre lo nombra (las guardadas antes de esto no lo traen: false).</summary>
+    public bool PorZendesk { get; set; }
     public string Tipo { get; set; } = "Documento";
     public bool Coincide { get; set; }
     public string? Porque { get; set; }
@@ -852,9 +868,29 @@ public sealed class DocumentosPreviosService
                         // El renglón que lo delató; si lo que se buscó está solo en el diagnóstico de su sobre, ese diagnóstico.
                         Porque = x.r.PorSobre ? PorSuSobre(l, x.c.Sobre, claves) : Extracto(x.c.Texto, x.r.EnTexto.Count > 0 ? x.r.EnTexto : null, tipos),
                     }).ToList(),
-            };
+            }.ConDocumentosDeSusNotas(l, tipos);
         }).ToList(),
     };
+
+    /// <summary>
+    /// Ningún documento lo dice pero Zendesk sí («Medicina alto costo», NA-3063515, 30-nov-2026): lo que se busca suele ser cómo
+    /// el analista clasificó el sobre, no algo que escriba la receta. Entonces los documentos de esos sobres «pueden servir», con la
+    /// frase de la nota como el porqué (hasta 6, los del tipo buscado primero).
+    /// </summary>
+    public static List<HallazgoPrevio> DocumentosDeSusNotas(LecturaPrevia l, IReadOnlyList<NotaHallazgo> notas, IReadOnlyCollection<string> tipos)
+    {
+        var res = new List<HallazgoPrevio>();
+        foreach (var n in notas.GroupBy(n => n.Sobre, StringComparer.OrdinalIgnoreCase).Select(g => g.First()))
+            res.AddRange(l.Candidatos.Where(c => string.Equals(c.Sobre.NumeroSobre, n.Sobre, StringComparison.OrdinalIgnoreCase)
+                                                 && (!c.Soporte.EsFactura || tipos.Contains(Factura)))
+                .OrderByDescending(c => tipos.Contains(c.Tipo)).ThenBy(c => c.Tipo == "Documento").ThenBy(c => c.Soporte.Posicion)
+                .Select(c => new HallazgoPrevio
+                {
+                    Sobre = c.Sobre, Soporte = c.Soporte, Tipo = c.Tipo, Coincide = false, PorZendesk = true,
+                    Porque = Recortar($"Zendesk de este sobre: «{n.Frase}»", 180),
+                }));
+        return res.Take(6).ToList();
+    }
 
     /// <summary>Los documentos que se le dan a la IA: hasta <paramref name="max"/>, los que más se acercan por reglas a algún pedido
     /// primero (luego los del mismo diagnóstico y los más nuevos). Así la IA no lee 40 documentos para elegir entre 3.</summary>
@@ -935,6 +971,7 @@ public sealed class DocumentosPreviosService
                 }
             }
             foreach (var r in res) r.Hallazgos.Sort((a, b) => b.Coincide.CompareTo(a.Coincide));
+            foreach (var r in res) r.ConDocumentosDeSusNotas(l, TiposBuscados(r.Texto));
             return new BusquedaPrevia
             {
                 Pedidos = res, Revisados = l.Revisados, Sobres = l.Sobres, SinTexto = l.SinTexto, Pendientes = l.Pendientes, ConIa = true,
@@ -1130,7 +1167,7 @@ public sealed class DocumentosPreviosService
             {
                 Sobre = h.Sobre.NumeroSobre, Enviado = h.Sobre.Enviado, Grupo = h.Sobre.Grupo, Dias = h.Sobre.Dias, Posterior = h.Sobre.Posterior,
                 Posicion = h.Soporte.Posicion, Extension = h.Soporte.Extension, Nombre = h.Soporte.Nombre, Adjunto = h.Soporte.AdjuntoZendesk,
-                Tipo = h.Tipo, Coincide = h.Coincide, Porque = h.Porque,
+                Tipo = h.Tipo, Coincide = h.Coincide, Porque = h.Porque, PorZendesk = h.PorZendesk,
             }).ToList(),
             Notas = p.Notas,
             Sobre = p.Sobre, SobreAjeno = p.SobreAjeno,
@@ -1149,7 +1186,7 @@ public sealed class DocumentosPreviosService
             {
                 Sobre = new SobrePrevio { NumeroSobre = h.Sobre, Enviado = h.Enviado, Grupo = h.Grupo, Dias = h.Dias, Posterior = h.Posterior },
                 Soporte = new SoportePrevio { Posicion = h.Posicion, Extension = h.Extension, Nombre = h.Nombre, AdjuntoZendesk = h.Adjunto },
-                Tipo = h.Tipo, Coincide = h.Coincide, Porque = h.Porque,
+                Tipo = h.Tipo, Coincide = h.Coincide, Porque = h.Porque, PorZendesk = h.PorZendesk,
             }).ToList(),
             Notas = p.Notas ?? new(),
             Sobre = p.Sobre, SobreAjeno = p.SobreAjeno,

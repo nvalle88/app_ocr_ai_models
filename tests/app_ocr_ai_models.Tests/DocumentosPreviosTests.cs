@@ -420,4 +420,34 @@ public class DocumentosPreviosTests
         Assert.True(g.Pedidos[1].SobreAjeno);
         Assert.True(g.Pedidos[3].Hallazgos[0].Sobre.Posterior);
     }
+
+    // NA-3063515 (30-nov-2026): «alto costo» no lo escribe ningún documento, pero 3 notas de Zendesk sí. Antes decía «No está en
+    // sus reembolsos» y «0 de 1 con algo»; ahora cuenta como encontrado y trae los documentos de esos sobres como «pueden servir».
+    [Fact]
+    public void Lo_que_solo_dice_Zendesk_trae_los_documentos_de_ese_sobre()
+    {
+        var conNota = new SobrePrevio { NumeroSobre = "NA-3011569", Enviado = new DateTime(2026, 10, 19) };
+        var otro = new SobrePrevio { NumeroSobre = "NA-2900001", Enviado = new DateTime(2026, 8, 1) };
+        var l = new LecturaPrevia
+        {
+            Candidatos =
+            {
+                new CandidatoPrevio("D1", conNota, new SoportePrevio { Posicion = 1, Extension = "pdf", EsFactura = true }, "Documento", "FACTURA LUPRON"),
+                new CandidatoPrevio("D2", conNota, new SoportePrevio { Posicion = 2, Extension = "pdf" }, "Receta", "Rp. Lupron Depot 11,25 mg"),
+                new CandidatoPrevio("D3", otro, new SoportePrevio { Posicion = 1, Extension = "pdf" }, "Receta", "Paracetamol 500 mg"),
+            },
+            Notas = { new NotaPrevia(conNota, "Nota de un analista", null, "2026-10-27T22:44:43Z", "medicina de alto costo\nLUPRON DEPOT") },
+        };
+        var p = DocumentosPreviosService.PorReglas(l, new[] { "alto costo" }).Pedidos[0];
+        Assert.True(p.ConAlgo);
+        var h = Assert.Single(p.Hallazgos);                                     // sin la factura y sin el sobre que Zendesk no nombra
+        Assert.Equal(("NA-3011569", 2, false, true), (h.Sobre.NumeroSobre, h.Soporte.Posicion, h.Coincide, h.PorZendesk));
+        Assert.Equal("Zendesk de este sobre: «medicina de alto costo»", h.Porque);
+
+        var g = DocumentosPreviosService.DeGuardada(DocumentosPreviosService.ParaGuardar(new BusquedaPrevia { Pedidos = { p } }, "x", DateTime.UtcNow));
+        Assert.True(g.Pedidos[0].Hallazgos[0].PorZendesk);
+
+        var nada = DocumentosPreviosService.PorReglas(new LecturaPrevia { Candidatos = { l.Candidatos[2] } }, new[] { "alto costo" }).Pedidos[0];
+        Assert.False(nada.ConAlgo);
+    }
 }
