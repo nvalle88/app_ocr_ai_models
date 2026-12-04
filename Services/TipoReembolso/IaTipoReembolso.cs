@@ -10,7 +10,8 @@ namespace app_ocr_ai_models.Services.TipoReembolso;
 //   · Recibe los datos del sobre, lo que ya vio el motor y los trozos del OCR que hablan de la atención
 //     (epicrisis, ingreso, alta, protocolo, evolución), con tope de caracteres.
 //   · Responde un JSON con categoría, confianza, razón y citas literales del documento.
-//   · Onco no se le ofrece: lo decide el paso 0 (producto + diagnóstico), no la lectura de un documento.
+//   · Solo se le ofrecen los tipos que deciden con IA (TipoReembolsoCategoria.DecideConIa), cada uno con su definición;
+//     y decide solo si llega a la confianza mínima de ESE tipo.
 //   · Las citas se comprueban contra el texto: la que no está, se descarta; sin ninguna verdadera la confianza
 //     baja a 0,5. Si la confianza no llega al mínimo (IA_CONFIANZA_MINIMA), NO decide: queda para revisión con la
 //     sugerencia a la vista.
@@ -35,22 +36,27 @@ public static class IaTipoReembolso
     public const string AgenteCode = "AGENTE_TIPO_REEMBOLSO";
     public const string Ninguna = "NINGUNA";
 
-    /// <summary>Lo que se le puede responder. Onco queda fuera a propósito.</summary>
-    public static readonly string[] Opciones =
-        { MotorTipoReembolso.Ambulatorio, MotorTipoReembolso.Hospitalario, MotorTipoReembolso.HospitalDia, MotorTipoReembolso.HH, MotorTipoReembolso.Mixto };
+    /// <summary>El prompt guardado (Mantenedores › Agentes) o el de respaldo, con los tipos permitidos en {TIPOS}.</summary>
+    public static string Prompt(string? guardado, IReadOnlyList<ConfiguracionTipoReembolso.TipoEmbudo> permitidos)
+    {
+        var p = string.IsNullOrWhiteSpace(guardado) ? PromptPorDefecto : guardado!;
+        return p.Contains("{TIPOS}", StringComparison.Ordinal) ? p.Replace("{TIPOS}", ListaTipos(permitidos)) : p;
+    }
+
+    public static string ListaTipos(IReadOnlyList<ConfiguracionTipoReembolso.TipoEmbudo> permitidos)
+    {
+        var sb = new StringBuilder();
+        foreach (var t in permitidos) sb.AppendLine($"- {t.Codigo}: {t.DefinicionIa ?? t.Nombre}");
+        sb.Append($"- {Ninguna}: si con lo que hay no se puede saber, o si es de un tipo que no está en esta lista.");
+        return sb.ToString();
+    }
 
     public const string PromptPorDefecto =
 @"Eres auditor de reembolsos médicos de una aseguradora de salud en Ecuador. Tu tarea es una sola: decir de qué TIPO es
 un sobre de reembolso, leyendo sus datos y el texto OCR de sus documentos.
 
-Tipos posibles:
-- AMBULATORIO: consultas, exámenes, imágenes, medicinas, terapias o procedimientos menores SIN ingreso a un hospital o clínica.
-- HOSPITALARIO: hubo internación y el paciente pasó al menos una noche (ingreso y alta en días distintos). Incluye partos y cesáreas.
-- HOSPITAL_DIA: ingreso y alta el MISMO día en un hospital o clínica, por una cirugía o procedimiento (sin pernoctar).
-- HH: hospital del día de la lista HH (catarata, tabique o cornetes, pólipo o hiperplasia endometrial, aborto). Úsalo solo
-  si es hospital del día Y el mensaje dice que el diagnóstico está en la lista HH.
-- MIXTO: el sobre junta gastos de una internación u hospital del día con gastos ambulatorios que NO tienen que ver con ella.
-- NINGUNA: si con lo que hay no se puede saber.
+Tipos posibles (solo estos):
+{TIPOS}
 
 Reglas:
 - Decide por lo que dicen los documentos (epicrisis, hoja de ingreso y alta, protocolo operatorio, factura del hospital
@@ -60,14 +66,15 @@ Reglas:
 - No inventes datos que no están.
 
 Responde SOLO con este JSON, sin texto antes ni después:
-{""categoria"":""AMBULATORIO|HOSPITALARIO|HOSPITAL_DIA|HH|MIXTO|NINGUNA"",""confianza"":0.0,""razon"":""una o dos frases"",""citas"":[""...""]}";
+{""categoria"":""CODIGO_DEL_TIPO o NINGUNA"",""confianza"":0.0,""razon"":""una o dos frases"",""citas"":[""...""]}";
 
     private static readonly Regex RxUtil = new(
         @"epicrisis|ingreso|\balta\b|egreso|hospitaliz|internaci|protocolo|quirurg|cirug|habitaci|estancia|evoluci|pernocta|hospital del d|anestesi|emergencia",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromSeconds(2));
 
     /// <summary>El mensaje para la IA: datos del sobre, lo que ya vio el motor y el OCR recortado a lo que sirve.</summary>
-    public static string ArmarMensaje(DatosSobreTipo s, ResultadoTipo motor, ConfiguracionTipoReembolso c, int maxCaracteres)
+    public static string ArmarMensaje(DatosSobreTipo s, ResultadoTipo motor, ConfiguracionTipoReembolso c, int maxCaracteres,
+                                      IReadOnlyList<ConfiguracionTipoReembolso.TipoEmbudo>? permitidos = null)
     {
         var es = CultureInfo.GetCultureInfo("es-EC");
         var sb = new StringBuilder();
@@ -81,6 +88,8 @@ Responde SOLO con este JSON, sin texto antes ni después:
         if (motor.Evidencia.Fechas is { } fe && (fe.Ingresos.Count > 0 || fe.Altas.Count > 0))
             sb.AppendLine($"Fechas que encontró el lector automático — ingresos: {string.Join(", ", fe.Ingresos)}; altas: {string.Join(", ", fe.Altas)}.");
         sb.AppendLine($"Por qué no decidieron las reglas: {motor.Explicacion}");
+        if (permitidos != null)
+            sb.AppendLine("Responde solo con uno de estos tipos (el código) o NINGUNA:").AppendLine(ListaTipos(permitidos));
         sb.AppendLine();
         sb.AppendLine("Texto OCR de los documentos (recortado a las partes que hablan de la atención):");
 
@@ -119,7 +128,7 @@ Responde SOLO con este JSON, sin texto antes ni después:
     }
 
     /// <summary>Lee la respuesta. Tolera texto alrededor del JSON y bloques ```json. Null si no hay JSON válido.</summary>
-    public static EvidenciaIa? Interpretar(string? respuesta)
+    public static EvidenciaIa? Interpretar(string? respuesta, IReadOnlyList<ConfiguracionTipoReembolso.TipoEmbudo>? permitidos = null)
     {
         if (string.IsNullOrWhiteSpace(respuesta)) return null;
         var a = respuesta.IndexOf('{'); var b = respuesta.LastIndexOf('}');
@@ -131,7 +140,12 @@ Responde SOLO con este JSON, sin texto antes ni después:
             if (r.ValueKind != JsonValueKind.Object) return null;
             var cat = r.TryGetProperty("categoria", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString()?.Trim().ToUpperInvariant() : null;
             if (cat is "HOSPITAL DEL DIA" or "HOSPITAL_DEL_DIA" or "HOSPITAL DEL DÍA") cat = MotorTipoReembolso.HospitalDia;
-            if (cat is null || !(Opciones.Contains(cat) || cat == Ninguna)) cat = Ninguna;
+            // Acepta el código o el nombre de un tipo permitido; cualquier otra cosa es NINGUNA.
+            var validos = permitidos?.ToList() ?? new List<ConfiguracionTipoReembolso.TipoEmbudo>();
+            var hallado = validos.FirstOrDefault(t => t.Codigo == cat)
+                          ?? validos.FirstOrDefault(t => string.Equals(MotorTipoReembolso.Normalizar(t.Nombre), MotorTipoReembolso.Normalizar(cat), StringComparison.Ordinal));
+            cat = hallado?.Codigo ?? (permitidos == null && cat is MotorTipoReembolso.Ambulatorio or MotorTipoReembolso.Hospitalario
+                                          or MotorTipoReembolso.HospitalDia or MotorTipoReembolso.HH or MotorTipoReembolso.Mixto ? cat : Ninguna);
             decimal conf = 0;
             if (r.TryGetProperty("confianza", out var cf))
                 conf = cf.ValueKind == JsonValueKind.Number ? cf.GetDecimal()

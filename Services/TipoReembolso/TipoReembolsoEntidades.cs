@@ -7,7 +7,10 @@ namespace app_ocr_ai_models.Services.TipoReembolso;
 // Todo lo que decide el motor (montos, listas, reglas) vive en tablas para que se mantenga sin publicar.
 // =============================================================================
 
-/// <summary>Una de las 6 categorías y cómo se llama en el campo «Tipo de Reembolso» de Zendesk.</summary>
+/// <summary>
+/// Un tipo de reembolso, cómo se llama en el campo «Tipo de Reembolso» de Zendesk y hasta dónde llega su embudo.
+/// Los tipos son datos: uno nuevo se crea y se configura entero desde la pantalla (script TipoReembolso02).
+/// </summary>
 public sealed class TipoReembolsoCategoria
 {
     public string Codigo { get; set; } = null!;
@@ -15,6 +18,19 @@ public sealed class TipoReembolsoCategoria
     public string ValorZendesk { get; set; } = null!;
     public int Orden { get; set; }
     public bool Activa { get; set; }
+    /// <summary>Qué es, para las personas.</summary>
+    public string? Descripcion { get; set; }
+    /// <summary>Cómo se le explica a la IA (va en la pregunta, junto con los demás tipos que deciden con IA).</summary>
+    public string? DefinicionIa { get; set; }
+    /// <summary>Puede decidirse con lo leído en los documentos (frases y fechas del OCR).</summary>
+    public bool DecideConDocumentos { get; set; }
+    /// <summary>La IA puede ponerle este tipo a un sobre.</summary>
+    public bool DecideConIa { get; set; }
+    public decimal? IaConfianzaMinima { get; set; }
+    /// <summary>Una regla aprendida de este tipo decide solo si acertó al menos esto.</summary>
+    public decimal? PrecisionMinima { get; set; }
+    public string? ModificadoPor { get; set; }
+    public DateTime? Modificado { get; set; }
 }
 
 /// <summary>Monto o umbral del embudo (MONTO_ZONA, PRECISION_MINIMA…).</summary>
@@ -27,7 +43,11 @@ public sealed class TipoReembolsoParametro
     public DateTime? Modificado { get; set; }
 }
 
-/// <summary>Un valor de una lista editable: DX_HH, DX_PARTO, DX_CANCER (prefijos), PRODUCTO_ONCO, FRASE (expresión del OCR).</summary>
+/// <summary>
+/// Un valor de una lista editable. Listas de siempre: DX_HH, DX_PARTO, DX_CANCER (prefijos), PRODUCTO_ONCO.
+/// Listas por tipo: DX (diagnóstico o inicio de código), PRODUCTO y FRASE (expresión del OCR). <see cref="Categoria"/> es el
+/// tipo al que apunta; con <see cref="Decide"/> el valor solo ya vota por ese tipo (una frase sin «decide» solo sirve en reglas).
+/// </summary>
 public sealed class TipoReembolsoLista
 {
     public int Id { get; set; }
@@ -35,6 +55,8 @@ public sealed class TipoReembolsoLista
     public string Valor { get; set; } = null!;
     public string? Etiqueta { get; set; }
     public bool Activa { get; set; }
+    public string? Categoria { get; set; }
+    public bool Decide { get; set; }
     public string? ModificadoPor { get; set; }
     public DateTime? Modificado { get; set; }
 }

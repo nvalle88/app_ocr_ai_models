@@ -121,19 +121,21 @@ public sealed class TipoReembolsoService
         var etapas = "R" + (HayTexto() ? "O" : "");
         var motor = MotorTipoReembolso.Evaluar(datos, cfg);
 
-        // 2 · OCR: solo si no decidió y no hay texto (si ya hay texto, leerlo otra vez no cambia nada).
-        if (motor.Categoria is null && op.LeerOcr && !HayTexto() && !datos.Documentos.Any())
+        // 2 · OCR: solo si no decidió, no hay texto (leerlo otra vez no cambia nada) y algún tipo decide con documentos.
+        var algunoConDocumentos = cfg.Tipos.Values.Any(t => t.Documentos);
+        var algunoConIa = cfg.Tipos.Values.Any(t => t.Ia);
+        if (motor.Categoria is null && op.LeerOcr && algunoConDocumentos && !HayTexto() && !datos.Documentos.Any())
         {
             res.OcrLeidos = await LeerDocumentosAsync(numeroSobre, usuario, ct);
             datos.Documentos = await DocumentosAsync(numeroSobre, caseCode, ct);
             motor = MotorTipoReembolso.Evaluar(datos, cfg);
             huella = MotorTipoReembolso.Huella(datos, cfg.VersionReglas);
         }
-        if (op.LeerOcr && !etapas.Contains('O')) etapas += "O";
+        if (op.LeerOcr && algunoConDocumentos && !etapas.Contains('O')) etapas += "O";
 
         // 3 · IA
         string? iaModelo = null;
-        if (motor.Categoria is null && op.UsarIa)
+        if (motor.Categoria is null && op.UsarIa && algunoConIa)
         {
             etapas += "I";
             if (!HayTexto())
@@ -257,21 +259,24 @@ public sealed class TipoReembolsoService
             // Sin fila propia se usa el modelo más barato del catálogo (Sonnet), no Opus: es una pregunta corta.
             var modelo = agente?.ModelId
                          ?? ModelosClaude.Catalogo(_config).FirstOrDefault(m => m.Id.Contains("sonnet", StringComparison.OrdinalIgnoreCase))?.Id;
+            // Solo los tipos que deciden con IA, cada uno con cómo se le explica.
+            var permitidos = cfg.Tipos.Values.Where(t => t.Ia).ToList();
             var r = await _ia.Create(opai).CompleteAsync(new AiCompletionRequest
             {
                 Model = modelo,
-                SystemPrompt = string.IsNullOrWhiteSpace(agente?.SystemPrompt) ? IaTipoReembolso.PromptPorDefecto : agente!.SystemPrompt!,
-                UserMessage = IaTipoReembolso.ArmarMensaje(datos, motor, cfg, cfg.IaMaxCaracteres),
+                SystemPrompt = IaTipoReembolso.Prompt(agente?.SystemPrompt, permitidos),
+                UserMessage = IaTipoReembolso.ArmarMensaje(datos, motor, cfg, cfg.IaMaxCaracteres, permitidos),
                 MaxTokens = Math.Clamp(agente?.MaxTokens ?? 800, 300, 2000),
                 Temperature = 0,
             }, ct);
-            var ev = IaTipoReembolso.Interpretar(r.Text) ?? new EvidenciaIa { Error = "la respuesta no trae el JSON pedido" };
+            var ev = IaTipoReembolso.Interpretar(r.Text, permitidos) ?? new EvidenciaIa { Error = "la respuesta no trae el JSON pedido" };
             if (ev.Error == null)
             {
                 IaTipoReembolso.VerificarCitas(ev, datos);
                 // HH solo con diagnóstico de la lista; si no, es hospital del día.
                 if (ev.Categoria == MotorTipoReembolso.HH && !datos.Diagnosticos.Any(cfg.DxHH.Contains)) ev.Categoria = MotorTipoReembolso.HospitalDia;
-                ev.Decidio = IaTipoReembolso.Opciones.Contains(ev.Categoria) && ev.Confianza >= cfg.IaConfianzaMinima;
+                var tipo = permitidos.FirstOrDefault(t => t.Codigo == ev.Categoria);
+                ev.Decidio = tipo != null && ev.Confianza >= tipo.IaConfianzaMinima;
             }
             return (ev, r.Modelo ?? modelo ?? "?", r.PromptTokens, r.CompletionTokens);
         }
@@ -331,7 +336,7 @@ public sealed class TipoReembolsoService
         var p = await _db.Set<TipoReembolsoParametro>().AsNoTracking().ToDictionaryAsync(x => x.Clave, x => x.Valor, ct);
         var listas = await _db.Set<TipoReembolsoLista>().AsNoTracking().Where(x => x.Activa).ToListAsync(ct);
         var reglas = await _db.Set<TipoReembolsoRegla>().AsNoTracking().Where(x => x.Activa).ToListAsync(ct);
-        var cats = await _db.Set<TipoReembolsoCategoria>().AsNoTracking().Where(x => x.Activa).ToListAsync(ct);
+        var cats = await _db.Set<TipoReembolsoCategoria>().AsNoTracking().Where(x => x.Activa).OrderBy(x => x.Orden).ToListAsync(ct);
         HashSet<string> Lista(string n) => listas.Where(x => x.Lista == n).Select(x => x.Valor.Trim().ToUpperInvariant()).ToHashSet(StringComparer.Ordinal);
 
         c = new ConfiguracionTipoReembolso
@@ -345,6 +350,15 @@ public sealed class TipoReembolsoService
             ProductosOnco = new HashSet<string>(Lista("PRODUCTO_ONCO"), StringComparer.OrdinalIgnoreCase),
             NombreCategoria = cats.ToDictionary(x => x.Codigo, x => x.Nombre, StringComparer.Ordinal),
         };
+        foreach (var t in cats)
+            c.Tipos[t.Codigo] = new ConfiguracionTipoReembolso.TipoEmbudo(t.Codigo, t.Nombre, t.DecideConDocumentos, t.DecideConIa,
+                t.IaConfianzaMinima ?? c.IaConfianzaMinima, t.PrecisionMinima ?? c.PrecisionMinima, t.DefinicionIa ?? t.Descripcion);
+        c.Votos = listas.Where(x => x.Categoria != null && c.Tipos.ContainsKey(x.Categoria)
+                                    && (x.Lista is "DX" or "PRODUCTO" || (x.Lista == "FRASE" && x.Decide)))
+                        .Select(x => new ConfiguracionTipoReembolso.VotoLista(x.Id, x.Lista, x.Valor.Trim().ToUpperInvariant(),
+                                     x.Etiqueta ?? x.Valor, x.Categoria!))
+                        .Select(v => v.Lista == "FRASE" ? v with { Valor = v.Valor.ToLowerInvariant() } : v)
+                        .ToList();
         foreach (var f in listas.Where(x => x.Lista == "FRASE"))
         {
             try { c.Frases.Add((f.Etiqueta ?? f.Valor, new Regex(f.Valor, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))); }

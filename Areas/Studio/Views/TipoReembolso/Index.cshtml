@@ -1,26 +1,31 @@
-@model app_ocr_ai_models.Areas.Studio.Controllers.TipoReembolsoIndexVM
+@model app_ocr_ai_models.Areas.Studio.Controllers.BandejaVM
 @using app_ocr_ai_models.Services
-@using app_ocr_ai_models.Services.TipoReembolso
 @using app_ocr_ai_models.Areas.Studio.Controllers
 @{
     ViewData["Title"] = "Tipo de reembolso";
-    ViewData["TrPestana"] = "corridas";
+    ViewData["TrPestana"] = "bandeja";
     var es = System.Globalization.CultureInfo.GetCultureInfo("es-EC");
-    string Hora(DateTime? utc) => utc == null ? "—" : HoraEcuador.DeUtc(utc.Value).ToString("dd/MM/yyyy HH:mm");
-    string Dura(TipoReembolsoLote l)
+    var f = Model.F;
+    string N(string? c) => c == null ? "" : Model.Categorias.GetValueOrDefault(c, c);
+    string Hora(DateTime? utc) => utc == null ? "" : HoraEcuador.DeUtc(utc.Value).ToString("dd/MM/yyyy HH:mm");
+    string Dura(FilaBandeja x)
     {
-        if (l.Terminado == null) return "";
-        var m = (l.Terminado.Value - l.Creado).TotalMinutes;
-        return m < 1 ? "menos de 1 min" : $"{m:0} min";
+        if (x.Termino is not DateTime t) return "";
+        var m = (t - x.Inicio).TotalMinutes;
+        return m < 1 ? "menos de 1 min" : m < 60 ? $"{m:0} min" : m < 48 * 60 ? $"{m / 60:0.#} h" : $"{m / 1440:0} días";
     }
-    (string Txt, string Cls) Estado(string e) => e switch
+    var paginas = Math.Max(1, (Model.Total + Model.PorPagina - 1) / Model.PorPagina);
+    string? Cur(bool si) => si ? "true" : null;
+    Dictionary<string, string?> Con(string clave, string? valor) { var r = f.Ruta(); r[clave] = valor; return r; }
+    var estados = new (string? Clave, string Texto, string Cls)[]
     {
-        "EnCola" => ("En cola", "curso"), "Corriendo" => ("Corriendo", "curso"), "Terminado" => ("Terminada", "ok"),
-        "Detenido" => ("Detenida", ""), "Interrumpido" => ("Interrumpida", ""), "Fallido" => ("Falló", "mal"), _ => (e, "")
+        (null, "Todos", ""), ("revision", "Para revisión", "is-rev"), ("nexus", "Decididos por Nexus", ""),
+        ("confirmados", "Confirmados", ""), ("corregidos", "Corregidos", ""),
     };
-    string Origen(TipoReembolsoLote l) => l.Fuente == "AUTOMATICO" ? "Revisión automática" : l.Fuente == "CSV" ? "CSV subido" : "Vista de Zendesk";
-    var ultimaAuto = Model.Lotes.FirstOrDefault(l => l.Fuente == "AUTOMATICO");
-    var hayCorriendo = Model.Lotes.Any(l => l.Estado is "EnCola" or "Corriendo");
+    (string Cls, string Ico) EstadoUi(string e) => e switch
+    {
+        "revision" => ("pend", "fa-hourglass-half"), "nexus" => ("", "fa-cog"), "confirmados" => ("ok", "fa-check"), _ => ("mal", "fa-pencil"),
+    };
 }
 @section Styles {
     <link rel="stylesheet" href="~/css/app/aud-historial.css" asp-append-version="true" />
@@ -32,146 +37,117 @@
         <div>
             <div class="tr-migas">Studio · Reembolsos</div>
             <h1><i class="fa fa-tags" aria-hidden="true"></i> Tipo de reembolso</h1>
-            <p>Nexus clasifica cada sobre de la bandeja de Zendesk: primero con los datos del sobre, si no alcanza con las fechas del documento y al final con la IA. Solo lee Zendesk.</p>
+            <p>Los sobres que Nexus ya clasificó: su tipo, cuándo empezó, cuándo terminó y por qué. Abre uno para confirmarlo o corregirlo. Nexus solo lee Zendesk.</p>
         </div>
-        <div class="tr-acciones">
-            <partial name="_Pestanas" />
-            @if (Model.EsAdmin)
-            {
-                <button type="button" class="tr-btn-p" data-tr-abrir="trLanzar"><i class="fa fa-play" aria-hidden="true"></i> Clasificar ahora</button>
-            }
-        </div>
+        <div class="tr-acciones"><partial name="_Pestanas" /></div>
     </header>
 
-    <form method="get" asp-action="Sobre" class="tr-barra" role="search">
-        <input type="search" name="numero" placeholder="Ver un sobre: NA-3083596" aria-label="Número de sobre" autocomplete="off" />
-        <button type="submit" class="tr-btn-p"><i class="fa fa-search" aria-hidden="true"></i> Buscar</button>
-    </form>
+    <div id="trAvisos" data-tr-zona>
+        @if (TempData["Error"] is string err) { <div class="tr-aviso is-error" role="alert"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> @err</div> }
+        @if (TempData["Aviso"] is string av) { <div class="tr-aviso" role="status"><i class="fa fa-check-circle" aria-hidden="true"></i> @av</div> }
+    </div>
 
-    @if (TempData["Error"] is string err) { <div class="tr-aviso is-error" role="alert"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> @err</div> }
-    @if (TempData["Aviso"] is string av) { <div class="tr-aviso" role="status"><i class="fa fa-check-circle" aria-hidden="true"></i> @av</div> }
-
-    <section class="tr-card tr-auto">
-        <span class="tr-ico @(Model.AutoActivo ? "is-ok" : "")"><i class="fa fa-clock-o" aria-hidden="true"></i></span>
-        <div class="tr-txt">
-            <b class="tr-nom">Revisión automática @(Model.AutoActivo ? "encendida" : "apagada")</b>
-            <div class="tr-meta">
-                @if (Model.AutoActivo)
-                {
-                    <span>Cada @Model.AutoMinutos minutos</span>
-                    <span>@(Model.AutoLeerOcr ? "lee documentos" : "sin documentos")</span>
-                    <span>@(Model.AutoUsarIa ? "con IA" : "sin IA")</span>
-                    @if (ultimaAuto != null) { <span>Última: <b>@Hora(ultimaAuto.Creado)</b>, @Estado(ultimaAuto.Estado).Txt.ToLowerInvariant()</span> }
-                }
-                else { <span>Las corridas se lanzan a mano. Encendida, quien abra el sobre ya ve su tipo.</span> }
+    <div id="trBandeja" data-tr-zona>
+        <form method="get" asp-action="Index" class="tr-filtrar" role="search" data-tr-ajax>
+            @if (f.Estado != null) { <input type="hidden" name="estado" value="@f.Estado" /> }
+            <div class="tr-barra" style="margin:0">
+                <input type="search" name="q" value="@f.Q" placeholder="Sobre (NA-3083596), ticket o beneficiario…" aria-label="Buscar sobre, ticket o beneficiario" autocomplete="off" />
+                <button class="tr-btn-p"><i class="fa fa-search" aria-hidden="true"></i> Buscar</button>
+                @if (f.Hay) { <a class="tr-btn" asp-action="Index" data-tr-ir="trBandeja">Limpiar</a> }
             </div>
+            <div class="tr-filtros-grid">
+                <label>Tipo
+                    <select name="tipo" class="tr-sel">
+                        <option value="">Todos</option>
+                        @foreach (var c in Model.Categorias) { <option value="@c.Key" selected="@(f.Tipo == c.Key)">@c.Value</option> }
+                    </select></label>
+                <label>Cómo se decidió
+                    <select name="como" class="tr-sel">
+                        <option value="">De cualquier forma</option>
+                        <option value="datos" selected="@(f.Como == "datos")">Con los datos del sobre</option>
+                        <option value="documentos" selected="@(f.Como == "documentos")">Con los documentos</option>
+                        <option value="ia" selected="@(f.Como == "ia")">Con la IA</option>
+                        <option value="persona" selected="@(f.Como == "persona")">Lo revisó una persona</option>
+                    </select></label>
+                <label>Frente a Zendesk
+                    <select name="zendesk" class="tr-sel">
+                        <option value="">Todos</option>
+                        <option value="coincide" selected="@(f.Zendesk == "coincide")">Igual que Zendesk</option>
+                        <option value="distinto" selected="@(f.Zendesk == "distinto")">Distinto de Zendesk</option>
+                        <option value="vacio" selected="@(f.Zendesk == "vacio")">Zendesk sin tipo</option>
+                    </select></label>
+                <label>Agente
+                    <input name="agente" value="@f.Agente" class="tr-sel" list="trAgentes" placeholder="Cualquiera" autocomplete="off" />
+                    <datalist id="trAgentes">@foreach (var a in Model.Agentes) { <option value="@a"></option> }</datalist></label>
+                <label>Evaluado desde <input type="date" name="desde" value="@f.Desde?.ToString("yyyy-MM-dd")" class="tr-sel" /></label>
+                <label>hasta <input type="date" name="hasta" value="@f.Hasta?.ToString("yyyy-MM-dd")" class="tr-sel" /></label>
+            </div>
+        </form>
+
+        <div class="tr-filtros" role="group" aria-label="Estado">
+            @foreach (var (clave, texto, cls) in estados)
+            {
+                <a class="tr-chip @cls" asp-action="Index" asp-all-route-data="@Con("estado", clave)" aria-current="@Cur(f.Estado == clave)" data-tr-ir="trBandeja">
+                    @texto <i>@Model.Conteo.GetValueOrDefault(clave ?? "").ToString("N0", es)</i></a>
+            }
+            <span class="tr-conteo" style="margin-left:auto">@Model.Total.ToString("N0", es) sobre@(Model.Total == 1 ? "" : "s")</span>
+            <a class="tr-btn is-chico" asp-action="BandejaCsv" asp-all-route-data="@f.Ruta()"><i class="fa fa-download" aria-hidden="true"></i> Descargar</a>
         </div>
-        @if (Model.EsAdmin)
-        {
-            <button type="button" class="tr-btn is-chico" data-tr-abrir="trAuto"><i class="fa fa-pencil" aria-hidden="true"></i> Cambiar</button>
-        }
-    </section>
 
-    <div class="tr-lista" data-tr-recargar="@(hayCorriendo ? "10" : null)">
-        @if (Model.Lotes.Count == 0)
-        {
-            <div class="tr-vacio">
-                <span>Todavía no hay corridas.</span>
-                @if (Model.EsAdmin) { <button type="button" class="tr-btn-p is-chico" data-tr-abrir="trLanzar"><i class="fa fa-play" aria-hidden="true"></i> Clasificar los primeros 20 tickets</button> }
-            </div>
-        }
-        @foreach (var l in Model.Lotes)
-        {
-            var e = Estado(l.Estado);
-            <a class="tr-fila" asp-action="Lote" asp-route-id="@l.Id">
-                <span class="tr-ico @(l.Estado == "Fallido" ? "is-err" : "")"><i class="fa @(l.Fuente == "AUTOMATICO" ? "fa-clock-o" : l.Fuente == "CSV" ? "fa-file-text-o" : "fa-inbox")" aria-hidden="true"></i></span>
-                <span class="tr-txt">
-                    <span class="tr-nom">Corrida @l.Id · @Origen(l)</span>
-                    <span class="tr-meta">
-                        <span>@Hora(l.Creado)</span>
-                        @if (l.Fuente != "AUTOMATICO") { <span><i class="fa fa-user" aria-hidden="true"></i>@l.Usuario</span> }
-                        @if (Dura(l) != "") { <span>@Dura(l)</span> }
-                        <span>@(l.LeerOcr ? "con documentos" : "sin documentos") · @(l.UsarIa ? "con IA" : "sin IA")</span>
-                        @if (l.Nota != null) { <span>@l.Nota</span> }
+        <div class="tr-lista">
+            @if (Model.Filas.Count == 0)
+            {
+                <div class="tr-vacio">@(f.Hay ? "Ningún sobre con estos filtros." : "Todavía no hay sobres clasificados.")
+                    @if (f.Hay) { <a class="tr-btn is-chico" asp-action="Index" data-tr-ir="trBandeja">Quitar los filtros</a> }</div>
+            }
+            @foreach (var x in Model.Filas)
+            {
+                var ui = EstadoUi(x.Estado);
+                var difiere = x.CategoriaZendesk != null && x.TipoFinal != null && x.CategoriaZendesk != x.TipoFinal;
+                <a class="tr-fila" asp-action="Sobre" asp-route-numero="@x.NumeroSobre" data-tr-sobre="@x.NumeroSobre">
+                    <span class="tr-ico @(x.Estado == "revision" ? "is-warn" : x.Estado == "corregidos" ? "is-err" : "is-ok")"><i class="fa @ui.Ico" aria-hidden="true"></i></span>
+                    <span class="tr-txt">
+                        <span class="tr-nom">@x.NumeroSobre@if (x.Beneficiario != null) { <text> · @x.Beneficiario</text> }</span>
+                        <span class="tr-meta">
+                            @if (x.Ticket != null) { <span>Ticket <b>@x.Ticket</b></span> }
+                            @if (x.Agente != null) { <span><i class="fa fa-user" aria-hidden="true"></i>@x.Agente</span> }
+                            @if (x.Valor != null) { <span>US$ @x.Valor.Value.ToString("N2", es)</span> }
+                            <span>Inició <b>@Hora(x.Inicio)</b></span>
+                            @if (x.Termino != null) { <span>Terminó <b>@Hora(x.Termino)</b> (@Dura(x))</span> } else { <span>Sin terminar</span> }
+                        </span>
+                        @if (!string.IsNullOrWhiteSpace(x.Porque)) { <span class="tr-por">@x.Porque</span> }
                     </span>
-                </span>
-                <span class="tr-lado" style="flex-direction:column;align-items:flex-end;gap:4px">
-                    <partial name="_Embudo" model="new EmbudoVM { Lote = l, Mini = true }" />
-                    <span class="tr-mini-txt">@l.PorReglas sobre · @l.PorOcr documento · @l.PorIa IA · @l.ParaRevision revisión</span>
-                </span>
-                <span class="tr-num"><b>@l.Procesados.ToString("N0", es) / @l.Total.ToString("N0", es)</b>tickets</span>
-                <span class="tr-num"><b>@(l.ConTipoZendesk == 0 ? "—" : (l.Coinciden * 100.0 / l.ConTipoZendesk).ToString("0") + " %")</b>como Zendesk</span>
-                <span class="tr-est @e.Cls">@e.Txt</span>
-                <i class="fa fa-chevron-right tr-flecha" aria-hidden="true"></i>
-            </a>
+                    <span class="tr-num" style="min-width:150px">
+                        <b>@(x.TipoFinal == null ? "Sin tipo" : N(x.TipoFinal))</b>
+                        @(x.Como != "" ? x.Como + (x.Como == "IA" && x.IaConfianza != null ? $" ({x.IaConfianza:P0})" : "") : "")
+                        @if (x.RevisionId != null) { <span style="display:block">@(x.RevisoNombre ?? x.RevisoUsuario)</span> }
+                        @if (difiere) { <span class="tr-difiere">Zendesk: @N(x.CategoriaZendesk)</span> }
+                    </span>
+                    <span class="tr-est @ui.Cls">@x.EstadoTexto</span>
+                    <i class="fa fa-chevron-right tr-flecha" aria-hidden="true"></i>
+                </a>
+            }
+        </div>
+
+        @if (paginas > 1)
+        {
+            <nav class="tr-pag" aria-label="Páginas">
+                @if (Model.Pagina > 1) { <a class="tr-btn is-chico" asp-action="Index" asp-all-route-data="@f.Ruta(Model.Pagina - 1)" data-tr-ir="trBandeja"><i class="fa fa-chevron-left" aria-hidden="true"></i> Anterior</a> }
+                <span>Página @Model.Pagina de @paginas</span>
+                @if (Model.Pagina < paginas) { <a class="tr-btn is-chico" asp-action="Index" asp-all-route-data="@f.Ruta(Model.Pagina + 1)" data-tr-ir="trBandeja">Siguiente <i class="fa fa-chevron-right" aria-hidden="true"></i></a> }
+            </nav>
         }
     </div>
-    @if (Model.Lotes.Count > 0) { <p class="tr-conteo" style="margin-top:8px">Las últimas 40 corridas. «Como Zendesk»: de los tickets que ya tienen tipo en Zendesk, cuántos dio igual Nexus.</p> }
 </div>
 
-@if (Model.EsAdmin)
-{
-    <div class="hp" id="trLanzar" hidden aria-labelledby="trLanzarT" role="dialog">
-        <div class="hp-cab">
-            <div class="hp-cab-ico"><i class="fa fa-play" aria-hidden="true"></i></div>
-            <div class="hp-cab-txt"><h3 id="trLanzarT">Clasificar ahora</h3><small>Una corrida a mano sobre la bandeja</small></div>
-            <button type="button" class="hp-btn-ico" data-tr-cerrar aria-label="Cerrar"><i class="fa fa-times" aria-hidden="true"></i></button>
-        </div>
-        <div class="hp-cuerpo tr">
-            <form method="post" asp-action="Lanzar" enctype="multipart/form-data" class="tr-form">
-                <fieldset>
-                    <legend>De dónde salen los tickets</legend>
-                    <label><input type="radio" name="fuente" value="VISTA" checked data-tr-csv="0" /> La bandeja de Zendesk (vista @Model.Vista)</label>
-                    <label><input type="radio" name="fuente" value="CSV" data-tr-csv="1" /> Un CSV exportado de esa bandeja</label>
-                    <input type="file" id="trCsv" name="csv" accept=".csv,text/csv" disabled aria-label="Archivo CSV" style="margin-left:24px" />
-                </fieldset>
-                <fieldset>
-                    <legend>Cuántos</legend>
-                    <label>Los primeros <input type="number" name="cuantos" min="1" max="10000" value="20" class="tr-input is-num" aria-label="Cuántos tickets" /> tickets</label>
-                    <p class="tr-ayuda" style="margin-left:0">Vacío = toda la bandeja (unos 3.600 tickets: tarda).</p>
-                </fieldset>
-                <fieldset>
-                    <legend>Hasta dónde llega</legend>
-                    <label><input type="checkbox" checked disabled /> Datos del sobre: monto, diagnósticos y lo que marcó el cliente</label>
-                    <label><input type="checkbox" name="leerOcr" value="true" /> Leer los documentos de los que no se decidieron</label>
-                    <p class="tr-ayuda">Se leen una sola vez; la próxima corrida usa lo ya leído.</p>
-                    <label><input type="checkbox" name="usarIa" value="true" /> Preguntar a la IA lo que sigue sin decidir</label>
-                    <p class="tr-ayuda">Decide solo si cita el documento y llega a la confianza mínima.</p>
-                </fieldset>
-                <div class="tr-fin">
-                    <button class="tr-btn-p"><i class="fa fa-play" aria-hidden="true"></i> Clasificar</button>
-                    <button type="button" class="tr-btn" data-tr-cerrar>Cancelar</button>
-                </div>
-            </form>
-        </div>
+<div class="hp" id="trSobre" data-url="@Url.Action("Sobre")" hidden aria-labelledby="trSobreT" role="dialog">
+    <div class="hp-cab">
+        <div class="hp-cab-ico"><i class="fa fa-envelope-o" aria-hidden="true"></i></div>
+        <div class="hp-cab-txt"><h3 id="trSobreT">Sobre</h3><small>Tipo según Nexus y por qué</small></div>
+        <a class="hp-btn-ico" id="trSobrePagina" href="#" title="Abrir en su página" aria-label="Abrir en su página" style="display:grid;place-items:center"><i class="fa fa-external-link" aria-hidden="true"></i></a>
+        <button type="button" class="hp-btn-ico" data-tr-cerrar aria-label="Cerrar"><i class="fa fa-times" aria-hidden="true"></i></button>
     </div>
-
-    <div class="hp" id="trAuto" hidden aria-labelledby="trAutoT" role="dialog">
-        <div class="hp-cab">
-            <div class="hp-cab-ico"><i class="fa fa-clock-o" aria-hidden="true"></i></div>
-            <div class="hp-cab-txt"><h3 id="trAutoT">Revisión automática</h3><small>Para que quien abra el sobre ya vea su tipo</small></div>
-            <button type="button" class="hp-btn-ico" data-tr-cerrar aria-label="Cerrar"><i class="fa fa-times" aria-hidden="true"></i></button>
-        </div>
-        <div class="hp-cuerpo tr">
-            <form method="post" asp-action="Automatico" class="tr-form">
-                <fieldset>
-                    <legend>Cuándo</legend>
-                    <label><input type="checkbox" name="activo" value="true" checked="@Model.AutoActivo" /> Revisar la bandeja sola</label>
-                    <label>Cada <input type="number" name="minutos" min="5" max="1440" value="@Model.AutoMinutos" class="tr-input is-num" aria-label="Minutos" /> minutos</label>
-                    <p class="tr-ayuda" style="margin-left:0">Si una corrida sigue en curso, la siguiente espera a que termine.</p>
-                </fieldset>
-                <fieldset>
-                    <legend>Hasta dónde llega</legend>
-                    <label><input type="checkbox" name="leerOcr" value="true" checked="@Model.AutoLeerOcr" /> Leer los documentos de los que no se decidieron</label>
-                    <label><input type="checkbox" name="usarIa" value="true" checked="@Model.AutoUsarIa" /> Preguntar a la IA lo que sigue sin decidir</label>
-                </fieldset>
-                <div class="tr-fin">
-                    <button class="tr-btn-p"><i class="fa fa-save" aria-hidden="true"></i> Guardar</button>
-                    <button type="button" class="tr-btn" data-tr-cerrar>Cancelar</button>
-                </div>
-            </form>
-        </div>
-    </div>
-}
+    <div class="hp-cuerpo tr" id="trSobreCuerpo"></div>
+</div>
 
 @section Scripts { <script src="~/js/app/st-tipo-reembolso.js" asp-append-version="true"></script> }

@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
 using app_ocr_ai_models.Data;
 using app_ocr_ai_models.Services.Seguridad;
 using app_ocr_ai_models.Services.TipoReembolso;
@@ -9,13 +11,14 @@ using Microsoft.EntityFrameworkCore;
 namespace app_ocr_ai_models.Areas.Studio.Controllers;
 
 // =============================================================================
-// Reglas por tipo de reembolso: lo que decide cada una de las 6 categorías, editable sin publicar.
-//   · Montos (parámetros), diagnósticos y productos (listas), frases del documento y reglas aprendidas o manuales.
-//   · Todo en palabras de negocio: «Diagnóstico O82 y monto menor a US$ 1.000», no «dx O82 & monto < 1000».
-//   · Cada cambio queda en la bitácora (TipoReembolsoCambio), sube VERSION_REGLAS —así los sobres ya clasificados se
-//     vuelven a evaluar en la próxima corrida— y limpia la configuración en memoria.
-// Ver: Auditoría de Casos, Calidad o el admin. Cambiar: solo TIPO_REEMBOLSO_ADMIN.
-// Nexus NO escribe en Zendesk: aquí solo se cambian las tablas del clasificador.
+// Tipos de reembolso: cada tipo con todo lo que lo decide, editable sin publicar.
+//   · Los tipos son datos: se crea uno nuevo y se configura entero aquí (nombre, valor en Zendesk, qué es).
+//   · Hasta dónde llega cada tipo: datos del sobre siempre; con documentos y con IA si se prende, con su confianza
+//     mínima y el acierto mínimo de sus reglas aprendidas. No hay umbrales «generales».
+//   · Sus listas: diagnósticos, productos y frases del documento que dicen el tipo (las de siempre —parto, HH,
+//     cáncer, producto Onco— siguen con su paso fijo); y sus reglas, aprendidas o agregadas a mano.
+//   · Cada cambio queda en la bitácora, sube VERSION_REGLAS (los sobres se vuelven a evaluar) y limpia la caché.
+// Ver: Auditoría de Casos, Calidad o el admin. Cambiar: solo TIPO_REEMBOLSO_ADMIN. Nexus NO escribe en Zendesk.
 // =============================================================================
 
 [Area("Studio")]
@@ -30,50 +33,52 @@ public sealed class TipoReembolsoReglasController : Controller
 
     private string Usuario => User.Identity?.Name ?? "anónimo";
     private bool EsAdmin => PermisosNexus.Tiene(User, Funcionalidades.TipoReembolsoAdmin);
+    private static readonly CultureInfo Es = CultureInfo.GetCultureInfo("es-EC");
 
-    public const string Generales = "GENERALES";
-
-    /// <summary>Qué montos y listas pesan en cada tipo. El orden es el de la pantalla.</summary>
-    public static readonly IReadOnlyDictionary<string, (string[] Parametros, string[] Listas)> PorTipo = new Dictionary<string, (string[], string[])>
+    /// <summary>Pasos fijos del motor que pertenecen a un tipo: sus montos y sus listas de siempre.</summary>
+    public static readonly IReadOnlyDictionary<string, (string[] Parametros, string[] Listas)> Fijos = new Dictionary<string, (string[], string[])>
     {
         [MotorTipoReembolso.Onco] = (Array.Empty<string>(), new[] { "PRODUCTO_ONCO", "DX_CANCER" }),
         [MotorTipoReembolso.Ambulatorio] = (new[] { "MONTO_ATE_HOS", "MONTO_ZONA" }, Array.Empty<string>()),
         [MotorTipoReembolso.Hospitalario] = (new[] { "MONTO_ALTO", "FECHAS_MAX_DIAS" }, new[] { "DX_PARTO" }),
-        [MotorTipoReembolso.HospitalDia] = (Array.Empty<string>(), Array.Empty<string>()),
         [MotorTipoReembolso.HH] = (Array.Empty<string>(), new[] { "DX_HH" }),
-        [MotorTipoReembolso.Mixto] = (Array.Empty<string>(), Array.Empty<string>()),
-        [Generales] = (new[] { "PRECISION_MINIMA", "IA_CONFIANZA_MINIMA", "IA_MAX_CARACTERES", "OCR_MAX_LOTE", "IA_MAX_LOTE" }, new[] { "FRASE" }),
     };
 
-    /// <summary>Cómo se muestra y se valida cada parámetro editable.</summary>
+    /// <summary>Listas que tiene cualquier tipo, también uno nuevo.</summary>
+    public static readonly string[] ListasPorTipo = { "DX", "PRODUCTO", "FRASE" };
+
+    /// <summary>Topes de las corridas (pantalla del administrador, no de un tipo).</summary>
+    public static readonly string[] Topes = { "OCR_MAX_LOTE", "IA_MAX_LOTE", "IA_MAX_CARACTERES" };
+
     public static readonly IReadOnlyDictionary<string, ParametroUi> Parametros = new Dictionary<string, ParametroUi>
     {
         ["MONTO_ATE_HOS"] = new("Monto mínimo con «Atención hospitalaria»", "Si el cliente marcó «Atención hospitalaria» y el sobre vale menos que esto, es Ambulatorio.", "usd", 1, 100000),
         ["MONTO_ZONA"] = new("Monto máximo ambulatorio", "Si el cliente no marcó «Atención hospitalaria» y el sobre no pasa de esto, es Ambulatorio.", "usd", 1, 100000),
         ["MONTO_ALTO"] = new("Monto que ya es hospitalario", "Un sobre que pasa de este monto es Hospitalario sin mirar más.", "usd", 100, 1000000),
         ["FECHAS_MAX_DIAS"] = new("Días máximos entre ingreso y alta", "En el documento, ingreso y alta más separados que esto no se toman como la misma internación.", "dias", 1, 365),
-        ["PRECISION_MINIMA"] = new("Acierto mínimo de una regla aprendida", "Una regla aprendida de los datos decide solo si acertó al menos este porcentaje. Las reglas manuales deciden siempre.", "pct", 50, 100),
-        ["IA_CONFIANZA_MINIMA"] = new("Confianza mínima de la IA", "Debajo de esto la IA no decide: el sobre queda para revisión con su sugerencia a la vista.", "pct", 50, 100),
-        ["IA_MAX_CARACTERES"] = new("Texto del documento que se manda a la IA", "Tope por sobre, en caracteres. Más texto cuesta más tokens.", "num", 2000, 200000),
-        ["OCR_MAX_LOTE"] = new("Sobres que se leen con OCR por corrida", "El resto queda para la siguiente corrida.", "num", 0, 5000),
+        ["IA_MAX_CARACTERES"] = new("Texto del documento que se manda a la IA", "Tope por sobre, en caracteres. Más texto cuesta más.", "num", 2000, 200000),
+        ["OCR_MAX_LOTE"] = new("Sobres que se leen por corrida", "Leer un sobre sube sus archivos al blob. El resto queda para la siguiente corrida.", "num", 0, 5000),
         ["IA_MAX_LOTE"] = new("Preguntas a la IA por corrida", "El resto queda para revisión o para la siguiente corrida.", "num", 0, 5000),
     };
 
     public static readonly IReadOnlyDictionary<string, ListaUi> Listas = new Dictionary<string, ListaUi>
     {
-        ["PRODUCTO_ONCO"] = new("Productos oncológicos", "Con uno de estos productos y un diagnóstico de cáncer, el sobre es Onco.", "Código del producto (ONC)", "producto"),
+        ["PRODUCTO_ONCO"] = new("Productos oncológicos", "Con uno de estos productos y un diagnóstico de cáncer, el sobre es Onco antes que nada.", "Código del producto (ONC)", "producto"),
         ["DX_CANCER"] = new("Diagnósticos de cáncer", "Se compara por el inicio del código: «C» abarca de C00 a C97.", "Inicio del código (C, D0, D37…)", "prefijo"),
         ["DX_PARTO"] = new("Diagnósticos de parto", "Con uno de estos, el sobre es Hospitalario aunque el monto sea bajo.", "Código (O82)", "dx"),
         ["DX_HH"] = new("Diagnósticos de la lista HH", "Ingreso y alta el mismo día con uno de estos diagnósticos es HH; sin ellos, Hospital del día.", "Código (J34)", "dx"),
-        ["FRASE"] = new("Frases que se buscan en el documento", "Se buscan sin tildes y sin importar mayúsculas. Las reglas las usan como «El documento dice…».", "Palabra o frase (epicrisis)", "frase"),
+        ["DX"] = new("Diagnósticos que dicen el tipo", "Un sobre con uno de estos diagnósticos (o uno que empiece así) vota por este tipo.", "Código o inicio (O82, C, D0)", "prefijo"),
+        ["PRODUCTO"] = new("Productos que dicen el tipo", "Un sobre de uno de estos productos vota por este tipo.", "Código del producto (ONC)", "producto"),
+        ["FRASE"] = new("Frases del documento", "Se buscan sin tildes y sin importar mayúsculas. Las que deciden solas votan por este tipo si el tipo decide con documentos; las demás solo sirven para armar reglas.", "Palabra o frase (epicrisis)", "frase"),
     };
 
-    // GET /Studio/TipoReembolsoReglas?tipo=HOSPITALARIO&q=&pagina=
+    // GET /Studio/TipoReembolsoReglas?tipo=HOSPITALARIO&q=&estado=&pagina=
     public async Task<IActionResult> Index(string? tipo, string? q, string? estado, int pagina = 1, CancellationToken ct = default)
     {
-        var cfg = await _svc.ConfiguracionAsync(ct);
-        tipo = tipo is not null && PorTipo.ContainsKey(tipo) ? tipo : MotorTipoReembolso.Hospitalario;
-        var (pars, lis) = PorTipo[tipo];
+        var cats = await _db.Set<TipoReembolsoCategoria>().AsNoTracking().OrderBy(c => c.Orden).ToListAsync(ct);
+        var actual = cats.FirstOrDefault(c => c.Codigo == tipo) ?? cats.FirstOrDefault(c => c.Activa) ?? cats.FirstOrDefault();
+        if (actual is null) return View(new ReglasTipoVM { EsAdmin = EsAdmin });
+        tipo = actual.Codigo;
 
         var conteo = await _db.Set<TipoReembolsoRegla>().AsNoTracking().GroupBy(r => r.Categoria)
                               .Select(g => new { g.Key, Activas = g.Count(r => r.Activa) }).ToDictionaryAsync(x => x.Key, x => x.Activas, ct);
@@ -90,74 +95,172 @@ public sealed class TipoReembolsoReglasController : Controller
             var norm = MotorTipoReembolso.Normalizar(t).Replace(".", "");
             reglas = reglas.Where(r => r.Senal.Contains(t) || r.Senal.Contains(norm) || (cli != null && r.Senal.Contains(cli)));
         }
-        var total = tipo == Generales ? 0 : await reglas.CountAsync(ct);
+        var total = await reglas.CountAsync(ct);
         pagina = Math.Clamp(pagina, 1, Math.Max(1, (total + PorPagina - 1) / PorPagina));
 
         var valores = await _db.Set<TipoReembolsoParametro>().AsNoTracking().ToDictionaryAsync(p => p.Clave, ct);
+        var fijos = Fijos.GetValueOrDefault(tipo);
+        var listas = await _db.Set<TipoReembolsoLista>().AsNoTracking()
+                              .Where(x => x.Categoria == tipo || (x.Lista == "FRASE" && x.Categoria == null)).ToListAsync(ct);
         var vm = new ReglasTipoVM
         {
-            Tipo = tipo, Q = q, Estado = estado, Pagina = pagina, Total = total, PorPagina = PorPagina, EsAdmin = EsAdmin,
-            Categorias = cfg.NombreCategoria, ReglasActivas = conteo,
-            Parametros = pars.Select(k => (k, valores.GetValueOrDefault(k))).ToList(),
-            Listas = new(),
-            Reglas = tipo == Generales ? new() : await reglas.OrderByDescending(r => r.Activa).ThenByDescending(r => r.Precision ?? 2m)
-                                                             .ThenBy(r => r.Senal).Skip((pagina - 1) * PorPagina).Take(PorPagina).ToListAsync(ct),
-            Frases = cfg.Frases.Select(f => f.Etiqueta).Distinct().OrderBy(x => x, StringComparer.Ordinal).ToList(),
-            PrecisionMinima = cfg.PrecisionMinima,
+            Tipo = tipo, Actual = actual, Tipos = cats, Q = q, Estado = estado, Pagina = pagina, Total = total, PorPagina = PorPagina,
+            EsAdmin = EsAdmin, ReglasActivas = conteo,
+            Parametros = (fijos.Parametros ?? Array.Empty<string>()).Select(k => (k, valores.GetValueOrDefault(k))).ToList(),
+            Reglas = await reglas.OrderByDescending(r => r.Activa).ThenByDescending(r => r.Precision ?? 2m)
+                                 .ThenBy(r => r.Senal).Skip((pagina - 1) * PorPagina).Take(PorPagina).ToListAsync(ct),
+            Frases = await _db.Set<TipoReembolsoLista>().AsNoTracking().Where(x => x.Lista == "FRASE" && x.Activa)
+                              .Select(x => x.Etiqueta ?? x.Valor).Distinct().OrderBy(x => x).ToListAsync(ct),
             Todos = valores.ToDictionary(x => x.Key, x => x.Value.Valor),
+            FrasesSinTipo = listas.Where(x => x.Lista == "FRASE" && x.Categoria == null).OrderBy(x => x.Etiqueta ?? x.Valor).ToList(),
         };
-        foreach (var l in lis)
-            vm.Listas.Add((l, await _db.Set<TipoReembolsoLista>().AsNoTracking().Where(x => x.Lista == l)
-                                     .OrderByDescending(x => x.Activa).ThenBy(x => x.Valor).ToListAsync(ct)));
+        foreach (var l in (fijos.Listas ?? Array.Empty<string>()).Concat(ListasPorTipo))
+            vm.Listas.Add((l, listas.Where(x => x.Lista == l && x.Categoria == tipo)
+                                    .OrderByDescending(x => x.Activa).ThenByDescending(x => x.Decide).ThenBy(x => l == "FRASE" ? (x.Etiqueta ?? x.Valor) : x.Valor).ToList()));
         return View(vm);
+    }
+
+    // POST — un tipo nuevo. Nace activo, sin documentos ni IA, con los umbrales de hoy.
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> TipoCrear(string nombre, string? valorZendesk, string? descripcion, CancellationToken ct)
+    {
+        if (!EsAdmin) return Forbid();
+        nombre = (nombre ?? "").Trim();
+        if (nombre.Length < 2 || nombre.Length > 60) { TempData["Error"] = "El nombre va entre 2 y 60 letras."; return Volver(null); }
+        var cats = await _db.Set<TipoReembolsoCategoria>().ToListAsync(ct);
+        if (cats.Any(c => string.Equals(c.Nombre, nombre, StringComparison.OrdinalIgnoreCase)))
+        { TempData["Error"] = $"Ya hay un tipo «{nombre}»."; return Volver(null); }
+        var baseCod = Regex.Replace(MotorTipoReembolso.Normalizar(nombre).ToUpperInvariant(), "[^A-Z0-9]+", "_").Trim('_');
+        if (baseCod.Length == 0) baseCod = "TIPO";
+        baseCod = baseCod.Length > 17 ? baseCod[..17] : baseCod;
+        var codigo = baseCod; var n = 2;
+        while (cats.Any(c => c.Codigo == codigo)) codigo = $"{baseCod}_{n++}";
+        var zd = string.IsNullOrWhiteSpace(valorZendesk) ? MotorTipoReembolso.Normalizar(nombre).Replace(' ', '_') : valorZendesk.Trim();
+        var p = await _db.Set<TipoReembolsoParametro>().AsNoTracking().ToDictionaryAsync(x => x.Clave, x => x.Valor, ct);
+        _db.Add(new TipoReembolsoCategoria
+        {
+            Codigo = codigo, Nombre = nombre, ValorZendesk = Cortar(zd, 60)!, Orden = cats.Count == 0 ? 1 : cats.Max(c => c.Orden) + 1, Activa = true,
+            Descripcion = Cortar(descripcion?.Trim(), 400), DefinicionIa = Cortar(descripcion?.Trim(), 1000),
+            PrecisionMinima = Fraccion(p.GetValueOrDefault("PRECISION_MINIMA"), 0.80m),
+            IaConfianzaMinima = Fraccion(p.GetValueOrDefault("IA_CONFIANZA_MINIMA"), 0.75m),
+            ModificadoPor = Usuario, Modificado = DateTime.UtcNow,
+        });
+        Bitacora("TipoReembolsoCategoria", codigo + " Nombre", null, nombre);
+        await GuardarAsync(ct);
+        TempData["Aviso"] = $"Tipo «{nombre}» creado. Agrégale diagnósticos, frases o reglas para que Nexus lo pueda decidir.";
+        return Volver(codigo);
+    }
+
+    // POST — nombre, valor en Zendesk, qué es y si está activo.
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> TipoDatos(string codigo, string nombre, string valorZendesk, string? descripcion, bool activa, CancellationToken ct)
+    {
+        if (!EsAdmin) return Forbid();
+        var t = await _db.Set<TipoReembolsoCategoria>().FirstOrDefaultAsync(c => c.Codigo == codigo, ct);
+        if (t is null) return NotFound();
+        nombre = (nombre ?? "").Trim(); valorZendesk = (valorZendesk ?? "").Trim();
+        if (nombre.Length < 2 || nombre.Length > 60) { TempData["Error"] = "El nombre va entre 2 y 60 letras."; return Volver(codigo); }
+        if (valorZendesk.Length == 0) { TempData["Error"] = "Falta el valor del campo «Tipo de Reembolso» en Zendesk."; return Volver(codigo); }
+        if (await _db.Set<TipoReembolsoCategoria>().AnyAsync(c => c.Codigo != codigo && c.Nombre == nombre, ct))
+        { TempData["Error"] = $"Ya hay otro tipo «{nombre}»."; return Volver(codigo); }
+        var cambios = 0;
+        void Campo(string campo, string? antes, string? despues)
+        {
+            if (antes == despues) return;
+            Bitacora("TipoReembolsoCategoria", $"{codigo} {campo}", antes, despues); cambios++;
+        }
+        descripcion = string.IsNullOrWhiteSpace(descripcion) ? null : Cortar(descripcion.Trim(), 400);
+        Campo("Nombre", t.Nombre, nombre); Campo("ValorZendesk", t.ValorZendesk, valorZendesk);
+        Campo("Descripcion", t.Descripcion, descripcion); Campo("Activa", t.Activa ? "sí" : "no", activa ? "sí" : "no");
+        if (cambios == 0) return Volver(codigo);
+        t.Nombre = nombre; t.ValorZendesk = Cortar(valorZendesk, 60)!; t.Descripcion = descripcion; t.Activa = activa;
+        t.ModificadoPor = Usuario; t.Modificado = DateTime.UtcNow;
+        await GuardarAsync(ct);
+        TempData["Aviso"] = $"«{nombre}» guardado{(activa ? "" : ": apagado, Nexus ya no lo asigna")}.";
+        return Volver(codigo);
+    }
+
+    // POST — hasta dónde llega el tipo: documentos, IA, sus umbrales y cómo se le explica a la IA.
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> TipoEmbudo(string codigo, bool decideConDocumentos, bool decideConIa, string? iaConfianza, string? precisionMinima,
+                                                string? definicionIa, CancellationToken ct)
+    {
+        if (!EsAdmin) return Forbid();
+        var t = await _db.Set<TipoReembolsoCategoria>().FirstOrDefaultAsync(c => c.Codigo == codigo, ct);
+        if (t is null) return NotFound();
+        var conf = Porcentaje(iaConfianza); var prec = Porcentaje(precisionMinima);
+        if (conf is null || prec is null) { TempData["Error"] = "Los porcentajes van entre 50 y 100."; return Volver(codigo); }
+        definicionIa = string.IsNullOrWhiteSpace(definicionIa) ? null : Cortar(definicionIa.Trim(), 1000);
+        if (decideConIa && definicionIa is null && string.IsNullOrWhiteSpace(t.Descripcion))
+        { TempData["Error"] = "Para que la IA decida este tipo, escribe cómo se le explica."; return Volver(codigo); }
+        var cambios = 0;
+        void Campo(string campo, string? antes, string? despues)
+        {
+            if (antes == despues) return;
+            Bitacora("TipoReembolsoCategoria", $"{codigo} {campo}", antes, despues); cambios++;
+        }
+        static string Si(bool b) => b ? "sí" : "no";
+        static string? P(decimal? d) => d?.ToString("0.###", CultureInfo.InvariantCulture);
+        Campo("DecideConDocumentos", Si(t.DecideConDocumentos), Si(decideConDocumentos));
+        Campo("DecideConIa", Si(t.DecideConIa), Si(decideConIa));
+        Campo("IaConfianzaMinima", P(t.IaConfianzaMinima), P(conf)); Campo("PrecisionMinima", P(t.PrecisionMinima), P(prec));
+        Campo("DefinicionIa", t.DefinicionIa, definicionIa);
+        if (cambios == 0) return Volver(codigo);
+        t.DecideConDocumentos = decideConDocumentos; t.DecideConIa = decideConIa; t.IaConfianzaMinima = conf; t.PrecisionMinima = prec;
+        t.DefinicionIa = definicionIa; t.ModificadoPor = Usuario; t.Modificado = DateTime.UtcNow;
+        await GuardarAsync(ct);
+        TempData["Aviso"] = $"«{t.Nombre}»: " + (decideConDocumentos ? "decide con documentos" : "no lee documentos") + ", " + (decideConIa ? "decide con IA" : "sin IA") + ".";
+        return Volver(codigo);
     }
 
     // POST — un monto, un porcentaje o un tope.
     [HttpPost, ValidateAntiForgeryToken]
-    public async Task<IActionResult> Parametro(string clave, string valor, string tipo, CancellationToken ct)
+    public async Task<IActionResult> Parametro(string clave, string valor, string? tipo, string? volver, CancellationToken ct)
     {
         if (!EsAdmin) return Forbid();
         if (!Parametros.TryGetValue(clave, out var ui)) return BadRequest();
+        IActionResult Ir() => volver != null && Url.IsLocalUrl(volver) ? Redirect(volver) : Volver(tipo);
         if (!decimal.TryParse((valor ?? "").Replace("US$", "").Replace("%", "").Trim().Replace(',', '.'), NumberStyles.Number, CultureInfo.InvariantCulture, out var n)
             || n < ui.Minimo || n > ui.Maximo)
         {
-            TempData["Error"] = $"«{ui.Nombre}» va entre {ui.Minimo.ToString("N0", CultureInfo.GetCultureInfo("es-EC"))} y {ui.Maximo.ToString("N0", CultureInfo.GetCultureInfo("es-EC"))}.";
-            return Volver(tipo);
+            TempData["Error"] = $"«{ui.Nombre}» va entre {ui.Minimo.ToString("N0", Es)} y {ui.Maximo.ToString("N0", Es)}.";
+            return Ir();
         }
-        // Los porcentajes se guardan como fracción (0.80), igual que los lee el motor.
         var guardar = ui.Formato == "pct" ? (n / 100m).ToString("0.###", CultureInfo.InvariantCulture)
                     : ui.Formato == "usd" ? n.ToString("0.##", CultureInfo.InvariantCulture) : ((int)n).ToString(CultureInfo.InvariantCulture);
         var p = await _db.Set<TipoReembolsoParametro>().FirstOrDefaultAsync(x => x.Clave == clave, ct);
-        if (p?.Valor == guardar) return Volver(tipo);
+        if (p?.Valor == guardar) return Ir();
         Bitacora("TipoReembolsoParametro", clave, p?.Valor, guardar);
         if (p is null) _db.Add(new TipoReembolsoParametro { Clave = clave, Valor = guardar, ModificadoPor = Usuario, Modificado = DateTime.UtcNow });
         else { p.Valor = guardar; p.ModificadoPor = Usuario; p.Modificado = DateTime.UtcNow; }
         await GuardarAsync(ct);
-        TempData["Aviso"] = $"«{ui.Nombre}» guardado. Los sobres se vuelven a evaluar en la próxima corrida.";
-        return Volver(tipo);
+        TempData["Aviso"] = $"«{ui.Nombre}» guardado.";
+        return Ir();
     }
 
-    // POST — agrega un diagnóstico, producto o frase (o reactiva el que ya estaba).
+    // POST — agrega un diagnóstico, producto o frase al tipo (o reactiva / trae el que ya estaba).
     [HttpPost, ValidateAntiForgeryToken]
-    public async Task<IActionResult> ListaAgregar(string lista, string valor, string? etiqueta, string tipo, CancellationToken ct)
+    public async Task<IActionResult> ListaAgregar(string lista, string valor, string? etiqueta, string tipo, bool decide, CancellationToken ct)
     {
         if (!EsAdmin) return Forbid();
         if (!Listas.TryGetValue(lista, out var ui)) return BadRequest();
+        var cats = await _db.Set<TipoReembolsoCategoria>().AsNoTracking().ToDictionaryAsync(c => c.Codigo, c => c.Nombre, ct);
+        if (!cats.ContainsKey(tipo)) return BadRequest();
         valor = (valor ?? "").Trim();
         string guardar; string? et = string.IsNullOrWhiteSpace(etiqueta) ? null : etiqueta.Trim();
         switch (ui.Formato)
         {
             case "dx":
                 guardar = valor.ToUpperInvariant().Replace(".", "");
-                if (!System.Text.RegularExpressions.Regex.IsMatch(guardar, @"^[A-Z]\d{2}$")) { TempData["Error"] = "El diagnóstico va como letra y dos números (por ejemplo J34)."; return Volver(tipo); }
+                if (!Regex.IsMatch(guardar, @"^[A-Z]\d{2}$")) { TempData["Error"] = "El diagnóstico va como letra y dos números (por ejemplo J34)."; return Volver(tipo); }
                 break;
             case "prefijo":
                 guardar = valor.ToUpperInvariant().Replace(".", "");
-                if (!System.Text.RegularExpressions.Regex.IsMatch(guardar, @"^[A-Z]\d{0,2}$")) { TempData["Error"] = "Escribe la letra o el inicio del código (C, D0, D37)."; return Volver(tipo); }
+                if (!Regex.IsMatch(guardar, @"^[A-Z]\d{0,2}$")) { TempData["Error"] = "Escribe el código o su inicio (O82, C, D0)."; return Volver(tipo); }
                 break;
             case "producto":
                 guardar = valor.ToUpperInvariant();
-                if (!System.Text.RegularExpressions.Regex.IsMatch(guardar, @"^[A-Z0-9]{2,10}$")) { TempData["Error"] = "El producto va como su código (por ejemplo ONC)."; return Volver(tipo); }
+                if (!Regex.IsMatch(guardar, @"^[A-Z0-9]{2,10}$")) { TempData["Error"] = "El producto va como su código (por ejemplo ONC)."; return Volver(tipo); }
                 break;
             default:
                 if (valor.Length < 3) { TempData["Error"] = "La frase necesita al menos 3 letras."; return Volver(tipo); }
@@ -165,13 +268,42 @@ public sealed class TipoReembolsoReglasController : Controller
                 guardar = rx; et ??= e;
                 break;
         }
+        var porTipo = ListasPorTipo.Contains(lista);
+        var decideFinal = lista == "FRASE" ? decide : porTipo;
         var it = await _db.Set<TipoReembolsoLista>().FirstOrDefaultAsync(x => x.Lista == lista && x.Valor == guardar, ct);
-        if (it?.Activa == true) { TempData["Aviso"] = $"«{et ?? guardar}» ya estaba en la lista."; return Volver(tipo); }
-        Bitacora("TipoReembolsoLista", $"{lista} {guardar}", it is null ? null : "apagado", "activo" + (et != null ? $" ({et})" : ""));
-        if (it is null) _db.Add(new TipoReembolsoLista { Lista = lista, Valor = guardar, Etiqueta = et, Activa = true, ModificadoPor = Usuario, Modificado = DateTime.UtcNow });
-        else { it.Activa = true; it.Etiqueta = et ?? it.Etiqueta; it.ModificadoPor = Usuario; it.Modificado = DateTime.UtcNow; }
+        // Una frase que ya estaba (sin tipo) se trae por su etiqueta, no se duplica.
+        if (it is null && lista == "FRASE" && et != null)
+            it = await _db.Set<TipoReembolsoLista>().FirstOrDefaultAsync(x => x.Lista == "FRASE" && x.Etiqueta == et, ct);
+        if (it is { Activa: true } && it.Categoria != null && it.Categoria != tipo)
+        {
+            TempData["Error"] = $"«{et ?? guardar}» ya está en «{cats.GetValueOrDefault(it.Categoria, it.Categoria)}». Quítalo de allá primero.";
+            return Volver(tipo);
+        }
+        if (it is { Activa: true } && it.Categoria == tipo && it.Decide == decideFinal) { TempData["Aviso"] = $"«{et ?? guardar}» ya estaba."; return Volver(tipo); }
+        Bitacora("TipoReembolsoLista", $"{lista} {guardar}", it is null ? null : it.Activa ? Estado(it, cats) : "apagado",
+                 "activo" + (et != null ? $" ({et})" : "") + $" en {cats[tipo]}" + (lista == "FRASE" ? (decideFinal ? ", decide sola" : ", solo en reglas") : ""));
+        if (it is null)
+            _db.Add(new TipoReembolsoLista { Lista = lista, Valor = guardar, Etiqueta = et, Activa = true, Categoria = tipo, Decide = decideFinal, ModificadoPor = Usuario, Modificado = DateTime.UtcNow });
+        else { it.Activa = true; it.Categoria = tipo; it.Decide = decideFinal; it.Etiqueta = et ?? it.Etiqueta; it.ModificadoPor = Usuario; it.Modificado = DateTime.UtcNow; }
         await GuardarAsync(ct);
-        TempData["Aviso"] = $"«{et ?? guardar}» agregado a {ui.Nombre.ToLowerInvariant()}.";
+        TempData["Aviso"] = $"«{et ?? guardar}» agregado a {cats[tipo]}.";
+        return Volver(tipo);
+    }
+
+    private static string Estado(TipoReembolsoLista it, Dictionary<string, string> cats) =>
+        "activo" + (it.Categoria != null ? $" en {cats.GetValueOrDefault(it.Categoria, it.Categoria)}" : "") + (it.Lista == "FRASE" ? (it.Decide ? ", decide sola" : ", solo en reglas") : "");
+
+    // POST — una frase decide sola o solo sirve para reglas.
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> ListaDecide(int id, bool decide, string tipo, CancellationToken ct)
+    {
+        if (!EsAdmin) return Forbid();
+        var it = await _db.Set<TipoReembolsoLista>().FirstOrDefaultAsync(x => x.Id == id && x.Lista == "FRASE", ct);
+        if (it is null || it.Decide == decide) return Volver(tipo);
+        Bitacora("TipoReembolsoLista", $"{it.Lista} {it.Valor}", it.Decide ? "decide sola" : "solo en reglas", decide ? "decide sola" : "solo en reglas");
+        it.Decide = decide; it.ModificadoPor = Usuario; it.Modificado = DateTime.UtcNow;
+        await GuardarAsync(ct);
+        TempData["Aviso"] = $"«{it.Etiqueta ?? it.Valor}» {(decide ? "decide sola" : "ahora solo sirve en reglas")}.";
         return Volver(tipo);
     }
 
@@ -194,7 +326,8 @@ public sealed class TipoReembolsoReglasController : Controller
     public async Task<IActionResult> ReglaAgregar(string tipo, string tipo1, string? valor1, string? tipo2, string? valor2, string? nota, CancellationToken ct)
     {
         if (!EsAdmin) return Forbid();
-        if (tipo == Generales || !PorTipo.ContainsKey(tipo)) return BadRequest();
+        var cats = await _db.Set<TipoReembolsoCategoria>().AsNoTracking().ToDictionaryAsync(c => c.Codigo, c => c.Nombre, ct);
+        if (!cats.ContainsKey(tipo)) return BadRequest();
         var (s1, e1) = SenalesLegibles.Armar(tipo1, valor1);
         if (s1 is null) { TempData["Error"] = e1; return Volver(tipo); }
         var partes = new List<string> { s1 };
@@ -208,8 +341,7 @@ public sealed class TipoReembolsoReglasController : Controller
         var existe = await _db.Set<TipoReembolsoRegla>().FirstOrDefaultAsync(r => r.Senal == senal, ct);
         if (existe != null)
         {
-            var nombres = (await _svc.ConfiguracionAsync(ct)).NombreCategoria;
-            TempData["Error"] = $"Ya hay una regla igual: «{SenalesLegibles.Regla(senal)}» → {nombres.GetValueOrDefault(existe.Categoria, existe.Categoria)}" +
+            TempData["Error"] = $"Ya hay una regla igual: «{SenalesLegibles.Regla(senal)}» → {cats.GetValueOrDefault(existe.Categoria, existe.Categoria)}" +
                                 (existe.Activa ? "." : " (apagada: préndela en vez de crear otra).");
             return Volver(tipo);
         }
@@ -249,7 +381,7 @@ public sealed class TipoReembolsoReglasController : Controller
         {
             Q = q, Pagina = pagina, Total = total, PorPagina = PorPagina,
             Cambios = await c.OrderByDescending(x => x.Id).Skip((pagina - 1) * PorPagina).Take(PorPagina).ToListAsync(ct),
-            Categorias = (await _svc.ConfiguracionAsync(ct)).NombreCategoria,
+            Categorias = await _db.Set<TipoReembolsoCategoria>().AsNoTracking().ToDictionaryAsync(x => x.Codigo, x => x.Nombre, ct),
         };
         return View(vm);
     }
@@ -271,6 +403,15 @@ public sealed class TipoReembolsoReglasController : Controller
         _svc.InvalidarConfiguracion();
     }
 
+    private static decimal? Porcentaje(string? v) =>
+        decimal.TryParse((v ?? "").Replace("%", "").Trim().Replace(',', '.'), NumberStyles.Number, CultureInfo.InvariantCulture, out var n) && n >= 50 && n <= 100
+            ? Math.Round(n / 100m, 4) : null;
+
+    private static decimal Fraccion(string? v, decimal def) =>
+        decimal.TryParse((v ?? "").Replace(',', '.'), NumberStyles.Number, CultureInfo.InvariantCulture, out var n) ? n : def;
+
+    private static string? Cortar(string? s, int n) => s is null ? null : s.Length <= n ? s : s[..n];
+
     private IActionResult Volver(string? tipo, string? q = null, string? estado = null, int pagina = 1) =>
         RedirectToAction(nameof(Index), new { tipo, q, estado, pagina = pagina > 1 ? pagina : (int?)null });
 }
@@ -281,20 +422,21 @@ public sealed record ListaUi(string Nombre, string Ayuda, string Ejemplo, string
 public sealed class ReglasTipoVM
 {
     public string Tipo { get; set; } = "";
+    public TipoReembolsoCategoria? Actual { get; set; }
+    public List<TipoReembolsoCategoria> Tipos { get; set; } = new();
     public string? Q { get; set; }
     public string? Estado { get; set; }
     public int Pagina { get; set; }
     public int Total { get; set; }
     public int PorPagina { get; set; }
     public bool EsAdmin { get; set; }
-    public decimal PrecisionMinima { get; set; }
-    public Dictionary<string, string> Categorias { get; set; } = new();
     public Dictionary<string, int> ReglasActivas { get; set; } = new();
     public List<(string Clave, TipoReembolsoParametro? Valor)> Parametros { get; set; } = new();
     public List<(string Lista, List<TipoReembolsoLista> Items)> Listas { get; set; } = new();
     public List<TipoReembolsoRegla> Reglas { get; set; } = new();
     public List<string> Frases { get; set; } = new();
-    /// <summary>Todos los parámetros (clave → valor), para citar en los pasos los de otros tipos.</summary>
+    public List<TipoReembolsoLista> FrasesSinTipo { get; set; } = new();
+    /// <summary>Todos los parámetros (clave → valor), para citar los montos en los pasos.</summary>
     public Dictionary<string, string> Todos { get; set; } = new();
 }
 

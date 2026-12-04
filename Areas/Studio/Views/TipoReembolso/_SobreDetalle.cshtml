@@ -13,7 +13,7 @@
     var v = Model.Evaluaciones.FirstOrDefault(e => e.Vigente);
     EvidenciaTipo? ev = null;
     if (v?.EvidenciaJson != null) { try { ev = JsonSerializer.Deserialize<EvidenciaTipo>(v.EvidenciaJson, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }); } catch (JsonException) { } }
-    var ultimaRev = v == null ? null : Model.Revisiones.FirstOrDefault(r => r.EvaluacionId == v.Id);
+    var ultimaRev = v == null ? null : Model.Revisiones.OrderByDescending(r => r.Id).FirstOrDefault();   // la última del sobre, aunque se haya recalificado
 }
 @if (TempData["Error"] is string err) { <div class="tr-aviso is-error" role="alert"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> @err</div> }
 @if (TempData["Aviso"] is string av) { <div class="tr-aviso" role="status"><i class="fa fa-check" aria-hidden="true"></i> @av</div> }
@@ -24,14 +24,28 @@
 }
 else
 {
-    <div class="tr-veredicto" style="--c:@Color(v.Categoria)">
-        <div>
-            <small>Tipo según Nexus</small>
-            <h4>@(v.Categoria == null ? "Para revisión" : N(v.Categoria))</h4>
-            <p>@v.Explicacion</p>
-            <p class="tr-de">Decidió: @PasoTxt(v.Paso)@(v.IaConfianza != null ? $", con {v.IaConfianza:P0} de confianza" : ""). Miró @Etapas(v.Etapas).</p>
+    @if (ultimaRev != null)
+    {
+        <div class="tr-veredicto" style="--c:var(--st-ok)">
+            <div>
+                <small>Tipo según @(ultimaRev.Nombre ?? ultimaRev.Usuario)</small>
+                <h4>@N(ultimaRev.Categoria)</h4>
+                <p>@(string.IsNullOrWhiteSpace(ultimaRev.Motivo) ? "Lo decidió una persona." : ultimaRev.Motivo)</p>
+                <p class="tr-de">Revisado el @Hora(ultimaRev.FechaHora). Nexus había dicho: @(v.Categoria == null ? "para revisión" : N(v.Categoria)) — @v.Explicacion</p>
+            </div>
         </div>
-    </div>
+    }
+    else
+    {
+        <div class="tr-veredicto" style="--c:@Color(v.Categoria)">
+            <div>
+                <small>Tipo según Nexus</small>
+                <h4>@(v.Categoria == null ? "Para revisión" : N(v.Categoria))</h4>
+                <p>@v.Explicacion</p>
+                <p class="tr-de">Decidió: @PasoTxt(v.Paso)@(v.IaConfianza != null ? $", con {v.IaConfianza:P0} de confianza" : ""). Miró @Etapas(v.Etapas).</p>
+            </div>
+        </div>
+    }
 
     <dl class="tr-ficha">
         <dt>En Zendesk</dt>
@@ -55,17 +69,14 @@ else
 
     @if (Model.EsAdmin || Model.PuedeRevisar)
     {
-        <h5 class="tr-sec">¿Es correcto?</h5>
-        @if (ultimaRev != null)
-        {
-            <p>@(ultimaRev.Nombre ?? ultimaRev.Usuario) dijo <b>@N(ultimaRev.Categoria)</b> el @Hora(ultimaRev.FechaHora)@(ultimaRev.Motivo != null ? $": {ultimaRev.Motivo}" : ".")</p>
-        }
-        <form method="post" asp-controller="TipoReembolso" asp-action="Revisar" class="tr-linea">
+        <h5 class="tr-sec">@(ultimaRev != null ? "¿Sigue siendo correcto?" : "¿Es correcto?")</h5>
+        @if (ultimaRev != null) { <p class="tr-suave" style="margin:0 0 6px">Si no es así, corrígelo: queda la revisión más reciente.</p> }
+        <form method="post" asp-controller="TipoReembolso" asp-action="Revisar" class="tr-linea" data-tr-ajax>
             <input type="hidden" name="evaluacionId" value="@v.Id" />
             <input type="hidden" name="numero" value="@Model.NumeroSobre" />
             <input type="hidden" name="volver" value="@Model.Volver" />
             <select name="categoria" aria-label="Tipo correcto" class="tr-input">
-                @foreach (var c in Model.Categorias) { <option value="@c.Key" selected="@(c.Key == v.Categoria)">@c.Value</option> }
+                @foreach (var c in Model.Categorias) { <option value="@c.Key" selected="@(c.Key == (ultimaRev?.Categoria ?? v.Categoria))">@c.Value</option> }
             </select>
             <input name="motivo" maxlength="600" class="tr-input" style="flex:1;min-width:180px" placeholder="Motivo (obligatorio si corriges)" aria-label="Motivo" />
             <button class="tr-btn-p is-chico"><i class="fa fa-check" aria-hidden="true"></i> Guardar revisión</button>
@@ -90,7 +101,7 @@ else
         }
         else if (v?.Categoria == null)
         {
-            <p class="tr-suave" style="margin:0 0 6px">Ninguna regla prendida usa estas señales. Para decidir con ellas, agrega una regla en Reglas por tipo.</p>
+            <p class="tr-suave" style="margin:0 0 6px">Ninguna regla prendida usa estas señales. Para decidir con ellas, agrega una regla en Tipos de reembolso.</p>
         }
         @if (hayFechas)
         {
@@ -114,11 +125,10 @@ else
     @if (Model.EsAdmin)
     {
         <h5 class="tr-sec">Volver a clasificar</h5>
-        <form method="post" asp-controller="TipoReembolso" asp-action="Recalificar" class="tr-linea">
+        <form method="post" asp-controller="TipoReembolso" asp-action="Recalificar" class="tr-linea" data-tr-ajax>
             <input type="hidden" name="numero" value="@Model.NumeroSobre" />
             <input type="hidden" name="volver" value="@Model.Volver" />
-            <label><input type="checkbox" name="leerOcr" value="true" /> leer documentos</label>
-            <label><input type="checkbox" name="usarIa" value="true" /> preguntar a la IA</label>
+            <span class="tr-suave">Corre todo de nuevo: documentos e IA solo para los tipos que los usan.</span>
             <button class="tr-btn is-chico"><i class="fa fa-refresh" aria-hidden="true"></i> Recalificar</button>
         </form>
     }

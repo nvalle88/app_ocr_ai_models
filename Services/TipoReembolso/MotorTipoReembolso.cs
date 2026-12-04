@@ -17,6 +17,9 @@ namespace app_ocr_ai_models.Services.TipoReembolso;
 //   3  Fechas del OCR  ingreso y alta en días distintos, eventos clínicos en días seguidos o días de estancia → Hospitalario;
 //                      ingreso y alta el mismo día → HH (diagnóstico de la lista HH) o Hospital del día
 //   5  Revisión        lo demás no lo decide el motor (la IA, paso 4, se agrega después)
+// Cada tipo dice hasta dónde llega (TipoReembolsoCategoria): una regla o una frase que lee el documento vota por un tipo
+// solo si ese tipo decide con documentos; una regla aprendida, solo si acertó lo que pide su tipo; y las listas por tipo
+// (diagnósticos, productos, frases que deciden solas) votan como una regla más. Sin tipos cargados (pruebas), todo vale.
 // Las señales se escriben igual que en Python («dx Z38», «texto «epicrisis»», «monto < 500») para que las reglas medidas
 // allá sirvan tal cual aquí, y para que el mantenedor las lea como frases.
 // =============================================================================
@@ -58,8 +61,24 @@ public sealed class ConfiguracionTipoReembolso
     public List<(string Etiqueta, Regex Rx)> Frases { get; set; } = new();
     public List<ReglaSenal> Reglas { get; set; } = new();
     public Dictionary<string, string> NombreCategoria { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>Hasta dónde llega cada tipo activo. Vacío = todo permitido con los umbrales generales (pruebas).</summary>
+    public Dictionary<string, TipoEmbudo> Tipos { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>Valores de las listas por tipo que deciden solos (DX, PRODUCTO, FRASE con «decide»).</summary>
+    public List<VotoLista> Votos { get; set; } = new();
 
     public sealed record ReglaSenal(int Id, string Senal, string[] Partes, string Categoria, decimal? PrecisionMinima, decimal? Precision);
+    public sealed record TipoEmbudo(string Codigo, string Nombre, bool Documentos, bool Ia, decimal IaConfianzaMinima, decimal PrecisionMinima, string? DefinicionIa);
+    public sealed record VotoLista(int Id, string Lista, string Valor, string Etiqueta, string Categoria);
+
+    /// <summary>El embudo del tipo, o null si el tipo no está activo.</summary>
+    public TipoEmbudo? Tipo(string? codigo) =>
+        codigo is null ? null
+        : Tipos.Count == 0 ? (NombreCategoria.Count == 0 || NombreCategoria.ContainsKey(codigo)
+                                ? new TipoEmbudo(codigo, NombreCategoria.GetValueOrDefault(codigo, codigo), true, true, IaConfianzaMinima, PrecisionMinima, null) : null)
+        : Tipos.GetValueOrDefault(codigo);
+
+    public bool Activo(string codigo) => Tipo(codigo) != null;
+    public bool ConDocumentos(string codigo) => Tipo(codigo)?.Documentos == true;
 }
 
 public sealed class ResultadoTipo
@@ -128,16 +147,16 @@ public static class MotorTipoReembolso
         var dxCancer = s.Diagnosticos.Where(d => c.DxCancerPrefijos.Any(p => d.StartsWith(p, StringComparison.Ordinal))).ToList();
 
         // 0 · Onco
-        if (!string.IsNullOrEmpty(s.Producto) && c.ProductosOnco.Contains(s.Producto) && dxCancer.Count > 0)
+        if (c.Activo(Onco) && !string.IsNullOrEmpty(s.Producto) && c.ProductosOnco.Contains(s.Producto) && dxCancer.Count > 0)
             return Fin(r, Onco, "0 Onco", $"Producto {s.Producto} y diagnóstico de cáncer ({string.Join(", ", dxCancer)}).");
 
         // 1 · Ambulatorio fuera de la zona hospitalaria (con rescate de parto)
         var ateHos = s.Categorias.Contains("ATE_HOS");
         var enZona = (ateHos && s.Valor >= c.MontoAteHos) || s.Valor > c.MontoZona;
-        if (!enZona)
+        if (!enZona && c.Activo(Ambulatorio))
         {
             var parto = s.Diagnosticos.Where(c.DxParto.Contains).ToList();
-            if (parto.Count > 0)
+            if (parto.Count > 0 && c.Activo(Hospitalario))
                 return Fin(r, Hospitalario, "1 parto", $"Diagnóstico de parto ({string.Join(", ", parto)}), aunque el monto es bajo o no marcó «Atención hospitalaria».");
             return Fin(r, Ambulatorio, "1 Ambulatorio",
                 ateHos ? $"Marcó «Atención hospitalaria» pero el monto ({Monto(s.Valor)}) es menor a {Monto(c.MontoAteHos)}."
@@ -145,7 +164,7 @@ public static class MotorTipoReembolso
         }
 
         // 1b · Monto alto
-        if (s.Valor > c.MontoAlto)
+        if (s.Valor > c.MontoAlto && c.Activo(Hospitalario))
             return Fin(r, Hospitalario, "1b monto alto", $"El monto ({Monto(s.Valor)}) pasa de {Monto(c.MontoAlto)}.");
 
         // 2 · Señales
@@ -153,9 +172,26 @@ public static class MotorTipoReembolso
         ev.Senales = senales.OrderBy(x => x, StringComparer.Ordinal).ToList();
         foreach (var regla in c.Reglas)
         {
-            if (regla.PrecisionMinima is decimal pm && pm < c.PrecisionMinima) continue;   // medida por debajo del umbral vigente
+            if (c.Tipo(regla.Categoria) is not { } tipo) continue;                              // tipo apagado
+            if (regla.PrecisionMinima is decimal pm && pm < tipo.PrecisionMinima) continue;    // medida por debajo de lo que pide su tipo
+            if (!tipo.Documentos && regla.Partes.Any(EsDelDocumento)) continue;                // su tipo no decide con documentos
             if (regla.Partes.All(senales.Contains))
                 ev.Reglas.Add(new EvidenciaTipo.ReglaCumplida(regla.Id, regla.Senal, regla.Categoria, regla.Precision));
+        }
+        // Listas por tipo: un diagnóstico, un producto o una frase que dice el tipo por sí solo.
+        foreach (var v in c.Votos)
+        {
+            if (c.Tipo(v.Categoria) is not { } tipo) continue;
+            string? cumple = v.Lista switch
+            {
+                "DX" => s.Diagnosticos.FirstOrDefault(d => d.StartsWith(v.Valor, StringComparison.Ordinal)) is string d
+                        ? (v.Valor.Length >= 3 ? "dx " + d : "dx empieza con " + v.Valor) : null,
+                "PRODUCTO" => string.Equals(s.Producto, v.Valor, StringComparison.OrdinalIgnoreCase) ? "producto " + s.Producto : null,
+                "FRASE" => tipo.Documentos && senales.Contains("texto «" + v.Etiqueta + "»") ? "texto «" + v.Etiqueta + "»" : null,
+                _ => null,
+            };
+            if (cumple != null && !ev.Reglas.Any(x => x.Senal == cumple && x.Categoria == v.Categoria))
+                ev.Reglas.Add(new EvidenciaTipo.ReglaCumplida(-v.Id, cumple, v.Categoria, null));
         }
         var votos = ev.Reglas.Select(x => x.Categoria).Distinct().ToList();
         if (votos.Count == 1)
@@ -167,10 +203,10 @@ public static class MotorTipoReembolso
                 (otras > 0 ? $"; y {otras} señal{(otras == 1 ? "" : "es")} más dice{(otras == 1 ? "" : "n")} lo mismo." : "."));
         }
 
-        // 3 · Fechas del OCR
+        // 3 · Fechas del OCR: solo para los tipos que deciden con documentos.
         var f = Fechas(textos, s.FechaSobre ?? DateTime.Today, c.FechasMaxDias);
         ev.Fechas = f;
-        if ((f.IngresoAlta ?? 0) >= 1 || (f.EventosSeguidos ?? 0) >= 1 || (f.DiasEscritos ?? 0) >= 1)
+        if (((f.IngresoAlta ?? 0) >= 1 || (f.EventosSeguidos ?? 0) >= 1 || (f.DiasEscritos ?? 0) >= 1) && c.ConDocumentos(Hospitalario))
         {
             var por = (f.IngresoAlta ?? 0) >= 1 ? $"ingreso y alta con {f.IngresoAlta} día(s) de diferencia"
                     : (f.EventosSeguidos ?? 0) >= 1 ? $"notas clínicas en {f.EventosSeguidos + 1} días seguidos"
@@ -180,9 +216,10 @@ public static class MotorTipoReembolso
         if (f.IngresoAlta == 0)
         {
             var hh = s.Diagnosticos.Where(c.DxHH.Contains).ToList();
-            return hh.Count > 0
-                ? Fin(r, HH, "3 fechas OCR", $"Ingreso y alta el mismo día, con diagnóstico de la lista HH ({string.Join(", ", hh)})." + Conflicto(votos, c))
-                : Fin(r, HospitalDia, "3 fechas OCR", "Ingreso y alta el mismo día." + Conflicto(votos, c));
+            if (hh.Count > 0 && c.ConDocumentos(HH))
+                return Fin(r, HH, "3 fechas OCR", $"Ingreso y alta el mismo día, con diagnóstico de la lista HH ({string.Join(", ", hh)})." + Conflicto(votos, c));
+            if (hh.Count == 0 && c.ConDocumentos(HospitalDia))
+                return Fin(r, HospitalDia, "3 fechas OCR", "Ingreso y alta el mismo día." + Conflicto(votos, c));
         }
 
         // 5 · Revisión
@@ -191,6 +228,9 @@ public static class MotorTipoReembolso
                    : "Ni los datos del sobre ni el texto OCR alcanzan para decidir.";
         return Fin(r, null, "5 revisión", motivo);
     }
+
+    /// <summary>Una parte de regla que sale del texto de los documentos (no de los datos del sobre).</summary>
+    public static bool EsDelDocumento(string parte) => parte.StartsWith("texto «", StringComparison.Ordinal) || parte.StartsWith("RUC ", StringComparison.Ordinal);
 
     private static string Conflicto(List<string> votos, ConfiguracionTipoReembolso c) =>
         votos.Count > 1 ? " (" + string.Join(" vs ", votos.Select(v => c.NombreCategoria.GetValueOrDefault(v, v))) + ")" : "";

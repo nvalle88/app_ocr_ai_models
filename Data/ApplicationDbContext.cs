@@ -153,6 +153,11 @@ namespace app_ocr_ai_models.Data
                 e.Property(x => x.Codigo).HasMaxLength(20).IsUnicode(false);
                 e.Property(x => x.Nombre).HasMaxLength(60).IsRequired();
                 e.Property(x => x.ValorZendesk).HasMaxLength(60).IsRequired();
+                e.Property(x => x.Descripcion).HasMaxLength(400);
+                e.Property(x => x.DefinicionIa).HasMaxLength(1000);
+                e.Property(x => x.IaConfianzaMinima).HasPrecision(5, 4);
+                e.Property(x => x.PrecisionMinima).HasPrecision(5, 4);
+                e.Property(x => x.ModificadoPor).HasMaxLength(256);
             });
             modelBuilder.Entity<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoParametro>(e =>
             {
@@ -169,6 +174,7 @@ namespace app_ocr_ai_models.Data
                 e.Property(x => x.Lista).HasMaxLength(30).IsUnicode(false).IsRequired();
                 e.Property(x => x.Valor).HasMaxLength(400).IsRequired();
                 e.Property(x => x.Etiqueta).HasMaxLength(200);
+                e.Property(x => x.Categoria).HasMaxLength(20).IsUnicode(false);
                 e.Property(x => x.ModificadoPor).HasMaxLength(256);
             });
             modelBuilder.Entity<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoRegla>(e =>

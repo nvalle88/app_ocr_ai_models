@@ -1,17 +1,24 @@
-@* Botones de la cabecera para moverse entre Corridas, Reglas por tipo y Bitácora (como «Volver / Calidad» del Historial).
-   ViewData["TrPestana"] = corridas | reglas | bitacora: el de la página actual no se muestra. *@
+@* Botones de la cabecera para moverse entre Bandeja, Corridas, Tipos de reembolso y Bitácora (como «Volver / Calidad» del Historial).
+   ViewData["TrPestana"] = bandeja | corridas | reglas | bitacora: el de la página actual no se muestra.
+   Quien revisa ve solo la Bandeja; Corridas, Tipos y Bitácora son del administrador. *@
+@using app_ocr_ai_models.Services.Seguridad
 @{
-    var act = ViewData["TrPestana"] as string ?? "corridas";
+    var act = ViewData["TrPestana"] as string ?? "bandeja";
+    var admin = PermisosNexus.Tiene(User, Funcionalidades.TipoReembolsoAdmin);
 }
-@if (act != "corridas")
+@if (act != "bandeja")
 {
-    <a class="tr-btn" asp-controller="TipoReembolso" asp-action="Index"><i class="fa fa-list-ul" aria-hidden="true"></i> Corridas</a>
+    <a class="tr-btn" asp-controller="TipoReembolso" asp-action="Index"><i class="fa fa-inbox" aria-hidden="true"></i> Bandeja</a>
 }
-@if (act != "reglas")
+@if (admin && act != "corridas")
 {
-    <a class="tr-btn" asp-controller="TipoReembolsoReglas" asp-action="Index"><i class="fa fa-sliders" aria-hidden="true"></i> Reglas por tipo</a>
+    <a class="tr-btn" asp-controller="TipoReembolso" asp-action="Corridas"><i class="fa fa-cogs" aria-hidden="true"></i> Corridas</a>
 }
-@if (act != "bitacora")
+@if (admin && act != "reglas")
+{
+    <a class="tr-btn" asp-controller="TipoReembolsoReglas" asp-action="Index"><i class="fa fa-sliders" aria-hidden="true"></i> Tipos de reembolso</a>
+}
+@if (admin && act != "bitacora")
 {
     <a class="tr-btn" asp-controller="TipoReembolsoReglas" asp-action="Bitacora"><i class="fa fa-history" aria-hidden="true"></i> Bitácora</a>
 }

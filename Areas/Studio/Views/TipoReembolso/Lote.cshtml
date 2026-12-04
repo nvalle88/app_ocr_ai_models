@@ -34,7 +34,7 @@
             <p>@origen · @HoraEcuador.DeUtc(l.Creado).ToString("dd/MM/yyyy HH:mm")@(l.Fuente == "AUTOMATICO" ? "" : $" · {l.Usuario}") · @(l.LeerOcr ? "con documentos" : "sin documentos") · @(l.UsarIa ? "con IA" : "sin IA")@(l.Nota != null ? $" · {l.Nota}" : "")</p>
         </div>
         <div class="tr-acciones">
-            <a class="tr-btn" asp-action="Index"><i class="fa fa-arrow-left" aria-hidden="true"></i> Volver</a>
+            <a class="tr-btn" asp-action="Corridas"><i class="fa fa-arrow-left" aria-hidden="true"></i> Corridas</a>
             @if (corriendo && Model.EsAdmin)
             {
                 <form method="post" asp-action="Detener" asp-route-id="@l.Id"><button class="tr-btn"><i class="fa fa-stop" aria-hidden="true"></i> Detener</button></form>
