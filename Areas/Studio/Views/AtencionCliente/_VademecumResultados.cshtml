@@ -1,0 +1,115 @@
+@using System.Globalization
+@using app_ocr_ai_models.Services.Atencion
+@model List<Fila>?
+@{
+    // Las medicinas que salieron (consulta «vademecum_atencion»), paginadas en la base. De cada una: lo que le cubre SU plan
+    // (porcentaje_por_beneficio por beneficio + genérica/marca + continua: ViewData coberturaMed, clave ClaveCobertura), en qué
+    // farmacias va por crédito y con cuántos diagnósticos va (Lr46: ViewData correlaciones), con el salto a Correlaciones.
+    var ec = CultureInfo.GetCultureInfo("es-EC");
+    var l = Model;
+    var fil = ViewData["filtro"] as FiltroVademecum ?? new FiltroVademecum();
+    var cob = ViewData["coberturaMed"] as Dictionary<string, Fila> ?? new Dictionary<string, Fila>();
+    var corr = ViewData["correlaciones"] as Dictionary<int, int> ?? new Dictionary<int, int>();
+    string Nombre(string? s) { var t = (s ?? "").Trim().ToLowerInvariant(); return t.Length == 0 ? t : char.ToUpper(t[0]) + t[1..]; }
+    // Los nombres de las cadenas vienen como se registraron («SANA SANA», «Fybeca»): se muestran todos igual.
+    string Titulo(string s) => ec.TextInfo.ToTitleCase(s.Trim().ToLowerInvariant());
+    string P(decimal v) => v.ToString("0.##", ec) + " %";
+    string Plural(int n, string s, string p) => n == 1 ? s : p;
+    bool Activa(Fila f) => f.I("Activo") != 0;
+    bool Marca(Fila f) => string.Equals(f.S("GenericoOComercial"), "MARCA", StringComparison.OrdinalIgnoreCase);
+    // Carencia: los días de la cobertura contados desde que entró al plan (como en el tarifario). Null si ya la cumplió o no hay.
+    var incluido = ViewData["incluido"] as DateTime?;
+    DateTime? Carencia(Fila? c) => c?.I("CarenciaDias") is int d && d > 0 && incluido is DateTime i && DateTime.Today < i.Date.AddDays(d) ? i.Date.AddDays(d) : null;
+    Fila? Cob(Fila f) => cob.TryGetValue(app_ocr_ai_models.Areas.Studio.Controllers.AtencionClienteController.ClaveCobertura(f), out var c) ? c : null;
+}
+@if (l == null)
+{
+    <p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> Escribe al menos tres letras de la medicina, o elige un principio activo o una farmacia.</p>
+    return;
+}
+@if (l.Count == 0)
+{
+    <div class="atc-decir"><i class="fa fa-commenting-o" aria-hidden="true"></i>
+        <div><small>Para decirle al cliente</small><p>Esa medicina no consta en el catálogo de Saludsa@(fil.Nombre != null ? " con ese nombre" : " con esos filtros"). ¿Me ayuda con el principio activo, que viene en la caja o en la receta?</p></div></div>
+    @if (!fil.Inactivas || fil.ConCredito || fil.Tipo != null || fil.Tratamiento != null || fil.Continuo)
+    {
+        <p class="vs-aviso"><i class="fa fa-filter" aria-hidden="true"></i> Prueba sin los filtros@(!fil.Inactivas ? " o marcando «Incluir las dadas de baja»" : "").</p>
+    }
+    return;
+}
+@{
+    var total = (int)(l.FirstOrDefault()?.M("Total") ?? 0);
+    var primera = l.FirstOrDefault(Activa) ?? l[0];
+    var c0 = Cob(primera);
+    var credito0 = primera.I("FarmaciasConCredito") ?? 0;
+    // Primero qué es y dónde se consigue; después lo que le cubre; la carencia, al final, porque es lo que cambia la respuesta.
+    var frase = !Activa(primera)
+        ? $"{Nombre(primera.S("Medicina"))} está dada de baja del catálogo: confirme con el cliente el nombre exacto."
+        : $"{Nombre(primera.S("Medicina"))} sí consta en el catálogo de Saludsa ({(Marca(primera) ? "de marca" : "genérica")})"
+          + (credito0 > 0 ? $" y la puede pedir por crédito en {credito0} {Plural(credito0, "farmacia", "farmacias")}." : "; ninguna farmacia la despacha por crédito: puede comprarla y presentarla a reembolso.")
+          + (c0?.M("PorcentajeConConvenio") is decimal pc ? $" Su plan le cubre el {P(pc)} en farmacias con convenio" + (Carencia(c0) is DateTime fc0 ? $", pero todavía no: está en carencia hasta el {fc0:dd/MM/yyyy}." : ".") : "");
+}
+<div class="atc-decir"><i class="fa fa-commenting-o" aria-hidden="true"></i>
+    <div><small>Para decirle al cliente</small><p>@frase</p></div></div>
+<div class="atf-res-cab">
+    <p><b>@total.ToString("#,0", ec)</b> @Plural(total, "medicina", "medicinas")@(total > FiltroVademecum.Tam ? $" · del {(fil.Pagina - 1) * FiltroVademecum.Tam + 1} al {Math.Min(total, fil.Pagina * FiltroVademecum.Tam)}" : "")
+        @if (cob.Count == 0) { <span>· sin el porcentaje de su plan</span> }</p>
+</div>
+<div class="vad-lista">
+@foreach (var f in l)
+{
+    var ok = Activa(f);
+    var credito = f.I("FarmaciasConCredito") ?? 0;
+    var c = Cob(f);
+    var con = c?.M("PorcentajeConConvenio");
+    var sin = c?.M("PorcentajeSinConvenio");
+    var proc = f.I("CodigoProcedimiento") ?? 0;
+    var dxs = proc > 0 && corr.TryGetValue(proc, out var n) ? n : 0;
+    var genericos = Marca(f) ? f.I("GenericosMismoPrincipio") ?? 0 : 0;
+    <article class="atc-card vad-med is-@(!ok ? "bad" : credito > 0 ? "ok" : "warn")">
+        <header class="atc-cab">
+            <div class="atc-tit"><b>@f.S("Medicina")</b>
+                <span>@(f.S("PrincipioActivo") is string pa ? Nombre(pa) : "sin principio activo")@(f.S("TipoTratamiento") is string tt ? " · " + Nombre(tt) : "")@(f.I("Continuo") == 1 ? " · continua" : "")</span></div>
+            <div class="atc-der">
+                <span class="atc-tag is-@(Marca(f) ? "info" : "ok")">@(Marca(f) ? "De marca" : string.Equals(f.S("GenericoOComercial"), "GENERICO", StringComparison.OrdinalIgnoreCase) ? "Genérica" : "Sin tipo")</span>
+                @if (!ok) { <span class="atc-tag is-bad">Dada de baja</span> }
+            </div>
+        </header>
+        <div class="vad-cuerpo">
+            @if (con is decimal pc2)
+            {
+                <div class="vad-cob" title="@c!.S("QueSignifica")"><b>@P(pc2)</b><span>le cubre su plan<br />en farmacia con convenio</span>@if (sin is decimal ps && ps != pc2) { <small>@(ps == 0 ? "fuera de convenio, nada" : P(ps) + " sin convenio")</small> }
+                    @if (Carencia(c) is DateTime fc) { <em title="Hasta esa fecha no se la cubren">en carencia hasta el @fc.ToString("dd/MM/yyyy")</em> }</div>
+            }
+            else if (c?.S("Alerta") is string al)
+            {
+                <div class="vad-cob is-warn"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i><span>@al</span></div>
+            }
+            <dl class="atc-datos">
+                <div><dt>Por crédito</dt><dd>@(credito > 0 ? (f.S("Farmacias") is string fs ? string.Join(", ", fs.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(Titulo)) : $"en {credito} {Plural(credito, "farmacia", "farmacias")}") : "ninguna farmacia: compra y reembolso")</dd></div>
+                @if (f.S("Iva") is string iva) { <div><dt>IVA</dt><dd>@iva</dd></div> }
+                <div><dt>Código Saludsa</dt><dd>@f.S("CodigoSaludsa")</dd></div>
+            </dl>
+        </div>
+        @if (f.S("ComoCoincide") is string cc && (cc.StartsWith("PARCIAL", StringComparison.OrdinalIgnoreCase) || cc.Contains("OTRA", StringComparison.OrdinalIgnoreCase) || cc.Contains("confirm", StringComparison.OrdinalIgnoreCase)))
+        { <p class="atc-nota"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> @Nombre(cc)</p> }
+        @if (genericos > 0 || dxs > 0)
+        {
+            <div class="vad-acc">
+                @if (genericos > 0 && f.S("PrincipioValor") is string pv)
+                {
+                    <button type="button" data-atn-sumar="vad-principio" data-atn-vaciar data-atn-campo="tipo=GENERICO" data-v="@pv" data-n="@Nombre(f.S("PrincipioActivo"))"
+                            title="Las genéricas suelen tener mejor cobertura y menor precio"><i class="fa fa-exchange" aria-hidden="true"></i> Ver @(genericos == 1 ? "la genérica" : $"las {genericos} genéricas")</button>
+                }
+                @if (dxs > 0)
+                {
+                    <button type="button" data-hist-abrir="atnCorrelaciones" aria-controls="atnCorrelaciones" data-atn-sumar="cor-prestacion" data-atn-vaciar data-atn-campo="proceso=farmacia;aplica=true" data-v="@proc" data-n="@Nombre(f.S("Medicina"))"
+                            title="Los diagnósticos con que el crédito de farmacia acepta esta medicina"><i class="fa fa-link" aria-hidden="true"></i> Va con @dxs @Plural(dxs, "diagnóstico", "diagnósticos")</button>
+                }
+            </div>
+        }
+    </article>
+}
+</div>
+<p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> Que esté en el catálogo no asegura la cobertura: se confirma con el diagnóstico de la receta (Correlaciones) y al liquidar.</p>
+@await Html.PartialAsync("_Paginas", new PaginasVm(fil.Pagina, total, FiltroVademecum.Tam, "Páginas del vademécum"))

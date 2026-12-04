@@ -1,0 +1,25 @@
+@using app_ocr_ai_models.Services.Atencion
+@model ComboVm
+@{
+    // Un combo de selección múltiple de un buscador de cajón (combo-multiple.js). Si trae valores iniciales (los del cliente),
+    // arranca con ellos puestos y el <template class="cmb-inicial"> es lo que vuelve a poner «Limpiar».
+    var m = Model;
+    var id = "cmbL-" + m.Clave;
+    var ini = m.Iniciales ?? Array.Empty<OpcionFiltro>();
+}
+<div class="atf-f-c"><span class="atf-f-l" id="@id" title="@m.Ayuda">@m.Etiqueta@(m.Nota != null && ini.Count > 0 ? " · " + m.Nota : "")</span>
+    <div class="cmb@(ini.Count > 0 ? " con-valor" : "")" data-cmb="@m.Clave" data-cmb-nombre="@m.Nombre" data-cmb-fuente="@m.Fuente">
+        <div class="cmb-caja">
+            @foreach (var o in ini)
+            {
+                <span class="cmb-chip" title="@ComboVm.Mostrar(o)"><span>@ComboVm.Mostrar(o)</span><input type="hidden" name="@m.Nombre" value="@o.Valor" /><button type="button" class="cmb-quitar" aria-label="Quitar @ComboVm.Mostrar(o)"><i class="fa fa-times" aria-hidden="true"></i></button></span>
+            }
+            <input class="cmb-input" aria-labelledby="@id" placeholder="@(m.Placeholder ?? "Todos")" /></div>
+        @if (ini.Count > 0)
+        {
+            <template class="cmb-inicial">@foreach (var o in ini)
+            {
+                <span class="cmb-chip" title="@ComboVm.Mostrar(o)"><span>@ComboVm.Mostrar(o)</span><input type="hidden" name="@m.Nombre" value="@o.Valor" /><button type="button" class="cmb-quitar" aria-label="Quitar @ComboVm.Mostrar(o)"><i class="fa fa-times" aria-hidden="true"></i></button></span>
+            }</template>
+        }
+    </div></div>

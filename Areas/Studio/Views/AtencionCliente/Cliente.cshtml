@@ -1,0 +1,334 @@
+@using System.Globalization
+@using app_ocr_ai_models.Services.Afiliado
+@using app_ocr_ai_models.Services.Atencion
+@using Microsoft.AspNetCore.Mvc.ViewFeatures
+@model app_ocr_ai_models.Areas.Studio.Controllers.AtencionClienteVm
+@{
+    // La ficha del cliente: la MISMA tarjeta de Auditoría de Casos (paciente, contrato, plan, deducible, carencias) y, debajo,
+    // sus fichas: contratos, preexistencias, formulario de visaciones, sobres, quejas, crédito de farmacia y liquidaciones.
+    // Cada ficha llega sola con su cantidad y un clic abre su cajón lateral; a la izquierda quedan las pestañas de los cajones.
+    // Son las vistas y los scripts de Auditoría (aud-*.js), que aquí piden cada parte a AtencionCliente con la llave de la persona.
+    var c = Model.Cliente;
+    var f = Model.Ficha;
+    var fila = Model.Fila;
+    var contrata = Model.Contrata;
+    ViewData["Title"] = c.Nombre + " · Atención al cliente";
+    string Fecha(DateTime? d) => d is DateTime x ? x.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) : "—";
+    string FechaIso(string? iso) => DateTime.TryParse(iso, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? Fecha(d) : (iso ?? "—");
+    string Plural(int n, string uno, string varios) => n == 1 ? $"1 {uno}" : $"{n} {varios}";
+    string Iniciales(string n) { var w = n.Split(' ', StringSplitOptions.RemoveEmptyEntries); return w.Length == 0 ? "?" : w.Length == 1 ? w[0][..1] : $"{w[0][0]}{w[Math.Min(2, w.Length - 1)][0]}"; }
+    string Parte(string accion) => Url.Action(accion, "AtencionCliente", new { area = "Studio", caseCode = Model.Llave })!;
+    string FichaDe(int persona, int? contrato) => Url.Action("Cliente", "AtencionCliente", new { area = "Studio", persona, q = Model.Texto, contrato })!;
+
+    // El contrato que se muestra, las personas que están en él y sus otros contratos (para pasar de uno a otro).
+    var clave = fila != null ? BuscadorClientesService.Clave(fila.C) : null;
+    var personas = clave != null && c.Beneficiarios.TryGetValue(clave, out var lista) ? lista : new List<BeneficiarioHallado>();
+    var totalPersonas = clave != null ? c.TotalBeneficiarios.GetValueOrDefault(clave, personas.Count) : 0;
+    var contratos = c.Salud.Select(x => (F: x, Contrata: false)).Concat(c.SaludContratada.Select(x => (F: x, Contrata: true)))
+                     .Concat(c.Servicios.Select(x => (F: x, Contrata: false))).ToList();
+    var activos = c.Salud.Count(x => x.Abierto);
+    var esPaciente = fila != null && !contrata && f?.PacienteEsBeneficiario != false;
+    var titular = RecorridoContratosService.Nombre(f?.TitularNombre ?? fila?.C.TitularNombre);
+    var primera = c.Recorrido.PrimeraInclusion;
+    // Su historia con Saludsa, en pequeño al costado de la ficha: cuándo entró y salió de cada contrato de salud, como paciente.
+    string Duracion(DateTime a, DateTime b)
+    {
+        var m = (b.Year - a.Year) * 12 + b.Month - a.Month - (b.Day < a.Day ? 1 : 0);
+        if (m < 1) return "menos de un mes";
+        var (an, me) = (m / 12, m % 12);
+        var sa = an == 0 ? "" : an == 1 ? "1 año" : $"{an} años";
+        var sm = me == 0 ? "" : me == 1 ? "1 mes" : $"{me} meses";
+        return sa.Length > 0 && sm.Length > 0 ? $"{sa} y {sm}" : sa + sm;
+    }
+    var hechos = new List<(DateTime Cuando, bool Entra, FilaRecorrido F)>();
+    foreach (var x in c.Recorrido.Filas.Where(x => x.Clase == "salud"))
+    {
+        hechos.Add((x.Desde, true, x));
+        if (!x.Abierto && x.Hasta is DateTime hs) hechos.Add((hs, false, x));
+    }
+    hechos = hechos.OrderBy(x => x.Cuando).ThenBy(x => x.Entra).ToList();
+    ViewDataDictionary Preex(string parte) => new(ViewData) { ["pref"] = "aud", ["parte"] = parte, ["id"] = "audPreex" };
+    // Los cajones propios, en el orden de la ficha (y de sus pestañas a la izquierda). Los que dependen de un servicio que no está
+    // activo en este ambiente no se ponen. La acción da el nombre del cajón (atn + acción) y del lugar de su chip.
+    var cajones = new List<(string Accion, string Titulo, string Pestana, string Icono, int Orden, string Cargando)>();
+    if (fila != null) cajones.Add(("Pagos", "Pagos del contrato", "Pagos", "fa-credit-card", 3, "Viendo si está al día…"));
+    cajones.Add(("Autorizaciones", "Autorizaciones", "Autoriz.", "fa-check-square-o", 5, "Buscando sus autorizaciones…"));
+    if (Model.ConSobres) cajones.Add(("Reembolsos", "Reembolsos y atenciones", "Reemb.", "fa-envelope-o", 6, "Buscando sus reembolsos y atenciones…"));
+    if (Model.ConQuejas) cajones.Add(("QuejasLlamada", "Quejas", "Quejas", "fa-bullhorn", 8, "Buscando sus quejas en Zendesk…"));
+    cajones.Add(("Citas", "Citas médicas", "Citas", "fa-calendar", 10, "Buscando sus citas médicas…"));
+    cajones.Add(("Vitality", "Vitality", "Vitality", "fa-heartbeat", 11, "Buscando su membresía Vitality…"));
+    if (fila != null) cajones.Add(("Certificados", "Certificados", "Certif.", "fa-certificate", 12, "Buscando sus certificados…"));
+    if (fila != null) cajones.Add(("Red", "Red de atención", "Red", "fa-hospital-o", 13, "Preparando la red de su plan…"));
+    cajones.Add(("Contacto", "Datos de contacto", "Contacto", "fa-address-book-o", 14, "Leyendo sus datos de contacto…"));
+    cajones.Add(("Tarifario", "Tarifario", "Tarifas", "fa-tags", 15, "Preparando el tarifario…"));
+    cajones.Add(("Vademecum", "Vademécum", "Vadem.", "fa-medkit", 16, "Preparando el vademécum…"));
+    cajones.Add(("Correlaciones", "Correlaciones", "Correl.", "fa-link", 17, "Preparando las correlaciones…"));
+    if (fila != null && !Model.Contrata) cajones.Add(("Exclusiones", "Preexistencias y exclusiones", "Exclus.", "fa-ban", 18, "Juntando sus preexistencias y exclusiones…"));
+}
+@section Styles {
+    <link rel="stylesheet" href="~/css/app/st-pdf-viewer.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/auditoria-zendesk.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/aud-preexistencias.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/aud-historial.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/aud-contratos.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/aud-credito-farmacia.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/atencion-ficha.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/atencion-cliente.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/atencion-cajones.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/atencion-consola.css" asp-append-version="true" />
+}
+@Html.AntiForgeryToken()
+
+@* Las pestañas de los cajones, a la izquierda: cada script de Auditoría pone la suya al llegar su parte. *@
+<div class="aud-tabs" aria-label="Cajones de la ficha"></div>
+
+<div class="atn-split" id="atnSplit">
+    @* El visor de documentos, a la izquierda como en el caso: los cajones se abren a la derecha y no lo tapan.
+       Es un div y no un <aside>: el tema de Nexus (cssdetails.css) deja transparente todo <aside>. *@
+    <div class="atn-visor" id="atnVisor" role="complementary" aria-label="Documento" aria-hidden="true">
+        <div class="atn-visor-head">
+            <span class="atn-visor-tit"><i class="fa fa-file-pdf-o" aria-hidden="true"></i> <span id="atnVisorTit">Documento</span></span>
+            <a class="atn-visor-ico" id="atnVisorNueva" href="#" target="_blank" rel="noopener" title="Abrir en otra pestaña" aria-label="Abrir el documento en otra pestaña"><i class="fa fa-external-link" aria-hidden="true"></i></a>
+            <button type="button" class="atn-visor-ico" id="atnVisorCerrar" title="Cerrar el documento" aria-label="Cerrar el documento"><i class="fa fa-times" aria-hidden="true"></i></button>
+        </div>
+        <div class="atn-visor-host" id="atnVisorHost"></div>
+    </div>
+
+    <div class="atn-pag fx-pag" id="atnFicha">
+        <div class="fx">
+            @* ══ El riel: quién es y su plan, lo que no cambia durante la llamada. Es un <div>: el tema deja transparente todo <aside>. ══ *@
+            <div class="fx-riel" role="complementary" aria-label="Cliente y plan">
+                <a class="fx-volver" asp-area="Studio" asp-controller="AtencionCliente" asp-action="Index" asp-route-q="@Model.Texto" asp-route-volver="@(string.IsNullOrWhiteSpace(Model.Texto) ? null : "true")"><i class="fa fa-arrow-left" aria-hidden="true"></i> @(string.IsNullOrWhiteSpace(Model.Texto) ? "Volver a Buscar cliente" : $"Volver a «{Model.Texto}»")</a>
+
+                <div class="fx-quien">
+                    <span class="fx-av" aria-hidden="true">@Iniciales(c.Nombre)</span>
+                    <div>
+                        <h1>@c.Nombre</h1>
+                        <p>@(c.Documento != null ? $"{c.TipoDocumento} {c.Documento}" : "Sin documento registrado")@(c.Edad is int edad ? $" · {edad} años" : "")@if (fila != null && !contrata) { <text> · @fila.Papel.ToLowerInvariant()</text> }</p>
+                        @if (c.Fichas.Count > 1) { <p>@c.Fichas.Count fichas en Armonix con este documento</p> }
+                    </div>
+                </div>
+
+                @* El estado del contrato y de la persona en él; aquí llegan también las insignias (VIP…) y las carencias. *@
+                <div class="aud-ficha-estado fx-chips">
+                    @if (fila == null)
+                    {
+                        <span class="aud-chip-muted"><i class="fa fa-info-circle" aria-hidden="true"></i> Sin contratos en Armonix</span>
+                    }
+                    else
+                    {
+                        var contratoVigente = f?.ContratoVigente ?? (fila.Abierto || fila.SigueSinEl);
+                        if (!contratoVigente)
+                        { <span class="aud-chip-bad"><i class="fa fa-ban" aria-hidden="true"></i> Contrato NO vigente · @(f?.EstadoContratoNombre ?? RecorridoContratosService.Nombre(fila.C.EstadoNombre) ?? fila.EstadoPaciente)@(fila.C.Fin is DateTime fin ? " · fin " + Fecha(fin) : "")</span> }
+                        if (contrata)
+                        { <span class="aud-chip-warn"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> No es beneficiario: lo contrata para otros</span> }
+                        else if (!fila.Abierto && contratoVigente)
+                        { <span class="aud-chip-bad"><i class="fa fa-user-times" aria-hidden="true"></i> Excluido desde @Fecha(fila.Hasta)</span> }
+                        if (!contrata)
+                        { <span class="aud-chip-info"><i class="fa fa-calendar-o" aria-hidden="true"></i> Incluido desde @Fecha(fila.Desde)</span> }
+                    }
+                </div>
+
+                @if (fila == null)
+                {
+                    <p class="fx-texto"><b>No tiene ni ha tenido un contrato de salud</b>: está registrado en Armonix, pero no es beneficiario ni contratante de ningún plan.</p>
+                }
+                else
+                {
+                    @* ¿Puede usar su plan? El disco lo pone atencion-cliente.js cuando llega la parte del plan. *@
+                    <div class="fx-puede-slot" data-atn-veredicto><div class="fx-puede is-carga"><span class="fx-disco"><i class="fa fa-circle-o-notch fa-spin" aria-hidden="true"></i></span><span><b>Revisando su plan…</b><small>pagos, carencias y deducible</small></span></div></div>
+
+                    <div class="fx-bloque fx-plan">
+                        <b>@(f?.NombreComercial ?? f?.NombrePlan ?? fila.NombreDelPlan)</b> <small>@(f?.CodigoPlanInterno ?? fila.C.CodigoPlan)@((f?.VersionPlan ?? fila.C.VersionPlan) is int v ? $" v{v}" : "")</small>
+                        <p>Contrato @fila.C.Numero · @fila.C.Producto · @fila.C.Region</p>
+                        @if (titular != null && !fila.EsTitular) { <p>Titular: @titular</p> }
+                        @if (fila.C.Fin is DateTime ren && fila.Abierto) { <p>Renueva el @Fecha(ren)</p> }
+                        <p>Con Saludsa @(primera is DateTime pi ? $"desde {pi.Year}" : contrata ? "como contratante" : "—") · @Plural(c.Salud.Count() + c.SaludContratada.Count(), "contrato", "contratos")</p>
+                        @if (c.SaludContratada.Any())
+                        {
+                            <p title="Contratos que están a su nombre y cubren a otras personas">A su nombre: @Plural(c.SaludContratada.Count(), "contrato", "contratos")@(c.ActivosContratados > 0 ? $" · {Plural(c.ActivosContratados, "vigente", "vigentes")}" : "")</p>
+                        }
+                        @if (contratos.Count > 1)
+                        {
+                            <select class="fx-otro" data-atn-ir title="Ver la ficha con otro de sus contratos" aria-label="Ver la ficha con otro de sus contratos">
+                                <option value="">Ver otro de sus @contratos.Count contratos…</option>
+                                @foreach (var (x, suyo) in contratos.Where(k => BuscadorClientesService.Clave(k.F.C) != clave))
+                                {
+                                    <option value="@FichaDe(c.Persona, x.C.Numero)">@x.NombreDelPlan · @x.C.Numero · @(suyo ? (x.Abierto ? "vigente, a su nombre" : "a su nombre") : x.EstadoPaciente.ToLowerInvariant())</option>
+                                }
+                            </select>
+                        }
+                    </div>
+
+                    @* Lo que lleva usado (deducible, terapias y topes), preexistencias y lo anotado en Armonix: lo pide atencion-cliente.js. *@
+                    <div class="fx-bloque atf-slot" data-atn-ficha-plan="@Parte("FichaPlan")"><p class="fx-r-tit">Lo que lleva usado este año</p><span class="fx-esq"></span><span class="fx-esq is-corta"></span><span class="fx-esq"></span></div>
+
+                    @* Las personas del contrato: cada una abre su ficha. *@
+                    @if (personas.Any(b => !c.Fichas.Contains(b.Persona)))
+                    {
+                        <div class="fx-bloque">
+                            <p class="fx-r-tit">Su familia en el contrato</p>
+                            <div class="fx-fam" aria-label="Personas del contrato @fila.C.Numero">
+                                @foreach (var p in personas.Take(10))
+                                {
+                                    var esEl = c.Fichas.Contains(p.Persona);
+                                    var clase = $"fx-per{(esEl ? " is-el" : "")}{(p.Activo ? "" : " is-fuera")}";
+                                    if (esEl)
+                                    {
+                                        <div class="@clase"><span class="fx-av" aria-hidden="true">@Iniciales(p.Nombre)</span><span><b>@p.Nombre</b><small>@p.Relacion@(p.Edad is int e ? $" · {e} años" : "") · está viendo</small></span></div>
+                                    }
+                                    else
+                                    {
+                                        <a class="@clase" href="@FichaDe(p.Persona, fila.C.Numero)" title="Abrir la ficha de @p.Nombre"><span class="fx-av" aria-hidden="true">@Iniciales(p.Nombre)</span>
+                                            <span><b>@p.Nombre</b><small>@p.Relacion@(p.Edad is int e2 ? $" · {e2} años" : "")@(p.Activo ? "" : p.Exclusion is DateTime ex ? $" · salió el {Fecha(ex)}" : " · fuera")</small></span></a>
+                                    }
+                                }
+                                @if (totalPersonas > 10) { <span class="fx-mas">y @(totalPersonas - 10) más</span> }
+                            </div>
+                        </div>
+                    }
+                }
+
+                @* Su historia con Saludsa: cuándo entró y salió de cada contrato de salud. *@
+                <div class="fx-bloque atx-hist" aria-label="Su historia con Saludsa">
+                    <p class="fx-r-tit">Su historia con Saludsa</p>
+                    @if (hechos.Count == 0) { <p class="atx-hist-vacio">No ha estado en ningún contrato de salud como paciente.</p> }
+                    else
+                    {
+                        var ocultos = Math.Max(0, hechos.Count - 4);
+                        <ol>
+                            @for (var i = 0; i < hechos.Count; i++)
+                            {
+                                var (cuando, entra, x) = hechos[i];
+                                var deLaFicha = clave != null && BuscadorClientesService.Clave(x.C) == clave;
+                                <li class="@(entra ? "is-entra" : "is-sale")@(i < ocultos ? " is-viejo" : "")">
+                                    <time>@Fecha(cuando)</time>
+                                    <p><b>@(entra ? "Entra a" : "Sale de")</b> @x.NombreDelPlan@if (deLaFicha) { <span class="atx-hist-esta">el de la ficha</span> }</p>
+                                    <small>@x.Producto · contrato @x.C.Numero@(entra ? $" · {x.PapelEnFrase}" : "")</small>
+                                    @if (!entra) { <small>@(x.ComoTermino ?? "Salió"). Estuvo @Duracion(x.Desde, cuando).</small> }
+                                </li>
+                            }
+                            <li class="is-hoy"><time>Hoy</time><p>@(activos > 0 ? $"Tiene {Plural(activos, "plan de salud vigente", "planes de salud vigentes")}" : "No tiene planes de salud vigentes")</p></li>
+                        </ol>
+                        if (ocultos > 0) { <p class="atx-hist-mas"><button type="button" class="atx-hist-ver" data-atn-hist-todo>Ver @Plural(ocultos, "hecho anterior", "hechos anteriores")</button></p> }
+                    }
+                </div>
+            </div>
+
+            @* ══ El centro: lo que está pasando y, debajo, todo lo del cliente. ══ *@
+            <div class="fx-centro">
+                <div class="fx-cab">
+                    <h2>Lo que está pasando</h2>
+                    <button type="button" class="fx-ia" data-atn-resumen="@Parte("Resumen")" data-atn-resumen-guardado="@Parte("ResumenGuardado")" title="La IA lee lo que muestran los cajones de esta ficha y arma un resumen que enlaza los hechos. No escribe ni envía nada. Cada resumen consume IA.">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2l1.9 5.6L19.5 9.5l-5.6 1.9L12 17l-1.9-5.6L4.5 9.5l5.6-1.9z"/><path fill="currentColor" opacity=".8" d="M19 14l.9 2.6 2.6.9-2.6.9L19 21l-.9-2.6-2.6-.9 2.6-.9z"/></svg>
+                        Resumir con IA <small>~10 s</small></button>
+                    <form class="fx-buscar" method="get" asp-area="Studio" asp-controller="AtencionCliente" asp-action="Index" role="search">
+                        <i class="fa fa-search" aria-hidden="true"></i>
+                        <input name="q" type="search" autocomplete="off" maxlength="80" placeholder="Buscar a otro cliente" aria-label="Buscar a otro cliente: cédula, nombre, contrato o sobre" />
+                    </form>
+                </div>
+                @* La atención: el ticket que se atiende (o «sin ticket»), con su detalle a un clic y «Cambiar de ticket». *@
+                <div class="fx-llamada-slot" data-atn-atencion="@Parte("Atencion")@(Model.Ticket is long tk ? "&ticket=" + tk : Model.SinTicket ? "&sin=true" : "")@(Model.AtencionVista is long av ? "&atencion=" + av : "")"><p class="fx-ll-carga"><i class="fa fa-circle-o-notch fa-spin" aria-hidden="true"></i> @(Model.Ticket is long tk2 ? $"Leyendo el ticket #{tk2}…" : "Atención sin ticket")</p></div>
+                <div class="atr" data-atn-resumen-res hidden></div>
+
+                @* Lo abierto y lo de los últimos 60 días de cada cajón: una tarjeta por trámite (atencion-cajones.js las pone al llegar cada consulta). *@
+                <section class="fx-abiertos" data-atn-porque aria-label="Lo que está pasando" aria-live="polite">
+                    <div class="fx-lista" data-atn-porque-lista></div>
+                    <div class="fx-ab-esq" data-atn-porque-espera aria-hidden="true"></div>
+                    <p class="fx-nada" data-atn-porque-vacio hidden><span class="fx-disco is-ok"><i class="fa fa-check" aria-hidden="true"></i></span> Nada abierto ni reciente: sin reembolsos en trámite, autorizaciones abiertas, quejas en gestión ni citas próximas.</p>
+                </section>
+
+                @* Todo lo del cliente: cada pieza muestra solo su número; su consulta corre en paralelo de fondo, y al abrirla ya está. *@
+                <section aria-label="Todo lo del cliente">
+                    <h3 class="fx-sub">Todo lo del cliente <small data-atx-progreso></small></h3>
+                    <div class="fx-todo" data-atx-indice>
+                        @foreach (var k in cajones.Where(k => k.Accion is "Reembolsos" or "Autorizaciones")) { <div class="aud-visa-slot" data-atn-slot="@k.Accion" data-atx-nombre="@k.Titulo"></div> }
+                        @if (Model.ConFarmacia) { <div class="aud-visa-slot" data-cf-slot="chip" data-atx-nombre="Crédito de farmacia"></div> }
+                        @foreach (var k in cajones.Where(k => k.Accion is "Pagos" or "QuejasLlamada" or "Citas")) { <div class="aud-visa-slot" data-atn-slot="@k.Accion" data-atx-nombre="@(k.Accion == "Pagos" ? "Pagos" : k.Titulo)"></div> }
+                        @if (f != null && esPaciente)
+                        {
+                            <div class="aud-preex-slot" data-preex-slot="chip" data-atx-nombre="Preexistencias">@await Html.PartialAsync("_Preexistencias", f, Preex("chip"))</div>
+                        }
+                        else if (f == null && esPaciente)
+                        {
+                            <div class="aud-preex-slot" data-preex-slot="chip" data-atx-nombre="Preexistencias" data-atn-preex="@Parte("PreexFicha")"><span class="aud-visa-estado-carga aud-chip-muted"><i class="fa fa-spinner fa-spin" aria-hidden="true"></i> Leyendo sus preexistencias…</span></div>
+                        }
+                        <div class="aud-rc-slot" data-rc-slot="chip" data-atx-nombre="Contratos"></div>
+                        @if (esPaciente) { <div class="aud-visa-slot" data-visa-slot="chip" data-atx-nombre="Formulario de visaciones"></div> }
+                        @foreach (var k in cajones.Where(k => k.Accion is "Certificados" or "Vitality" or "Contacto")) { <div class="aud-visa-slot" data-atn-slot="@k.Accion" data-atx-nombre="@k.Titulo"></div> }
+                    </div>
+                </section>
+
+                @* Las herramientas: no son datos del cliente, son búsquedas para responderle. *@
+                <section aria-label="Buscar para el cliente">
+                    <h3 class="fx-sub">Buscar para el cliente</h3>
+                    <div class="fx-herr" data-atx-herr>
+                        @foreach (var k in cajones.Where(k => k.Accion is "Exclusiones" or "Red" or "Tarifario" or "Vademecum" or "Correlaciones")) { <div class="aud-visa-slot" data-atn-slot="@k.Accion"></div> }
+                    </div>
+                </section>
+
+                @if (f != null && esPaciente)
+                {
+                    <div class="aud-preex-slot" data-preex-slot="panel">@await Html.PartialAsync("_Preexistencias", f, Preex("panel"))</div>
+                }
+                else if (esPaciente) { <div class="aud-preex-slot" data-preex-slot="panel"></div> }
+                @if (esPaciente) { <div hidden data-visacion-url="@Parte("Visacion")"></div> }
+                <div hidden data-recorrido-url="@Parte("RecorridoContratos")"></div>
+                @if (Model.ConFarmacia) { <div hidden data-credito-url="@Parte("CreditoFarmacia")"></div> }
+                @foreach (var k in cajones)
+                {
+                    <div hidden data-atn-cajon data-id="atn@(k.Accion)" data-url="@Parte(k.Accion)" data-slot="[data-atn-slot=@k.Accion]"
+                         data-titulo="@k.Titulo" data-nombre="@k.Pestana" data-icono="@k.Icono" data-orden="@k.Orden" data-cargando="@k.Cargando"></div>
+                }
+            </div>
+        </div>
+    </div>
+
+    @* «Pregúntale a Nexus»: el chat del asesor sobre ESTE cliente. Responde con lo que muestran los cajones y el ticket que se
+       atiende; cada pregunta queda en atencion.Pregunta con la atención. Lo maneja atencion-chat.js. *@
+    <button type="button" class="ach-fab" data-ach-abrir aria-controls="achPanel" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2l1.9 5.6L19.5 9.5l-5.6 1.9L12 17l-1.9-5.6L4.5 9.5l5.6-1.9z"/><path fill="currentColor" opacity=".75" d="M19 14l.9 2.6 2.6.9-2.6.9L19 21l-.9-2.6-2.6-.9 2.6-.9z"/></svg>
+        <span>Pregúntale a Nexus</span>
+    </button>
+    <section id="achPanel" class="ach" role="dialog" aria-modal="false" aria-labelledby="achTitulo" hidden
+             data-ach data-ach-turnos="@Parte("Preguntas")" data-ach-preguntar="@Parte("Preguntar")">
+        <header class="ach-cab">
+            <span class="ach-av is-grande" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2l1.9 5.6L19.5 9.5l-5.6 1.9L12 17l-1.9-5.6L4.5 9.5l5.6-1.9z"/></svg></span>
+            <div><b id="achTitulo">Pregúntale a Nexus</b><small>sobre @((c.Nombre ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "este cliente"), con lo que muestra su ficha y el ticket que atiendes</small></div>
+            <button type="button" class="ach-x" data-ach-cerrar aria-label="Cerrar el chat">&times;</button>
+        </header>
+        <div class="ach-hilo" data-ach-hilo aria-live="polite">
+            <div class="ach-intro" data-ach-intro>
+                <p>Pregunta en tus palabras. Respondo solo con lo que está en la ficha y te digo dónde verificarlo.</p>
+                <div class="ach-sug">
+                    <button type="button" data-ach-sug>¿Por qué puede estar llamando?</button>
+                    <button type="button" data-ach-sug>¿Qué pidió en el ticket que atiendo?</button>
+                    <button type="button" data-ach-sug>¿Tiene algo negado y por qué?</button>
+                    <button type="button" data-ach-sug>¿Cuánto le falta del deducible?</button>
+                    <button type="button" data-ach-sug>¿Qué le digo sobre su carencia?</button>
+                </div>
+            </div>
+        </div>
+        <form class="ach-form" data-ach-form>
+            @Html.AntiForgeryToken()
+            <textarea name="texto" rows="1" maxlength="600" placeholder="Escribe tu pregunta…" aria-label="Tu pregunta" required></textarea>
+            <button type="submit" aria-label="Preguntar"><i class="fa fa-paper-plane" aria-hidden="true"></i></button>
+        </form>
+        <p class="ach-pie">Puede equivocarse: verifica en el cajón antes de decírselo al cliente.</p>
+    </section>
+</div>
+
+@section Scripts {
+    <script src="~/lib/pdfjs/pdf.min.js"></script>
+    <script src="~/js/app/st-pdf-viewer.js" asp-append-version="true"></script>
+    <script src="~/js/app/aud-preexistencias.js" asp-append-version="true"></script>
+    <script src="~/js/app/st-enlaces.js" asp-append-version="true"></script>
+    <script src="~/js/app/aud-historial.js" asp-append-version="true"></script>
+    <script src="~/js/app/aud-contratos.js" asp-append-version="true"></script>
+    <script src="~/js/app/aud-visacion.js" asp-append-version="true"></script>
+    @if (Model.ConFarmacia) { <script src="~/js/app/aud-credito-farmacia.js" asp-append-version="true"></script> }
+    <script src="~/js/app/atencion-cajones.js" asp-append-version="true"></script>
+    <script src="~/js/app/combo-multiple.js" asp-append-version="true"></script>
+    <script src="~/js/app/atencion-cliente.js" asp-append-version="true"></script>
+    <script src="~/js/app/atencion-chat.js" asp-append-version="true"></script>
+}

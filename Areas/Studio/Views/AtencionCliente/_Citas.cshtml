@@ -1,0 +1,102 @@
+@using System.Globalization
+@using app_ocr_ai_models.Services.Atencion
+@model CitasCliente
+@{
+    // Las citas médicas del cliente, para la llamada: el chip de la ficha y su cajón lateral. Arriba las próximas (cuándo,
+    // con quién y dónde, que es lo que preguntan); debajo, las de los últimos meses con lo que consta de cada una.
+    var id = "atnCitas";
+    var proximas = Model.Proximas;
+    var anteriores = Model.Anteriores;
+    var es = CultureInfo.GetCultureInfo("es-EC");
+    string[] meses = { "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic" };
+    string F(DateTime d) => d.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+    string Dia(DateTime d) => es.TextInfo.ToTitleCase(d.ToString("dddd", es));
+    string Hora(CitaDeLlamada c) => TimeSpan.TryParse(c.Hora, out var h) ? h.ToString(@"hh\:mm") : (c.Hora ?? "");
+    string N(int n, string uno, string varios) => n == 1 ? $"1 {uno}" : $"{n} {varios}";
+    var chip = Model.Lista.Count == 0 ? $"Sin citas médicas en los últimos {Model.Meses} meses"
+             : "Citas: " + (proximas.Count > 0 ? N(proximas.Count, "próxima", "próximas") : "ninguna próxima")
+               + (anteriores.Count > 0 ? $" · {N(anteriores.Count, "anterior", "anteriores")}" : "");
+
+    var alertas = proximas.OrderBy(c => c.Cuando).Take(2)
+        .Select(c => new AlertaVm("info", "fa-calendar", "Cita médica" + (c.Especialidad != null ? " · " + c.Especialidad : ""),
+            $"{Dia(c.Fecha)} {F(c.Fecha)}{(Hora(c).Length > 0 ? " · " + Hora(c) : "")}", "", $"{c.Medico ?? "Médico sin nombre"}{(c.Centro != null ? ", " + c.Centro : "")}{(c.Telefono != null ? " · " + c.Telefono : "")}", c.Fecha)).ToList();
+
+    void Cita(CitaDeLlamada c)
+    {
+        <article class="atc-card is-@c.Tono" data-atn-item data-atn-grupos="@(c.Proxima ? "proxima" : c.Cancelada ? "cancelada" : c.Atendida ? "atendida" : "otra")">
+            <header class="atc-cab">
+                <div class="atc-fecha" aria-label="El @F(c.Fecha)"><span>@meses[c.Fecha.Month - 1] @c.Fecha.ToString("yy")</span><b>@c.Fecha.Day</b></div>
+                <div class="atc-tit">
+                    <b>@Dia(c.Fecha) @F(c.Fecha)@(Hora(c).Length > 0 ? " · " + Hora(c) : "")</b>
+                    <span>@(c.Medico ?? "Médico sin nombre")@(c.Especialidad != null ? " · " + c.Especialidad : "")</span>
+                </div>
+                <div class="atc-der"><span class="atc-tag is-@c.Tono">@c.Estado</span></div>
+            </header>
+            <dl class="atc-datos">
+                @if (c.Centro != null) { <div><dt>Dónde</dt><dd>@c.Centro</dd></div> }
+                @if (c.Direccion != null) { <div><dt>Dirección</dt><dd>@c.Direccion</dd></div> }
+                @if (c.Telefono != null) { <div><dt>Teléfono del centro</dt><dd>@c.Telefono</dd></div> }
+                @if (c.Contrato != null) { <div><dt>Contrato</dt><dd>@c.Contrato</dd></div> }
+            </dl>
+        </article>
+    }
+}
+<div data-atn="chip">
+    <button type="button" class="aud-visa-chip aud-chip-@(proximas.Count > 0 ? "info" : "muted")" data-hist-abrir="@id" aria-controls="@id" aria-expanded="false"
+            title="Sus citas médicas: las próximas y las de los últimos @Model.Meses meses · clic para verlas">
+        <i class="fa fa-calendar" aria-hidden="true"></i> @chip
+        <i class="fa fa-caret-right aud-visa-flecha" aria-hidden="true"></i>
+    </button>
+</div>
+@await Html.PartialAsync("_Alertas", alertas)
+<div data-atn="panel">
+    <div class="hp hp-visa hp-atn" id="@id" hidden role="dialog" aria-modal="false" aria-labelledby="@(id)-tit"
+         data-atn-total="@Model.Lista.Count" data-atn-aviso="@proximas.Count">
+        <header class="hp-cab">
+            <span class="hp-cab-ico"><i class="fa fa-calendar" aria-hidden="true"></i></span>
+            <div class="hp-cab-txt">
+                <h3 id="@(id)-tit">Citas médicas</h3>
+                <small>@(Model.Lista.Count == 0 ? "Ninguna" : N(Model.Lista.Count, "cita", "citas")) · las próximas y los últimos @Model.Meses meses</small>
+            </div>
+            <button type="button" class="hp-btn-ico" data-atn-reconsultar title="Volver a consultar" aria-label="Volver a consultar las citas"><i class="fa fa-refresh" aria-hidden="true"></i></button>
+            <button type="button" class="hp-btn-ico" data-hist-ancho title="Más ancho / más angosto"><i class="fa fa-arrows-h" aria-hidden="true"></i></button>
+            <button type="button" class="hp-btn-ico" data-hist-cerrar title="Cerrar (Esc)" aria-label="Cerrar las citas médicas"><i class="fa fa-times" aria-hidden="true"></i></button>
+        </header>
+        <div class="hp-cuerpo aud-visa" aria-live="polite">
+            @if (Model.Lista.Count == 0)
+            {
+                <p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> No tiene citas médicas agendadas ni en los últimos @Model.Meses meses (las que se agendan por la App, la web o el call center).</p>
+            }
+            else
+            {
+                @if (proximas.Count > 0)
+                {
+                    var p = proximas[0];
+                    <div class="atc-decir"><i class="fa fa-commenting-o" aria-hidden="true"></i>
+                        <div><small>Para decirle al cliente</small>
+                            <p>Su próxima cita es el @Dia(p.Fecha).ToLowerInvariant() @F(p.Fecha)@(Hora(p).Length > 0 ? " a las " + Hora(p) : "")@(p.Medico != null ? ", con " + p.Medico : "")@(p.Centro != null ? ", en " + p.Centro : "").@(proximas.Count > 1 ? $" Tiene {proximas.Count - 1} más agendada{(proximas.Count == 2 ? "" : "s")}." : "")</p></div></div>
+                    <h4 class="atc-grupo">Próximas <small>@N(proximas.Count, "cita", "citas")</small></h4>
+                    @foreach (var c in proximas) { Cita(c); }
+                }
+                else
+                {
+                    <div class="atc-decir"><i class="fa fa-commenting-o" aria-hidden="true"></i>
+                        <div><small>Para decirle al cliente</small><p>No tiene ninguna cita agendada de hoy en adelante.</p></div></div>
+                }
+                @if (anteriores.Count > 0)
+                {
+                    <h4 class="atc-grupo">Anteriores <small>@N(anteriores.Count, "cita", "citas") · @anteriores.Count(c => c.Cancelada) canceladas</small></h4>
+                    <div class="hp-filtros" role="group" aria-label="Ver solo">
+                        @if (anteriores.Any(c => c.Atendida)) { <button type="button" class="hp-chip" data-atn-filtro="atendida" aria-pressed="false">Atendidas · @anteriores.Count(c => c.Atendida)</button> }
+                        @if (anteriores.Any(c => c.Cancelada)) { <button type="button" class="hp-chip" data-atn-filtro="cancelada" aria-pressed="false">Canceladas · @anteriores.Count(c => c.Cancelada)</button> }
+                    </div>
+                    @foreach (var c in anteriores) { Cita(c); }
+                    @if (anteriores.Any(c => c.PasadaSinConstancia))
+                    {
+                        <p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> «Sin constancia de atención»: la fecha ya pasó y el sistema no la marcó como atendida ni como cancelada. No siempre se actualiza, así que no se puede afirmar que el cliente fue ni que faltó.</p>
+                    }
+                }
+            }
+        </div>
+    </div>
+</div>

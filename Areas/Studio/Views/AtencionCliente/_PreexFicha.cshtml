@@ -1,0 +1,9 @@
+@using Microsoft.AspNetCore.Mvc.ViewFeatures
+@model app_ocr_ai_models.Services.Afiliado.FichaAfiliado
+@{
+    // El chip y el panel de preexistencias de Auditoría, cuando la ficha salió sin esperar a Armonix: atencion-cliente.js pone
+    // cada parte en su lugar ([data-preex-slot=chip] y [data-preex-slot=panel]).
+    ViewDataDictionary Preex(string parte) => new(ViewData) { ["pref"] = "aud", ["parte"] = parte, ["id"] = "audPreex" };
+}
+<div data-parte="chip">@await Html.PartialAsync("_Preexistencias", Model, Preex("chip"))</div>
+<div data-parte="panel">@await Html.PartialAsync("_Preexistencias", Model, Preex("panel"))</div>

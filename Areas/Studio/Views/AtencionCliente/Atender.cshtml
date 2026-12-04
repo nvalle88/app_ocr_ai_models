@@ -1,0 +1,104 @@
+@using app_ocr_ai_models.Services.Afiliado
+@using app_ocr_ai_models.Services.Atencion
+@model app_ocr_ai_models.Areas.Studio.Controllers.AtenderVm
+@{
+    // Iniciar la atención: quién es y qué viene a atender. Sus tickets de Zendesk los pide atencion-cliente.js (la lista llega
+    // sola y cada ticket se abre completo); «Atender este ticket» o «Atender sin ticket» abren la ficha de análisis.
+    var c = Model.Cliente;
+    var f = Model.Fila;
+    ViewData["Title"] = c.Nombre + " · Iniciar atención";
+    string Iniciales(string n) { var w = n.Split(' ', StringSplitOptions.RemoveEmptyEntries); return w.Length == 0 ? "?" : w.Length == 1 ? w[0][..1] : $"{w[0][0]}{w[Math.Min(2, w.Length - 1)][0]}"; }
+    var vigentes = c.Salud.Count(x => x.Abierto);
+    var urlTickets = Url.Action("Llamada", "AtencionCliente", new { area = "Studio", caseCode = Model.Llave, elegir = true });
+    // El resumen de sus contratos de salud (en los que está y los que paga), los vigentes primero, cada uno con su gente.
+    var contratos = c.Salud.Select(x => (F: x, Paga: false)).Concat(c.SaludContratada.Select(x => (F: x, Paga: true)))
+        .GroupBy(x => BuscadorClientesService.Clave(x.F.C)).Select(g => g.OrderBy(x => x.Paga).First())
+        .OrderByDescending(x => x.F.Abierto).ThenByDescending(x => x.F.Desde).ToList();
+    string Corto(string n) { var w = n.Split(' ', StringSplitOptions.RemoveEmptyEntries); string T(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..].ToLowerInvariant();
+        return w.Length >= 3 ? $"{T(w[2])} {T(w[0])}" : string.Join(" ", w.Select(T)); }
+}
+@section Styles {
+    <link rel="stylesheet" href="~/css/app/st-pdf-viewer.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/atencion-cliente.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/atencion-consola.css" asp-append-version="true" />
+}
+<div class="atn-split" id="atnSplit">
+    <div class="atn-visor" id="atnVisor" role="complementary" aria-label="Documento" aria-hidden="true">
+        <div class="atn-visor-head">
+            <span class="atn-visor-tit"><i class="fa fa-file-pdf-o" aria-hidden="true"></i> <span id="atnVisorTit">Documento</span></span>
+            <a class="atn-visor-ico" id="atnVisorNueva" href="#" target="_blank" rel="noopener" title="Abrir en otra pestaña" aria-label="Abrir el documento en otra pestaña"><i class="fa fa-external-link" aria-hidden="true"></i></a>
+            <button type="button" class="atn-visor-ico" id="atnVisorCerrar" title="Cerrar el documento" aria-label="Cerrar el documento"><i class="fa fa-times" aria-hidden="true"></i></button>
+        </div>
+        <div class="atn-visor-host" id="atnVisorHost"></div>
+    </div>
+
+    <div class="atn-pag at2">
+        <section class="at2-hero">
+            <a class="at2-volver" asp-area="Studio" asp-controller="AtencionCliente" asp-action="Index" asp-route-q="@Model.Texto" asp-route-volver="@(string.IsNullOrWhiteSpace(Model.Texto) ? null : "true")"><i class="fa fa-arrow-left" aria-hidden="true"></i> @(string.IsNullOrWhiteSpace(Model.Texto) ? "Volver a Buscar cliente" : $"Volver a «{Model.Texto}»")</a>
+            <div class="at2-quien">
+                <span class="at2-av" aria-hidden="true">@Iniciales(c.Nombre)</span>
+                <div>
+                    <small>Iniciar atención</small>
+                    <h1>@c.Nombre</h1>
+                    <p>@(c.Documento != null ? $"{c.TipoDocumento} {c.Documento}" : "Sin documento")@(c.Edad is int e ? $" · {e} años" : "")
+                        @if (f != null) { <text> · @f.NombreDelPlan, contrato @f.C.Numero · @(f.Abierto && (f.Abierto || f.SigueSinEl) ? "vigente" : f.EstadoPaciente.ToLowerInvariant())</text> }
+                        else { <text> · sin contratos de salud</text> }
+                        @if (vigentes > 1) { <text> · @vigentes planes vigentes</text> }</p>
+                </div>
+            </div>
+        </section>
+
+        @if (contratos.Count > 0)
+        {
+            <section class="at2-ctos" aria-label="Sus contratos">
+                <h2>@(contratos.Count == 1 ? "Su contrato" : $"Sus {contratos.Count} contratos")@(vigentes > 0 ? $" · {vigentes} vigente{(vigentes == 1 ? "" : "s")}" : " · ninguno vigente")</h2>
+                <div class="at2-ctos-fila">
+                    @foreach (var (x, paga) in contratos.Take(6))
+                    {
+                        var k = BuscadorClientesService.Clave(x.C);
+                        var gente = c.Beneficiarios.TryGetValue(k, out var l) ? l.Where(b => b.Persona != c.Persona && b.Activo).ToList() : new List<BeneficiarioHallado>();
+                        var total = c.TotalBeneficiarios.TryGetValue(k, out var tb) ? tb : gente.Count;
+                        <article class="at2-cto @(x.Abierto ? "is-vig" : "is-fin")">
+                            <header>
+                                <span class="at2-cto-ic" aria-hidden="true"><i class="fa @x.Icono"></i></span>
+                                <div><b>@x.NombreDelPlan</b><small>Contrato @x.C.Numero · @x.Producto · @(x.C.Region.Length > 0 ? char.ToUpperInvariant(x.C.Region[0]) + x.C.Region[1..].ToLowerInvariant() : "")</small></div>
+                                <em>@(x.Abierto ? "Vigente" : x.EstadoPaciente)</em>
+                            </header>
+                            <p class="at2-cto-papel">@(paga ? "Lo paga (contratante)" : x.Papel)@(x.Desde.Year > 1900 ? $" · desde {x.Desde:dd/MM/yyyy}" : "")@(!x.Abierto && x.Hasta is DateTime hs ? $" · hasta {hs:dd/MM/yyyy}" : "")</p>
+                            @if (x.Deducible != null) { <p class="at2-cto-ded"><i class="fa fa-filter" aria-hidden="true"></i> Deducible @x.Deducible</p> }
+                            @if (x.EsDeEmpresa && total > 12)
+                            {
+                                <p class="at2-cto-gente is-grupo"><i class="fa fa-building-o" aria-hidden="true"></i> Contrato de empresa · @total personas</p>
+                            }
+                            else if (gente.Count > 0)
+                            {
+                                <ul class="at2-cto-gente">
+                                    @foreach (var b in gente.Take(5)) { <li title="@b.Relacion@(b.Edad is int eb ? $" · {eb} años" : "")"><b>@Corto(b.Nombre)</b> <small>@(b.EsTitular ? "titular" : b.Relacion.ToLowerInvariant())</small></li> }
+                                    @if (gente.Count > 5) { <li class="is-mas">y @(gente.Count - 5) más</li> }
+                                </ul>
+                            }
+                            else { <p class="at2-cto-gente is-solo">Solo esta persona</p> }
+                        </article>
+                    }
+                </div>
+            </section>
+        }
+
+        <section class="at2-elegir" aria-label="Qué vas a atender">
+            <header class="at2-cab">
+                <div>
+                    <h2>¿Qué vas a atender?</h2>
+                    <p>Sus tickets de Zendesk, los de sus beneficiarios y los de sus contratos. Elige el de esta llamada (ábrelo para ver todo lo que tiene) o atiende sin ticket.</p>
+                </div>
+                <a class="at2-sin" href="@Model.UrlSinTicket"><i class="fa fa-headphones" aria-hidden="true"></i> Atender sin ticket</a>
+            </header>
+            <div class="fx-llamada-slot" data-atn-llamada="@urlTickets" data-atn-ficha="@Model.UrlFicha"><p class="fx-ll-carga"><i class="fa fa-circle-o-notch fa-spin" aria-hidden="true"></i> Buscando sus tickets en Zendesk…</p></div>
+        </section>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="~/lib/pdfjs/pdf.min.js"></script>
+    <script src="~/js/app/st-pdf-viewer.js" asp-append-version="true"></script>
+    <script src="~/js/app/atencion-cliente.js" asp-append-version="true"></script>
+}

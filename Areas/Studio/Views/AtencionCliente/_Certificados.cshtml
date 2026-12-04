@@ -1,0 +1,41 @@
+@using app_ocr_ai_models.Services.Atencion
+@model List<Fila>
+@{
+    // Los certificados del contrato (la consulta «mis_certificados» del chat del cliente): de cobertura y de Saludsa Travel,
+    // emitidos en los últimos 12 meses; los vigentes se abren en el visor.
+    var l = Model;
+    var llave = ViewData["llave"];
+    var contrato = ViewData["contrato"];
+    var vigentes = l.Where(c => c.S("Vigente") == "SI").ToList();
+    string Url_(Fila c) => Url.Action("Certificado", "AtencionCliente", new { area = "Studio", caseCode = llave, numero = c.S("Certificado") })!;
+    var chip = l.Count == 0 ? "Certificados: ninguno en 12 meses" : $"Certificados: {vigentes.Count} vigente{(vigentes.Count == 1 ? "" : "s")}";
+    var decir = vigentes.Count == 0
+        ? (l.Count == 0 ? "No tiene certificados emitidos en el último año. Puede sacar uno en la App o en el Portal de Clientes." : "Sus certificados ya vencieron. Puede sacar uno nuevo en la App o en el Portal de Clientes.")
+        : $"Tiene {vigentes.Count} certificado{(vigentes.Count == 1 ? "" : "s")} vigente{(vigentes.Count == 1 ? "" : "s")}: el último vale hasta el {vigentes[0].S("ValidoHasta")}.";
+}
+@await Html.PartialAsync("_Cajon", new CajonVm
+{
+    Id = "atnCertificados", Icono = "fa-certificate", Titulo = "Certificados", Subtitulo = $"contrato {contrato} · cobertura y Saludsa Travel · últimos 12 meses",
+    Chip = chip, Tono = vigentes.Count > 0 ? "ok" : "muted", Ayuda = "Los certificados de cobertura y de Saludsa Travel del contrato", Total = l.Count, Decir = decir,
+    Cuerpo = @<text>
+        @foreach (var c in l)
+        {
+            var vigente = c.S("Vigente") == "SI";
+            <article class="atc-card is-@(vigente ? "ok" : "muted")">
+                <header class="atc-cab">
+                    <div class="atc-tit"><b>@c.S("Certificado")</b><span>@c.S("Tipo")</span></div>
+                    <div class="atc-der">
+                        <span class="atc-tag is-@(vigente ? "ok" : "muted")">@(vigente ? "Vigente" : "Vencido")</span>
+                        @if (vigente) { <button type="button" class="atc-enlace js-verfuente" data-url="@Url_(c)" data-nombre="Certificado_@(c.S("Certificado")).pdf" title="Abrir el certificado"><i class="fa fa-file-pdf-o" aria-hidden="true"></i> Ver</button> }
+                    </div>
+                </header>
+                <dl class="atc-datos">
+                    <div><dt>Emitido el</dt><dd>@c.S("EmitidoEl")</dd></div>
+                    <div><dt>Válido hasta</dt><dd>@c.S("ValidoHasta")</dd></div>
+                    <div><dt>Lo sacó</dt><dd>@c.S("SeEmitioDesde")</dd></div>
+                    @if (c.S("Viaje") is string v) { <div><dt>Viaje</dt><dd>@v</dd></div> }
+                </dl>
+            </article>
+        }
+    </text>
+})

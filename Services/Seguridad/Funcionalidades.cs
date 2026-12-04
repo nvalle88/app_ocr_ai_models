@@ -29,6 +29,10 @@ public static class Funcionalidades
     public const string Configuracion    = "CONFIGURACION";
     public const string Seguridad        = "SEGURIDAD";
     public const string Calidad          = "CALIDAD";
+    public const string AtencionCliente  = "ATENCION_CLIENTE";
+
+    /// <summary>El rol del asesor que atiende llamadas: se crea solo, con «Atención al cliente».</summary>
+    public const string RolAsesor = "Asesor";
 
     public static readonly IReadOnlyList<Funcionalidad> Catalogo = new[]
     {
@@ -43,6 +47,7 @@ public static class Funcionalidades
         new Funcionalidad(CasosHistorico,   "Casos (histórico)",             "La lista clásica de casos de Nexus, con sus notas y documentos."),
         new Funcionalidad(Configuracion,    "Configuración",                 "Agentes, prompts, tools, procesos, OCR y almacenamiento."),
         new Funcionalidad(Seguridad,        "Seguridad",                     "Usuarios, roles y bitácora de seguridad."),
+        new Funcionalidad(AtencionCliente,  "Atención al cliente",           "Buscar a un cliente por cédula, nombre, contrato o sobre y ver su ficha: contratos, beneficiarios, reembolsos, liquidaciones, crédito de farmacia y quejas. Solo consulta."),
         new Funcionalidad(Calidad,          "Calidad de los dictámenes",     "El tablero de calidad (acuerdo con la IA, motivos, comparación con Armonix) y los casos de control para probar un prompt o un modelo."),
     };
 
@@ -53,6 +58,8 @@ public static class Funcionalidades
         [AccesoCasos.RolAuditor]    = new[] { AuditoriaCasos, UsarIa, BibliotecaVer },
         // Carga y consulta los casos (M-Files, Document Intelligence, la base, Zendesk) sin llamar a la IA.
         [AccesoCasos.RolConsulta]   = new[] { AuditoriaCasos, BibliotecaVer },
+        // El asesor del call center: consulta la ficha del cliente; no audita ni usa la IA.
+        [RolAsesor]                 = new[] { AtencionCliente },
     };
 
     /// <summary>
@@ -82,6 +89,7 @@ public static class Funcionalidades
                                  => new[] { Sobres },
                 "cliente"        => new[] { PortalAfiliado },
                 "chatcliente"    => new[] { ConsultaAfiliado },
+                "atencioncliente" => new[] { AtencionCliente },
                 "diagnostico"    => new[] { Configuracion },
                 _                => null,
             };

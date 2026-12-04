@@ -1,0 +1,85 @@
+@using System.Globalization
+@using app_ocr_ai_models.Services.Atencion
+@using app_ocr_ai_models.Services.Sobres
+@model List<AtencionPrevia>
+@{
+    // Las liquidaciones del cliente (12 meses, todas sus fichas), para la llamada: cada atención dice si fue por reembolso o en la
+    // red (pagada directo al prestador), cuánto se presentó, cuánto pagó Saludsa y qué no se cubrió. Arriba, lo que se le negó y
+    // por qué (los motivos que dio Armonix).
+    var l = Model;
+    var llave = ViewData["llave"];
+    var conPdf = ViewData["conPdf"] as bool? == true;
+    var negado = ViewData["negado"] as List<NegacionPrevia> ?? new();
+    var dx = ViewData["nombresDx"] as Dictionary<string, string> ?? new();
+    var meses = ViewData["meses"] as int? ?? 12;
+    string[] mes = { "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic" };
+    string F(DateTime d) => d.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+    string U(decimal v) => ReembolsoDeLlamada.Usd(v);
+    string Liq(AtencionPrevia a) => Url.Action("LiquidacionPdf", "AtencionCliente", new { area = "Studio", caseCode = llave, reclamo = a.Reclamo, alcance = a.Alcance })!;
+    string Dx(string c) => dx.TryGetValue(c, out var n) && !string.IsNullOrWhiteSpace(n) ? $"{c} {char.ToUpper(n.Trim()[0])}{n.Trim()[1..].ToLowerInvariant()}" : c;
+    var reemb = l.Count(a => a.Sobre != null);
+    var pagado = l.Sum(a => a.Pagado);
+    var noCub = l.Sum(a => a.NoCubierto);
+    var conNo = l.Count(a => a.NoCubierto > 0);
+    var chip = l.Count == 0 ? $"Liquidaciones: ninguna en {meses} meses" : $"Liquidaciones: {l.Count} · {U(pagado)} pagados" + (conNo > 0 ? $" · {conNo} con algo no cubierto" : "");
+    var decir = l.Count == 0 ? $"No tiene atenciones liquidadas en los últimos {meses} meses."
+              : $"En los últimos {meses} meses tiene {l.Count} atenciones liquidadas: {reemb} por reembolso y {l.Count - reemb} en la red. Saludsa pagó {U(pagado)}" + (noCub > 0 ? $" y no se cubrieron {U(noCub)}." : ".");
+}
+@await Html.PartialAsync("_Cajon", new CajonVm
+{
+    Id = "atnLiquidaciones", Icono = "fa-calculator", Titulo = "Liquidaciones", Subtitulo = $"reembolsos y atenciones en la red · últimos {meses} meses",
+    Chip = chip, Tono = conNo > 0 ? "warn" : "muted", Ayuda = "Lo que Saludsa le liquidó: por reembolso y en la red, con lo que no se cubrió", Total = l.Count, Decir = decir,
+    Cuerpo = @<text>
+        @if (negado.Count > 0)
+        {
+            <div class="atc-porque is-bad">
+                <b>Lo que se le negó y por qué</b>
+                <ul>
+                    @foreach (var n in negado.Take(8))
+                    {
+                        <li><span>@(n.Concepto.Length > 0 ? n.Concepto + ": " : "")@n.Motivo <small class="atc-nota">(@n.Veces @(n.Veces == 1 ? "vez" : "veces"), la última el @F(n.Ultima)@(n.Sobre != null ? ", sobre " + n.Sobre : ""))</small></span><b>@U(n.Valor)</b></li>
+                    }
+                </ul>
+            </div>
+        }
+        @if (l.Count > 0)
+        {
+            <div class="hp-filtros" role="group" aria-label="Ver solo">
+                <label class="hp-buscar"><i class="fa fa-search" aria-hidden="true"></i>
+                    <input type="search" data-atn-buscar placeholder="Buscar un prestador, un diagnóstico, un sobre o un reclamo" aria-label="Buscar en las liquidaciones" autocomplete="off" /></label>
+                @if (reemb > 0) { <button type="button" class="hp-chip" data-atn-filtro="reembolso" aria-pressed="false">Reembolsos · @reemb</button> }
+                @if (l.Count > reemb) { <button type="button" class="hp-chip" data-atn-filtro="red" aria-pressed="false">En la red · @(l.Count - reemb)</button> }
+                @if (conNo > 0) { <button type="button" class="hp-chip" data-atn-filtro="nocubierto" aria-pressed="false">Con algo no cubierto · @conNo</button> }
+            </div>
+            <p class="hp-vacio" data-atn-sin hidden>Ninguna atención coincide.</p>
+        }
+        @foreach (var a in l)
+        {
+            var esRed = a.Sobre == null;
+            var tono = a.Pagado <= 0 && a.NoCubierto > 0 ? "bad" : a.NoCubierto > 0 ? "warn" : "ok";
+            var grupos = (esRed ? "red" : "reembolso") + (a.NoCubierto > 0 ? " nocubierto" : "");
+            <article class="atc-card is-@tono" data-atn-item data-atn-grupos="@grupos">
+                <header class="atc-cab">
+                    <div class="atc-fecha" aria-label="Atención del @F(a.Fecha)"><span>@mes[a.Fecha.Month - 1] @a.Fecha.ToString("yy")</span><b>@a.Fecha.Day</b></div>
+                    <div class="atc-tit"><b>@(string.IsNullOrWhiteSpace(a.Prestador) ? "Prestador sin nombre" : a.Prestador)</b>
+                        <span>@(esRed ? "En la red" : "Reembolso · sobre " + a.Sobre) · reclamo @a.Reclamo-@a.Alcance@(a.Concepto.Length > 0 ? " · " + a.Concepto : "")</span></div>
+                    <div class="atc-der">
+                        <span class="atc-tag is-@tono">@(char.ToUpper(a.Estado[0]) + a.Estado[1..])</span>
+                        @if (conPdf) { <button type="button" class="atc-enlace js-verfuente" data-url="@Liq(a)" data-nombre="Liquidación @(a.Reclamo)-@(a.Alcance).pdf" title="Abrir la carta de liquidación"><i class="fa fa-file-pdf-o" aria-hidden="true"></i> Liquidación</button> }
+                    </div>
+                </header>
+                <div class="atc-decir"><i class="fa fa-commenting-o" aria-hidden="true"></i>
+                    <div><small>Para decirle al cliente</small>
+                        <p>@(esRed ? $"La atención del {F(a.Fecha)} se cubrió directamente con el prestador: Saludsa pagó {U(a.Pagado)} de {U(a.Presentado)}."
+                              : $"El reembolso del sobre {a.Sobre} se liquidó: Saludsa pagó {U(a.Pagado)} de los {U(a.Presentado)} presentados.")@(a.NoCubierto > 0 ? $" No se cubrieron {U(a.NoCubierto)}: el motivo está en la carta de liquidación." : "")</p></div></div>
+                <dl class="atc-cifras">
+                    <div><dt>Presentado</dt><dd>@U(a.Presentado)</dd></div>
+                    <div class="is-ok"><dt>Saludsa pagó</dt><dd>@U(a.Pagado)</dd></div>
+                    <div class="@(a.NoCubierto > 0 ? "is-bad" : "")"><dt>No cubierto</dt><dd>@U(a.NoCubierto)</dd></div>
+                    <div><dt>A cargo del cliente</dt><dd>@U(Math.Max(0, a.Presentado - a.Pagado - a.NoCubierto))</dd></div>
+                </dl>
+                @if (a.Diagnosticos.Count > 0) { <p class="atc-dx">Diagnóstico: @string.Join(", ", a.Diagnosticos.Take(3).Select(Dx))</p> }
+            </article>
+        }
+    </text>
+})

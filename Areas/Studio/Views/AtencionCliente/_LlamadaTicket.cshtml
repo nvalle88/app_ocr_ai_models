@@ -1,0 +1,116 @@
+@using app_ocr_ai_models.Services
+@using app_ocr_ai_models.Services.Atencion
+@model ConversacionTicket
+@{
+    var noSon = ViewData["contratos"] as ISet<string>;
+    // Un ticket completo: lo que dejaron la central y el asesor en sus campos (primero Observaciones, Samy, IVR, gestión) y toda
+    // la conversación en orden: notas internas (el cliente no las ve) y lo que recibió el cliente, con sus documentos.
+    var t = Model.Ticket;
+    var llave = ViewData["llave"];
+    string H(DateTime utc) => HoraEcuador.DeUtc(utc).ToString("dd/MM/yyyy HH:mm");
+    string Adj(AdjuntoTicket a) => Url.Action("AdjuntoLlamada", "AtencionCliente", new { area = "Studio", caseCode = llave, ticket = t.Id, adjunto = a.Id })!;
+    string Peso(long b) => b <= 0 ? "" : b < 1024 * 1024 ? $"{Math.Max(1, b / 1024)} KB" : $"{b / 1024d / 1024d:0.0} MB";
+    string Canal(string? v) => v switch { "api" => "por la integración", "web" => "desde Zendesk", "email" => "por correo", "voice" => "por teléfono",
+        "native_messaging" or "whatsapp" => "por WhatsApp", "chat" => "por chat", "mobile" => "desde el móvil", null => "", _ => v };
+    // La banda de arriba: cómo llegó la llamada (tipo de solicitud, canal, IVR, línea) y sus identificadores para buscarla
+    // (grabación, Samy, celular), cada uno copiable. Lo que es texto largo (observaciones, detalle) sigue abajo.
+    const long CTipo = 360039662092, CCanal = 360039612191;
+    var banda = new Dictionary<long, (string Icono, bool Copiar)>
+    {
+        [6328741691533] = ("fa-random", false), [6326501575437] = ("fa-th", false), [6326745915405] = ("fa-share", false),
+        [25383476535053] = ("fa-phone-square", false), [360039636731] = ("fa-mobile", true),
+        [6563941272845] = ("fa-microphone", true), [25383348590093] = ("fa-commenting-o", true),
+    };
+    var tipo = Model.Campos.FirstOrDefault(c => c.Id == CTipo);
+    var canal = Model.Campos.FirstOrDefault(c => c.Id == CCanal);
+    var chips = Model.Campos.Where(c => banda.ContainsKey(c.Id) && c.Valor.Length <= 80).OrderBy(c => banda[c.Id].Copiar).ToList();
+    var enBanda = chips.Select(c => c.Id).Append(CTipo).Append(CCanal).ToHashSet();
+    string Medio(string v) => v.Length > 22 ? v[..10] + "…" + v[^8..] : v;
+    var principales = Model.Campos.Where(c => c.Principal && !enBanda.Contains(c.Id)).ToList();
+    var otros = Model.Campos.Where(c => !c.Principal).ToList();
+    var internas = Model.Comentarios.Count(c => !c.Publico);
+    var adjuntos = Model.Comentarios.Sum(c => c.Adjuntos.Count);
+}
+<div class="fx-tkd" data-atn-tk-base="@Url.Action("LlamadaTicket", "AtencionCliente", new { area = "Studio", caseCode = llave })">
+    @if (tipo != null || canal != null || chips.Count > 0)
+    {
+        <section class="fx-tkb" aria-label="Cómo llegó la llamada">
+            <div class="fx-tkb-que">
+                <span class="fx-tkb-ic" aria-hidden="true"><i class="fa @(canal?.Valor.Contains("voz", StringComparison.OrdinalIgnoreCase) == true ? "fa-headphones" : "fa-ticket")"></i></span>
+                <div>
+                    <small>@(tipo != null ? tipo.Titulo : t.FormularioNombre)</small>
+                    <b>@(tipo?.Valor ?? t.FormularioNombre)</b>
+                </div>
+                @if (canal != null) { <span class="fx-tkb-canal" title="@canal.Titulo"><i class="fa fa-sign-in" aria-hidden="true"></i> @canal.Valor</span> }
+            </div>
+            @if (chips.Count > 0)
+            {
+                <dl class="fx-tkb-datos">
+                    @foreach (var c in chips)
+                    {
+                        var (ic, copiar) = banda[c.Id];
+                        <div class="@(copiar ? "is-id" : "")">
+                            <dt><i class="fa @ic" aria-hidden="true"></i> @c.Titulo</dt>
+                            <dd title="@c.Valor">@(copiar ? Medio(c.Valor) : c.Valor)
+                                @if (copiar) { <button type="button" class="fx-tkb-copiar" data-atn-copiar="@c.Valor" aria-label="Copiar @c.Titulo"><i class="fa fa-clone" aria-hidden="true"></i></button> }</dd>
+                        </div>
+                    }
+                </dl>
+            }
+        </section>
+    }
+    <div class="fx-tkd-acc">
+        <a class="fx-tkd-btn" href="@t.Url" target="_blank" rel="noopener"><i class="fa fa-external-link" aria-hidden="true"></i> Abrir en Zendesk</a>
+        <button type="button" class="fx-tkd-btn is-prim" data-atn-atender="@t.Id"><i class="fa fa-headphones" aria-hidden="true"></i> Atender este ticket</button>
+        <span class="fx-tkd-res">@Model.Comentarios.Count comentarios · @internas internos · @adjuntos documentos@(t.Actualizado is DateTime u ? $" · último movimiento {H(u)}" : "")</span>
+        <button type="button" class="fx-tkd-ref" data-atn-tk-refrescar title="Volver a leer este ticket" aria-label="Volver a leer este ticket"><i class="fa fa-refresh" aria-hidden="true"></i></button>
+    </div>
+
+    @if (principales.Count > 0)
+    {
+        <dl class="fx-tkd-campos">
+            @foreach (var c in principales)
+            {
+                <div class="@(c.Id == 360039692592 ? "is-nota" : "")"><dt>@c.Titulo</dt><dd>@TextoTickets.Enlazar(c.Valor, t.Id, noSon)</dd></div>
+            }
+        </dl>
+    }
+    @if (otros.Count > 0)
+    {
+        <details class="fx-tkd-todos">
+            <summary>Todos los campos del ticket (@otros.Count)</summary>
+            <dl class="fx-tkd-campos is-chico">
+                @foreach (var c in otros) { <div><dt>@c.Titulo</dt><dd>@TextoTickets.Enlazar(c.Valor, t.Id, noSon)</dd></div> }
+            </dl>
+        </details>
+    }
+
+    @if (Model.Comentarios.Count == 0) { <p class="fx-ll-nada">El ticket no tiene comentarios.</p> }
+    <ol class="fx-conv">
+        @foreach (var c in Model.Comentarios)
+        {
+            var largo = c.Texto.Length > 600 || c.Texto.Count(ch => ch == '\n') > 8;
+            <li class="fx-cm @(c.Publico ? "is-pub" : "is-int")">
+                <p class="fx-cm-cab"><b>@c.Autor</b>
+                    <span class="fx-cm-tipo">@(c.Publico ? (c.EsAgente ? "Lo recibió el cliente" : "Escribió el cliente") : "Nota interna · el cliente no la ve")</span>
+                    <small>@H(c.Fecha)@(Canal(c.Via) is { Length: > 0 } cv ? " · " + cv : "")</small></p>
+                @if (c.Texto.Length > 0)
+                {
+                    <div class="fx-cm-txt@(largo ? " is-largo" : "")">@TextoTickets.Enlazar(c.Texto, t.Id, noSon)</div>
+                    @if (largo) { <button type="button" class="fx-cm-ver" data-atn-cm-ver>Ver completo</button> }
+                }
+                @if (c.Adjuntos.Count > 0)
+                {
+                    <div class="fx-cm-adj">
+                        @foreach (var a in c.Adjuntos)
+                        {
+                            var img = (a.Tipo ?? "").StartsWith("image/", StringComparison.OrdinalIgnoreCase);
+                            <button type="button" class="fx-cm-doc js-verfuente" data-url="@Adj(a)" data-nombre="@a.Nombre" title="Abrir en el visor: @a.Nombre">
+                                <i class="fa @(img ? "fa-file-image-o" : (a.Tipo ?? "").Contains("pdf") ? "fa-file-pdf-o" : "fa-file-o")" aria-hidden="true"></i> @a.Nombre <small>@Peso(a.Tamano)</small></button>
+                        }
+                    </div>
+                }
+            </li>
+        }
+    </ol>
+</div>

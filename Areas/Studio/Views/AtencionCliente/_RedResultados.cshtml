@@ -1,0 +1,76 @@
+@using app_ocr_ai_models.Services.Atencion
+@model List<Fila>?
+@{
+    // Los prestadores que salieron (consulta «red_atencion»), paginados en la base. Conviene (1/0) lo calcula la consulta: en la red
+    // de su plan; en un plan sin red propia, de su nivel o en convenio.
+    var l = Model;
+    var fil = ViewData["filtro"] as FiltroRed ?? new FiltroRed();
+    var total = (int)(l?.FirstOrDefault()?.M("Total") ?? 0);
+    bool Conviene(Fila f) => f.I("Conviene") == 1;
+    string Tono(Fila f) => Conviene(f) ? "ok" : (f.S("SuRed") ?? "").StartsWith("NIVEL SUPERIOR", StringComparison.OrdinalIgnoreCase) ? "warn" : "bad";
+    string Plural(int n, string s, string p) => n == 1 ? s : p;
+    var enPagina = l?.Count(Conviene) ?? 0;
+    var tambien = ViewData["tambienEn"] as List<OpcionFiltro> ?? new List<OpcionFiltro>();
+}
+
+@if (l == null)
+{
+    <p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> Elige al menos una especialidad, un tipo, un prestador, un centro, una ciudad o un sector.</p>
+    return;
+}
+@if (l.Count == 0)
+{
+    <div class="atc-decir"><i class="fa fa-commenting-o" aria-hidden="true"></i>
+        <div><small>Para decirle al cliente</small><p>Con esos filtros no aparece ningún prestador@(fil.Convenio == "si" ? " en convenio" : ""). No significa que no haya: pruebe en otra ciudad, sin el sector@(fil.Convenio == "si" ? " o incluyendo los que no tienen convenio" : "").</p></div></div>
+    @if (tambien.Count > 0)
+    {
+        <p class="atc-sugerir"><i class="fa fa-map-marker" aria-hidden="true"></i> <span>En @(fil.Ciudades.Count == 1 ? "esa ciudad" : "esas ciudades") no hay uno que le convenga. Cerca:</span>
+            @foreach (var o in tambien)
+            {
+                <button type="button" data-atn-sumar="red-ciudad" data-v="@o.Valor" data-n="@o.Nombre" data-d="@o.Detalle" title="@o.Peso prestadores en convenio en toda la ciudad"><i class="fa fa-plus" aria-hidden="true"></i> Sumar @o.Nombre <small>@o.Detalle</small></button>
+            }
+        </p>
+    }
+    return;
+}
+<div class="atc-decir"><i class="fa fa-commenting-o" aria-hidden="true"></i>
+    <div><small>Para decirle al cliente</small>
+        <p>@(fil.Red == "red" ? $"Encontré {total} {Plural(total, "prestador que le conviene", "prestadores que le convienen")} con su plan."
+           : fil.Red == "fuera" ? $"Encontré {total} {Plural(total, "prestador", "prestadores")} donde le cubren menos con su plan."
+           : enPagina > 0 ? $"Encontré {total} {Plural(total, "prestador", "prestadores")}; los primeros le convienen con su plan (en su red o en convenio de su nivel)."
+           : $"Encontré {total} {Plural(total, "prestador", "prestadores")}, pero en ninguno le aplica el porcentaje con convenio de su plan: ahí le cubren menos.")</p></div></div>
+@if (tambien.Count > 0)
+{
+    <p class="atc-sugerir"><i class="fa fa-map-marker" aria-hidden="true"></i> <span>En @(fil.Ciudades.Count == 1 ? "esa ciudad" : "esas ciudades") no hay uno que le convenga. Cerca:</span>
+        @foreach (var o in tambien)
+        {
+            <button type="button" data-atn-sumar="red-ciudad" data-v="@o.Valor" data-n="@o.Nombre" data-d="@o.Detalle" title="@o.Peso prestadores en convenio en toda la ciudad"><i class="fa fa-plus" aria-hidden="true"></i> Sumar @o.Nombre <small>@o.Detalle</small></button>
+        }
+    </p>
+}
+<div class="atf-res-cab">
+    <p><b>@total.ToString("#,0", System.Globalization.CultureInfo.GetCultureInfo("es-EC"))</b> @Plural(total, "prestador", "prestadores")@(total > FiltroRed.Tam ? $" · del {(fil.Pagina - 1) * FiltroRed.Tam + 1} al {Math.Min(total, fil.Pagina * FiltroRed.Tam)}" : "")
+        @if (l.FirstOrDefault()?.S("ComoSeBusco") is string cs) { <span>· @cs</span> }</p>
+</div>
+<div class="atc-red-lista">
+@foreach (var f in l)
+{
+    <article class="atc-card is-@Tono(f)">
+        <header class="atc-cab">
+            <div class="atc-tit"><b>@f.S("Prestador")</b><span>@f.S("TipoPrestador")@(f.S("Ciudad") is string c ? " · " + c : "")@(f.S("NumeroConvenio") is string n ? " · convenio " + n : "")</span></div>
+            <div class="atc-der"><span class="atc-tag is-@Tono(f)">@(f.S("SuRed") ?? f.S("Convenio"))</span></div>
+        </header>
+        @if (f.S("QueSignifica") is string q) { <p class="atc-dx">@q</p> }
+        <dl class="atc-datos">
+            @if (f.S("Especialidades") is string e) { <div><dt>Especialidades</dt><dd>@e</dd></div> }
+            @if (f.S("Direccion") is string d) { <div><dt>Dirección</dt><dd>@d</dd></div> }
+            @if (f.S("Telefono") is string t) { <div><dt>Teléfono</dt><dd><a href="tel:@(new string(t.Where(char.IsDigit).ToArray()))">@t</a></dd></div> }
+            @if (f.I("Sucursales") is int s && s > 1) { <div><dt>Sucursales</dt><dd>@s@(f.S("Sectores") is string se ? " · " + se : "")</dd></div> }
+            else if (f.S("Sectores") is string se1) { <div><dt>Sector</dt><dd>@se1</dd></div> }
+            @if (f.S("TrabajaEn") is string w) { <div><dt>Atiende en</dt><dd>@w</dd></div> }
+            @if (f.I("MedicosDeStaff") is int ms && ms > 0) { <div><dt>Médicos de staff</dt><dd>@ms@(f.S("AlgunosMedicosDeStaff") is string m ? ": " + m + (ms > 8 ? "…" : "") : "")</dd></div> }
+        </dl>
+    </article>
+}
+</div>
+@await Html.PartialAsync("_Paginas", new PaginasVm(fil.Pagina, total, FiltroRed.Tam, "Páginas de la red"))

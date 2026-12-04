@@ -1,0 +1,56 @@
+@using app_ocr_ai_models.Services
+@using app_ocr_ai_models.Services.Atencion
+@model app_ocr_ai_models.Areas.Studio.Controllers.LlamadaVm
+@{
+    var noSon = ViewData["contratos"] as ISet<string>;
+    // Los tickets de Zendesk de la persona: el que se atiende arriba y abierto; los demás, una línea cada uno, y al abrir uno
+    // se trae completo (atencion-cliente.js pide _LlamadaTicket). Si otro asesor atiende el mismo ticket, se avisa arriba.
+    string H(DateTime utc) { var d = HoraEcuador.DeUtc(utc); var hoy = HoraEcuador.DeUtc(DateTime.UtcNow).Date;
+        return d.Date == hoy ? "hoy " + d.ToString("HH:mm") : d.Date == hoy.AddDays(-1) ? "ayer " + d.ToString("HH:mm") : d.ToString("dd/MM/yyyy HH:mm"); }
+    string Tono(TicketLlamada x) => x.Estado == "pending" ? "warn" : x.Abierto ? "info" : "muted";
+    string Usuario(string u) => app_ocr_ai_models.Services.Seguridad.AccesoCasos.UsuarioDe(u) ?? u;
+    string Detalle(long id) => Url.Action("LlamadaTicket", "AtencionCliente", new { area = "Studio", caseCode = Model.Llave, id })!;
+    var abiertos = Model.Tickets.Count(t => t.Abierto);
+    var yo = ViewData["usuario"] as string;
+    var mios = Model.Tickets.Count(t => t.EsDe(yo));
+    // Abierto de entrada: el que se atiende; si no hay, el más reciente que siga abierto.
+    var abrir = Model.Atendiendo ?? Model.Tickets.FirstOrDefault(t => t.Abierto)?.Id;
+    var quien = ViewData["quien"] as Dictionary<long, string?> ?? new();
+    var porContrato = ViewData["porContrato"] as bool? == true;
+}
+<section class="fx-llamada" aria-label="Tickets de Zendesk" data-atn-tk-base="@Url.Action("LlamadaTicket", "AtencionCliente", new { area = "Studio", caseCode = Model.Llave })">
+    <header class="fx-ll-cab">
+        <h3><i class="fa fa-ticket" aria-hidden="true"></i> @(ViewData["elegir"] as bool? == true ? "Sus tickets en Zendesk: elige el de esta llamada" : "Sus tickets en Zendesk")</h3>
+        <small>@(Model.Tickets.Count == 0 ? "ninguno" : $"{Model.Tickets.Count}{(abiertos > 0 ? $" · {abiertos} sin cerrar" : "")}{(mios > 0 ? $" · {mios} asignado{(mios == 1 ? "" : "s")} a ti" : "")}") · últimos @Model.Dias días · @(porContrato ? "suyos, de sus beneficiarios y de sus contratos" : "por su cédula y la de sus beneficiarios")</small>
+        <button type="button" class="fx-ll-refrescar" data-atn-llamada-refrescar title="Volver a leer los tickets en Zendesk" aria-label="Volver a leer los tickets en Zendesk"><i class="fa fa-refresh" aria-hidden="true"></i></button>
+    </header>
+    @if (Model.OtrosEnNexus.Count > 0)
+    {
+        <p class="fx-ll-aviso" role="alert"><i class="fa fa-users" aria-hidden="true"></i>
+            <span><b>Este ticket también lo está atendiendo @string.Join(" y ", Model.OtrosEnNexus.Select(o => Usuario(o.Usuario)))</b>
+                (lo abrió @H(Model.OtrosEnNexus.Max(o => o.Cuando))). Pónganse de acuerdo antes de responder al cliente.</span></p>
+    }
+    @if (Model.Error != null) { <p class="fx-ll-error"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> @Model.Error</p> }
+    @if (Model.Tickets.Count == 0)
+    {
+        <p class="fx-ll-nada">No tiene tickets en Zendesk en los últimos @Model.Dias días con su cédula.</p>
+    }
+    <div class="fx-tks">
+        @for (var i = 0; i < Model.Tickets.Count; i++)
+        {
+            var t = Model.Tickets[i];
+            var atendiendo = t.Id == Model.Atendiendo;
+            <details class="fx-tk t-@Tono(t)@(atendiendo ? " is-atendiendo" : "")@(t.EsDe(yo) ? " is-mio" : "")@(i >= 8 ? " is-mas" : "")" data-atn-tk="@Detalle(t.Id)" data-tk-id="@t.Id" open="@(t.Id == abrir)">
+                <summary>
+                    <span class="fx-tk-num">#@t.Id</span>
+                    <span class="fx-tk-que"><b>@t.FormularioNombre @if (quien.TryGetValue(t.Id, out var dq) && dq != null) { <em class="fx-tk-dequien">@dq</em> }</b>@if (!string.IsNullOrWhiteSpace(t.Asunto)) { <small>@TextoTickets.Enlazar(t.Asunto, t.Id, noSon)</small> }</span>
+                    <span class="fx-tk-cuando">@H(t.Creado)</span>
+                    <span class="fx-tk-quien">@if (t.EsDe(yo)) { <b class="fx-tk-mio"><i class="fa fa-user" aria-hidden="true"></i> Asignado a ti</b> } else { @(t.Asignado ?? "Sin asignar") }</span>
+                    <span class="fx-tk-est">@(atendiendo ? "Atendiendo" : t.EstadoTexto)</span>
+                </summary>
+                <div class="fx-tk-cuerpo" data-atn-tk-cuerpo><p class="fx-ll-carga"><i class="fa fa-circle-o-notch fa-spin" aria-hidden="true"></i> Trayendo el ticket completo de Zendesk…</p></div>
+            </details>
+        }
+        @if (Model.Tickets.Count > 8) { <button type="button" class="fx-tk-vermas" data-atn-tk-mas>Ver los @(Model.Tickets.Count - 8) tickets anteriores</button> }
+    </div>
+</section>

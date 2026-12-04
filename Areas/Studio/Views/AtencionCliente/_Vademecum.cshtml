@@ -1,0 +1,50 @@
+@using app_ocr_ai_models.Services.Atencion
+@{
+    // El vademécum: si una medicina está en el catálogo de Saludsa, genérica o de marca, en qué farmacias va por crédito y cuánto le
+    // cubre SU plan. El nombre como lo dice el cliente es el campo principal (reconoce «Losartán 50 mg», «Glucofage»); lo demás que
+    // trae el catálogo va en filtros: principio activo y farmacia en combos de selección múltiple (vademecum_opciones), tipo,
+    // tratamiento y si es continua. Los resultados los pide atencion-cajones.js a VademecumBuscar, paginados en la base.
+    var llave = ViewData["llave"];
+    var url = Url.Action("VademecumBuscar", "AtencionCliente", new { area = "Studio", caseCode = llave })!;
+    var opciones = Url.Action("Opciones", "AtencionCliente", new { area = "Studio", caseCode = llave, catalogo = "vademecum" })!;
+    string Fuente(string campo) => opciones + "&campo=" + campo;
+}
+@await Html.PartialAsync("_Cajon", new CajonVm
+{
+    Id = "atnVademecum", Icono = "fa-medkit", Titulo = "Vademécum", Subtitulo = "medicinas del catálogo de Saludsa y cuánto le cubre su plan",
+    Chip = "Vademécum: buscar una medicina", Tono = "info", Ayuda = "Dice si una medicina está en el catálogo, si es genérica o de marca, en qué farmacias va por crédito y cuánto le cubre su plan", Reconsultar = false,
+    Cuerpo = @<text>
+        <form class="atf-f" data-atn-red="@url" data-atn-cargando="Buscando en el vademécum…" autocomplete="off">
+            <div class="atf-f-q">
+                <label class="atf-f-prest"><span>Medicina, como la dice el cliente</span>
+                    <input name="nombre" type="search" maxlength="80" placeholder="Losartán 50 mg, Eutirox 100, Glucofage…" /></label>
+                <div class="atf-f-acc">
+                    <button type="submit" class="atf-f-buscar"><i class="fa fa-search" aria-hidden="true"></i> Buscar</button>
+                    <button type="reset" class="atf-f-limpiar">Limpiar</button>
+                </div>
+            </div>
+            <div class="atf-f-grid">
+                @await Html.PartialAsync("_Combo", new ComboVm("vad-principio", "principio", Fuente("principio"), "Principio activo", "metformina, levotiroxina…",
+                    Ayuda: "El que viene en la caja o en la receta: trae todas las presentaciones, genéricas y de marca"))
+                @await Html.PartialAsync("_Combo", new ComboVm("vad-farmacia", "farmacia", Fuente("farmacia"), "Farmacia", "Todas",
+                    Ayuda: "Solo lo que esa farmacia despacha por crédito"))
+
+                <fieldset class="atf-f-c atf-seg"><legend class="atf-f-l">Tipo</legend>
+                    <label><input type="radio" name="tipo" value="" checked /><span>Todas</span></label>
+                    <label><input type="radio" name="tipo" value="GENERICO" /><span>Genérica</span></label>
+                    <label><input type="radio" name="tipo" value="MARCA" /><span>De marca</span></label></fieldset>
+                <fieldset class="atf-f-c atf-seg"><legend class="atf-f-l">Tratamiento</legend>
+                    <label><input type="radio" name="tratamiento" value="" checked /><span>Todos</span></label>
+                    <label><input type="radio" name="tratamiento" value="AGUDO" /><span>Agudo</span></label>
+                    <label><input type="radio" name="tratamiento" value="CRÓNICO" /><span>Crónico</span></label>
+                    <label><input type="radio" name="tratamiento" value="MIXTO" /><span>Mixto</span></label></fieldset>
+                <div class="atf-f-c atf-f-chk">
+                    <label title="Las que la farmacia despacha por crédito: el cliente no paga y espera reembolso"><input type="checkbox" name="conCredito" value="true" /><span>Solo las que van por crédito</span></label>
+                    <label title="Las de uso diario y prolongado: su plan puede cubrirlas con otro porcentaje"><input type="checkbox" name="continuo" value="true" /><span>Solo de tratamiento continuo</span></label>
+                    <label title="Para confirmar una medicina que el cliente ya compró y ya no está en el catálogo"><input type="checkbox" name="inactivas" value="true" /><span>Incluir las dadas de baja</span></label>
+                </div>
+            </div>
+        </form>
+        <div data-atn-red-res><p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> Escribe la medicina como la dice el cliente (con la dosis, si la sabe) o elige un principio activo o una farmacia. Cada resultado dice cuánto le cubre su plan y en qué farmacias va por crédito.</p></div>
+    </text>
+})

@@ -44,6 +44,8 @@
     <Content Remove="tests/**" />
     <None Remove="tests/**" />
     <EmbeddedResource Remove="tests/**" />
+    <!-- Atención al cliente: las consultas del chat del cliente que reutiliza (se leen del ensamblado). -->
+    <EmbeddedResource Include="Services/Atencion/Consultas/*.sql" />
   </ItemGroup>
 
 </Project>

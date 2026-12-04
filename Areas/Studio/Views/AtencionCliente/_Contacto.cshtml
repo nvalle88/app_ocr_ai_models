@@ -1,0 +1,32 @@
+@using app_ocr_ai_models.Services.Atencion
+@model ContactoCliente
+@{
+    // Los teléfonos, correos y la dirección que el cliente tiene registrados en Armonix (todas sus fichas, sin repetir).
+    var m = Model;
+    var chip = m.Vacio ? "Contacto: no tiene datos registrados" : $"Contacto: {m.Telefonos.Count} teléfono{(m.Telefonos.Count == 1 ? "" : "s")} · {m.Correos.Count} correo{(m.Correos.Count == 1 ? "" : "s")}";
+}
+@await Html.PartialAsync("_Cajon", new CajonVm
+{
+    Id = "atnContacto", Icono = "fa-address-book-o", Titulo = "Datos de contacto", Subtitulo = "lo que tiene registrado en Armonix",
+    Chip = chip, Tono = m.Vacio ? "warn" : "muted", Ayuda = "Los teléfonos, correos y la dirección registrados del cliente", Aviso = m.Vacio,
+    Decir = m.Vacio ? "No tiene teléfono ni correo registrados: pídale un número y un correo para contactarlo."
+          : "Confirme con el cliente que el teléfono y el correo siguen siendo los suyos.",
+    Cuerpo = @<text>
+        @if (m.Telefonos.Count > 0)
+        {
+            <h4 class="atc-grupo">Teléfonos</h4>
+            <dl class="atc-datos atc-contacto">@foreach (var (que, valor) in m.Telefonos) { <div><dt>@que</dt><dd>@valor</dd></div> }</dl>
+        }
+        @if (m.Correos.Count > 0)
+        {
+            <h4 class="atc-grupo">Correos</h4>
+            <dl class="atc-datos atc-contacto">@foreach (var (que, valor) in m.Correos) { <div><dt>@que</dt><dd>@valor</dd></div> }</dl>
+        }
+        @if (m.Direccion != null)
+        {
+            <h4 class="atc-grupo">Dirección</h4>
+            <p class="atc-dx">@m.Direccion</p>
+        }
+        <p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> Si el cliente da otro dato, se actualiza en Armonix: desde aquí no se cambia nada.</p>
+    </text>
+})

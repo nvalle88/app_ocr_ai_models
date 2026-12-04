@@ -1,0 +1,58 @@
+@using System.Globalization
+@using app_ocr_ai_models.Services.Afiliado
+@using app_ocr_ai_models.Services.Atencion
+@model QuejasCliente
+@{
+    // Las quejas del cliente en Zendesk, para la llamada: primero las abiertas. Cada una: de qué se quejó, en qué va, la frase
+    // para el cliente, lo que escribió y lo que pasó en su ticket (se trae cuando la tarjeta se ve).
+    var llave = ViewData["llave"];
+    var l = Model.Quejas.OrderByDescending(q => q.Abierta).ThenByDescending(q => q.Creada).ToList();
+    string[] meses = { "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic" };
+    string F(DateTime d) => d.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+    string Detalle(QuejaCliente q) => Url.Action("QuejaDetalle", "AtencionCliente", new { area = "Studio", caseCode = llave, ticket = q.Ticket })!;
+    string Sobre(QuejaCliente q) => q.Motivo ?? q.Tipo ?? q.Asunto ?? "su queja";
+    var abiertas = Model.Abiertas;
+    var chip = l.Count == 0 ? $"Sin quejas en {Model.Meses} meses" : $"Quejas: {l.Count}" + (abiertas > 0 ? $" · {abiertas} abierta{(abiertas == 1 ? "" : "s")}" : " · ninguna abierta");
+    var decir = l.Count == 0 ? $"No tiene quejas registradas en los últimos {Model.Meses} meses."
+              : abiertas > 0 ? $"Tiene {abiertas} queja{(abiertas == 1 ? "" : "s")} en gestión; la más reciente es del {F(l.First(q => q.Abierta).Creada)} ({Sobre(l.First(q => q.Abierta))})."
+              : $"Sus {l.Count} queja{(l.Count == 1 ? " ya fue atendida" : "s ya fueron atendidas")}; la última, del {F(l.Max(q => q.Creada))}.";
+}
+@await Html.PartialAsync("_Cajon", new CajonVm
+{
+    Id = "atnQuejasLlamada", Icono = "fa-bullhorn", Titulo = "Quejas", Subtitulo = $"{l.Count} en {Model.Meses} meses · por su cédula, la del titular y su contrato · primero las abiertas",
+    Chip = chip, Tono = abiertas > 0 ? "warn" : "muted", Ayuda = "Las quejas del cliente en Zendesk y qué pasó con cada una", Total = l.Count, Aviso = abiertas > 0, Decir = decir,
+    Alertas = l.Where(q => q.Abierta).Select(q => new AlertaVm("warn", "fa-bullhorn", $"Queja · Zendesk #{q.Ticket} · entró por {q.Canal ?? "no consta"}", $"«{Sobre(q)}»", "en gestión", q.Estado, q.Creada)).ToList(),
+    Cuerpo = @<text>
+        @if (l.Count > 0)
+        {
+            <div class="hp-filtros" role="group" aria-label="Ver solo">
+                <label class="hp-buscar"><i class="fa fa-search" aria-hidden="true"></i>
+                    <input type="search" data-atn-buscar placeholder="Buscar en las quejas" aria-label="Buscar en las quejas" autocomplete="off" /></label>
+                @if (abiertas > 0) { <button type="button" class="hp-chip" data-atn-filtro="abierta" aria-pressed="false">Abiertas · @abiertas</button> }
+            </div>
+            <p class="hp-vacio" data-atn-sin hidden>Ninguna queja coincide.</p>
+        }
+        @foreach (var q in l)
+        {
+            <article class="atc-card is-@(q.Abierta ? "warn" : "ok")" data-atn-item data-atn-grupos="@(q.Abierta ? "abierta" : "cerrada")">
+                <header class="atc-cab">
+                    <div class="atc-fecha" aria-label="Puesta el @F(q.Creada)"><span>@meses[q.Creada.Month - 1] @q.Creada.ToString("yy")</span><b>@q.Creada.Day</b></div>
+                    <div class="atc-tit"><b>@Sobre(q)</b>
+                        <span>@(q.Tipo != null && q.Tipo != Sobre(q) ? q.Tipo + " · " : "")entró por @(q.Canal ?? "no consta") · @(q.NombreBeneficiario ?? q.DeQuien)</span></div>
+                    <div class="atc-der">
+                        <span class="atc-tag is-@(q.Abierta ? "warn" : "ok")">@(q.Abierta ? "En gestión" : "Atendida")</span>
+                        <a class="atc-enlace" href="@q.Url" target="_blank" rel="noopener" title="Abrir la queja en Zendesk"><i class="fa fa-ticket" aria-hidden="true"></i> Zendesk #@q.Ticket</a>
+                    </div>
+                </header>
+                <div class="atc-decir"><i class="fa fa-commenting-o" aria-hidden="true"></i>
+                    <div><small>Para decirle al cliente</small>
+                        <p>@(q.Abierta ? $"Su queja del {F(q.Creada)} está en gestión (ticket {q.Ticket}). Todavía no tiene una respuesta final." : $"Su queja del {F(q.Creada)} ya fue atendida (ticket {q.Ticket}). Abajo está lo que se le respondió.")</p></div></div>
+                @if (!string.IsNullOrWhiteSpace(q.Texto))
+                {
+                    <p class="atc-dx"><b>Lo que dijo:</b> «@(q.Texto.Length > 400 ? q.Texto[..400].TrimEnd() + "…" : q.Texto)»</p>
+                }
+                <div class="dp-zd" data-atn-zd="@Detalle(q)"><p class="dp-zd-espera"><i class="fa fa-clock-o" aria-hidden="true"></i> Lo que pasó en Zendesk se trae al llegar aquí…</p></div>
+            </article>
+        }
+    </text>
+})

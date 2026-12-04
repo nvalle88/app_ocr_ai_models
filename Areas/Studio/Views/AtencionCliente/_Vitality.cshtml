@@ -1,0 +1,47 @@
+@using app_ocr_ai_models.Services.Atencion
+@model List<Fila>
+@{
+    // La membresía Vitality de cada persona del contrato (la consulta «membresia_vitality» del chat del cliente): estado, desde
+    // cuándo, si ya se registró en la App Vitality (y si no, su código de registro), categoría y puntos.
+    var l = Model;
+    var nombres = ViewData["nombres"] as Dictionary<int, string> ?? new();
+    var fichas = ViewData["fichas"] as List<int> ?? new();
+    var suya = l.FirstOrDefault(v => v.I("NumeroPersona") is int p && fichas.Contains(p));
+    string Tono(Fila v) => (v.S("Estado") ?? "") switch { var s when s.StartsWith("Activa") => "ok", var s when s.StartsWith("Suspendida") => "bad", var s when s.StartsWith("En espera") => "warn", _ => "muted" };
+    var chip = l.Count == 0 ? "Vitality: no tiene membresía" : suya != null ? $"Vitality: {suya.S("Estado")!.Split(':')[0].ToLowerInvariant()}" : $"Vitality: {l.Count} del contrato";
+    string? decir = suya == null ? (l.Count == 0 ? "No tiene membresía Vitality en este contrato." : "Esta persona no tiene membresía Vitality; otras personas del contrato sí.")
+        : (suya.S("Estado") ?? "").StartsWith("Activa")
+            ? (suya.S("YaSeRegistroEnLaAppVitality") ?? "").StartsWith("SI") ? $"Su membresía Vitality está activa y ya está registrado en la App Vitality{(suya.S("Categoria") is string cat ? $"; su categoría es {cat}" : "")}."
+              : $"Su membresía Vitality está activa, pero todavía no se registra en la App Vitality.{(suya.S("CodigoDeRegistro") is string cod ? $" Su código de registro es {cod}." : "")}"
+            : $"Su membresía Vitality está {suya.S("Estado")!.ToLowerInvariant()}.";
+}
+@await Html.PartialAsync("_Cajon", new CajonVm
+{
+    Id = "atnVitality", Icono = "fa-heartbeat", Titulo = "Vitality", Subtitulo = l.Count == 0 ? "sin membresía en este contrato" : $"{l.Count} persona{(l.Count == 1 ? "" : "s")} del contrato",
+    Chip = chip, Tono = suya != null ? Tono(suya) : "muted", Ayuda = "La membresía Vitality de cada persona del contrato", Total = l.Count,
+    Aviso = suya != null && Tono(suya) is "bad" or "warn", Decir = decir,
+    Cuerpo = @<text>
+        @foreach (var v in l)
+        {
+            var nombre = v.I("NumeroPersona") is int p && nombres.TryGetValue(p, out var n) ? n : "Persona " + v.S("NumeroPersona");
+            <article class="atc-card is-@Tono(v)">
+                <header class="atc-cab">
+                    <div class="atc-tit"><b>@nombre</b><span>@v.S("Rol") · @v.S("Membresia")@(v.S("DeEsteContrato") is string d && d.StartsWith("NO") ? " · de otro contrato suyo" : "")</span></div>
+                    <div class="atc-der"><span class="atc-tag is-@Tono(v)">@v.S("Estado")</span></div>
+                </header>
+                <dl class="atc-datos">
+                    <div><dt>Activa desde</dt><dd>@(v.S("ActivaDesde") ?? "—")@(v.S("YaEmpezo") is string y && y.StartsWith("NO") ? " (todavía no empieza)" : "")</dd></div>
+                    @if (v.S("VigenteHasta") is string h) { <div><dt>Vigente hasta</dt><dd>@h</dd></div> }
+                    @if (v.S("CanceladaEl") is string c) { <div><dt>Cancelada el</dt><dd>@c</dd></div> }
+                    <div><dt>¿Se registró en la App Vitality?</dt><dd>@v.S("YaSeRegistroEnLaAppVitality")</dd></div>
+                    @if (v.S("CodigoDeRegistro") is string cod) { <div><dt>Código para registrarse</dt><dd><b>@cod</b></dd></div> }
+                    <div><dt>Correo de registro</dt><dd>@v.S("CorreoDeRegistro")</dd></div>
+                    @if (v.S("Categoria") is string cat) { <div><dt>Categoría</dt><dd>@cat</dd></div> }
+                    @if (v.I("Puntos") is int pts) { <div><dt>Puntos</dt><dd>@pts.ToString("#,0")</dd></div> }
+                    @if (v.S("ContratoEnMora") == "SI") { <div><dt>Contrato</dt><dd class="atc-mal">En mora: por eso puede estar suspendida</dd></div> }
+                </dl>
+            </article>
+        }
+        @if (l.Count > 0) { <p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> Datos de Vitality al @(l[0].S("DatosAl")). El código de registro solo sale a quien tiene la membresía activa y todavía no se registró.</p> }
+    </text>
+})

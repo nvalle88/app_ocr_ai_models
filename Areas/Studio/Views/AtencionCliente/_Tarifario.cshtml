@@ -1,0 +1,67 @@
+@using app_ocr_ai_models.Services.Atencion
+@{
+    // El tarifario: cuánto cuesta una prestación con cada prestador y si está en la red del plan del contrato de la ficha. Con TODO
+    // lo que trae el tarifario como filtro (servicio, ciudad, prestador, tipo de tarifa, cobertura, red, convenio, precio, orden);
+    // los de varias opciones son combos de selección múltiple que se buscan al teclear (combo-multiple.js, opciones de
+    // TarifarioOpciones). Los resultados los pide atencion-cajones.js a TarifarioBuscar, paginados en la base.
+    var llave = ViewData["llave"];
+    var nombrePlan = ViewData["nombrePlan"] as string;
+    var url = Url.Action("TarifarioBuscar", "AtencionCliente", new { area = "Studio", caseCode = llave })!;
+    var opciones = Url.Action("TarifarioOpciones", "AtencionCliente", new { area = "Studio", caseCode = llave })!;
+    string Fuente(string campo) => opciones + "&campo=" + campo;
+    var tarifasPlan = ViewData["tarifasPlan"] as List<OpcionFiltro> ?? new List<OpcionFiltro>();
+}
+@await Html.PartialAsync("_Cajon", new CajonVm
+{
+    Id = "atnTarifario", Icono = "fa-tags", Titulo = "Tarifario", Subtitulo = "cuánto cuesta una prestación y dónde" + (nombrePlan != null ? $" · con {nombrePlan}" : ""),
+    Chip = "Tarifario: cuánto cuesta y dónde", Tono = "info", Ayuda = "Busca el precio de una prestación con cada prestador y dice si está en su red", Reconsultar = false,
+    Cuerpo = @<text>
+        <form class="atf-f" data-atn-red="@url" data-atn-cargando="Buscando los precios en el tarifario…" autocomplete="off">
+            <div class="atf-f-q">
+                <label class="atf-f-prest"><span>Prestación</span>
+                    <input name="prestacion" type="search" maxlength="80" placeholder="ecografía abdominal, resonancia de rodilla, consulta de pediatría…" /></label>
+                <div class="atf-f-acc">
+                    <button type="submit" class="atf-f-buscar"><i class="fa fa-search" aria-hidden="true"></i> Buscar</button>
+                    <button type="reset" class="atf-f-limpiar">Limpiar</button>
+                </div>
+            </div>
+            <div class="atf-f-grid">
+                @await Html.PartialAsync("_Combo", new ComboVm("tar-servicio", "servicio", Fuente("servicio"), "Tipo de servicio", "Según la prestación"))
+                @await Html.PartialAsync("_Combo", new ComboVm("tar-ciudad", "ciudad", Fuente("ciudad"), "Ciudad", "Todas"))
+                @await Html.PartialAsync("_Combo", new ComboVm("tar-prestador", "prestador", Fuente("prestador"), "Prestador", "Todos"))
+                @* Arranca con las tarifas del nivel de su plan (y «Todos los planes»): así la frase dice el precio que le toca. *@
+                @await Html.PartialAsync("_Combo", new ComboVm("tar-tarifa", "tarifa", Fuente("tarifa"), "Tipo de tarifa", "Todas", tarifasPlan, "las de su plan"))
+
+                @* Ambulatoria por defecto: casi todo lo que se pregunta por teléfono es ambulatorio; la hospitalaria la elige el asesor. *@
+                <fieldset class="atf-f-c atf-seg"><legend class="atf-f-l">Cobertura</legend>
+                    <label><input type="radio" name="cobertura" value="" /><span>Todas</span></label>
+                    <label><input type="radio" name="cobertura" value="Ambulatorio" checked /><span>Ambulatoria</span></label>
+                    <label><input type="radio" name="cobertura" value="Hospitalario" /><span>Hospitalaria</span></label></fieldset>
+                <fieldset class="atf-f-c atf-seg"><legend class="atf-f-l">Red de su plan</legend>
+                    <label><input type="radio" name="red" value="" checked /><span>Todos</span></label>
+                    <label><input type="radio" name="red" value="red" /><span>En su red</span></label>
+                    <label><input type="radio" name="red" value="fuera" /><span>Fuera</span></label></fieldset>
+                <fieldset class="atf-f-c atf-seg"><legend class="atf-f-l">Convenio</legend>
+                    <label><input type="radio" name="convenio" value="" checked /><span>Todos</span></label>
+                    <label><input type="radio" name="convenio" value="si" /><span>En convenio</span></label>
+                    <label><input type="radio" name="convenio" value="no" /><span>Sin convenio</span></label></fieldset>
+                <fieldset class="atf-f-c atf-precio"><legend class="atf-f-l">Precio (US$)</legend>
+                    <input name="desde" type="number" min="0" step="0.01" inputmode="decimal" placeholder="desde" aria-label="Precio desde" />
+                    <span aria-hidden="true">a</span>
+                    <input name="hasta" type="number" min="0" step="0.01" inputmode="decimal" placeholder="hasta" aria-label="Precio hasta" /></fieldset>
+
+                <label class="atf-f-c"><span class="atf-f-l">Ordenar</span>
+                    <select name="orden">
+                        <option value="barato">Más barato primero</option>
+                        <option value="caro">Más caro primero</option>
+                        <option value="prestador">Por prestador (A-Z)</option>
+                    </select></label>
+                <div class="atf-f-c atf-f-chk">
+                    <label><input type="checkbox" name="conPrecio" value="true" /><span>Solo con precio</span></label>
+                    <label title="Si no, de cada prestador salen sus 4 precios más baratos"><input type="checkbox" name="todos" value="true" /><span>Todos los precios de cada prestador</span></label>
+                </div>
+            </div>
+        </form>
+        <div data-atn-red-res><p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> Escribe la prestación, o elige un tipo de servicio o un prestador. Los combos aceptan varios valores: escribe y elige con Enter.</p></div>
+    </text>
+})

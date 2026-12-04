@@ -1,0 +1,22 @@
+@using app_ocr_ai_models.Services.Atencion
+@model PaginasVm
+@{
+    // La barra de páginas: primera, la anterior, unas alrededor de la actual, la siguiente y la última. La página la pide la base
+    // (atencion-cajones.js manda el mismo formulario con data-atn-pag).
+    var m = Model;
+    var paginas = m.Paginas;
+    if (paginas <= 1) { return; }
+    var desde = Math.Max(1, m.Pagina - 2);
+    var ver = Enumerable.Range(desde, Math.Min(paginas, m.Pagina + 2) - desde + 1).ToList();
+}
+<nav class="atf-pag" aria-label="@m.Etiqueta">
+    <button type="button" data-atn-pag="@(m.Pagina - 1)" disabled="@(m.Pagina <= 1)" aria-label="Página anterior"><i class="fa fa-chevron-left" aria-hidden="true"></i></button>
+    @if (ver[0] > 1) { <button type="button" data-atn-pag="1">1</button> if (ver[0] > 2) { <span aria-hidden="true">…</span> } }
+    @foreach (var n in ver)
+    {
+        if (n == m.Pagina) { <span class="is-act" aria-current="page">@n</span> }
+        else { <button type="button" data-atn-pag="@n">@n</button> }
+    }
+    @if (ver[^1] < paginas) { if (ver[^1] < paginas - 1) { <span aria-hidden="true">…</span> } <button type="button" data-atn-pag="@paginas">@paginas</button> }
+    <button type="button" data-atn-pag="@(m.Pagina + 1)" disabled="@(m.Pagina >= paginas)" aria-label="Página siguiente"><i class="fa fa-chevron-right" aria-hidden="true"></i></button>
+</nav>

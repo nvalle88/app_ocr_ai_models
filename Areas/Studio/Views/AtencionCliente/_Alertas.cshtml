@@ -1,0 +1,33 @@
+@using System.Globalization
+@using app_ocr_ai_models.Services.Atencion
+@model List<AlertaVm>
+@{
+    // Las tarjetas de «Lo que está pasando» que aporta un cajón. atencion-cajones.js las pasa a la ficha (y las ordena: lo más
+    // grave primero, dentro de cada tono lo más reciente) y un clic en la tarjeta abre el cajón.
+    var hoy = DateTime.Today;
+}
+<div data-atn="alertas">
+    @foreach (var a in Model.Take(4))
+    {
+        var dias = a.Cuando is DateTime c ? (hoy - c.Date).Days : (int?)null;
+        <article class="fx-ab t-@a.Tono" data-tono="@a.Tono" data-cuando="@(a.Cuando?.ToString("yyyy-MM-dd"))" tabindex="0">
+            <span class="fx-ab-ic"><i class="fa @a.Icono" aria-hidden="true"></i></span>
+            <span class="fx-ab-tipo">@a.Tipo</span>
+            @if (dias is int d)
+            {
+                <span class="fx-ab-dias"><b>@Math.Abs(d)</b><small>@(d < 0 ? (d == -1 ? "día falta" : "días faltan") : d == 0 ? "hoy" : d == 1 ? "día" : "días")</small></span>
+            }
+            <span class="fx-ab-q">@a.Titulo <span>@a.Estado</span></span>
+            @if (!string.IsNullOrWhiteSpace(a.Detalle)) { <p class="fx-ab-por">@a.Detalle</p> }
+            @if (a.Pasos is { Count: > 0 } pasos)
+            {
+                <ol class="fx-pasos">
+                    @for (var i = 0; i < pasos.Count; i++)
+                    {
+                        <li class="@(i < a.Aqui ? "h" : i == a.Aqui ? "a" : "")"><b>@pasos[i].Paso</b>@pasos[i].Cuando</li>
+                    }
+                </ol>
+            }
+        </article>
+    }
+</div>

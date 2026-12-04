@@ -108,7 +108,7 @@ public sealed class SeguridadNexus
     public static async Task SembrarAsync(IServiceProvider sp, ILogger log)
     {
         var roles = sp.GetRequiredService<RoleManager<IdentityRole>>();
-        foreach (var nombre in new[] { AccesoCasos.RolAdministrador, AccesoCasos.RolSupervisor, AccesoCasos.RolAuditor, AccesoCasos.RolConsulta })
+        foreach (var nombre in new[] { AccesoCasos.RolAdministrador, AccesoCasos.RolSupervisor, AccesoCasos.RolAuditor, AccesoCasos.RolConsulta, Funcionalidades.RolAsesor })
             if (!await roles.RoleExistsAsync(nombre))
             {
                 await roles.CreateAsync(new IdentityRole(nombre));

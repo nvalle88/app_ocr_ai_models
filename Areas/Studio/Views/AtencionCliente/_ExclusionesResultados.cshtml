@@ -1,0 +1,73 @@
+@using System.Globalization
+@using app_ocr_ai_models.Services.Atencion
+@model List<DxRespuesta>?
+@{
+    // La respuesta a «¿le cubren este diagnóstico?», un bloque por diagnóstico: primero el veredicto en una frase (lo que se le
+    // dice al cliente) y debajo de dónde sale, fuente por fuente. No se replica el motor: lo que no se puede asegurar se dice así.
+    var ec = CultureInfo.GetCultureInfo("es-EC");
+    var hoy = DateTime.Today;
+    var inclusion = ViewData["inclusion"] as DateTime?;
+    var sinPlan = ViewData["sinPlan"] as bool? == true;
+    string U(decimal v) => "US$ " + v.ToString("#,0.00", ec);
+    string F(DateTime? d) => d is DateTime x ? x.ToString("dd/MM/yyyy") : "—";
+    string Cap(string? s) => string.IsNullOrWhiteSpace(s) ? "" : char.ToUpper(s.Trim()[0]) + s.Trim()[1..].ToLowerInvariant();
+    DateTime? Cumple(int dias) => inclusion is DateTime i && dias > 0 ? i.AddDays(dias) : null;
+}
+@if (Model == null)
+{
+    <p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> Elige uno o varios diagnósticos y pulsa Revisar.</p>
+}
+@foreach (var r in Model ?? new List<DxRespuesta>())
+{
+    // El veredicto: lo que más pesa primero.
+    var carenciaPend = r.TopesDelPlan.Select(t => Cumple(t.CarenciaAmb)).Where(d => d > hoy).Min();
+    var preexAbierta = r.PreexistenciaHasta is DateTime ph && ph > hoy;
+    var (tono, icono, veredicto) =
+        // La lista de excluidos y una cobertura del plan para la misma categoría se contradicen: se dicen las dos, no se decide.
+        r.ExcluidoParaTodos && r.TopesDelPlan.Count > 0
+            ? ("warn", "fa-question-circle", $"Está en la lista de diagnósticos excluidos, pero su plan tiene cobertura de {r.TopesDelPlan[0].Categoria.ToLowerInvariant()} hasta {U(r.TopesDelPlan.Max(t => t.Monto))}: confírmalo con Auditoría antes de responder.")
+      : r.ExcluidoParaTodos ? ("bad", "fa-ban", "No se cubre: está en la lista de diagnósticos excluidos, con cualquier prestador.")
+      : r.PropioTono == "bad" ? ("bad", "fa-ban", $"No se le cubre: {r.Propio}.")
+      : r.PropioTono == "warn" ? ("warn", "fa-clock-o", $"Todavía no se le cubre: {r.Propio}.")
+      : r.Categoria != null && r.TopesDelPlan.Count == 0 && !sinPlan ? ("warn", "fa-question-circle", $"Su plan no tiene cobertura de {ExclusionesService.Categoria(r.Categoria.TipoMaximo).ToLowerInvariant()}: lo confirma la liquidación.")
+      : carenciaPend is DateTime cp ? ("warn", "fa-clock-o", $"Se cubre después de la carencia: desde el {F(cp)}" + (r.TopesDelPlan.FirstOrDefault() is { } t0 ? $", hasta {U(t0.Monto)}." : "."))
+      : r.TopesDelPlan.Count > 0 ? ("info", "fa-check", $"Se cubre con tope: hasta {U(r.TopesDelPlan.Max(t => t.Monto))} por {r.TopesDelPlan[0].Categoria.ToLowerInvariant()}.")
+      : ("ok", "fa-check", "No tiene exclusión ni tope especial: se cubre según la prestación y su plan.");
+    if (preexAbierta && tono is "ok" or "info") { tono = "warn"; icono = "fa-exclamation-triangle"; veredicto += $" Ojo: si se le diagnostica antes del {F(r.PreexistenciaHasta)}, se revisa como preexistencia."; }
+    <article class="axc-r t-@tono">
+        <header>
+            <span class="axc-cod">@r.Codigo</span>
+            <h5>@Cap(r.Nombre ?? "Diagnóstico sin nombre en el catálogo")</h5>
+        </header>
+        <p class="axc-r-ver"><i class="fa @icono" aria-hidden="true"></i> @veredicto</p>
+        <dl class="axc-r-dl">
+            <dt>Lista de excluidos</dt>
+            <dd>@(r.ExcluidoParaTodos ? "Sí: excluido para todos los prestadores" : "No está")</dd>
+            <dt>Registrado para el cliente</dt>
+            <dd>@(r.Propio != null ? char.ToUpper(r.Propio[0]) + r.Propio[1..] : "No lo tiene como preexistencia ni como exclusión")</dd>
+            <dt>Posible preexistencia</dt>
+            <dd>
+                @if (r.PosiblePreexistencia is not { } pp) { <text>No figura para su producto</text> }
+                else if (pp.Dias >= 9999) { <text>Se revisa siempre como posible preexistencia (riesgo @(pp.Riesgo?.ToLowerInvariant() ?? "sin dato"))</text> }
+                else if (r.PreexistenciaHasta is DateTime h) { <text>@(h > hoy ? $"Hasta el {F(h)}" : $"Ya no: el plazo terminó el {F(h)}") · @pp.Dias días desde su inclusión · riesgo @(pp.Riesgo?.ToLowerInvariant() ?? "sin dato")</text> }
+                else { <text>@pp.Dias días desde la inclusión (no se sabe su fecha de inclusión) · riesgo @(pp.Riesgo?.ToLowerInvariant() ?? "sin dato")</text> }
+            </dd>
+            <dt>Tope de su plan</dt>
+            <dd>
+                @if (r.Categoria == null) { <text>Sin tope especial por diagnóstico</text> }
+                else if (r.TopesDelPlan.Count == 0) { <text>@ExclusionesService.Categoria(r.Categoria.TipoMaximo): @(sinPlan ? "no se conoce el plan del contrato" : "su plan no tiene esa cobertura")</text> }
+                else
+                {
+                    <ul>
+                        @foreach (var t in r.TopesDelPlan)
+                        {
+                            var ca = Cumple(t.CarenciaAmb);
+                            <li><b>@U(t.Monto)</b> · @Cap(t.Nombre) <small>(@t.Codigo)</small> · carencia @(t.CarenciaAmb <= 0 ? "no tiene" : ca is DateTime c ? (c <= hoy ? $"{t.CarenciaAmb} d, cumplida" : $"{t.CarenciaAmb} d, hasta el {F(c)}") : $"{t.CarenciaAmb} d")</li>
+                        }
+                    </ul>
+                }
+            </dd>
+        </dl>
+        @if (r.PorCabecera) { <p class="axc-nota">Algunas fuentes no traen este código exacto: se tomó el de su grupo (@r.Codigo[..3]).</p> }
+    </article>
+}

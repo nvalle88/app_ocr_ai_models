@@ -1,0 +1,134 @@
+@using System.Globalization
+@using app_ocr_ai_models.Services.Atencion
+@model List<Fila>?
+@{
+    // Las correlaciones que salieron (consulta «correlaciones_atencion»), paginadas en la base: primero las que APLICAN. Que esté en la
+    // tabla no basta: cada consumidor decide distinto (reglas leídas de su configuración, «correlacion_reglas»):
+    //   · autorizaciones del Portal de prestadores: basta con que esté registrada;
+    //   · crédito de farmacia: confirmada por una persona o con la probabilidad mínima (corte 69 → desde 70 %).
+    var ec = CultureInfo.GetCultureInfo("es-EC");
+    var l = Model;
+    var fil = ViewData["filtro"] as FiltroCorrelaciones ?? new FiltroCorrelaciones();
+    var reglas = ViewData["reglas"] as ReglasCorrelacion;
+    var minimo = (reglas?.Minimo ?? 70m).ToString("0.##", ec);
+    string Nombre(string? s) { var t = (s ?? "").Trim().ToLowerInvariant(); return t.Length == 0 ? t : char.ToUpper(t[0]) + t[1..]; }
+    string Codigo(string? dx) => dx is { Length: > 3 } d && !d.Contains('.') ? d[..3] + "." + d[3..] : dx ?? "";
+    string Plural(int n, string s, string p) => n == 1 ? s : p;
+    string N(int n) => n.ToString("#,0", ec);
+    var ambos = fil.Diagnosticos.Count > 0 && fil.Prestaciones.Count > 0;
+}
+@if (l == null)
+{
+    <p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> Elige un diagnóstico, una prestación o medicina, o los dos.</p>
+    return;
+}
+@if (l.Count == 0)
+{
+    <div class="atc-decir is-bad"><i class="fa fa-commenting-o" aria-hidden="true"></i>
+        <div><small>Para decirle al cliente</small>
+            <p>@(ambos ? "Lo que se pidió no tiene una correlación registrada con ese diagnóstico. Por eso se niega como «no corresponde al diagnóstico»: el médico puede enviar el diagnóstico que justifica lo que pidió."
+                       : fil.Aplica ? "Ninguna aplica con esos filtros." : "No hay correlaciones registradas" + (fil.Proceso != null ? " con esos filtros." : "."))</p></div></div>
+    @if (fil.Proceso != null || fil.Aplica) { <p class="vs-aviso"><i class="fa fa-filter" aria-hidden="true"></i> Prueba con «Todas» y sin «Solo las que aplican».</p> }
+    return;
+}
+@{
+    var f0 = l[0];
+    var total = (int)(f0.M("Total") ?? 0);
+    var dePortal = (int)(f0.M("DePortal") ?? 0);
+    var deFarmacia = (int)(f0.M("DeFarmacia") ?? 0);
+    var noAplican = (int)(f0.M("NoAplican") ?? 0);
+    var aplican = dePortal + deFarmacia;
+    var unDx = fil.Diagnosticos.Count == 1 && l.All(f => (f.S("Diagnostico") ?? "").StartsWith(fil.Diagnosticos[0], StringComparison.OrdinalIgnoreCase));
+    var unaPrest = fil.Prestaciones.Count == 1;
+    var dxTxt = unDx ? $"{Codigo(fil.Diagnosticos[0])} ({Nombre(l.FirstOrDefault(f => f.S("Diagnostico") == fil.Diagnosticos[0])?.S("NombreDiagnostico") ?? f0.S("NombreDiagnostico"))})" : "ese diagnóstico";
+    var prTxt = unaPrest ? Nombre(f0.S("Prestacion")) : "lo que se pidió";
+    var noAceptadas = noAplican > 0 ? $" Otras {N(noAplican)} están registradas, pero el crédito de farmacia no las acepta: tienen menos de {minimo} % y nadie las confirmó." : "";
+
+    // La frase, según lo que se buscó.
+    string tono, frase;
+    if (ambos)
+    {
+        var siAplica = l.Where(f => f.I("Aplica") == 1).ToList();
+        var farm = siAplica.Where(f => f.S("Donde") == "farmacia").ToList();
+        var portal = siAplica.Any(f => f.S("Donde") == "portal");
+        if (siAplica.Count > 0)
+        {
+            tono = "ok";
+            var donde = new List<string>();
+            if (portal) donde.Add("las autorizaciones del Portal de prestadores");
+            if (farm.Count > 0) donde.Add("el crédito de farmacia" + (farm.Any(f => f.I("Confirmada") == 1) ? " (la confirmó una persona)" : $" (probabilidad {farm.Max(f => f.I("Probabilidad") ?? 0)} %)"));
+            frase = $"Sí: {prTxt} va con {dxTxt}. Aplica para {string.Join(" y para ", donde)}.";
+        }
+        else
+        {
+            tono = "bad";
+            var mejor = l.Max(f => f.I("Probabilidad") ?? 0);
+            frase = l.All(f => f.S("Donde") == "nadie")
+                ? $"{prTxt} está registrada con {dxTxt}, pero en un proceso que no revisa nadie. Por eso se niega como «no corresponde al diagnóstico»."
+                : $"{prTxt} está registrada con {dxTxt}, pero el crédito de farmacia no la acepta: pide {minimo} % de probabilidad o que una persona la confirme, y tiene {mejor} %. Por eso se niega como «no corresponde al diagnóstico».";
+        }
+    }
+    else
+    {
+        // Lo que se cuenta respeta «Dónde se revisa»: con «Crédito de farmacia» elegido, las del Portal no entran en la frase.
+        var nPortal = fil.Proceso == "farmacia" ? 0 : dePortal;
+        var nFarmacia = fil.Proceso == "portal" ? 0 : deFarmacia;
+        if (fil.Proceso == "portal") noAceptadas = "";
+        var cuantos = nPortal + nFarmacia;
+        var partes = new List<string>();
+        if (nPortal > 0) partes.Add($"{N(nPortal)} en las autorizaciones del Portal de prestadores");
+        if (nFarmacia > 0) partes.Add($"{N(nFarmacia)} en el crédito de farmacia");
+        var detalle = partes.Count == 2 ? $": {partes[0]} y {partes[1]}" : partes.Count == 1 ? $", {partes[0][(partes[0].IndexOf(' ') + 1)..]}" : "";
+        tono = "info";
+        frase = fil.Diagnosticos.Count > 0
+            ? $"Con {dxTxt} aplican {N(cuantos)} {Plural(cuantos, "prestación o medicina", "prestaciones y medicinas")}{detalle}.{noAceptadas}"
+            : $"{prTxt} aplica con {N(cuantos)} {Plural(cuantos, "diagnóstico", "diagnósticos")}{detalle}. Si la receta o la orden trae otro, se niega como «no corresponde al diagnóstico».{noAceptadas}";
+    }
+}
+<div class="atc-decir is-@tono"><i class="fa fa-commenting-o" aria-hidden="true"></i>
+    <div><small>Para decirle al cliente</small><p>@frase</p></div></div>
+<div class="atf-res-cab">
+    <p><b>@N(total)</b> @Plural(total, "correlación", "correlaciones")@(total > FiltroCorrelaciones.Tam ? $" · del {(fil.Pagina - 1) * FiltroCorrelaciones.Tam + 1} al {Math.Min(total, fil.Pagina * FiltroCorrelaciones.Tam)}" : "")
+        @if (!fil.Aplica && fil.Proceso == null && noAplican > 0) { <span>· @N(aplican) aplican, @N(noAplican) no</span> }</p>
+</div>
+@{
+    // Una sola prestación buscada (sin diagnóstico): la columna de la prestación sería la misma en cada fila y se quita; lo mismo con
+    // un solo diagnóstico exacto. Lo que varía es lo que se lee.
+    var sinPr = unaPrest && fil.Diagnosticos.Count == 0;
+    var sinDx = unDx && fil.Diagnosticos[0].Length > 3 && fil.Prestaciones.Count == 0;
+}
+<ol class="cor-lista@(sinPr ? " sin-pr" : "")@(sinDx ? " sin-dx" : "")" style="--corte: @(reglas?.Minimo.ToString("0.##", CultureInfo.InvariantCulture) ?? "70")%">
+@foreach (var f in l)
+{
+    var aplica = f.I("Aplica") == 1;
+    var conf = f.I("Confirmada") == 1;
+    var prob = f.I("Probabilidad");
+    var donde = f.S("Donde");
+    var (etiqueta, claseTag, porque) = donde switch
+    {
+        "portal" => ("Aplica", "ok", "En las autorizaciones del Portal de prestadores basta con que esté registrada"),
+        "farmacia" when aplica && conf => ("Aplica", "ok", "La confirmó una persona: el crédito de farmacia la acepta"),
+        "farmacia" when aplica => ("Aplica", "ok", $"Probabilidad {prob} %: el crédito de farmacia acepta desde {minimo} %"),
+        "farmacia" => ("No aplica", "bad", $"Probabilidad {prob?.ToString() ?? "sin dato"} %: el crédito de farmacia pide {minimo} % o que una persona la confirme"),
+        _ => ("No la usa nadie", "muted", $"Está en el proceso «{f.S("Proceso")}», que no revisa ni el Portal ni el crédito de farmacia"),
+    };
+    var paraQue = donde switch { "portal" => "Autorizaciones del Portal de prestadores", "farmacia" => "Crédito de farmacia", _ => $"Proceso «{f.S("Proceso")}»" };
+    <li class="cor-fila is-@(aplica ? "ok" : "no")">
+        @if (!sinDx)
+        {
+        <span class="cor-dx" title="@Nombre(f.S("NombreDiagnostico"))"><b>@Codigo(f.S("Diagnostico"))</b><small>@Nombre(f.S("NombreDiagnostico"))</small></span>
+        }
+        @if (!sinPr)
+        {
+        <span class="cor-pr"><i class="fa @(donde == "farmacia" ? "fa-medkit" : "fa-stethoscope")" aria-hidden="true"></i>
+            <span><b>@Nombre(f.S("Prestacion") ?? $"Procedimiento {f.I("NumeroProcedimiento")}")</b><small>@paraQue</small></span></span>
+        }
+        <span class="cor-est" title="@porque">
+            @if (donde == "farmacia" && prob is int pr) { <span class="cor-prob" style="--p: @Math.Clamp(pr, 0, 100)%"><span></span><b>@pr %</b></span> }
+            <span class="atc-tag is-@claseTag">@etiqueta</span>
+            @if (conf) { <small>confirmada por una persona</small> }
+        </span>
+    </li>
+}
+</ol>
+@await Html.PartialAsync("_Paginas", new PaginasVm(fil.Pagina, total, FiltroCorrelaciones.Tam, "Páginas de correlaciones"))

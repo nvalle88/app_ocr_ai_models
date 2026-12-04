@@ -1,0 +1,195 @@
+@using app_ocr_ai_models.Services
+@using app_ocr_ai_models.Services.Afiliado
+@using app_ocr_ai_models.Services.Atencion
+@model app_ocr_ai_models.Areas.Studio.Controllers.AtencionIndexVm
+@{
+    // Buscar cliente (como el prototipo): la caja, los filtros con Buscar y Limpiar, el listado en tabla —una fila por persona
+    // con su contrato— y al costado lo que este asesor abrió y buscó, para volver sin escribir de nuevo.
+    ViewData["Title"] = "Atención al cliente";
+    var r = Model.Resultado;
+    var h = Model.Historial;
+    string Cuando(DateTime utc) { var d = HoraEcuador.DeUtc(utc); return d.Date == HoraEcuador.DeUtc(DateTime.UtcNow).Date ? d.ToString("HH:mm") : d.ToString("dd/MM HH:mm"); }
+    string Plural(int n, string uno, string varios) => n == 1 ? $"1 {uno}" : $"{n} {varios}";
+    // La lista de atenciones: cuándo (hoy / ayer / fecha), cuánto duró y quién la atendió.
+    var hoyEc = HoraEcuador.DeUtc(DateTime.UtcNow).Date;
+    string Dia(DateTime utc) { var d = HoraEcuador.DeUtc(utc).Date; return d == hoyEc ? "Hoy" : d == hoyEc.AddDays(-1) ? "Ayer" : HoraEcuador.DeUtc(utc).ToString("dd/MM/yyyy"); }
+    string Hora(DateTime utc) => HoraEcuador.DeUtc(utc).ToString("HH:mm");
+    string Duro(TimeSpan t) => t.TotalMinutes < 1 ? "menos de 1 min" : t.TotalHours < 1 ? $"{(int)t.TotalMinutes} min" : $"{(int)t.TotalHours} h {t.Minutes:00}";
+    string Asesor(string u) => app_ocr_ai_models.Services.Seguridad.AccesoCasos.UsuarioDe(u) ?? u;
+    bool EsMia(Atencion a) => string.Equals(a.Usuario, User.Identity?.Name, StringComparison.OrdinalIgnoreCase);
+    var paginas = Math.Max(1, (int)Math.Ceiling(Model.AtTotal / (double)app_ocr_ai_models.Areas.Studio.Controllers.AtencionIndexVm.AtTam));
+    string Lista(int? dias = null, bool? mias = null, string? est = null, string? at = null, int pag = 1) => Url.Action("Index", "AtencionCliente", new
+    {
+        area = "Studio", dias = dias ?? Model.AtDias, mias = (mias ?? Model.AtMias) ? true : (bool?)null,
+        est = est == null ? Model.AtEstado : est == "" ? null : est, at = at == null ? Model.AtTexto : at == "" ? null : at, pag = pag > 1 ? pag : (int?)null,
+    })!;
+    var periodo = Model.AtDias == 1 ? "hoy" : $"los últimos {Model.AtDias} días";
+    string Iniciales(string n) { var w = n.Split(' ', StringSplitOptions.RemoveEmptyEntries); return w.Length == 0 ? "?" : w.Length == 1 ? w[0][..1] : $"{w[0][0]}{w[Math.Min(2, w.Length - 1)][0]}"; }
+    var productos = new[] { ("IND", "Individual"), ("COR", "Corporativo"), ("POO", "Pool"), ("CPO", "Corporativo pool oncológico"), ("ONC", "Oncocare"), ("XPR", "Experience"), ("RTM", "Respaldo Total masivo") };
+    var estados = new[] { ("ACTIVO", "Activo"), ("INACTIVO", "Anulado o vencido") };
+    var regiones = new[] { ("SIERRA", "Sierra"), ("COSTA", "Costa"), ("AUSTRO", "Austro") };
+    // Un enlace con el filtro cambiado ("" lo quita) y los demás como están.
+    string Filtro(string? producto = null, string? estado = null, string? region = null) => Url.Action("Index", "AtencionCliente", new
+    {
+        area = "Studio", q = Model.Texto,
+        producto = producto == null ? Model.Producto : producto == "" ? null : producto,
+        estado = estado == null ? Model.Estado : estado == "" ? null : estado,
+        region = region == null ? Model.Region : region == "" ? null : region,
+    })!;
+}
+@section Styles {
+    <link rel="stylesheet" href="~/css/app/atencion-cliente.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/atencion-consola.css" asp-append-version="true" />
+}
+<div class="atn atb bq2">
+    <section class="bq2-hero">
+        <div class="bq2-in">
+            <h1>¿Quién está llamando?</h1>
+            <p>Cédula, nombre y apellido, contrato o sobre. Con la cédula salen sus tickets de Zendesk —y los de su contrato y sus beneficiarios—: eliges uno y empieza la atención. Con el ticket de la llamada, escribe <b>#</b> y su número (#9812044).</p>
+            <form class="bq2-form" method="get" asp-area="Studio" asp-controller="AtencionCliente" asp-action="Index" role="search">
+                <label class="bq2-caja">
+                    <i class="fa fa-search" aria-hidden="true"></i>
+                    <input name="q" value="@Model.Texto" type="search" autocomplete="off" autofocus maxlength="80"
+                           placeholder="Cédula, nombre y apellido, contrato o sobre (NA-…)" aria-label="Buscar cliente" />
+                </label>
+                @if (Model.Producto != null) { <input type="hidden" name="producto" value="@Model.Producto" /> }
+                @if (Model.Estado != null) { <input type="hidden" name="estado" value="@Model.Estado" /> }
+                @if (Model.Region != null) { <input type="hidden" name="region" value="@Model.Region" /> }
+                <button type="submit" class="bq2-btn" data-st-texto="Buscando…">Buscar</button>
+            </form>
+            @* Los filtros: un clic aplica o quita (se aplican en el servidor). *@
+            <div class="bq2-fil" role="group" aria-label="Filtros">
+                <a class="bq2-pil" aria-pressed="@(Model.Estado == "ACTIVO" ? "true" : "false")" href="@Filtro(estado: Model.Estado == "ACTIVO" ? "" : "ACTIVO")"><i class="fa fa-check-circle" aria-hidden="true"></i> Solo con plan vigente</a>
+                <span class="bq2-sep" aria-hidden="true"></span>
+                @foreach (var (v, n) in regiones) { <a class="bq2-pil" aria-pressed="@(Model.Region == v ? "true" : "false")" href="@Filtro(region: Model.Region == v ? "" : v)">@n</a> }
+                <span class="bq2-sep" aria-hidden="true"></span>
+                @foreach (var (v, n) in productos.Take(3)) { <a class="bq2-pil" aria-pressed="@(Model.Producto == v ? "true" : "false")" href="@Filtro(producto: Model.Producto == v ? "" : v)">@n</a> }
+                <select class="bq2-pil is-sel" aria-label="Otro producto" data-bq-ir>
+                    <option value="@Filtro(producto: "")">Otro producto…</option>
+                    @foreach (var (v, n) in productos.Skip(3)) { <option value="@Filtro(producto: v)" selected="@(Model.Producto == v)">@n</option> }
+                </select>
+                @if (Model.ConFiltros) { <a class="bq2-limpiar" href="@Url.Action("Index", "AtencionCliente", new { area = "Studio", q = Model.Texto })"><i class="fa fa-times" aria-hidden="true"></i> Quitar filtros</a> }
+            </div>
+        </div>
+    </section>
+
+    <div class="bq2-cuerpo aten-cuerpo">
+        <div class="bq2-principal">
+            @if (Model.AvisoTicket != null)
+            {
+                <p class="bq2-aviso" role="alert"><i class="fa fa-ticket" aria-hidden="true"></i> @Model.AvisoTicket</p>
+            }
+            @if (Model.SeguirUrl != null)
+            {
+                <div id="atnResultados"><div class="atn-progreso" role="status" data-atn-seguir="@Model.SeguirUrl"><i class="fa fa-spinner fa-pulse" aria-hidden="true"></i>
+                    <div><b>Buscando «@Model.Texto»…</b><span>Revisando las personas con esos apellidos en Armonix.</span></div></div></div>
+            }
+            else if (r != null)
+            {
+                <div id="atnResultados">@await Html.PartialAsync("_Resultados", Model)</div>
+            }
+            else
+            {
+                @* ── Las atenciones: de todos los asesores o solo las mías; paginadas en la base. Un clic la abre con SU ticket. ── *@
+                <section class="aten" aria-labelledby="atenTit">
+                    <header class="aten-cab">
+                        <div>
+                            <h2 id="atenTit">Atenciones</h2>
+                            <p>@(Model.AtTotal == 0 ? "Ninguna" : Plural(Model.AtTotal, "atención", "atenciones")) @(Model.AtMias ? "tuyas " : "")de @periodo@(Model.AtEstado == "abierta" ? ", en curso" : Model.AtEstado == "cerrada" ? ", cerradas" : "")</p>
+                        </div>
+                        <nav class="aten-dias" aria-label="Periodo">
+                            @foreach (var (d, n) in new[] { (1, "Hoy"), (7, "7 días"), (30, "30 días") })
+                            {
+                                <a href="@Lista(dias: d)" aria-current="@(Model.AtDias == d ? "true" : null)">@n</a>
+                            }
+                        </nav>
+                    </header>
+                    <form class="aten-fil" method="get" asp-area="Studio" asp-controller="AtencionCliente" asp-action="Index" role="search" aria-label="Filtrar las atenciones">
+                        <input type="hidden" name="dias" value="@Model.AtDias" />
+                        <label class="aten-texto"><i class="fa fa-filter" aria-hidden="true"></i>
+                            <input name="at" value="@Model.AtTexto" type="search" maxlength="60" autocomplete="off" placeholder="Cliente, cédula, contrato o número de ticket" aria-label="Filtrar por cliente, cédula, contrato o ticket" /></label>
+                        <select name="est" aria-label="Estado">
+                            <option value="">Todas</option>
+                            <option value="abierta" selected="@(Model.AtEstado == "abierta")">En curso</option>
+                            <option value="cerrada" selected="@(Model.AtEstado == "cerrada")">Cerradas</option>
+                        </select>
+                        <label class="aten-mias"><input type="checkbox" name="mias" value="true" checked="@Model.AtMias" /> Solo las mías</label>
+                        <button type="submit" class="aten-buscar"><i class="fa fa-search" aria-hidden="true"></i> Buscar</button>
+                        @if (Model.AtConFiltros) { <a class="aten-limpiar" href="@Url.Action("Index", "AtencionCliente", new { area = "Studio" })">Limpiar</a> }
+                    </form>
+                    @if (Model.Atenciones.Count == 0)
+                    {
+                        <div class="aten-vacia">
+                            <i class="fa fa-headphones" aria-hidden="true"></i>
+                            <p><b>@(Model.AtConFiltros ? "Ninguna atención con esos filtros." : $"No hay atenciones de {periodo}.")</b>
+                                <span>@(Model.AtConFiltros ? "Prueba con otro periodo o límpialos." : "Busca arriba a quien llama: al elegir su ticket empieza la atención y aparece aquí.")</span></p>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="aten-tabla">
+                            <div class="aten-fila is-cab" aria-hidden="true"><span>Estado</span><span>Cliente</span><span>Ticket</span><span>Asesor</span><span>Cuándo</span></div>
+                            <ol>
+                                @foreach (var a in Model.Atenciones)
+                                {
+                                    var mia = EsMia(a);
+                                    var est = a.Estado == "abierta" ? "viva" : a.Estado == "vencida" ? "vencida" : "cerrada";
+                                    var fin = a.Fin ?? (a.Abierta ? DateTime.UtcNow : (DateTime?)null);
+                                    <li><a class="aten-fila is-@est@(mia ? " is-mia" : "")" href="@Url.Action("Cliente", "AtencionCliente", new { area = "Studio", persona = a.Persona, contrato = a.Contrato, atencion = a.Id })"
+                                           title="@(a.Abierta && mia ? "Volver a esta atención" : "Ver esta atención con su ticket")">
+                                        <span class="aten-est"><i aria-hidden="true"></i>@(a.Abierta ? "En curso" : a.Estado == "vencida" ? "Venció" : "Cerrada")</span>
+                                        <span class="aten-cli"><b>@(a.Nombre ?? $"Persona {a.Persona}")</b><small>@(a.Documento)@(a.Contrato is int k ? (a.Documento != null ? " · " : "") + "contrato " + k : "")</small></span>
+                                        <span class="aten-tk">@if (a.Ticket is long tk) { <b>#@tk</b> } else { <em>sin ticket</em> }
+                                            @if (a.Tickets.Count > 1) { <small>@a.Tickets.Count tickets en la atención</small> }</span>
+                                        <span class="aten-quien">@if (mia) { <b class="aten-tu">Tú</b> } else { @Asesor(a.Usuario) }</span>
+                                        <span class="aten-cuando"><b>@Dia(a.Inicio) · @Hora(a.Inicio)@(a.Fin is DateTime f ? "–" + Hora(f) : "")</b>
+                                            <small>@(fin is DateTime ff ? (a.Abierta ? "lleva " : "duró ") + Duro(ff - a.Inicio) : "")</small></span>
+                                    </a></li>
+                                }
+                            </ol>
+                        </div>
+                        @if (paginas > 1)
+                        {
+                            <nav class="aten-pag" aria-label="Páginas">
+                                @if (Model.AtPagina > 1) { <a href="@Lista(pag: Model.AtPagina - 1)"><i class="fa fa-angle-left" aria-hidden="true"></i> Anteriores</a> } else { <span></span> }
+                                <span>Página @Model.AtPagina de @paginas</span>
+                                @if (Model.AtPagina < paginas) { <a href="@Lista(pag: Model.AtPagina + 1)">Siguientes <i class="fa fa-angle-right" aria-hidden="true"></i></a> } else { <span></span> }
+                            </nav>
+                        }
+                    }
+                </section>
+            }
+        </div>
+
+        @* Al costado: las fichas que este asesor fue abriendo (no son lo mismo que sus atenciones) y lo último que buscó. *@
+        <aside class="bq2-lado aten-lado" aria-label="Fichas que abriste">
+            <h2><i class="fa fa-id-card-o" aria-hidden="true"></i> Fichas que abriste</h2>
+            @if (h.Clientes.Count == 0) { <p class="bq2-vacio">Aún no abres ninguna ficha.</p> }
+            else
+            {
+                <ul class="aten-fichas">
+                    @foreach (var x in h.Clientes)
+                    {
+                        <li><a href="@Url.Action("Cliente", "AtencionCliente", new { area = "Studio", persona = x.Persona })">
+                            <span class="bq2-av" aria-hidden="true">@Iniciales(x.Nombre)</span>
+                            <span><b>@x.Nombre</b><small>@(x.Documento != null ? x.Documento + " · " : "")@Dia(x.Cuando).ToLowerInvariant() @Hora(x.Cuando)</small></span>
+                        </a></li>
+                    }
+                </ul>
+            }
+            @if (h.Busquedas.Count > 0)
+            {
+                <h3>Lo último que buscaste</h3>
+                <div class="bq2-busq">
+                    @foreach (var x in h.Busquedas.Take(6))
+                    {
+                        <a asp-area="Studio" asp-controller="AtencionCliente" asp-action="Index" asp-route-q="@x.Texto"><i class="fa fa-search" aria-hidden="true"></i> <b>@x.Texto</b> <small>@(x.Encontrados == 0 ? "sin resultados" : Plural(x.Encontrados, "persona", "personas"))</small></a>
+                    }
+                </div>
+            }
+        </aside>
+    </div>
+</div>
+@section Scripts {
+    <script src="~/js/app/atencion-buscar.js" asp-append-version="true"></script>
+}

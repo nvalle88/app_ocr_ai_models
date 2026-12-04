@@ -1,0 +1,38 @@
+@using app_ocr_ai_models.Services.Atencion
+@model Fila?
+@{
+    // Si el contrato está al día o bloqueado por mora, y qué hacer (la consulta «estado_mora_contrato» del chat del cliente).
+    var f = Model;
+    var contrato = ViewData["contrato"];
+    var bloqueado = f?.S("Bloqueado") == "SI";
+    var enMora = f?.I("CuotasEnMora") ?? 0;
+    var porVencer = f?.I("CuotaPorVencer") ?? 0;
+    string U(decimal? v) => ReembolsoDeLlamada.Usd(v ?? 0);
+    var chip = f == null ? "Pagos: no se pudo ver el contrato"
+             : bloqueado ? $"Bloqueado por mora{(enMora > 0 ? $" · {enMora} cuota{(enMora == 1 ? "" : "s")} · {U(f.M("MontoEnMora"))}" : "")}"
+             : enMora > 0 ? $"Al día, con {enMora} cuota{(enMora == 1 ? "" : "s")} en mora" : "Pagos al día";
+}
+@await Html.PartialAsync("_Cajon", new CajonVm
+{
+    Id = "atnPagos", Icono = "fa-credit-card", Titulo = "Pagos del contrato", Subtitulo = $"contrato {contrato} · si está al día o bloqueado",
+    Chip = chip, Tono = f == null ? "muted" : bloqueado ? "bad" : enMora > 0 ? "warn" : "ok",
+    Ayuda = "Si el contrato está al día o bloqueado por cuotas en mora", Total = enMora, Aviso = bloqueado || enMora > 0,
+    Decir = f?.S("QueSignifica") ?? "No encontré el estado de pagos de este contrato: no le diga que está al día ni que está bloqueado.",
+    Cuerpo = @<text>
+        @if (f != null)
+        {
+            <dl class="atc-cifras">
+                <div class="@(bloqueado ? "is-bad" : "is-ok")"><dt>Atención</dt><dd>@(bloqueado ? "Bloqueada" : "Habilitada")</dd></div>
+                <div class="@(enMora > 0 ? "is-bad" : "")"><dt>Cuotas en mora</dt><dd>@enMora · @U(f.M("MontoEnMora"))</dd></div>
+                <div><dt>Por vencer</dt><dd>@porVencer · @U(f.M("MontoPorVencer"))</dd></div>
+                <div><dt>Contrato</dt><dd>@f.S("EstadoDelContrato")</dd></div>
+            </dl>
+            <dl class="atc-datos">
+                @if (f.S("DebeDesde") is string desde) { <div><dt>Debe desde</dt><dd>@desde</dd></div> }
+                <div><dt>Tipo de contrato</dt><dd>@f.S("TipoDeContrato")</dd></div>
+                <div><dt>Último bloqueo o desbloqueo a mano</dt><dd>@f.S("UltimoCambioManual")</dd></div>
+            </dl>
+            <p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> «En mora» es lo que bloquea la atención; «por vencer» es la cuota del periodo, todavía no vencida. En un contrato de empresa la cuota la paga la empresa.</p>
+        }
+    </text>
+})

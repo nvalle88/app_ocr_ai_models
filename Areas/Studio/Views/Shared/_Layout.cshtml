@@ -54,6 +54,7 @@
                    // Seguridad no es un módulo de la barra: ninguno queda marcado.
                    : string.Equals(_rolCtrl, "Seguridad", StringComparison.OrdinalIgnoreCase)      ? "seg"
                    : string.Equals(_rolCtrl, "Calidad", StringComparison.OrdinalIgnoreCase)        ? "cal"
+                   : string.Equals(_rolCtrl, "AtencionCliente", StringComparison.OrdinalIgnoreCase) ? "atn"
                    : "aud";
     var _enMas = _rolActivo is "aud" or "cli" or "chat" or "cal";
 
@@ -64,6 +65,7 @@
     var _vePortal = Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.PortalAfiliado);
     var _veChat   = Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.ConsultaAfiliado);
     var _veCalidad = Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.Calidad);
+    var _veAtencion = Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.AtencionCliente);
     var _veMas    = _veSobres || _vePortal || _veChat || _veCalidad;
 }
 @if (!_rolEmbed)
@@ -81,6 +83,13 @@
         { <span class="st-rol-op is-activa"><i class="fa fa-book"></i> Biblioteca de anexos</span> }
         else
         { <a class="st-rol-op" asp-area="Studio" asp-controller="Anexos" asp-action="Index"><i class="fa fa-book"></i> Biblioteca de anexos</a> }
+
+        @* ── Atención al cliente: el módulo del asesor que atiende llamadas. ── *@
+        @if (!_veAtencion) { }
+        else if (_rolActivo == "atn")
+        { <span class="st-rol-op is-activa"><i class="fa fa-headphones"></i> Atención al cliente</span> }
+        else
+        { <a class="st-rol-op" asp-area="Studio" asp-controller="AtencionCliente" asp-action="Index"><i class="fa fa-headphones"></i> Atención al cliente</a> }
 
         @* ── Secundario: los demás módulos, en su propio menú. Si el activo está
              aquí dentro, el botón muestra su nombre (sin desplegar el menú). ── *@
