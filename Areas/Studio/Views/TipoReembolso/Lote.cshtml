@@ -1,0 +1,127 @@
+@model app_ocr_ai_models.Areas.Studio.Controllers.TipoReembolsoLoteVM
+@using app_ocr_ai_models.Services
+@{
+    var l = Model.Lote;
+    ViewData["Title"] = $"Corrida {l.Id} · Tipo de reembolso";
+    string N(string? c) => c == null ? "" : Model.Categorias.GetValueOrDefault(c, c);
+    var corriendo = l.Estado is "EnCola" or "Corriendo";
+    var paginas = Math.Max(1, (Model.Total + Model.PorPagina - 1) / Model.PorPagina);
+    var filtros = new Dictionary<string, string?> { ["cat"] = Model.Cat, ["coincide"] = Model.Coincide, ["paso"] = Model.Paso, ["q"] = Model.Q };
+    string Pct(int a, int b) => b == 0 ? "—" : (a * 100.0 / b).ToString("0") + " %";
+}
+@section Styles { <link rel="stylesheet" href="~/css/app/st-calidad.css" asp-append-version="true" /><link rel="stylesheet" href="~/css/app/st-tipo-reembolso.css" asp-append-version="true" /> }
+
+<div class="st-head">
+    <div class="st-head-main">
+        <div class="st-crumbs"><a asp-action="Index">Tipo de reembolso</a></div>
+        <h1 class="st-title"><i class="fa fa-list"></i> Corrida @l.Id</h1>
+        <p class="st-sub">
+            @(l.Fuente == "AUTOMATICO" ? "Revisión automática" : l.Fuente == "CSV" ? $"CSV {l.Referencia}" : $"Vista {l.Referencia}") ·
+            @HoraEcuador.DeUtc(l.Creado).ToString("dd/MM/yyyy HH:mm") · @(l.Fuente == "AUTOMATICO" ? "" : l.Usuario) ·
+            @(l.LeerOcr ? "con OCR" : "sin OCR") · @(l.UsarIa ? "con IA" : "sin IA")
+        </p>
+    </div>
+    <div class="st-actions">
+        <a class="st-btn" asp-action="Descargar" asp-route-id="@l.Id" asp-all-route-data="@filtros"><i class="fa fa-download"></i> Descargar @(Model.Total == l.Total ? "" : "lo filtrado")</a>
+        @if (corriendo && Model.EsAdmin)
+        {
+            <form method="post" asp-action="Detener" asp-route-id="@l.Id" style="display:inline"><button class="st-btn is-suave"><i class="fa fa-stop"></i> Detener</button></form>
+        }
+    </div>
+</div>
+
+<div class="cal-kpis" id="trKpis" data-url="@Url.Action("Estado", new { id = l.Id })" data-corriendo="@(corriendo ? "1" : "0")">
+    <div class="cal-kpi"><b>@l.Procesados / @l.Total</b><span>tickets procesados</span>@if (corriendo) { <small>corriendo… se actualiza solo</small> }</div>
+    <div class="cal-kpi"><b>@l.PorReglas</b><span>decididos con los datos del sobre</span></div>
+    <div class="cal-kpi"><b>@l.PorOcr</b><span>decididos con las fechas del OCR</span><small>@l.OcrDocumentos documentos leídos</small></div>
+    <div class="cal-kpi"><b>@l.PorIa</b><span>decididos por la IA</span><small>@l.IaLlamadas llamadas · @((l.IaTokensEntrada + l.IaTokensSalida).ToString("N0")) tokens</small></div>
+    <div class="cal-kpi"><b>@l.ParaRevision</b><span>para revisión de una persona</span></div>
+    <div class="cal-kpi"><b>@Pct(l.Coinciden, l.ConTipoZendesk)</b><span>coinciden con Zendesk</span><small>@l.Coinciden de @l.ConTipoZendesk con tipo en Zendesk</small></div>
+    <div class="cal-kpi"><b>@l.Errores</b><span>con error</span>@if (l.SinSobre > 0) { <small>y @l.SinSobre tickets sin número de sobre</small> }</div>
+</div>
+
+<form method="get" class="cal-filtro" style="margin:14px 0">
+    <input type="hidden" name="id" value="@l.Id" />
+    <select name="cat" aria-label="Tipo según Nexus">
+        <option value="">Todos los tipos (Nexus)</option>
+        @foreach (var c in Model.Categorias) { <option value="@c.Key" selected="@(Model.Cat == c.Key)">@c.Value</option> }
+        <option value="REVISION" selected="@(Model.Cat == "REVISION")">Para revisión</option>
+    </select>
+    <select name="coincide" aria-label="Contra Zendesk">
+        <option value="">Contra Zendesk: todos</option>
+        <option value="si" selected="@(Model.Coincide == "si")">Coinciden</option>
+        <option value="no" selected="@(Model.Coincide == "no")">No coinciden</option>
+        <option value="vacio" selected="@(Model.Coincide == "vacio")">Sin tipo en Zendesk</option>
+    </select>
+    <select name="paso" aria-label="Quién decidió">
+        <option value="">Decidido por: todos</option>
+        <option value="0" selected="@(Model.Paso == "0")">Onco (producto + diagnóstico)</option>
+        <option value="1" selected="@(Model.Paso == "1")">Monto / parto</option>
+        <option value="2" selected="@(Model.Paso == "2")">Señales</option>
+        <option value="3" selected="@(Model.Paso == "3")">Fechas del OCR</option>
+        <option value="4" selected="@(Model.Paso == "4")">IA</option>
+        <option value="5" selected="@(Model.Paso == "5")">Revisión</option>
+        <option value="error" selected="@(Model.Paso == "error")">Con error</option>
+        <option value="pendiente" selected="@(Model.Paso == "pendiente")">Aún sin procesar</option>
+    </select>
+    <input name="q" value="@Model.Q" placeholder="Ticket, sobre, agente o beneficiario" class="tr-input" />
+    <button class="st-btn is-suave"><i class="fa fa-search"></i> Buscar</button>
+    <a class="st-btn is-suave" asp-action="Lote" asp-route-id="@l.Id">Limpiar</a>
+    <span class="rev-muted">@Model.Total ticket(s)</span>
+</form>
+
+<div class="st-card">
+    <div class="st-card-cuerpo cal-scroll">
+        <table class="cal-tabla">
+            <thead>
+                <tr><th>Ticket</th><th>Sobre</th><th>Estado</th><th>Agente</th><th class="num">Valor</th><th>Zendesk</th><th>Nexus</th><th>Por qué</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var f in Model.Filas)
+                {
+                    var distinto = f.CategoriaZendesk != null && f.EvaluacionId != null && f.CategoriaZendesk != f.Categoria;
+                    <tr class="@(distinto || f.Error != null ? "is-no" : null)">
+                        <td>@f.Ticket</td>
+                        <td>@if (f.NumeroSobre != null) { <a asp-action="Sobre" asp-route-numero="@f.NumeroSobre">@f.NumeroSobre</a> }</td>
+                        <td>@f.EstadoTicket</td>
+                        <td>@f.Agente</td>
+                        <td class="num">@f.Valor?.ToString("N2")</td>
+                        <td>@(f.CategoriaZendesk == null ? "—" : N(f.CategoriaZendesk))</td>
+                        <td>
+                            @if (f.Error != null) { <span class="tr-chip is-err">Error</span> }
+                            else if (f.EvaluacionId == null) { <span class="rev-muted">pendiente</span> }
+                            else if (f.Categoria == null) { <span class="tr-chip is-rev">Para revisión</span> }
+                            else { <span class="tr-chip">@N(f.Categoria)</span> }
+                        </td>
+                        <td><small>@(f.Error ?? f.Explicacion)</small>@if (f.PasoEval != null) { <br /><small class="rev-muted">paso @f.PasoEval@(f.IaConfianza != null ? $" · IA {f.IaConfianza:P0}" : "")</small> }</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@if (paginas > 1)
+{
+    <div class="cal-filtro" style="margin-top:12px">
+        @if (Model.Pagina > 1) { <a class="st-btn is-suave" asp-action="Lote" asp-route-id="@l.Id" asp-all-route-data="@(new Dictionary<string, string?>(filtros) { ["pagina"] = (Model.Pagina - 1).ToString() })">‹ Anterior</a> }
+        <span class="rev-muted">Página @Model.Pagina de @paginas</span>
+        @if (Model.Pagina < paginas) { <a class="st-btn is-suave" asp-action="Lote" asp-route-id="@l.Id" asp-all-route-data="@(new Dictionary<string, string?>(filtros) { ["pagina"] = (Model.Pagina + 1).ToString() })">Siguiente ›</a> }
+    </div>
+}
+
+@section Scripts {
+<script>
+    (function () {
+        var k = document.getElementById('trKpis');
+        if (!k || k.dataset.corriendo !== '1') return;
+        // Mientras corre: se consulta el avance cada 5 s; al terminar se recarga para ver la tabla completa.
+        var t = setInterval(function () {
+            fetch(k.dataset.url, { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (e) {
+                if (e.estado !== 'EnCola' && e.estado !== 'Corriendo') { clearInterval(t); location.reload(); return; }
+                k.querySelector('.cal-kpi b').textContent = e.procesados + ' / ' + e.total;
+            }).catch(function () { });
+        }, 5000);
+    })();
+</script>
+}

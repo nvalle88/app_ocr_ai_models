@@ -76,6 +76,7 @@ public static class Funcionalidades
                 "auditoriacasos" => new[] { AuditoriaCasos },
                 "seguridad"      => new[] { Seguridad },
                 "calidad"        => new[] { Calidad },
+                "tiporeembolso"  => new[] { AuditoriaCasos, Calidad, TipoReembolsoAdmin },
                 // El caso de Auditoría abre el anexo y el contrato de su plan.
                 "anexos" when x is "documento" or "contrato" => new[] { BibliotecaVer, BibliotecaAdmin, AuditoriaCasos },
                 "anexos" when x is "index" or "detalle"      => new[] { BibliotecaVer, BibliotecaAdmin },

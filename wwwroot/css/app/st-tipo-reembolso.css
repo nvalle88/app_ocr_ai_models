@@ -1,0 +1,13 @@
+/* Tipo de reembolso (Studio). Sobre studio.css y st-calidad.css: solo tokens --st-*, ningún color nuevo. */
+.tr-form { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; font-size: 13px; }
+.tr-form label { display: flex; align-items: center; gap: 6px; }
+.tr-form .tr-ancho { flex-direction: column; align-items: flex-start; width: 100%; }
+.tr-input { padding: 6px 10px; border: 1px solid var(--st-line); border-radius: 8px; font-size: 13px; min-width: 240px; }
+.tr-num { width: 70px; padding: 4px 8px; border: 1px solid var(--st-line); border-radius: 6px; }
+.tr-aviso { margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; color: var(--st-ok); background: color-mix(in srgb, var(--st-ok) 9%, transparent); }
+.tr-ok { color: var(--st-ok); }
+.tr-grande { font-size: 22px; font-weight: 700; color: var(--st-blue); margin: 0 0 6px; }
+.tr-chip { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 12px; font-weight: 600;
+           color: var(--st-blue); background: color-mix(in srgb, var(--st-blue) 10%, transparent); }
+.tr-chip.is-rev { color: var(--st-muted); background: var(--st-bg-soft); }
+.tr-chip.is-err { color: var(--st-err); background: color-mix(in srgb, var(--st-err) 10%, transparent); }

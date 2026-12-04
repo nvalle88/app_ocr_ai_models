@@ -2,6 +2,8 @@ using System.Data;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using app_ocr_ai_models.Data;
+using app_ocr_ai_models.Services.Documents;
+using app_tramites.Services.Ai;
 using app_tramites.Services.Zendesk;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -10,15 +12,41 @@ using Microsoft.Extensions.Caching.Memory;
 namespace app_ocr_ai_models.Services.TipoReembolso;
 
 // =============================================================================
-// Clasificador de tipo de reembolso: lee el sobre, su ticket y su OCR, corre el motor y guarda la evaluación.
+// Clasificador de tipo de reembolso: lee el sobre, su ticket y su OCR, corre el embudo (reglas → OCR → IA) y guarda la evaluación.
 //   · El sobre sale de bdd_MessageBroker.dbo.Sobre (SOLO LECTURA, NOLOCK): monto, categorías que marcó el cliente,
 //     diagnósticos, marcas, producto (InformacionCliente) y el número de ticket de Zendesk.
 //   · El ticket se LEE (GET) para saber qué tipo le puso el agente; Nexus no escribe en Zendesk.
-//   · El OCR es el de los documentos del caso en Nexus (DataFile.Text), cuando el sobre está cargado en un caso.
+//   · El OCR es el del caso en Nexus (DataFile.Text) si el sobre está cargado; si no, el que leyó el propio
+//     clasificador (TipoReembolsoDocumento), que se lee UNA vez de M-Files con Document Intelligence.
+//   · Lo que no deciden las reglas ni las fechas del OCR va a la IA (IaTipoReembolso), si se pidió.
 //   · ¿Ya se evaluó? Hay una evaluación vigente con la misma huella (mismos datos de entrada, misma versión de
 //     reglas y de motor): se devuelve esa y no se vuelve a evaluar. Si algo cambió, se guarda una versión nueva y la
 //     anterior queda como historia.
 // =============================================================================
+
+public sealed class OpcionesEvaluacion
+{
+    /// <summary>Si las reglas no deciden y el sobre no tiene texto, leer sus documentos (M-Files + Document Intelligence).</summary>
+    public bool LeerOcr { get; init; }
+    /// <summary>Si tampoco deciden las fechas del OCR, preguntarle a la IA.</summary>
+    public bool UsarIa { get; init; }
+    /// <summary>El lote ya trae el tipo del ticket (de la vista o del CSV): no se vuelve a pedir a Zendesk.</summary>
+    public bool ZendeskConocido { get; init; }
+    public string? CategoriaZendesk { get; init; }
+    public bool Forzar { get; init; }
+}
+
+/// <summary>La evaluación y lo que costó: para contar en la corrida qué hizo.</summary>
+public sealed class ResultadoEvaluacion
+{
+    public TipoReembolsoEvaluacion? Evaluacion { get; set; }
+    /// <summary>Ya estaba evaluado con los mismos datos: se devolvió la vigente.</summary>
+    public bool SinCambio { get; set; }
+    public int OcrLeidos { get; set; }
+    public bool IaLlamada { get; set; }
+    public int IaTokensEntrada { get; set; }
+    public int IaTokensSalida { get; set; }
+}
 
 public sealed class TipoReembolsoService
 {
@@ -29,10 +57,12 @@ public sealed class TipoReembolsoService
     private readonly IHttpClientFactory _http;
     private readonly IMemoryCache _cache;
     private readonly ILogger<TipoReembolsoService> _log;
+    private readonly IServiceScopeFactory _scopes;
+    private readonly AiCompletionServiceFactory _ia;
 
     private const string ClaveConfig = "tipo-reembolso:config";
     private static readonly TimeSpan VidaConfig = TimeSpan.FromMinutes(5);
-    public static readonly string[] Origenes = { "AL_ABRIR", "RECALIFICAR", "LOTE" };
+    public static readonly string[] Origenes = { "AL_ABRIR", "RECALIFICAR", "LOTE", "AUTOMATICO" };
 
     // Códigos de CategoriaReembolso del broker (mismo mapa que modelo2.CATM).
     private static readonly Dictionary<string, string> CategoriaBroker = new()
@@ -42,47 +72,101 @@ public sealed class TipoReembolsoService
     private static readonly Regex RxDx = new(@"\b([A-Z]\d{2})\d?\b", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     public TipoReembolsoService(ApplicationDbContext db, OCRDbContext ocr, IConfiguration config, ParametrosZendesk zendesk,
-                                IHttpClientFactory http, IMemoryCache cache, ILogger<TipoReembolsoService> log)
+                                IHttpClientFactory http, IMemoryCache cache, ILogger<TipoReembolsoService> log,
+                                IServiceScopeFactory scopes, AiCompletionServiceFactory ia)
     {
-        _db = db; _ocr = ocr; _config = config; _zendesk = zendesk; _http = http; _cache = cache; _log = log;
+        _db = db; _ocr = ocr; _config = config; _zendesk = zendesk; _http = http; _cache = cache; _log = log; _scopes = scopes; _ia = ia;
     }
 
     // ------------------------------------------------------------------ evaluar
 
-    /// <summary>
-    /// Evalúa el sobre. Si ya tiene una evaluación vigente con la misma huella y no se pide <paramref name="forzar"/>,
-    /// devuelve esa (no se vuelve a evaluar). Devuelve null si el sobre no existe en el broker.
-    /// </summary>
+    /// <summary>Evalúa con lo que ya hay (reglas + OCR del caso o el ya leído), sin leer OCR nuevo ni llamar a la IA.</summary>
     public async Task<TipoReembolsoEvaluacion?> EvaluarAsync(string numeroSobre, Guid? caseCode, string origen, string usuario,
                                                             bool forzar = false, CancellationToken ct = default)
+        => (await EvaluarConDetalleAsync(numeroSobre, caseCode, origen, usuario, new OpcionesEvaluacion { Forzar = forzar }, ct)).Evaluacion;
+
+    /// <summary>
+    /// El embudo completo:
+    ///   1. Reglas con los datos del sobre (pasos 0, 1, 1b, 2) y, si ya hay texto, las fechas del OCR (paso 3).
+    ///   2. Si no decide y el sobre no tiene texto: lee sus documentos UNA vez (M-Files + Document Intelligence), los
+    ///      guarda en TipoReembolsoDocumento y vuelve a correr el motor.
+    ///   3. Si sigue sin decidir: la IA (paso 4), que decide solo si llega a la confianza mínima.
+    /// ¿Ya evaluado? Vigente con la misma huella que ya pasó por las etapas que ahora se piden: no se recalcula nada.
+    /// </summary>
+    public async Task<ResultadoEvaluacion> EvaluarConDetalleAsync(string numeroSobre, Guid? caseCode, string origen, string usuario,
+                                                                 OpcionesEvaluacion op, CancellationToken ct = default)
     {
+        var res = new ResultadoEvaluacion();
         numeroSobre = (numeroSobre ?? "").Trim().ToUpperInvariant();
-        if (numeroSobre.Length == 0) return null;
+        if (numeroSobre.Length == 0) return res;
         if (!Origenes.Contains(origen)) throw new ArgumentException("Origen no válido.", nameof(origen));
 
         var leido = await LeerSobreAsync(numeroSobre, ct);
-        if (leido is null) return null;
+        if (leido is null) return res;
         var (datos, ticket) = leido.Value;
-        if (caseCode is Guid cc)
-            datos.Documentos = (await _ocr.DataFile.AsNoTracking().Where(d => d.CaseCode == cc)
-                                   .Select(d => new { d.Id, d.OriginalName, d.Text }).ToListAsync(ct))
-                               .Select(d => ($"{d.Id} · {d.OriginalName}", d.Text ?? "")).ToList();
+        var vigente = await VigenteAsync(numeroSobre, ct);
+        caseCode ??= vigente?.CaseCode;
+        datos.Documentos = await DocumentosAsync(numeroSobre, caseCode, ct);
 
         var cfg = await ConfiguracionAsync(ct);
         var huella = MotorTipoReembolso.Huella(datos, cfg.VersionReglas);
-        var vigente = await VigenteAsync(numeroSobre, ct);
-        if (!forzar && vigente != null && vigente.Huella == huella) return vigente;
+        if (!op.Forzar && vigente != null && vigente.Huella == huella
+            && (vigente.Categoria != null || ((!op.LeerOcr || vigente.Etapas.Contains('O')) && (!op.UsarIa || vigente.Etapas.Contains('I')))))
+        {
+            res.Evaluacion = vigente; res.SinCambio = true;
+            return res;
+        }
 
-        var res = MotorTipoReembolso.Evaluar(datos, cfg);
-        var zd = ticket is long tk ? await CategoriaZendeskAsync(tk, ct) : null;
+        bool HayTexto() => datos.Documentos.Any(d => !string.IsNullOrWhiteSpace(d.Texto));
+        var etapas = "R" + (HayTexto() ? "O" : "");
+        var motor = MotorTipoReembolso.Evaluar(datos, cfg);
+
+        // 2 · OCR: solo si no decidió y no hay texto (si ya hay texto, leerlo otra vez no cambia nada).
+        if (motor.Categoria is null && op.LeerOcr && !HayTexto() && !datos.Documentos.Any())
+        {
+            res.OcrLeidos = await LeerDocumentosAsync(numeroSobre, usuario, ct);
+            datos.Documentos = await DocumentosAsync(numeroSobre, caseCode, ct);
+            motor = MotorTipoReembolso.Evaluar(datos, cfg);
+            huella = MotorTipoReembolso.Huella(datos, cfg.VersionReglas);
+        }
+        if (op.LeerOcr && !etapas.Contains('O')) etapas += "O";
+
+        // 3 · IA
+        string? iaModelo = null;
+        if (motor.Categoria is null && op.UsarIa)
+        {
+            etapas += "I";
+            if (!HayTexto())
+                motor.Explicacion += " No se le preguntó a la IA: no hay texto que leer.";
+            else
+            {
+                var (ev, modelo, tin, tout) = await PreguntarIaAsync(datos, motor, cfg, ct);
+                res.IaLlamada = modelo != null; res.IaTokensEntrada = tin; res.IaTokensSalida = tout; iaModelo = modelo;
+                motor.Evidencia.Ia = ev;
+                if (ev.Decidio)
+                {
+                    motor.Categoria = ev.Categoria; motor.Paso = "4 IA";
+                    motor.Explicacion = $"{ev.Razon} (IA, confianza {ev.Confianza:P0}).";
+                }
+                else if (ev.Error != null) motor.Explicacion += $" La IA no respondió: {ev.Error}";
+                else if (ev.Categoria is { } sug && sug != IaTipoReembolso.Ninguna)
+                    motor.Explicacion += $" La IA sugiere {cfg.NombreCategoria.GetValueOrDefault(sug, sug)} con {ev.Confianza:P0} de confianza: no alcanza para decidir.";
+                else motor.Explicacion += " La IA tampoco puede decidir con lo que hay.";
+            }
+        }
+
+        var zd = op.ZendeskConocido ? op.CategoriaZendesk : ticket is long tk ? await CategoriaZendeskAsync(tk, ct) : null;
         var nueva = new TipoReembolsoEvaluacion
         {
-            NumeroSobre = numeroSobre, CaseCode = caseCode ?? vigente?.CaseCode, TicketZendesk = ticket,
+            NumeroSobre = numeroSobre, CaseCode = caseCode, TicketZendesk = ticket,
             Numero = (await _db.Set<TipoReembolsoEvaluacion>().Where(e => e.NumeroSobre == numeroSobre).MaxAsync(e => (int?)e.Numero, ct) ?? 0) + 1,
-            Vigente = true, Categoria = res.Categoria, Paso = res.Paso, Explicacion = Cortar(res.Explicacion, 600),
-            EvidenciaJson = MotorTipoReembolso.EvidenciaJson(res.Evidencia), Huella = huella,
+            Vigente = true, Categoria = motor.Categoria, Paso = motor.Paso, Explicacion = Cortar(motor.Explicacion, 600),
+            EvidenciaJson = MotorTipoReembolso.EvidenciaJson(motor.Evidencia), Huella = huella,
             VersionReglas = cfg.VersionReglas, VersionMotor = MotorTipoReembolso.VersionMotor, Origen = origen,
             CategoriaZendesk = zd, EvaluadoPor = usuario, FechaHora = DateTime.UtcNow,
+            Etapas = etapas, DocumentosOcr = datos.Documentos.Count(d => !string.IsNullOrWhiteSpace(d.Texto)),
+            IaModelo = Cortar(iaModelo, 80), IaConfianza = motor.Evidencia.Ia?.Confianza,
+            IaTokensEntrada = res.IaLlamada ? res.IaTokensEntrada : null, IaTokensSalida = res.IaLlamada ? res.IaTokensSalida : null,
         };
         await using var tx = await _db.Database.BeginTransactionAsync(ct);
         try
@@ -93,15 +177,108 @@ public sealed class TipoReembolsoService
             _db.Add(nueva);
             await _db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
-            return nueva;
+            res.Evaluacion = nueva;
         }
         catch (DbUpdateException ex)
         {
-            // Dos personas abrieron el mismo sobre a la vez: gana la que guardó primero.
+            // Dos procesos evaluaron el mismo sobre a la vez: gana el que guardó primero.
             await tx.RollbackAsync(ct);
             _db.ChangeTracker.Clear();
             _log.LogInformation(ex, "Evaluación concurrente del sobre {Sobre}; se usa la que ya quedó vigente.", numeroSobre);
-            return await VigenteAsync(numeroSobre, ct);
+            res.Evaluacion = await VigenteAsync(numeroSobre, ct);
+        }
+        return res;
+    }
+
+    /// <summary>
+    /// Texto del sobre: el de su caso en Auditoría si está cargado; si no, lo que ya leyó el clasificador (incluida la
+    /// constancia de «sin documentos», para no volver a buscar en M-Files en cada corrida).
+    /// </summary>
+    private async Task<List<(string Nombre, string Texto)>> DocumentosAsync(string numeroSobre, Guid? caseCode, CancellationToken ct)
+    {
+        if (caseCode is Guid cc)
+        {
+            var delCaso = await _ocr.DataFile.AsNoTracking().Where(d => d.CaseCode == cc)
+                                .Select(d => new { d.Id, d.OriginalName, d.Text }).ToListAsync(ct);
+            if (delCaso.Count > 0) return delCaso.Select(d => ($"{d.Id} · {d.OriginalName}", d.Text ?? "")).ToList();
+        }
+        return (await _db.Set<TipoReembolsoDocumento>().AsNoTracking().Where(d => d.NumeroSobre == numeroSobre)
+                         .Select(d => new { d.Nombre, d.Texto }).ToListAsync(ct))
+               .Select(d => (d.Nombre, d.Texto ?? "")).ToList();
+    }
+
+    /// <summary>Lee los documentos del sobre de M-Files con Document Intelligence y los guarda. Devuelve cuántos trajeron texto.</summary>
+    private async Task<int> LeerDocumentosAsync(string numeroSobre, string usuario, CancellationToken ct)
+    {
+        using var scope = _scopes.CreateScope();
+        var armonix = scope.ServiceProvider.GetRequiredService<ArmonixDocumentProvider>();
+        LecturaSobreResult lectura;
+        try { lectura = await armonix.LeerDocumentosSobreAsync(numeroSobre, _scopes, null, null, 4, ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _log.LogWarning(ex, "No se pudieron leer los documentos del sobre {Sobre} para clasificarlo.", numeroSobre);
+            return 0;
+        }
+        var ahora = DateTime.UtcNow; var n = 0;
+        var nombres = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var d in lectura.Leidos)
+        {
+            var nombre = Cortar(d.Nombre, 300)!;
+            if (!nombres.Add(nombre)) nombre = Cortar($"{d.Orden} · {d.Nombre}", 300)!;
+            _db.Add(new TipoReembolsoDocumento
+            {
+                NumeroSobre = numeroSobre, Nombre = nombre, Url = Cortar(d.Url, 1000), Texto = d.Texto,
+                Error = Cortar(d.Error, 400), LeidoPor = usuario, FechaHora = ahora,
+            });
+            if (!string.IsNullOrWhiteSpace(d.Texto)) n++;
+        }
+        if (lectura.Leidos.Count == 0)
+            _db.Add(new TipoReembolsoDocumento
+            {
+                NumeroSobre = numeroSobre, Nombre = "(sin documentos en M-Files)",
+                Error = Cortar(string.Join(" ", lectura.Advertencias), 400), LeidoPor = usuario, FechaHora = ahora,
+            });
+        try { await _db.SaveChangesAsync(ct); }
+        catch (DbUpdateException ex) { _db.ChangeTracker.Clear(); _log.LogInformation(ex, "Los documentos del sobre {Sobre} ya los guardó otro proceso.", numeroSobre); }
+        return n;
+    }
+
+    /// <summary>Paso 4. Devuelve lo que dijo la IA, el modelo y los tokens. Nunca lanza: un fallo queda en ev.Error.</summary>
+    private async Task<(EvidenciaIa Ev, string? Modelo, int TokIn, int TokOut)> PreguntarIaAsync(DatosSobreTipo datos, ResultadoTipo motor,
+                                                                                               ConfiguracionTipoReembolso cfg, CancellationToken ct)
+    {
+        try
+        {
+            var agente = await _ocr.Agent.AsNoTracking().Where(a => a.Code == IaTipoReembolso.AgenteCode && a.IsActive)
+                                   .Select(a => new { a.ConfigCode, a.ModelId, a.MaxTokens, a.SystemPrompt }).FirstOrDefaultAsync(ct);
+            var opai = await _ocr.OPAIConfiguration.AsNoTracking()
+                                 .FirstOrDefaultAsync(c => c.IsActive && (agente == null ? c.Provider == "Anthropic" : c.Code == agente.ConfigCode), ct);
+            if (opai == null) return (new EvidenciaIa { Error = "no hay configuración de IA activa" }, null, 0, 0);
+            // Sin fila propia se usa el modelo más barato del catálogo (Sonnet), no Opus: es una pregunta corta.
+            var modelo = agente?.ModelId
+                         ?? ModelosClaude.Catalogo(_config).FirstOrDefault(m => m.Id.Contains("sonnet", StringComparison.OrdinalIgnoreCase))?.Id;
+            var r = await _ia.Create(opai).CompleteAsync(new AiCompletionRequest
+            {
+                Model = modelo,
+                SystemPrompt = string.IsNullOrWhiteSpace(agente?.SystemPrompt) ? IaTipoReembolso.PromptPorDefecto : agente!.SystemPrompt!,
+                UserMessage = IaTipoReembolso.ArmarMensaje(datos, motor, cfg, cfg.IaMaxCaracteres),
+                MaxTokens = Math.Clamp(agente?.MaxTokens ?? 800, 300, 2000),
+                Temperature = 0,
+            }, ct);
+            var ev = IaTipoReembolso.Interpretar(r.Text) ?? new EvidenciaIa { Error = "la respuesta no trae el JSON pedido" };
+            if (ev.Error == null)
+            {
+                IaTipoReembolso.VerificarCitas(ev, datos);
+                // HH solo con diagnóstico de la lista; si no, es hospital del día.
+                if (ev.Categoria == MotorTipoReembolso.HH && !datos.Diagnosticos.Any(cfg.DxHH.Contains)) ev.Categoria = MotorTipoReembolso.HospitalDia;
+                ev.Decidio = IaTipoReembolso.Opciones.Contains(ev.Categoria) && ev.Confianza >= cfg.IaConfianzaMinima;
+            }
+            return (ev, r.Modelo ?? modelo ?? "?", r.PromptTokens, r.CompletionTokens);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _log.LogWarning(ex, "La IA no pudo clasificar el sobre {Sobre}.", datos.NumeroSobre);
+            return (new EvidenciaIa { Error = Cortar(ex.Message, 200) }, null, 0, 0);
         }
     }
 
@@ -163,6 +340,7 @@ public sealed class TipoReembolsoService
             MontoAteHos = Decimal(p, "MONTO_ATE_HOS", 500m), MontoZona = Decimal(p, "MONTO_ZONA", 3000m),
             MontoAlto = Decimal(p, "MONTO_ALTO", 10000m), PrecisionMinima = Decimal(p, "PRECISION_MINIMA", 0.80m),
             FechasMaxDias = Entero(p, "FECHAS_MAX_DIAS", 30),
+            IaConfianzaMinima = Decimal(p, "IA_CONFIANZA_MINIMA", 0.75m), IaMaxCaracteres = Entero(p, "IA_MAX_CARACTERES", 30000),
             DxHH = Lista("DX_HH"), DxParto = Lista("DX_PARTO"), DxCancerPrefijos = Lista("DX_CANCER").ToList(),
             ProductosOnco = new HashSet<string>(Lista("PRODUCTO_ONCO"), StringComparer.OrdinalIgnoreCase),
             NombreCategoria = cats.ToDictionary(x => x.Codigo, x => x.Nombre, StringComparer.Ordinal),

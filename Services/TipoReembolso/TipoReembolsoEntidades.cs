@@ -3,7 +3,7 @@ namespace app_ocr_ai_models.Services.TipoReembolso;
 // =============================================================================
 // Clasificador de TIPO DE REEMBOLSO (Ambulatorio, Hospitalario, Hospital del día, HH, Mixto, Onco).
 // Tablas del script Data/Migrations/SQL/TipoReembolso01_Tablas.sql, en la base de Identity (DefaultConnection):
-// en producción es db-nexus-aud y en local es LocalDB, así que probar no escribe en producción.
+// en producción es db-nexus-aud y en local apunta a db-nexus-test (compartida: el script lo corre quien tiene autorización).
 // Todo lo que decide el motor (montos, listas, reglas) vive en tablas para que se mantenga sin publicar.
 // =============================================================================
 
@@ -73,11 +73,98 @@ public sealed class TipoReembolsoEvaluacion
     public string Huella { get; set; } = null!;
     public int VersionReglas { get; set; }
     public string VersionMotor { get; set; } = null!;
-    /// <summary>AL_ABRIR | RECALIFICAR | LOTE.</summary>
+    /// <summary>AL_ABRIR | RECALIFICAR | LOTE | AUTOMATICO.</summary>
     public string Origen { get; set; } = null!;
     public string? CategoriaZendesk { get; set; }
     public string? EvaluadoPor { get; set; }
     public DateTime FechaHora { get; set; }
+    /// <summary>Etapas del embudo que se corrieron: R = reglas con datos del sobre, O = OCR, I = IA. «RO» = reglas y OCR.</summary>
+    public string Etapas { get; set; } = "R";
+    /// <summary>Documentos con texto OCR que se miraron.</summary>
+    public int? DocumentosOcr { get; set; }
+    public string? IaModelo { get; set; }
+    public decimal? IaConfianza { get; set; }
+    public int? IaTokensEntrada { get; set; }
+    public int? IaTokensSalida { get; set; }
+}
+
+/// <summary>
+/// Texto OCR de un documento del sobre que leyó el clasificador (sobres que no están cargados como caso).
+/// Se lee UNA vez: la siguiente evaluación usa este texto y no vuelve a M-Files ni a Document Intelligence.
+/// </summary>
+public sealed class TipoReembolsoDocumento
+{
+    public long Id { get; set; }
+    public string NumeroSobre { get; set; } = null!;
+    public string Nombre { get; set; } = null!;
+    public string? Url { get; set; }
+    public string? Texto { get; set; }
+    public string? Error { get; set; }
+    public string LeidoPor { get; set; } = null!;
+    public DateTime FechaHora { get; set; }
+}
+
+/// <summary>Una corrida sobre una bandeja de Zendesk (la vista leída o un CSV exportado de ella).</summary>
+public sealed class TipoReembolsoLote
+{
+    public int Id { get; set; }
+    /// <summary>VISTA | CSV | AUTOMATICO.</summary>
+    public string Fuente { get; set; } = null!;
+    /// <summary>Id de la vista o nombre del archivo.</summary>
+    public string? Referencia { get; set; }
+    public string Usuario { get; set; } = null!;
+    public DateTime Creado { get; set; }
+    public DateTime? Terminado { get; set; }
+    /// <summary>EnCola | Corriendo | Terminado | Detenido | Fallido.</summary>
+    public string Estado { get; set; } = null!;
+    public int Total { get; set; }
+    public int Procesados { get; set; }
+    public bool LeerOcr { get; set; }
+    public bool UsarIa { get; set; }
+    public string? Nota { get; set; }
+
+    // Qué hizo la corrida (se va actualizando mientras corre).
+    /// <summary>Ya estaban evaluados con los mismos datos: no se recalcularon.</summary>
+    public int SinCambio { get; set; }
+    /// <summary>Decididos con los datos del sobre (pasos 0, 1, 1b y 2).</summary>
+    public int PorReglas { get; set; }
+    /// <summary>Decididos con las fechas del OCR (paso 3).</summary>
+    public int PorOcr { get; set; }
+    /// <summary>Decididos por la IA (paso 4).</summary>
+    public int PorIa { get; set; }
+    public int ParaRevision { get; set; }
+    /// <summary>Con tipo en Zendesk, y de esos cuántos coinciden con Nexus.</summary>
+    public int ConTipoZendesk { get; set; }
+    public int Coinciden { get; set; }
+    public int Errores { get; set; }
+    public int SinSobre { get; set; }
+    /// <summary>Documentos leídos con OCR en esta corrida (los ya leídos antes no cuentan).</summary>
+    public int OcrDocumentos { get; set; }
+    public int IaLlamadas { get; set; }
+    public int IaTokensEntrada { get; set; }
+    public int IaTokensSalida { get; set; }
+}
+
+/// <summary>Un ticket de la bandeja dentro de un lote, con lo que traía Zendesk y la evaluación que le tocó.</summary>
+public sealed class TipoReembolsoLoteItem
+{
+    public long Id { get; set; }
+    public int LoteId { get; set; }
+    public long Ticket { get; set; }
+    public string? NumeroSobre { get; set; }
+    public string? EstadoTicket { get; set; }
+    public string? Agente { get; set; }
+    public string? Beneficiario { get; set; }
+    public decimal? ValorZendesk { get; set; }
+    /// <summary>Lo que dice el campo «Tipo de Reembolso» del ticket, como código (null = vacío).</summary>
+    public string? CategoriaZendesk { get; set; }
+    public long? EvaluacionId { get; set; }
+    public string? Error { get; set; }
+}
+
+public static class EstadosLote
+{
+    public const string EnCola = "EnCola", Corriendo = "Corriendo", Terminado = "Terminado", Interrumpido = "Interrumpido", Fallido = "Fallido", Detenido = "Detenido";
 }
 
 /// <summary>Lo que confirma o corrige una persona sobre una evaluación. Es la verdad contra la que se mide el motor (y Zendesk).</summary>

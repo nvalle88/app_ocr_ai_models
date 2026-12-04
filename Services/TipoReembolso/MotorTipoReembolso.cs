@@ -46,6 +46,10 @@ public sealed class ConfiguracionTipoReembolso
     public decimal MontoAlto { get; set; } = 10000m;
     public decimal PrecisionMinima { get; set; } = 0.80m;
     public int FechasMaxDias { get; set; } = 30;
+    /// <summary>Paso 4: la IA decide solo desde esta confianza.</summary>
+    public decimal IaConfianzaMinima { get; set; } = 0.75m;
+    /// <summary>Paso 4: tope de caracteres del OCR que se le mandan.</summary>
+    public int IaMaxCaracteres { get; set; } = 30000;
     public HashSet<string> DxHH { get; set; } = new(StringComparer.Ordinal);
     public HashSet<string> DxParto { get; set; } = new(StringComparer.Ordinal);
     public List<string> DxCancerPrefijos { get; set; } = new();
@@ -78,6 +82,8 @@ public sealed class EvidenciaTipo
     public List<ReglaCumplida> Reglas { get; set; } = new();
     public FechasOcr? Fechas { get; set; }
     public List<string> Senales { get; set; } = new();
+    /// <summary>Lo que dijo la IA (paso 4), si se le preguntó.</summary>
+    public EvidenciaIa? Ia { get; set; }
 
     public sealed record ReglaCumplida(int Id, string Senal, string Categoria, decimal? Precision);
 }

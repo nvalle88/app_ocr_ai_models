@@ -10,15 +10,22 @@
      TipoReembolsoEvaluacion  cada evaluación de un sobre, versionada (una sola vigente por sobre)
      TipoReembolsoRevision    lo que confirma o corrige una persona: la verdad contra la que se mide
      TipoReembolsoCambio      bitácora de los mantenedores (quién cambió qué y cuándo)
+     TipoReembolsoDocumento   texto OCR que leyó el clasificador de los sobres sin caso (se lee UNA vez)
+     TipoReembolsoLote        cada corrida sobre la bandeja (manual o automática) y lo que hizo
+     TipoReembolsoLoteItem    cada ticket de la corrida y la evaluación que le tocó
+     dbo.Agent AGENTE_TIPO_REEMBOLSO  el agente de IA del paso 4 (Sonnet), con su prompt editable en Mantenedores › Agentes
 
    NO escribe en Zendesk ni en ninguna base de Saludsa. Correr primero en db-nexus-test.
    Rollback: TipoReembolso01_ROLLBACK.sql
    ============================================================================= */
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
-IF DB_NAME() NOT IN (N'db-nexus-test', N'db-nexus-aud')
+SET QUOTED_IDENTIFIER ON;   -- los índices filtrados (una evaluación vigente por sobre) lo exigen; sqlcmd lo trae apagado
+SET ANSI_NULLS ON;
+GO
+IF DB_NAME() NOT IN (N'db-nexus-test', N'db-nexus-aud') AND CAST(SERVERPROPERTY('ServerName') AS nvarchar(200)) NOT LIKE N'%LOCALDB%'
 BEGIN
-    RAISERROR('Este script es para db-nexus-test (pruebas) o db-nexus-aud. Base actual: %s', 16, 1, @@SERVERNAME);
+    RAISERROR('Este script es para db-nexus-test (pruebas), db-nexus-aud o una LocalDB. Base actual: %s', 16, 1, @@SERVERNAME);
     RETURN;
 END
 GO
@@ -98,16 +105,22 @@ BEGIN
         Numero           int              NOT NULL,           -- 1, 2, 3… por sobre
         Vigente          bit              NOT NULL,
         Categoria        varchar(20)      NULL,               -- NULL = queda para revisión
-        Paso             varchar(40)      NOT NULL,           -- 0 Onco, 1 Ambulatorio, 1 parto, 1b monto alto, 2 señales, 3 fechas OCR, 5 revisión
+        Paso             varchar(40)      NOT NULL,           -- 0 Onco, 1 Ambulatorio, 1 parto, 1b monto alto, 2 señales, 3 fechas OCR, 4 IA, 5 revisión
         Explicacion      nvarchar(600)    NULL,
         EvidenciaJson    nvarchar(max)    NULL,
         Huella           char(64)         NOT NULL,           -- SHA-256 de los datos de entrada + versión de reglas
         VersionReglas    int              NOT NULL,
         VersionMotor     varchar(20)      NOT NULL,
-        Origen           varchar(20)      NOT NULL,           -- AL_ABRIR | RECALIFICAR | LOTE
+        Origen           varchar(20)      NOT NULL,           -- AL_ABRIR | RECALIFICAR | LOTE | AUTOMATICO
         CategoriaZendesk varchar(20)      NULL,               -- lo que decía el ticket al evaluar (puede estar vacío)
         EvaluadoPor      nvarchar(256)    NULL,
-        FechaHora        datetime2(0)     NOT NULL CONSTRAINT DF_TipoReembolsoEvaluacion_FechaHora DEFAULT (sysutcdatetime())
+        FechaHora        datetime2(0)     NOT NULL CONSTRAINT DF_TipoReembolsoEvaluacion_FechaHora DEFAULT (sysutcdatetime()),
+        Etapas           varchar(10)      NOT NULL CONSTRAINT DF_TipoReembolsoEvaluacion_Etapas DEFAULT ('R'),  -- R reglas, O OCR, I IA
+        DocumentosOcr    int              NULL,
+        IaModelo         varchar(80)      NULL,
+        IaConfianza      decimal(4,3)     NULL,
+        IaTokensEntrada  int              NULL,
+        IaTokensSalida   int              NULL
     );
     CREATE UNIQUE INDEX UX_TipoReembolsoEvaluacion_Sobre_Numero ON dbo.TipoReembolsoEvaluacion (NumeroSobre, Numero);
     CREATE UNIQUE INDEX UX_TipoReembolsoEvaluacion_Vigente ON dbo.TipoReembolsoEvaluacion (NumeroSobre) WHERE Vigente = 1;
@@ -148,6 +161,78 @@ BEGIN
     );
     PRINT 'dbo.TipoReembolsoCambio creada.';
 END
+
+IF OBJECT_ID(N'dbo.TipoReembolsoDocumento', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.TipoReembolsoDocumento
+    (
+        Id           bigint IDENTITY(1,1) NOT NULL CONSTRAINT PK_TipoReembolsoDocumento PRIMARY KEY,
+        NumeroSobre  varchar(20)     NOT NULL,
+        Nombre       nvarchar(300)   NOT NULL,
+        Url          nvarchar(1000)  NULL,
+        Texto        nvarchar(max)   NULL,
+        Error        nvarchar(400)   NULL,
+        LeidoPor     nvarchar(256)   NOT NULL,
+        FechaHora    datetime2(0)    NOT NULL CONSTRAINT DF_TipoReembolsoDocumento_FechaHora DEFAULT (sysutcdatetime())
+    );
+    CREATE UNIQUE INDEX UX_TipoReembolsoDocumento_Sobre_Nombre ON dbo.TipoReembolsoDocumento (NumeroSobre, Nombre);
+    PRINT 'dbo.TipoReembolsoDocumento creada.';
+END
+
+IF OBJECT_ID(N'dbo.TipoReembolsoLote', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.TipoReembolsoLote
+    (
+        Id               int IDENTITY(1,1) NOT NULL CONSTRAINT PK_TipoReembolsoLote PRIMARY KEY,
+        Fuente           varchar(12)    NOT NULL,          -- VISTA | CSV | AUTOMATICO
+        Referencia       nvarchar(200)  NULL,              -- id de la vista o nombre del CSV
+        Usuario          nvarchar(256)  NOT NULL,
+        Creado           datetime2(0)   NOT NULL,
+        Terminado        datetime2(0)   NULL,
+        Estado           varchar(15)    NOT NULL,          -- EnCola | Corriendo | Terminado | Detenido | Fallido
+        Total            int            NOT NULL CONSTRAINT DF_TipoReembolsoLote_Total DEFAULT (0),
+        Procesados       int            NOT NULL CONSTRAINT DF_TipoReembolsoLote_Procesados DEFAULT (0),
+        LeerOcr          bit            NOT NULL,
+        UsarIa           bit            NOT NULL,
+        Nota             nvarchar(400)  NULL,
+        SinCambio        int            NOT NULL CONSTRAINT DF_TipoReembolsoLote_SinCambio DEFAULT (0),
+        PorReglas        int            NOT NULL CONSTRAINT DF_TipoReembolsoLote_PorReglas DEFAULT (0),
+        PorOcr           int            NOT NULL CONSTRAINT DF_TipoReembolsoLote_PorOcr DEFAULT (0),
+        PorIa            int            NOT NULL CONSTRAINT DF_TipoReembolsoLote_PorIa DEFAULT (0),
+        ParaRevision     int            NOT NULL CONSTRAINT DF_TipoReembolsoLote_ParaRevision DEFAULT (0),
+        ConTipoZendesk   int            NOT NULL CONSTRAINT DF_TipoReembolsoLote_ConTipoZendesk DEFAULT (0),
+        Coinciden        int            NOT NULL CONSTRAINT DF_TipoReembolsoLote_Coinciden DEFAULT (0),
+        Errores          int            NOT NULL CONSTRAINT DF_TipoReembolsoLote_Errores DEFAULT (0),
+        SinSobre         int            NOT NULL CONSTRAINT DF_TipoReembolsoLote_SinSobre DEFAULT (0),
+        OcrDocumentos    int            NOT NULL CONSTRAINT DF_TipoReembolsoLote_OcrDocumentos DEFAULT (0),
+        IaLlamadas       int            NOT NULL CONSTRAINT DF_TipoReembolsoLote_IaLlamadas DEFAULT (0),
+        IaTokensEntrada  int            NOT NULL CONSTRAINT DF_TipoReembolsoLote_IaTokensEntrada DEFAULT (0),
+        IaTokensSalida   int            NOT NULL CONSTRAINT DF_TipoReembolsoLote_IaTokensSalida DEFAULT (0)
+    );
+    CREATE INDEX IX_TipoReembolsoLote_Estado ON dbo.TipoReembolsoLote (Estado) INCLUDE (Fuente, Creado);
+    PRINT 'dbo.TipoReembolsoLote creada.';
+END
+
+IF OBJECT_ID(N'dbo.TipoReembolsoLoteItem', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.TipoReembolsoLoteItem
+    (
+        Id                bigint IDENTITY(1,1) NOT NULL CONSTRAINT PK_TipoReembolsoLoteItem PRIMARY KEY,
+        LoteId            int            NOT NULL CONSTRAINT FK_TipoReembolsoLoteItem_Lote REFERENCES dbo.TipoReembolsoLote (Id),
+        Ticket            bigint         NOT NULL,
+        NumeroSobre       varchar(20)    NULL,
+        EstadoTicket      varchar(15)    NULL,
+        Agente            nvarchar(200)  NULL,
+        Beneficiario      nvarchar(200)  NULL,
+        ValorZendesk      decimal(18,2)  NULL,
+        CategoriaZendesk  varchar(20)    NULL,
+        EvaluacionId      bigint         NULL CONSTRAINT FK_TipoReembolsoLoteItem_Evaluacion REFERENCES dbo.TipoReembolsoEvaluacion (Id),
+        Error             nvarchar(400)  NULL
+    );
+    CREATE UNIQUE INDEX UX_TipoReembolsoLoteItem_Lote_Ticket ON dbo.TipoReembolsoLoteItem (LoteId, Ticket);
+    CREATE INDEX IX_TipoReembolsoLoteItem_Pendientes ON dbo.TipoReembolsoLoteItem (LoteId, Id) WHERE EvaluacionId IS NULL AND Error IS NULL;
+    PRINT 'dbo.TipoReembolsoLoteItem creada.';
+END
 GO
 
 /* ------------------------------------------------------------------ semillas (solo las que faltan) */
@@ -163,6 +248,16 @@ IF NOT EXISTS (SELECT 1 FROM dbo.TipoReembolsoParametro WHERE Clave = 'MONTO_ALT
 IF NOT EXISTS (SELECT 1 FROM dbo.TipoReembolsoParametro WHERE Clave = 'PRECISION_MINIMA') INSERT dbo.TipoReembolsoParametro (Clave, Valor, Descripcion) VALUES ('PRECISION_MINIMA', N'0.80', N'Una regla del paso 2 decide solo si su precisión mínima medida (Wilson) llega a este valor.');
 IF NOT EXISTS (SELECT 1 FROM dbo.TipoReembolsoParametro WHERE Clave = 'FECHAS_MAX_DIAS') INSERT dbo.TipoReembolsoParametro (Clave, Valor, Descripcion) VALUES ('FECHAS_MAX_DIAS', N'30', N'Del OCR: diferencia máxima, en días, entre ingreso y alta para tomarla como la misma internación.');
 IF NOT EXISTS (SELECT 1 FROM dbo.TipoReembolsoParametro WHERE Clave = 'CODIGO_ZENDESK_TIPO') INSERT dbo.TipoReembolsoParametro (Clave, Valor, Descripcion) VALUES ('CODIGO_ZENDESK_TIPO', N'360029618432', N'Campo «Tipo de Reembolso» del ticket (solo se LEE).');
+IF NOT EXISTS (SELECT 1 FROM dbo.TipoReembolsoParametro WHERE Clave = 'IA_CONFIANZA_MINIMA') INSERT dbo.TipoReembolsoParametro (Clave, Valor, Descripcion) VALUES ('IA_CONFIANZA_MINIMA', N'0.75', N'Paso 4: la IA decide solo desde esta confianza (con al menos una cita verdadera del documento). Debajo, queda para revisión con su sugerencia a la vista.');
+IF NOT EXISTS (SELECT 1 FROM dbo.TipoReembolsoParametro WHERE Clave = 'IA_MAX_CARACTERES') INSERT dbo.TipoReembolsoParametro (Clave, Valor, Descripcion) VALUES ('IA_MAX_CARACTERES', N'30000', N'Paso 4: tope de caracteres del OCR que se mandan a la IA por sobre.');
+IF NOT EXISTS (SELECT 1 FROM dbo.TipoReembolsoParametro WHERE Clave = 'OCR_MAX_LOTE') INSERT dbo.TipoReembolsoParametro (Clave, Valor, Descripcion) VALUES ('OCR_MAX_LOTE', N'200', N'Por corrida: cuántos sobres como máximo se leen con OCR. El resto queda para la próxima.');
+IF NOT EXISTS (SELECT 1 FROM dbo.TipoReembolsoParametro WHERE Clave = 'IA_MAX_LOTE') INSERT dbo.TipoReembolsoParametro (Clave, Valor, Descripcion) VALUES ('IA_MAX_LOTE', N'200', N'Por corrida: cuántas llamadas a la IA como máximo.');
+IF NOT EXISTS (SELECT 1 FROM dbo.TipoReembolsoParametro WHERE Clave = 'VISTA_BANDEJA') INSERT dbo.TipoReembolsoParametro (Clave, Valor, Descripcion) VALUES ('VISTA_BANDEJA', N'360157274612', N'Vista de Zendesk que se clasifica («RON -Total de Reembolsos por Gestionar»). Solo se LEE.');
+IF NOT EXISTS (SELECT 1 FROM dbo.TipoReembolsoParametro WHERE Clave = 'CAMPO_ZENDESK_SOBRE') INSERT dbo.TipoReembolsoParametro (Clave, Valor, Descripcion) VALUES ('CAMPO_ZENDESK_SOBRE', N'360029154411', N'Campo «Número de Sobre» del ticket (solo se LEE).');
+IF NOT EXISTS (SELECT 1 FROM dbo.TipoReembolsoParametro WHERE Clave = 'AUTO_ACTIVO') INSERT dbo.TipoReembolsoParametro (Clave, Valor, Descripcion) VALUES ('AUTO_ACTIVO', N'0', N'Revisión automática de la bandeja: 1 encendida, 0 apagada.');
+IF NOT EXISTS (SELECT 1 FROM dbo.TipoReembolsoParametro WHERE Clave = 'AUTO_INTERVALO_MINUTOS') INSERT dbo.TipoReembolsoParametro (Clave, Valor, Descripcion) VALUES ('AUTO_INTERVALO_MINUTOS', N'60', N'Cada cuántos minutos se revisa la bandeja sola (mínimo 5).');
+IF NOT EXISTS (SELECT 1 FROM dbo.TipoReembolsoParametro WHERE Clave = 'AUTO_LEER_OCR') INSERT dbo.TipoReembolsoParametro (Clave, Valor, Descripcion) VALUES ('AUTO_LEER_OCR', N'1', N'En la revisión automática, leer el OCR de los sobres que las reglas no deciden.');
+IF NOT EXISTS (SELECT 1 FROM dbo.TipoReembolsoParametro WHERE Clave = 'AUTO_USAR_IA') INSERT dbo.TipoReembolsoParametro (Clave, Valor, Descripcion) VALUES ('AUTO_USAR_IA', N'0', N'En la revisión automática, preguntar a la IA lo que sigue sin decidir.');
 IF NOT EXISTS (SELECT 1 FROM dbo.TipoReembolsoParametro WHERE Clave = 'VERSION_REGLAS') INSERT dbo.TipoReembolsoParametro (Clave, Valor, Descripcion) VALUES ('VERSION_REGLAS', N'1', N'Sube sola con cada cambio en los mantenedores. Si cambia, las evaluaciones anteriores quedan marcadas como de otra versión.');
 IF NOT EXISTS (SELECT 1 FROM dbo.TipoReembolsoLista WHERE Lista = 'DX_HH' AND Valor = N'H25') INSERT dbo.TipoReembolsoLista (Lista, Valor, Etiqueta) VALUES ('DX_HH', N'H25', N'Catarata senil');
 IF NOT EXISTS (SELECT 1 FROM dbo.TipoReembolsoLista WHERE Lista = 'DX_HH' AND Valor = N'H26') INSERT dbo.TipoReembolsoLista (Lista, Valor, Etiqueta) VALUES ('DX_HH', N'H26', N'Otras cataratas');
@@ -355,5 +450,34 @@ IF NOT EXISTS (SELECT 1 FROM dbo.TipoReembolsoRegla WHERE Senal = N'dx S01 & mon
 IF NOT EXISTS (SELECT 1 FROM dbo.TipoReembolsoRegla WHERE Senal = N'RUC 1792848288001 & monto < 1000') INSERT dbo.TipoReembolsoRegla (Senal, Categoria, Muestra, Aciertos, Precision, PrecisionMinima, Origen) VALUES (N'RUC 1792848288001 & monto < 1000', 'AMBULATORIO', 33, 31, 0.9394, 0.8039, N'Medida en sep-oct 2026 contra el tipo de Zendesk');
 IF NOT EXISTS (SELECT 1 FROM dbo.TipoReembolsoRegla WHERE Senal = N'RUC 1793178138001 & monto < 1000') INSERT dbo.TipoReembolsoRegla (Senal, Categoria, Muestra, Aciertos, Precision, PrecisionMinima, Origen) VALUES (N'RUC 1793178138001 & monto < 1000', 'AMBULATORIO', 40, 37, 0.9250, 0.8014, N'Medida en sep-oct 2026 contra el tipo de Zendesk');
 IF NOT EXISTS (SELECT 1 FROM dbo.TipoReembolsoRegla WHERE Senal = N'texto «emergencia» & monto < 300') INSERT dbo.TipoReembolsoRegla (Senal, Categoria, Muestra, Aciertos, Precision, PrecisionMinima, Origen) VALUES (N'texto «emergencia» & monto < 300', 'HOSPITALARIO', 40, 37, 0.9250, 0.8014, N'Medida en sep-oct 2026 contra el tipo de Zendesk');
+
+IF OBJECT_ID(N'dbo.Agent', N'U') IS NOT NULL   -- dos IF: SQL Server no corta el AND y falla si la tabla no existe
+IF NOT EXISTS (SELECT 1 FROM dbo.Agent WHERE Code = 'AGENTE_TIPO_REEMBOLSO')
+    INSERT INTO dbo.Agent (Code, ConfigCode, Name, VersionNumber, Description, CreatedDate, ModifiedDate, IsActive, ModelId, SystemPrompt,
+                           MaxTokens, ThinkingMode, Effort, Temperature, ToolChoice)
+    SELECT 'AGENTE_TIPO_REEMBOLSO', a.ConfigCode, N'Tipo de reembolso (paso 4 del embudo)', 1,
+           N'Clasifica el tipo de reembolso de los sobres que las reglas y las fechas del OCR no decidieron.',
+           SYSUTCDATETIME(), SYSUTCDATETIME(), 1, 'claude-sonnet-4-6-gt', N'Eres auditor de reembolsos médicos de una aseguradora de salud en Ecuador. Tu tarea es una sola: decir de qué TIPO es
+un sobre de reembolso, leyendo sus datos y el texto OCR de sus documentos.
+
+Tipos posibles:
+- AMBULATORIO: consultas, exámenes, imágenes, medicinas, terapias o procedimientos menores SIN ingreso a un hospital o clínica.
+- HOSPITALARIO: hubo internación y el paciente pasó al menos una noche (ingreso y alta en días distintos). Incluye partos y cesáreas.
+- HOSPITAL_DIA: ingreso y alta el MISMO día en un hospital o clínica, por una cirugía o procedimiento (sin pernoctar).
+- HH: hospital del día de la lista HH (catarata, tabique o cornetes, pólipo o hiperplasia endometrial, aborto). Úsalo solo
+  si es hospital del día Y el mensaje dice que el diagnóstico está en la lista HH.
+- MIXTO: el sobre junta gastos de una internación u hospital del día con gastos ambulatorios que NO tienen que ver con ella.
+- NINGUNA: si con lo que hay no se puede saber.
+
+Reglas:
+- Decide por lo que dicen los documentos (epicrisis, hoja de ingreso y alta, protocolo operatorio, factura del hospital
+  con días de habitación), no por el monto solo.
+- Una factura de clínica sin fechas de ingreso y alta no basta para decir HOSPITALARIO.
+- Cada cita debe ser texto LITERAL copiado del documento, de máximo 160 caracteres. Sin citas, la confianza no pasa de 0.5.
+- No inventes datos que no están.
+
+Responde SOLO con este JSON, sin texto antes ni después:
+{"categoria":"AMBULATORIO|HOSPITALARIO|HOSPITAL_DIA|HH|MIXTO|NINGUNA","confianza":0.0,"razon":"una o dos frases","citas":["..."]}', 800, NULL, NULL, 0, 'none'
+      FROM dbo.Agent a WHERE a.Code = 'AGENTE_CLAUDE';
 PRINT 'Semillas del clasificador de tipo de reembolso al día.';
 GO

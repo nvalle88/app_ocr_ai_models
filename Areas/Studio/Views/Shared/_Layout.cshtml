@@ -54,8 +54,9 @@
                    // Seguridad no es un módulo de la barra: ninguno queda marcado.
                    : string.Equals(_rolCtrl, "Seguridad", StringComparison.OrdinalIgnoreCase)      ? "seg"
                    : string.Equals(_rolCtrl, "Calidad", StringComparison.OrdinalIgnoreCase)        ? "cal"
+                   : string.Equals(_rolCtrl, "TipoReembolso", StringComparison.OrdinalIgnoreCase)  ? "tr"
                    : "aud";
-    var _enMas = _rolActivo is "aud" or "cli" or "chat" or "cal";
+    var _enMas = _rolActivo is "aud" or "cli" or "chat" or "cal" or "tr";
 
     // Lo que el rol de cada uno permite (apagado el ingreso de Salud, todo).
     var _veCasos  = Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.AuditoriaCasos);
@@ -64,7 +65,8 @@
     var _vePortal = Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.PortalAfiliado);
     var _veChat   = Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.ConsultaAfiliado);
     var _veCalidad = Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.Calidad);
-    var _veMas    = _veSobres || _vePortal || _veChat || _veCalidad;
+    var _veTipo   = Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.AuditoriaCasos, app_ocr_ai_models.Services.Seguridad.Funcionalidades.Calidad, app_ocr_ai_models.Services.Seguridad.Funcionalidades.TipoReembolsoAdmin);
+    var _veMas    = _veSobres || _vePortal || _veChat || _veCalidad || _veTipo;
 }
 @if (!_rolEmbed)
 {
@@ -89,11 +91,13 @@
                           : _rolActivo == "cli" ? "Portal del afiliado"
                           : _rolActivo == "chat" ? "Consulta del afiliado"
                           : _rolActivo == "cal" ? "Calidad de dictámenes"
+                          : _rolActivo == "tr" ? "Tipo de reembolso"
                           : "Más módulos";
             var _masIcono = _rolActivo == "aud" ? "fa-inbox"
                           : _rolActivo == "cli" ? "fa-user"
                           : _rolActivo == "chat" ? "fa-comments"
                           : _rolActivo == "cal" ? "fa-line-chart"
+                          : _rolActivo == "tr" ? "fa-tags"
                           : "fa-th-large";
         }
         @if (_veMas)
@@ -126,6 +130,12 @@
                 { <span class="st-mas-op is-activa"><i class="fa fa-line-chart"></i> Calidad de dictámenes</span> }
                 else
                 { <a class="st-mas-op" asp-area="Studio" asp-controller="Calidad" asp-action="Index"><i class="fa fa-line-chart"></i> Calidad de dictámenes</a> }
+
+                @if (!_veTipo) { }
+                else if (_rolActivo == "tr")
+                { <span class="st-mas-op is-activa"><i class="fa fa-tags"></i> Tipo de reembolso</span> }
+                else
+                { <a class="st-mas-op" asp-area="Studio" asp-controller="TipoReembolso" asp-action="Index"><i class="fa fa-tags"></i> Tipo de reembolso</a> }
             </div>
         </details>
         }

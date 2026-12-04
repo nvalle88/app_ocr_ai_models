@@ -220,6 +220,10 @@ namespace app_ocr_ai_models
             builder.Services.AddScoped<app_ocr_ai_models.Services.Calidad.CalidadDictamenService>();
             // Clasificador de tipo de reembolso (embudo de 6 categorías; tablas TipoReembolso*).
             builder.Services.AddScoped<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoService>();
+            builder.Services.AddScoped<app_ocr_ai_models.Services.TipoReembolso.BandejaZendesk>();
+            // Corridas sobre la bandeja de Zendesk y su revisión automática cada AUTO_INTERVALO_MINUTOS (apagada hasta AUTO_ACTIVO = 1).
+            builder.Services.AddSingleton<app_ocr_ai_models.Services.TipoReembolso.ColaTipoReembolso>();
+            builder.Services.AddHostedService(sp => sp.GetRequiredService<app_ocr_ai_models.Services.TipoReembolso.ColaTipoReembolso>());
             builder.Services.AddScoped<app_ocr_ai_models.Services.Calidad.TableroCalidadService>();
             builder.Services.AddScoped<app_ocr_ai_models.Services.Calidad.ConsumoClaudeService>();
             // El dictamen se genera en el servidor, desligado de la pantalla: una generación a la vez por caso.
