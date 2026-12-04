@@ -218,6 +218,8 @@ namespace app_ocr_ai_models
             builder.Services.AddScoped<app_ocr_ai_models.Services.Seguridad.SeguridadNexus>();
             // Revisión humana de los dictámenes, tablero de calidad y casos de control (REQ-046w).
             builder.Services.AddScoped<app_ocr_ai_models.Services.Calidad.CalidadDictamenService>();
+            // Clasificador de tipo de reembolso (embudo de 6 categorías; tablas TipoReembolso*).
+            builder.Services.AddScoped<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoService>();
             builder.Services.AddScoped<app_ocr_ai_models.Services.Calidad.TableroCalidadService>();
             builder.Services.AddScoped<app_ocr_ai_models.Services.Calidad.ConsumoClaudeService>();
             // El dictamen se genera en el servidor, desligado de la pantalla: una generación a la vez por caso.

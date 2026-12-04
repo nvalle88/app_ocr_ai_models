@@ -29,6 +29,7 @@ public static class Funcionalidades
     public const string Configuracion    = "CONFIGURACION";
     public const string Seguridad        = "SEGURIDAD";
     public const string Calidad          = "CALIDAD";
+    public const string TipoReembolsoAdmin = "TIPO_REEMBOLSO_ADMIN";
 
     public static readonly IReadOnlyList<Funcionalidad> Catalogo = new[]
     {
@@ -43,6 +44,7 @@ public static class Funcionalidades
         new Funcionalidad(CasosHistorico,   "Casos (histórico)",             "La lista clásica de casos de Nexus, con sus notas y documentos."),
         new Funcionalidad(Configuracion,    "Configuración",                 "Agentes, prompts, tools, procesos, OCR y almacenamiento."),
         new Funcionalidad(Seguridad,        "Seguridad",                     "Usuarios, roles y bitácora de seguridad."),
+        new Funcionalidad(TipoReembolsoAdmin, "Tipo de reembolso: reglas", "Mantener las categorías, montos, listas (diagnósticos, frases del OCR) y reglas con que Nexus clasifica el tipo de reembolso, y recalificar sobres."),
         new Funcionalidad(Calidad,          "Calidad de los dictámenes",     "El tablero de calidad (acuerdo con la IA, motivos, comparación con Armonix) y los casos de control para probar un prompt o un modelo."),
     };
 

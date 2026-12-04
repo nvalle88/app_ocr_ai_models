@@ -145,6 +145,78 @@ namespace app_ocr_ai_models.Data
                 e.Property(x => x.Clave).HasMaxLength(40).IsRequired();
                 e.Property(x => x.Error).HasMaxLength(400);
             });
+
+            // Clasificador de tipo de reembolso (script TipoReembolso01_Tablas.sql).
+            modelBuilder.Entity<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoCategoria>(e =>
+            {
+                e.ToTable("TipoReembolsoCategoria"); e.HasKey(x => x.Codigo);
+                e.Property(x => x.Codigo).HasMaxLength(20).IsUnicode(false);
+                e.Property(x => x.Nombre).HasMaxLength(60).IsRequired();
+                e.Property(x => x.ValorZendesk).HasMaxLength(60).IsRequired();
+            });
+            modelBuilder.Entity<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoParametro>(e =>
+            {
+                e.ToTable("TipoReembolsoParametro"); e.HasKey(x => x.Clave);
+                e.Property(x => x.Clave).HasMaxLength(40).IsUnicode(false);
+                e.Property(x => x.Valor).HasMaxLength(200).IsRequired();
+                e.Property(x => x.Descripcion).HasMaxLength(400);
+                e.Property(x => x.ModificadoPor).HasMaxLength(256);
+            });
+            modelBuilder.Entity<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoLista>(e =>
+            {
+                e.ToTable("TipoReembolsoLista"); e.HasKey(x => x.Id);
+                e.HasIndex(x => new { x.Lista, x.Valor }).IsUnique();
+                e.Property(x => x.Lista).HasMaxLength(30).IsUnicode(false).IsRequired();
+                e.Property(x => x.Valor).HasMaxLength(400).IsRequired();
+                e.Property(x => x.Etiqueta).HasMaxLength(200);
+                e.Property(x => x.ModificadoPor).HasMaxLength(256);
+            });
+            modelBuilder.Entity<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoRegla>(e =>
+            {
+                e.ToTable("TipoReembolsoRegla"); e.HasKey(x => x.Id);
+                e.HasIndex(x => x.Senal).IsUnique();
+                e.Property(x => x.Senal).HasMaxLength(400).IsRequired();
+                e.Property(x => x.Categoria).HasMaxLength(20).IsUnicode(false).IsRequired();
+                e.Property(x => x.Precision).HasPrecision(5, 4);
+                e.Property(x => x.PrecisionMinima).HasPrecision(5, 4);
+                e.Property(x => x.Origen).HasMaxLength(120);
+                e.Property(x => x.Nota).HasMaxLength(400);
+                e.Property(x => x.ModificadoPor).HasMaxLength(256);
+            });
+            modelBuilder.Entity<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoEvaluacion>(e =>
+            {
+                e.ToTable("TipoReembolsoEvaluacion"); e.HasKey(x => x.Id);
+                e.HasIndex(x => new { x.NumeroSobre, x.Numero }).IsUnique();
+                e.HasIndex(x => x.NumeroSobre).IsUnique().HasFilter("[Vigente] = 1");
+                e.Property(x => x.NumeroSobre).HasMaxLength(20).IsUnicode(false).IsRequired();
+                e.Property(x => x.Categoria).HasMaxLength(20).IsUnicode(false);
+                e.Property(x => x.Paso).HasMaxLength(40).IsUnicode(false).IsRequired();
+                e.Property(x => x.Explicacion).HasMaxLength(600);
+                e.Property(x => x.Huella).HasMaxLength(64).IsUnicode(false).IsFixedLength().IsRequired();
+                e.Property(x => x.VersionMotor).HasMaxLength(20).IsUnicode(false).IsRequired();
+                e.Property(x => x.Origen).HasMaxLength(20).IsUnicode(false).IsRequired();
+                e.Property(x => x.CategoriaZendesk).HasMaxLength(20).IsUnicode(false);
+                e.Property(x => x.EvaluadoPor).HasMaxLength(256);
+            });
+            modelBuilder.Entity<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoRevision>(e =>
+            {
+                e.ToTable("TipoReembolsoRevision"); e.HasKey(x => x.Id);
+                e.HasIndex(x => new { x.NumeroSobre, x.FechaHora });
+                e.Property(x => x.NumeroSobre).HasMaxLength(20).IsUnicode(false).IsRequired();
+                e.Property(x => x.Categoria).HasMaxLength(20).IsUnicode(false).IsRequired();
+                e.Property(x => x.CategoriaMotor).HasMaxLength(20).IsUnicode(false);
+                e.Property(x => x.CategoriaZendesk).HasMaxLength(20).IsUnicode(false);
+                e.Property(x => x.Motivo).HasMaxLength(600);
+                e.Property(x => x.Usuario).HasMaxLength(256).IsRequired();
+                e.Property(x => x.Nombre).HasMaxLength(200);
+            });
+            modelBuilder.Entity<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoCambio>(e =>
+            {
+                e.ToTable("TipoReembolsoCambio"); e.HasKey(x => x.Id);
+                e.Property(x => x.Tabla).HasMaxLength(40).IsUnicode(false).IsRequired();
+                e.Property(x => x.Clave).HasMaxLength(400).IsRequired();
+                e.Property(x => x.Usuario).HasMaxLength(256).IsRequired();
+            });
         }
     }
 }
