@@ -1,0 +1,94 @@
+@model app_ocr_ai_models.Areas.Studio.Controllers.BitacoraTipoVM
+@using app_ocr_ai_models.Services
+@using app_ocr_ai_models.Services.TipoReembolso
+@using app_ocr_ai_models.Areas.Studio.Controllers
+@{
+    ViewData["Title"] = "Bitácora de cambios · Tipo de reembolso";
+    ViewData["TrPestana"] = "bitacora";
+    var es = System.Globalization.CultureInfo.GetCultureInfo("es-EC");
+    var paginas = Math.Max(1, (Model.Total + Model.PorPagina - 1) / Model.PorPagina);
+    string Que(TipoReembolsoCambio c) => c.Tabla switch
+    {
+        "TipoReembolsoParametro" => TipoReembolsoReglasController.Parametros.TryGetValue(c.Clave, out var p) ? p.Nombre : Parametro(c.Clave),
+        "TipoReembolsoLista" => Lista(c.Clave),
+        "TipoReembolsoRegla" => "Regla: " + SenalesLegibles.Regla(c.Clave),
+        _ => c.Clave,
+    };
+    string Parametro(string k) => k switch
+    {
+        "AUTO_ACTIVO" => "Revisión automática", "AUTO_INTERVALO_MINUTOS" => "Revisión automática: cada cuántos minutos",
+        "AUTO_LEER_OCR" => "Revisión automática: leer documentos", "AUTO_USAR_IA" => "Revisión automática: preguntar a la IA", _ => k,
+    };
+    string Lista(string k)
+    {
+        var i = k.IndexOf(' ');
+        if (i < 0) return k;
+        var l = k[..i]; var v = k[(i + 1)..];
+        var nombre = TipoReembolsoReglasController.Listas.TryGetValue(l, out var u) ? u.Nombre : l;
+        return $"{nombre}: {(l == "FRASE" ? SenalesLegibles.FraseLegible(v) : v)}";
+    }
+    string Valor(TipoReembolsoCambio c, string? v)
+    {
+        if (v == null) return "—";
+        if (c.Tabla == "TipoReembolsoParametro" && c.Clave.StartsWith("AUTO_") && c.Clave != "AUTO_INTERVALO_MINUTOS") return v == "1" ? "sí" : "no";
+        if (c.Tabla == "TipoReembolsoParametro" && TipoReembolsoReglasController.Parametros.TryGetValue(c.Clave, out var p)
+            && decimal.TryParse(v, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var d))
+            return p.Formato switch { "pct" => (d * 100).ToString("0.#", es) + " %", "usd" => "US$ " + d.ToString("N0", es), _ => d.ToString("N0", es) };
+        foreach (var k in Model.Categorias.Keys) v = v.Replace(k + " (manual)", Model.Categorias[k] + ", agregada a mano");
+        return v;
+    }
+}
+@section Styles { <link rel="stylesheet" href="~/css/app/st-tipo-reembolso.css" asp-append-version="true" /> }
+
+<div class="tr">
+    <header class="tr-cab">
+        <div>
+            <div class="tr-migas"><a asp-controller="TipoReembolso" asp-action="Index">Tipo de reembolso</a> / Bitácora</div>
+            <h1>Bitácora de cambios</h1>
+            <p>Quién cambió qué y cuándo: montos, listas, reglas y la revisión automática.</p>
+        </div>
+    </header>
+
+    <partial name="~/Areas/Studio/Views/TipoReembolso/_Pestanas.cshtml" />
+
+    <form method="get" class="tr-filtros" role="search">
+        <div class="tr-buscar"><i class="fa fa-search" aria-hidden="true"></i><input name="q" value="@Model.Q" placeholder="Usuario, diagnóstico o frase" aria-label="Buscar en la bitácora" /></div>
+        <button class="st-btn is-suave">Buscar</button>
+        @if (!string.IsNullOrWhiteSpace(Model.Q)) { <a class="st-btn is-suave" asp-action="Bitacora">Limpiar</a> }
+        <span class="tr-total">@Model.Total.ToString("N0", es) cambio@(Model.Total == 1 ? "" : "s")</span>
+    </form>
+
+    <div class="tr-tabla-caja">
+        @if (Model.Cambios.Count == 0)
+        {
+            <div class="tr-vacio">@(string.IsNullOrWhiteSpace(Model.Q) ? "Todavía no hay cambios." : "Ningún cambio con esa búsqueda.")</div>
+        }
+        else
+        {
+            <table class="tr-tabla">
+                <thead><tr><th>Fecha</th><th>Quién</th><th>Qué</th><th>Antes</th><th>Después</th></tr></thead>
+                <tbody>
+                    @foreach (var c in Model.Cambios)
+                    {
+                        <tr>
+                            <td style="white-space:nowrap">@HoraEcuador.DeUtc(c.FechaHora).ToString("dd/MM/yyyy HH:mm")</td>
+                            <td>@c.Usuario</td>
+                            <td>@Que(c)</td>
+                            <td class="tr-suave">@Valor(c, c.Antes)</td>
+                            <td>@Valor(c, c.Despues)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
+
+    @if (paginas > 1)
+    {
+        <nav class="tr-pag" aria-label="Páginas">
+            @if (Model.Pagina > 1) { <a class="st-btn is-suave" asp-action="Bitacora" asp-route-q="@Model.Q" asp-route-pagina="@(Model.Pagina - 1)">Anterior</a> }
+            <span>Página @Model.Pagina de @paginas</span>
+            @if (Model.Pagina < paginas) { <a class="st-btn is-suave" asp-action="Bitacora" asp-route-q="@Model.Q" asp-route-pagina="@(Model.Pagina + 1)">Siguiente</a> }
+        </nav>
+    }
+</div>

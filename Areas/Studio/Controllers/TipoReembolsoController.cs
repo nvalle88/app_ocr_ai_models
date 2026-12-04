@@ -56,9 +56,11 @@ public sealed class TipoReembolsoController : Controller
 
     // POST /Studio/TipoReembolso/Lanzar — una corrida sobre la vista o sobre un CSV exportado de ella.
     [HttpPost, ValidateAntiForgeryToken, RequestSizeLimit(20_000_000)]
-    public async Task<IActionResult> Lanzar(string fuente, IFormFile? csv, bool leerOcr, bool usarIa, CancellationToken ct)
+    public async Task<IActionResult> Lanzar(string fuente, IFormFile? csv, bool leerOcr, bool usarIa, int? cuantos, CancellationToken ct)
     {
         if (!EsAdmin) return Forbid();
+        // Vacío = toda la bandeja; si no, solo los primeros N (para probar sin recorrer miles de sobres).
+        if (cuantos is int c0) cuantos = Math.Clamp(c0, 1, 10000);
         List<TicketBandeja> tickets; string referencia;
         try
         {
@@ -67,12 +69,13 @@ public sealed class TipoReembolsoController : Controller
                 if (csv is null || csv.Length == 0) { TempData["Error"] = "Elige el CSV exportado de la vista."; return RedirectToAction(nameof(Index)); }
                 await using var s = csv.OpenReadStream();
                 tickets = await _bandeja.LeerCsvAsync(s, ct);
+                if (cuantos is int n) tickets = tickets.Take(n).ToList();
                 referencia = Path.GetFileName(csv.FileName);
             }
             else
             {
                 referencia = await _bandeja.VistaAsync(ct);
-                tickets = await _bandeja.LeerVistaAsync(referencia, ct);
+                tickets = await _bandeja.LeerVistaAsync(referencia, ct, cuantos);
                 fuente = "VISTA";
             }
         }
@@ -82,6 +85,7 @@ public sealed class TipoReembolsoController : Controller
             return RedirectToAction(nameof(Index));
         }
         if (tickets.Count == 0) { TempData["Error"] = "La bandeja no trae tickets."; return RedirectToAction(nameof(Index)); }
+        if (cuantos != null) referencia += $" (primeros {tickets.Count})";
         var id = await _cola.CrearAsync(_db, fuente, referencia, tickets, Usuario, leerOcr, usarIa, ct);
         return RedirectToAction(nameof(Lote), new { id });
     }
@@ -129,8 +133,13 @@ public sealed class TipoReembolsoController : Controller
         var consulta = Filtrar(Filas(id), cat, coincide, paso, q);
         var total = await consulta.CountAsync(ct);
         pagina = Math.Clamp(pagina, 1, Math.Max(1, (total + PorPagina - 1) / PorPagina));
+        // Chips por tipo: cuentan con los demás filtros puestos, sin el del tipo.
+        var conteo = await Filtrar(Filas(id), null, coincide, paso, q)
+            .GroupBy(f => f.Error != null ? "ERROR" : f.EvaluacionId == null ? "PENDIENTE" : f.Categoria ?? "REVISION")
+            .Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N, ct);
         var vm = new TipoReembolsoLoteVM
         {
+            ConteoTipo = conteo,
             Lote = lote, Cat = cat, Coincide = coincide, Paso = paso, Q = q, Pagina = pagina, Total = total, PorPagina = PorPagina,
             Filas = await consulta.OrderBy(f => f.Ticket).Skip((pagina - 1) * PorPagina).Take(PorPagina).ToListAsync(ct),
             Categorias = (await _svc.ConfiguracionAsync(ct)).NombreCategoria, EsAdmin = EsAdmin,
@@ -191,6 +200,7 @@ public sealed class TipoReembolsoController : Controller
         else if (coincide == "vacio") f = f.Where(x => x.CategoriaZendesk == null);
         if (paso == "error") f = f.Where(x => x.Error != null);
         else if (paso == "pendiente") f = f.Where(x => x.EvaluacionId == null && x.Error == null);
+        else if (paso == "R") f = f.Where(x => x.PasoEval != null && (x.PasoEval.StartsWith("0") || x.PasoEval.StartsWith("1") || x.PasoEval.StartsWith("2")));
         else if (!string.IsNullOrEmpty(paso)) f = f.Where(x => x.PasoEval != null && x.PasoEval.StartsWith(paso));
         if (!string.IsNullOrWhiteSpace(q))
         {
@@ -202,7 +212,8 @@ public sealed class TipoReembolsoController : Controller
     }
 
     // GET /Studio/TipoReembolso/Sobre?numero=NA-3083596 — si no tiene evaluación, se evalúa con lo que hay (sin OCR ni IA).
-    public async Task<IActionResult> Sobre(string numero, CancellationToken ct)
+    // Con parcial=true devuelve solo el detalle, para el cajón lateral de la corrida.
+    public async Task<IActionResult> Sobre(string numero, bool parcial = false, string? volver = null, CancellationToken ct = default)
     {
         numero = (numero ?? "").Trim().ToUpperInvariant();
         if (numero.Length == 0) return RedirectToAction(nameof(Index));
@@ -212,28 +223,35 @@ public sealed class TipoReembolsoController : Controller
         var vm = new TipoReembolsoSobreVM
         {
             NumeroSobre = numero, Evaluaciones = ev, Revisiones = rev, EsAdmin = EsAdmin,
+            PuedeRevisar = PermisosNexus.Tiene(User, Funcionalidades.AuditoriaCasos),
+            Volver = volver != null && Url.IsLocalUrl(volver) ? volver : null,
             Categorias = (await _svc.ConfiguracionAsync(ct)).NombreCategoria,
             Documentos = await _db.Set<TipoReembolsoDocumento>().AsNoTracking().Where(d => d.NumeroSobre == numero)
                                   .Select(d => new DocumentoLeidoVM(d.Nombre, d.Texto == null ? 0 : d.Texto.Length, d.Error, d.FechaHora)).ToListAsync(ct),
         };
-        return View(vm);
+        return parcial ? PartialView("_SobreDetalle", vm) : View(vm);
     }
+
+    /// <summary>Tras recalificar o revisar: a la corrida de donde vino (con el cajón del sobre abierto) o a la página del sobre.</summary>
+    private IActionResult VolverA(string numero, string? volver) =>
+        volver != null && Url.IsLocalUrl(volver) ? Redirect(volver.Split('#')[0] + "#sobre=" + Uri.EscapeDataString(numero))
+                                                 : RedirectToAction(nameof(Sobre), new { numero });
 
     // POST /Studio/TipoReembolso/Recalificar — corre el embudo de nuevo aunque los datos no hayan cambiado.
     [HttpPost, ValidateAntiForgeryToken]
-    public async Task<IActionResult> Recalificar(string numero, bool leerOcr, bool usarIa, CancellationToken ct)
+    public async Task<IActionResult> Recalificar(string numero, bool leerOcr, bool usarIa, string? volver, CancellationToken ct)
     {
         if (!EsAdmin) return Forbid();
         var r = await _svc.EvaluarConDetalleAsync(numero, null, "RECALIFICAR", Usuario,
                                                   new OpcionesEvaluacion { Forzar = true, LeerOcr = leerOcr, UsarIa = usarIa }, ct);
         TempData[r.Evaluacion is null ? "Error" : "Aviso"] = r.Evaluacion is null ? "El sobre no está en el broker."
             : "Recalificado" + (r.OcrLeidos > 0 ? $", con {r.OcrLeidos} documento(s) leídos" : "") + (r.IaLlamada ? ", con la IA" : "") + ".";
-        return RedirectToAction(nameof(Sobre), new { numero });
+        return VolverA(numero, volver);
     }
 
     // POST /Studio/TipoReembolso/Revisar — una persona confirma o corrige.
     [HttpPost, ValidateAntiForgeryToken]
-    public async Task<IActionResult> Revisar(long evaluacionId, string numero, string categoria, string? motivo, CancellationToken ct)
+    public async Task<IActionResult> Revisar(long evaluacionId, string numero, string categoria, string? motivo, string? volver, CancellationToken ct)
     {
         if (!PermisosNexus.Tiene(User, Funcionalidades.AuditoriaCasos) && !EsAdmin) return Forbid();
         try
@@ -242,7 +260,7 @@ public sealed class TipoReembolsoController : Controller
             TempData["Aviso"] = "Revisión guardada.";
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { TempData["Error"] = ex.Message; }
-        return RedirectToAction(nameof(Sobre), new { numero });
+        return VolverA(numero, volver);
     }
 }
 
@@ -290,6 +308,17 @@ public sealed class TipoReembolsoLoteVM
     public int PorPagina { get; set; }
     public bool EsAdmin { get; set; }
     public Dictionary<string, string> Categorias { get; set; } = new();
+    /// <summary>Tickets por tipo (ERROR, PENDIENTE, REVISION o el código), con los demás filtros.</summary>
+    public Dictionary<string, int> ConteoTipo { get; set; } = new();
+}
+
+/// <summary>El embudo de una corrida: grande en la corrida (los pasos filtran) o mini en la lista de corridas.</summary>
+public sealed class EmbudoVM
+{
+    public TipoReembolsoLote Lote { get; set; } = null!;
+    public bool Mini { get; set; }
+    public string? PasoActual { get; set; }
+    public Dictionary<string, string?> Ruta { get; set; } = new();
 }
 
 public sealed record DocumentoLeidoVM(string Nombre, int Caracteres, string? Error, DateTime FechaHora);
@@ -301,5 +330,8 @@ public sealed class TipoReembolsoSobreVM
     public List<TipoReembolsoRevision> Revisiones { get; set; } = new();
     public List<DocumentoLeidoVM> Documentos { get; set; } = new();
     public bool EsAdmin { get; set; }
+    public bool PuedeRevisar { get; set; }
+    /// <summary>A dónde volver tras recalificar o revisar (la corrida, cuando se abrió en el cajón).</summary>
+    public string? Volver { get; set; }
     public Dictionary<string, string> Categorias { get; set; } = new();
 }

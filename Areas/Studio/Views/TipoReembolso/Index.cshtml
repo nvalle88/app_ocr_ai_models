@@ -1,122 +1,171 @@
 @model app_ocr_ai_models.Areas.Studio.Controllers.TipoReembolsoIndexVM
 @using app_ocr_ai_models.Services
 @using app_ocr_ai_models.Services.TipoReembolso
+@using app_ocr_ai_models.Areas.Studio.Controllers
 @{
     ViewData["Title"] = "Tipo de reembolso";
+    ViewData["TrPestana"] = "corridas";
+    var es = System.Globalization.CultureInfo.GetCultureInfo("es-EC");
     string Hora(DateTime? utc) => utc == null ? "—" : HoraEcuador.DeUtc(utc.Value).ToString("dd/MM HH:mm");
-    string Dura(TipoReembolsoLote l) => l.Terminado == null ? "" : ((int)(l.Terminado.Value - l.Creado).TotalMinutes) + " min";
-    string EstadoTxt(string e) => e switch { "EnCola" => "En cola", "Corriendo" => "Corriendo", "Terminado" => "Terminada", "Detenido" => "Detenida", "Fallido" => "Falló", _ => e };
+    string Dura(TipoReembolsoLote l)
+    {
+        if (l.Terminado == null) return "";
+        var m = (l.Terminado.Value - l.Creado).TotalMinutes;
+        return m < 1 ? "menos de 1 min" : $"{m:0} min";
+    }
+    (string Txt, string Cls) Estado(string e) => e switch
+    {
+        "EnCola" => ("En cola", "is-corre"), "Corriendo" => ("Corriendo", "is-corre"), "Terminado" => ("Terminada", "is-ok"),
+        "Detenido" => ("Detenida", "is-off"), "Interrumpido" => ("Interrumpida", "is-off"), "Fallido" => ("Falló", "is-err"), _ => (e, "")
+    };
+    string Origen(TipoReembolsoLote l) => l.Fuente == "AUTOMATICO" ? "Revisión automática" : l.Fuente == "CSV" ? "CSV subido" : "Vista de Zendesk";
     var ultimaAuto = Model.Lotes.FirstOrDefault(l => l.Fuente == "AUTOMATICO");
+    var hayCorriendo = Model.Lotes.Any(l => l.Estado is "EnCola" or "Corriendo");
 }
-@section Styles { <link rel="stylesheet" href="~/css/app/st-calidad.css" asp-append-version="true" /><link rel="stylesheet" href="~/css/app/st-tipo-reembolso.css" asp-append-version="true" /> }
+@section Styles {
+    <link rel="stylesheet" href="~/css/app/aud-historial.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/st-tipo-reembolso.css" asp-append-version="true" />
+}
 
-<div class="st-head">
-    <div class="st-head-main">
-        <div class="st-crumbs">Reembolsos</div>
-        <h1 class="st-title"><i class="fa fa-tags"></i> Tipo de reembolso</h1>
-        <p class="st-sub">Nexus clasifica cada sobre de la bandeja de Zendesk en Ambulatorio, Hospitalario, Hospital del día, HH, Mixto u Onco: primero con los datos del sobre, si no alcanza con las fechas del OCR y al final con la IA. Lo ya clasificado con los mismos datos no se vuelve a calcular.</p>
-    </div>
-    <div class="st-actions">
-        <form method="get" asp-action="Sobre" class="cal-filtro">
-            <input name="numero" placeholder="Buscar sobre (NA-…)" aria-label="Número de sobre" class="tr-input" />
-            <button class="st-btn is-suave"><i class="fa fa-search"></i> Ver sobre</button>
-        </form>
-    </div>
-</div>
-
-@if (TempData["Error"] is string err) { <div class="aud-falta" style="margin-bottom:12px"><i class="fa fa-exclamation-triangle"></i> @err</div> }
-@if (TempData["Aviso"] is string av) { <div class="tr-aviso"><i class="fa fa-check"></i> @av</div> }
-
-<div class="cal-dos">
-    <div class="st-card">
-        <div class="st-card-cab"><i class="fa fa-clock-o"></i><h2 class="st-card-tit">Revisión automática</h2></div>
-        <div class="st-card-cuerpo">
-            <p class="st-card-sub">
-                @if (Model.AutoActivo)
-                {
-                    <b class="tr-ok">Encendida:</b> <span>cada @Model.AutoMinutos minutos lee la vista @Model.Vista y clasifica lo nuevo o lo que cambió, para que quien abra el sobre ya vea su tipo.</span>
-                    @if (ultimaAuto != null) { <br /><small>Última corrida: @Hora(ultimaAuto.Creado) · @EstadoTxt(ultimaAuto.Estado)</small> }
-                }
-                else { <b>Apagada.</b> <span>Las corridas se lanzan a mano.</span> }
-            </p>
+<div class="tr">
+    <header class="tr-cab">
+        <div>
+            <div class="tr-migas">Reembolsos</div>
+            <h1>Tipo de reembolso</h1>
+            <p>Nexus clasifica cada sobre de la bandeja de Zendesk: primero con los datos del sobre, si no alcanza con las fechas del documento y al final con la IA. Solo lee Zendesk; no escribe en los tickets.</p>
+        </div>
+        <div class="tr-acciones">
+            <form method="get" asp-action="Sobre" class="tr-buscar" role="search">
+                <i class="fa fa-search" aria-hidden="true"></i>
+                <input name="numero" placeholder="Ver un sobre: NA-3083596" aria-label="Número de sobre" />
+            </form>
             @if (Model.EsAdmin)
             {
-                <form method="post" asp-action="Automatico" class="tr-form">
-                    <label><input type="checkbox" name="activo" value="true" checked="@Model.AutoActivo" /> Revisar la bandeja sola</label>
-                    <label>cada <input type="number" name="minutos" min="5" max="1440" value="@Model.AutoMinutos" class="tr-num" /> minutos</label>
-                    <label><input type="checkbox" name="leerOcr" value="true" checked="@Model.AutoLeerOcr" /> Leer el OCR de los que las reglas no deciden</label>
-                    <label><input type="checkbox" name="usarIa" value="true" checked="@Model.AutoUsarIa" /> Preguntar a la IA lo que sigue sin decidir</label>
-                    <button class="st-btn"><i class="fa fa-save"></i> Guardar</button>
-                </form>
+                <button type="button" class="st-btn" data-tr-abrir="trLanzar"><i class="fa fa-play" aria-hidden="true"></i> Clasificar ahora</button>
             }
         </div>
-    </div>
+    </header>
 
-    @if (Model.EsAdmin)
-    {
-        <div class="st-card">
-            <div class="st-card-cab"><i class="fa fa-play"></i><h2 class="st-card-tit">Clasificar la bandeja ahora</h2></div>
-            <div class="st-card-cuerpo">
-                <form method="post" asp-action="Lanzar" enctype="multipart/form-data" class="tr-form">
-                    <label><input type="radio" name="fuente" value="VISTA" checked onchange="document.getElementById('trCsv').disabled=true" /> Leer la vista @Model.Vista de Zendesk</label>
-                    <label><input type="radio" name="fuente" value="CSV" onchange="document.getElementById('trCsv').disabled=false" /> Subir el CSV exportado de la vista</label>
-                    <input type="file" id="trCsv" name="csv" accept=".csv,text/csv" disabled />
-                    <label><input type="checkbox" name="leerOcr" value="true" checked /> Leer el OCR de los que las reglas no deciden</label>
-                    <label><input type="checkbox" name="usarIa" value="true" /> Preguntar a la IA lo que sigue sin decidir</label>
-                    <button class="st-btn"><i class="fa fa-play"></i> Clasificar</button>
-                </form>
-            </div>
-        </div>
-    }
-</div>
+    <partial name="_Pestanas" />
 
-<div class="st-card" style="margin-top:16px">
-    <div class="st-card-cab"><i class="fa fa-history"></i><h2 class="st-card-tit">Corridas</h2></div>
-    <div class="st-card-cuerpo cal-scroll">
-        @if (Model.Lotes.Count == 0)
+    @if (TempData["Error"] is string err) { <div class="tr-aviso is-error" role="alert"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> @err</div> }
+    @if (TempData["Aviso"] is string av) { <div class="tr-aviso" role="status"><i class="fa fa-check" aria-hidden="true"></i> @av</div> }
+
+    <div class="tr-franja">
+        <span class="tr-estado @(Model.AutoActivo ? "is-ok" : "is-off")"><b>Revisión automática @(Model.AutoActivo ? "encendida" : "apagada")</b></span>
+        @if (Model.AutoActivo)
         {
-            <p class="st-card-sub">Todavía no hay corridas.</p>
+            <span>Cada @Model.AutoMinutos minutos lee la bandeja y clasifica lo nuevo o lo que cambió, @(Model.AutoLeerOcr ? "leyendo el OCR" : "sin OCR") y @(Model.AutoUsarIa ? "con IA" : "sin IA").</span>
+            @if (ultimaAuto != null) { <span class="tr-suave">Última: @Hora(ultimaAuto.Creado), @Estado(ultimaAuto.Estado).Txt.ToLowerInvariant()</span> }
         }
         else
         {
-            <table class="cal-tabla">
+            <span class="tr-suave">Las corridas se lanzan a mano.</span>
+        }
+        @if (Model.EsAdmin)
+        {
+            <div class="tr-acciones"><button type="button" class="st-btn is-suave" data-tr-abrir="trAuto"><i class="fa fa-clock-o" aria-hidden="true"></i> Cambiar</button></div>
+        }
+    </div>
+
+    @if (Model.Lotes.Count == 0)
+    {
+        <div class="tr-tabla-caja"><div class="tr-vacio">
+            Todavía no hay corridas.
+            @if (Model.EsAdmin) { <div style="margin-top:10px"><button type="button" class="st-btn" data-tr-abrir="trLanzar"><i class="fa fa-play" aria-hidden="true"></i> Clasificar los primeros 20 tickets</button></div> }
+        </div></div>
+    }
+    else
+    {
+        <div class="tr-tabla-caja" data-tr-recargar="@(hayCorriendo ? "10" : null)">
+            <table class="tr-tabla">
                 <thead>
                     <tr>
-                        <th>#</th><th>Inicio</th><th>Origen</th><th>Estado</th>
-                        <th class="num" title="Tickets procesados de los leídos">Procesados</th>
-                        <th class="num" title="Ya estaban clasificados con los mismos datos">Sin cambio</th>
-                        <th class="num" title="Decididos con los datos del sobre">Reglas</th>
-                        <th class="num" title="Decididos con las fechas del OCR">OCR</th>
-                        <th class="num" title="Decididos por la IA">IA</th>
-                        <th class="num">Para revisión</th>
-                        <th class="num" title="De los que ya tienen tipo en Zendesk">Coinciden con Zendesk</th>
-                        <th class="num">Errores</th>
-                        <th class="num" title="Documentos leídos con OCR / llamadas a la IA">OCR leídos · IA</th>
-                        <th></th>
+                        <th>Corrida</th><th>Inicio</th><th>Origen</th><th>Estado</th><th class="num">Tickets</th>
+                        <th>Cómo se decidió</th><th class="num">Coinciden con Zendesk</th>
                     </tr>
                 </thead>
                 <tbody>
                     @foreach (var l in Model.Lotes)
                     {
-                        <tr class="@(l.Estado == "Fallido" ? "is-no" : null)">
-                            <td>@l.Id</td>
-                            <td>@Hora(l.Creado)<br /><small class="rev-muted">@Dura(l)</small></td>
-                            <td>@(l.Fuente == "AUTOMATICO" ? "Automática" : l.Fuente == "CSV" ? "CSV" : "Vista")<br /><small class="rev-muted">@(l.Fuente == "AUTOMATICO" ? "" : l.Usuario)</small></td>
-                            <td>@EstadoTxt(l.Estado)@if (l.Nota != null) { <br /><small class="rev-muted">@l.Nota</small> }</td>
-                            <td class="num">@l.Procesados / @l.Total</td>
-                            <td class="num">@l.SinCambio</td>
-                            <td class="num">@l.PorReglas</td>
-                            <td class="num">@l.PorOcr</td>
-                            <td class="num">@l.PorIa</td>
-                            <td class="num">@l.ParaRevision</td>
-                            <td class="num">@(l.ConTipoZendesk == 0 ? "—" : $"{l.Coinciden} de {l.ConTipoZendesk}")</td>
-                            <td class="num">@l.Errores@(l.SinSobre > 0 ? $" (+{l.SinSobre} sin sobre)" : "")</td>
-                            <td class="num">@l.OcrDocumentos · @l.IaLlamadas</td>
-                            <td><a class="st-btn is-suave" asp-action="Lote" asp-route-id="@l.Id">Ver</a></td>
+                        var e = Estado(l.Estado);
+                        <tr>
+                            <td><a class="tr-link" asp-action="Lote" asp-route-id="@l.Id">Corrida @l.Id</a></td>
+                            <td>@Hora(l.Creado)<div class="tr-suave">@Dura(l)</div></td>
+                            <td>@Origen(l)<div class="tr-suave">@(l.Fuente == "AUTOMATICO" ? "" : l.Usuario)@(l.LeerOcr ? " · OCR" : "")@(l.UsarIa ? " · IA" : "")</div></td>
+                            <td><span class="tr-estado @e.Cls">@e.Txt</span>@if (l.Nota != null) { <div class="tr-suave">@l.Nota</div> }</td>
+                            <td class="num">@l.Procesados.ToString("N0", es) de @l.Total.ToString("N0", es)@if (l.SinCambio > 0) { <div class="tr-suave">@l.SinCambio sin cambio</div> }</td>
+                            <td><partial name="_Embudo" model="new EmbudoVM { Lote = l, Mini = true }" /></td>
+                            <td class="num">
+                                @if (l.ConTipoZendesk == 0) { <span class="tr-suave">sin tipo en Zendesk</span> }
+                                else { <b>@((l.Coinciden * 100.0 / l.ConTipoZendesk).ToString("0"))%</b><div class="tr-suave">@l.Coinciden de @l.ConTipoZendesk</div> }
+                            </td>
                         </tr>
                     }
                 </tbody>
             </table>
-        }
-    </div>
+        </div>
+        <p class="tr-suave" style="margin-top:8px">Las últimas 40 corridas. «Sin cambio»: el sobre ya estaba clasificado con los mismos datos y no se volvió a calcular.</p>
+    }
 </div>
+
+@if (Model.EsAdmin)
+{
+    <aside class="hp" id="trLanzar" hidden aria-labelledby="trLanzarT" role="dialog">
+        <div class="hp-cab">
+            <div class="hp-cab-ico"><i class="fa fa-play" aria-hidden="true"></i></div>
+            <div class="hp-cab-txt"><h3 id="trLanzarT">Clasificar ahora</h3><small>Una corrida a mano sobre la bandeja</small></div>
+            <button type="button" class="hp-btn-ico" data-tr-cerrar aria-label="Cerrar"><i class="fa fa-times" aria-hidden="true"></i></button>
+        </div>
+        <div class="hp-cuerpo">
+            <form method="post" asp-action="Lanzar" enctype="multipart/form-data" class="tr-form">
+                <fieldset>
+                    <legend>De dónde salen los tickets</legend>
+                    <label><input type="radio" name="fuente" value="VISTA" checked data-tr-csv="0" /> La vista «@Model.Vista» de Zendesk</label>
+                    <label><input type="radio" name="fuente" value="CSV" data-tr-csv="1" /> Un CSV exportado de esa vista</label>
+                    <input type="file" id="trCsv" name="csv" accept=".csv,text/csv" disabled aria-label="Archivo CSV" style="margin-left:24px" />
+                </fieldset>
+                <fieldset>
+                    <legend>Cuántos</legend>
+                    <label>Los primeros <input type="number" name="cuantos" min="1" max="10000" value="20" class="tr-input tr-num" aria-label="Cuántos tickets" /> tickets</label>
+                    <p class="tr-ayuda" style="margin-left:0">Déjalo vacío para toda la bandeja (unos 3.600 tickets: tarda).</p>
+                </fieldset>
+                <fieldset>
+                    <legend>Hasta dónde llega</legend>
+                    <label><input type="checkbox" checked disabled /> Datos del sobre: monto, diagnósticos y lo que marcó el cliente</label>
+                    <label><input type="checkbox" name="leerOcr" value="true" /> Leer los documentos (OCR) de los que no se decidieron</label>
+                    <p class="tr-ayuda">Baja los archivos de M-Files y los lee una sola vez; la próxima corrida usa lo ya leído.</p>
+                    <label><input type="checkbox" name="usarIa" value="true" /> Preguntar a la IA lo que sigue sin decidir</label>
+                    <p class="tr-ayuda">Solo decide si cita el documento y su confianza llega al mínimo de «Reglas por tipo».</p>
+                </fieldset>
+                <div class="tr-pie">
+                    <button class="st-btn"><i class="fa fa-play" aria-hidden="true"></i> Clasificar</button>
+                    <button type="button" class="st-btn is-suave" data-tr-cerrar>Cancelar</button>
+                </div>
+            </form>
+        </div>
+    </aside>
+
+    <aside class="hp" id="trAuto" hidden aria-labelledby="trAutoT" role="dialog">
+        <div class="hp-cab">
+            <div class="hp-cab-ico"><i class="fa fa-clock-o" aria-hidden="true"></i></div>
+            <div class="hp-cab-txt"><h3 id="trAutoT">Revisión automática</h3><small>Para que quien abra el sobre ya vea su tipo</small></div>
+            <button type="button" class="hp-btn-ico" data-tr-cerrar aria-label="Cerrar"><i class="fa fa-times" aria-hidden="true"></i></button>
+        </div>
+        <div class="hp-cuerpo">
+            <form method="post" asp-action="Automatico" class="tr-form">
+                <label><input type="checkbox" name="activo" value="true" checked="@Model.AutoActivo" /> Revisar la bandeja sola</label>
+                <label>Cada <input type="number" name="minutos" min="5" max="1440" value="@Model.AutoMinutos" class="tr-input tr-num" aria-label="Minutos" /> minutos</label>
+                <p class="tr-ayuda" style="margin-left:0">Si una corrida sigue en curso, la siguiente espera a que termine.</p>
+                <label><input type="checkbox" name="leerOcr" value="true" checked="@Model.AutoLeerOcr" /> Leer los documentos (OCR) de los que no se decidieron</label>
+                <label><input type="checkbox" name="usarIa" value="true" checked="@Model.AutoUsarIa" /> Preguntar a la IA lo que sigue sin decidir</label>
+                <div class="tr-pie">
+                    <button class="st-btn"><i class="fa fa-save" aria-hidden="true"></i> Guardar</button>
+                    <button type="button" class="st-btn is-suave" data-tr-cerrar>Cancelar</button>
+                </div>
+            </form>
+        </div>
+    </aside>
+}
+
+@section Scripts { <script src="~/js/app/st-tipo-reembolso.js" asp-append-version="true"></script> }

@@ -55,8 +55,11 @@ public sealed class BandejaZendesk
     private Task<string?> Parametro(string clave, CancellationToken ct) =>
         _db.Set<TipoReembolsoParametro>().AsNoTracking().Where(p => p.Clave == clave).Select(p => p.Valor).FirstOrDefaultAsync(ct);
 
-    /// <summary>Todos los tickets de la vista, con su sobre y el tipo que tienen hoy en Zendesk.</summary>
-    public async Task<List<TicketBandeja>> LeerVistaAsync(string vista, CancellationToken ct = default)
+    /// <summary>
+    /// Los tickets de la vista (todos, o los primeros <paramref name="maximo"/>: deja de pedir páginas al juntarlos),
+    /// con su sobre y el tipo que tienen hoy en Zendesk.
+    /// </summary>
+    public async Task<List<TicketBandeja>> LeerVistaAsync(string vista, CancellationToken ct = default, int? maximo = null)
     {
         if (!long.TryParse(vista, out _)) throw new ArgumentException("El id de la vista no es un número.", nameof(vista));
         var campoSobre = long.TryParse(await Parametro("CAMPO_ZENDESK_SOBRE", ct), out var cs) ? cs : CampoSobrePorDefecto;
@@ -72,7 +75,7 @@ public sealed class BandejaZendesk
         var agentes = new Dictionary<long, List<TicketBandeja>>();
         string? url = $"{raiz}/api/v2/views/{vista}/tickets.json?per_page=100";
         var paginas = 0;
-        while (url != null && paginas++ < 200)
+        while (url != null && paginas++ < 200 && (maximo is null || lista.Count < maximo))
         {
             using var doc = JsonDocument.Parse(await GetAsync(cli, url, ct));
             foreach (var t in doc.RootElement.GetProperty("tickets").EnumerateArray())
@@ -99,6 +102,7 @@ public sealed class BandejaZendesk
                     l.Add(it);
                 }
                 lista.Add(it);
+                if (maximo is int m && lista.Count >= m) break;
             }
             url = doc.RootElement.TryGetProperty("next_page", out var np) && np.ValueKind == JsonValueKind.String ? np.GetString() : null;
         }

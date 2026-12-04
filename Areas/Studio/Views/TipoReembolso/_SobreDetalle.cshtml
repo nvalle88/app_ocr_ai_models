@@ -1,0 +1,130 @@
+@model app_ocr_ai_models.Areas.Studio.Controllers.TipoReembolsoSobreVM
+@using System.Text.Json
+@using app_ocr_ai_models.Services
+@using app_ocr_ai_models.Services.TipoReembolso
+@* El detalle de un sobre: lo básico arriba (tipo, por qué, Zendesk) y lo demás abajo. Va en el cajón de la corrida y en su página. *@
+@{
+    var es = System.Globalization.CultureInfo.GetCultureInfo("es-EC");
+    string N(string? c) => c == null ? "—" : Model.Categorias.GetValueOrDefault(c, c);
+    string Hora(DateTime utc) => HoraEcuador.DeUtc(utc).ToString("dd/MM/yyyy HH:mm");
+    string Etapas(string e) => string.Join(", ", e.Select(ch => ch switch { 'R' => "datos del sobre", 'O' => "documentos", 'I' => "IA", _ => ch.ToString() }));
+    string PasoTxt(string p) => p[0] switch { '0' => "Onco (producto y diagnóstico)", '1' => "Monto o parto", '2' => "Reglas", '3' => "Fechas del documento", '4' => "IA", '5' => "Revisión", _ => p };
+    string Color(string? c) => c == null ? "var(--st-warn)" : "var(--st-blue)";
+    var v = Model.Evaluaciones.FirstOrDefault(e => e.Vigente);
+    EvidenciaTipo? ev = null;
+    if (v?.EvidenciaJson != null) { try { ev = JsonSerializer.Deserialize<EvidenciaTipo>(v.EvidenciaJson, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }); } catch (JsonException) { } }
+    var ultimaRev = v == null ? null : Model.Revisiones.FirstOrDefault(r => r.EvaluacionId == v.Id);
+}
+@if (TempData["Error"] is string err) { <div class="tr-aviso is-error" role="alert"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> @err</div> }
+@if (TempData["Aviso"] is string av) { <div class="tr-aviso" role="status"><i class="fa fa-check" aria-hidden="true"></i> @av</div> }
+
+@if (v == null)
+{
+    <div class="tr-vacio">El sobre @Model.NumeroSobre no está en el broker de reembolsos.</div>
+}
+else
+{
+    <div class="tr-veredicto" style="--c:@Color(v.Categoria)">
+        <div>
+            <h4>@(v.Categoria == null ? "Para revisión" : N(v.Categoria))</h4>
+            <p>@v.Explicacion</p>
+            <p class="tr-suave">Decidió: @PasoTxt(v.Paso)@(v.IaConfianza != null ? $", con {v.IaConfianza:P0} de confianza" : ""). Miró @Etapas(v.Etapas).</p>
+        </div>
+    </div>
+
+    <dl class="tr-ficha">
+        <dt>En Zendesk</dt>
+        <dd>
+            @(v.CategoriaZendesk == null ? "sin tipo" : N(v.CategoriaZendesk))
+            @if (v.CategoriaZendesk != null && v.Categoria != null)
+            {
+                <span class="tr-tipo @(v.CategoriaZendesk == v.Categoria ? "" : "is-err")">@(v.CategoriaZendesk == v.Categoria ? "coincide" : "no coincide")</span>
+            }
+        </dd>
+        @if (v.TicketZendesk != null) { <dt>Ticket</dt><dd>@v.TicketZendesk</dd> }
+        @if (ev != null)
+        {
+            <dt>Valor</dt><dd>US$ @ev.Valor.ToString("N2", es)</dd>
+            <dt>Marcó el cliente</dt><dd>@(ev.Categorias.Count == 0 ? "nada" : string.Join(", ", ev.Categorias.Select(c => SenalesLegibles.CategoriasCliente.GetValueOrDefault(c, c))))</dd>
+            <dt>Diagnósticos</dt><dd>@(ev.Diagnosticos.Count == 0 ? "ninguno" : string.Join(", ", ev.Diagnosticos))</dd>
+            @if (ev.Producto != null) { <dt>Producto</dt><dd>@ev.Producto</dd> }
+        }
+        <dt>Evaluado</dt><dd>@Hora(v.FechaHora) · @(v.Origen == "AUTOMATICO" ? "revisión automática" : v.EvaluadoPor)</dd>
+    </dl>
+
+    @if (Model.EsAdmin || Model.PuedeRevisar)
+    {
+        <h5 class="tr-sec">¿Es correcto?</h5>
+        @if (ultimaRev != null)
+        {
+            <p>@(ultimaRev.Nombre ?? ultimaRev.Usuario) dijo <b>@N(ultimaRev.Categoria)</b> el @Hora(ultimaRev.FechaHora)@(ultimaRev.Motivo != null ? $": {ultimaRev.Motivo}" : ".")</p>
+        }
+        <form method="post" asp-controller="TipoReembolso" asp-action="Revisar" class="tr-filtros">
+            <input type="hidden" name="evaluacionId" value="@v.Id" />
+            <input type="hidden" name="numero" value="@Model.NumeroSobre" />
+            <input type="hidden" name="volver" value="@Model.Volver" />
+            <select name="categoria" aria-label="Tipo correcto">
+                @foreach (var c in Model.Categorias) { <option value="@c.Key" selected="@(c.Key == v.Categoria)">@c.Value</option> }
+            </select>
+            <input name="motivo" maxlength="600" class="tr-input" style="flex:1;min-width:180px" placeholder="Motivo (obligatorio si corriges)" aria-label="Motivo" />
+            <button class="st-btn">Guardar revisión</button>
+        </form>
+    }
+
+    @if (ev != null && (ev.Reglas.Count > 0 || ev.Fechas != null || ev.Ia != null))
+    {
+        <h5 class="tr-sec">Lo que vio</h5>
+        @if (ev.Reglas.Count > 0)
+        {
+            <ul class="tr-lista">
+                @foreach (var r in ev.Reglas) { <li>@SenalesLegibles.Regla(r.Senal) → <b>@N(r.Categoria)</b>@(r.Precision != null ? $" (acertó {r.Precision:P0})" : "")</li> }
+            </ul>
+        }
+        @if (ev.Fechas != null && (ev.Fechas.Ingresos.Count > 0 || ev.Fechas.Altas.Count > 0))
+        {
+            <p>Fechas en el documento: ingreso @string.Join(", ", ev.Fechas.Ingresos), alta @string.Join(", ", ev.Fechas.Altas).</p>
+        }
+        @if (ev.Ia != null)
+        {
+            <p><b>IA:</b> @(ev.Ia.Error != null ? "no respondió (" + ev.Ia.Error + ")." : $"{N(ev.Ia.Categoria)} con {ev.Ia.Confianza:P0} de confianza{(ev.Ia.Decidio ? "" : ", no alcanza para decidir")}. {ev.Ia.Razon}")</p>
+            @foreach (var c in ev.Ia.Citas) { <q class="tr-cita">@c</q> }
+        }
+    }
+
+    @if (Model.Documentos.Count > 0)
+    {
+        <h5 class="tr-sec">Documentos leídos</h5>
+        <ul class="tr-lista">
+            @foreach (var d in Model.Documentos) { <li>@d.Nombre <span class="tr-suave">· @(d.Error ?? $"{d.Caracteres:N0} caracteres") · @Hora(d.FechaHora)</span></li> }
+        </ul>
+    }
+
+    @if (Model.EsAdmin)
+    {
+        <h5 class="tr-sec">Volver a clasificar</h5>
+        <form method="post" asp-controller="TipoReembolso" asp-action="Recalificar" class="tr-filtros">
+            <input type="hidden" name="numero" value="@Model.NumeroSobre" />
+            <input type="hidden" name="volver" value="@Model.Volver" />
+            <label><input type="checkbox" name="leerOcr" value="true" /> leer documentos</label>
+            <label><input type="checkbox" name="usarIa" value="true" /> preguntar a la IA</label>
+            <button class="st-btn is-suave"><i class="fa fa-refresh" aria-hidden="true"></i> Recalificar</button>
+        </form>
+    }
+
+    @if (Model.Evaluaciones.Count > 1)
+    {
+        <h5 class="tr-sec">Historial</h5>
+        <div class="tr-tabla-caja">
+            <table class="tr-tabla">
+                <thead><tr><th>Fecha</th><th>Tipo</th><th>Decidió</th><th>Origen</th></tr></thead>
+                <tbody>
+                    @foreach (var e in Model.Evaluaciones)
+                    {
+                        <tr><td>@Hora(e.FechaHora)@(e.Vigente ? " (vigente)" : "")</td><td>@(e.Categoria == null ? "Para revisión" : N(e.Categoria))</td><td>@PasoTxt(e.Paso)</td>
+                            <td>@(e.Origen switch { "AUTOMATICO" => "Automática", "LOTE" => "Corrida", "AL_ABRIR" => "Al abrir", "RECALIFICAR" => "Recalificado", _ => e.Origen })</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+}

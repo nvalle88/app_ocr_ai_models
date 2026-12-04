@@ -1,127 +1,153 @@
 @model app_ocr_ai_models.Areas.Studio.Controllers.TipoReembolsoLoteVM
 @using app_ocr_ai_models.Services
+@using app_ocr_ai_models.Areas.Studio.Controllers
 @{
     var l = Model.Lote;
     ViewData["Title"] = $"Corrida {l.Id} · Tipo de reembolso";
+    ViewData["TrPestana"] = "corridas";
+    var es = System.Globalization.CultureInfo.GetCultureInfo("es-EC");
     string N(string? c) => c == null ? "" : Model.Categorias.GetValueOrDefault(c, c);
     var corriendo = l.Estado is "EnCola" or "Corriendo";
     var paginas = Math.Max(1, (Model.Total + Model.PorPagina - 1) / Model.PorPagina);
-    var filtros = new Dictionary<string, string?> { ["cat"] = Model.Cat, ["coincide"] = Model.Coincide, ["paso"] = Model.Paso, ["q"] = Model.Q };
-    string Pct(int a, int b) => b == 0 ? "—" : (a * 100.0 / b).ToString("0") + " %";
+    var ruta = new Dictionary<string, string?> { ["cat"] = Model.Cat, ["coincide"] = Model.Coincide, ["paso"] = Model.Paso, ["q"] = Model.Q };
+    Dictionary<string, string?> Con(string k, string? v) => new(ruta) { [k] = v, ["pagina"] = null };
+    var hayFiltro = Model.Cat != null || Model.Coincide != null || Model.Paso != null || !string.IsNullOrWhiteSpace(Model.Q);
+    string Origen = l.Fuente == "AUTOMATICO" ? "Revisión automática" : l.Fuente == "CSV" ? $"CSV {l.Referencia}" : $"Vista {l.Referencia} de Zendesk";
+    var estadoTxt = l.Estado switch { "EnCola" => "En cola", "Corriendo" => "Corriendo", "Terminado" => "Terminada", "Detenido" => "Detenida", "Fallido" => "Falló", "Interrumpido" => "Interrumpida", _ => l.Estado };
+    var estadoCls = l.Estado switch { "EnCola" or "Corriendo" => "is-corre", "Terminado" => "is-ok", "Fallido" => "is-err", _ => "is-off" };
+    string PasoTxt(string? p) => p == null ? "" : p[0] switch { '0' => "Onco", '1' => "Monto o parto", '2' => "Reglas", '3' => "Fechas del documento", '4' => "IA", '5' => "Revisión", _ => p };
 }
-@section Styles { <link rel="stylesheet" href="~/css/app/st-calidad.css" asp-append-version="true" /><link rel="stylesheet" href="~/css/app/st-tipo-reembolso.css" asp-append-version="true" /> }
+@section Styles {
+    <link rel="stylesheet" href="~/css/app/aud-historial.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/st-tipo-reembolso.css" asp-append-version="true" />
+}
 
-<div class="st-head">
-    <div class="st-head-main">
-        <div class="st-crumbs"><a asp-action="Index">Tipo de reembolso</a></div>
-        <h1 class="st-title"><i class="fa fa-list"></i> Corrida @l.Id</h1>
-        <p class="st-sub">
-            @(l.Fuente == "AUTOMATICO" ? "Revisión automática" : l.Fuente == "CSV" ? $"CSV {l.Referencia}" : $"Vista {l.Referencia}") ·
-            @HoraEcuador.DeUtc(l.Creado).ToString("dd/MM/yyyy HH:mm") · @(l.Fuente == "AUTOMATICO" ? "" : l.Usuario) ·
-            @(l.LeerOcr ? "con OCR" : "sin OCR") · @(l.UsarIa ? "con IA" : "sin IA")
-        </p>
+<div class="tr">
+    <header class="tr-cab">
+        <div>
+            <div class="tr-migas"><a asp-action="Index">Tipo de reembolso</a> / Corridas</div>
+            <h1>Corrida @l.Id</h1>
+            <p>
+                <span class="tr-estado @estadoCls" id="trEstado">@estadoTxt</span>
+                &nbsp;@Origen, @HoraEcuador.DeUtc(l.Creado).ToString("dd/MM/yyyy HH:mm")@(l.Fuente == "AUTOMATICO" ? "" : $", por {l.Usuario}").
+                @(l.LeerOcr ? "Leyó documentos" : "Sin leer documentos") y @(l.UsarIa ? "con IA" : "sin IA").
+                @if (l.Nota != null) { <span>@l.Nota</span> }
+            </p>
+        </div>
+        <div class="tr-acciones">
+            @if (corriendo && Model.EsAdmin)
+            {
+                <form method="post" asp-action="Detener" asp-route-id="@l.Id"><button class="st-btn is-suave"><i class="fa fa-stop" aria-hidden="true"></i> Detener</button></form>
+            }
+            <a class="st-btn is-suave" asp-action="Descargar" asp-route-id="@l.Id" asp-all-route-data="@ruta"><i class="fa fa-download" aria-hidden="true"></i> Descargar@(hayFiltro ? " lo filtrado" : "")</a>
+        </div>
+    </header>
+
+    <partial name="_Pestanas" />
+
+    @if (TempData["Error"] is string err) { <div class="tr-aviso is-error" role="alert"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> @err</div> }
+    @if (TempData["Aviso"] is string av) { <div class="tr-aviso" role="status"><i class="fa fa-check" aria-hidden="true"></i> @av</div> }
+
+    <div id="trAvance" data-url="@Url.Action("Estado", new { id = l.Id })" data-corriendo="@(corriendo ? "1" : "0")">
+        <partial name="_Embudo" model="new EmbudoVM { Lote = l, PasoActual = Model.Paso, Ruta = ruta }" />
     </div>
-    <div class="st-actions">
-        <a class="st-btn" asp-action="Descargar" asp-route-id="@l.Id" asp-all-route-data="@filtros"><i class="fa fa-download"></i> Descargar @(Model.Total == l.Total ? "" : "lo filtrado")</a>
-        @if (corriendo && Model.EsAdmin)
+
+    <div class="tr-chips" role="group" aria-label="Tipo según Nexus">
+        <a class="tr-chip" asp-action="Lote" asp-route-id="@l.Id" asp-all-route-data="@Con("cat", null)" aria-current="@(Model.Cat == null ? "true" : null)">Todos <i>@Model.ConteoTipo.Values.Sum().ToString("N0", es)</i></a>
+        @foreach (var c in Model.Categorias)
         {
-            <form method="post" asp-action="Detener" asp-route-id="@l.Id" style="display:inline"><button class="st-btn is-suave"><i class="fa fa-stop"></i> Detener</button></form>
+            var n = Model.ConteoTipo.GetValueOrDefault(c.Key);
+            if (n == 0 && Model.Cat != c.Key) continue;
+            <a class="tr-chip" asp-action="Lote" asp-route-id="@l.Id" asp-all-route-data="@Con("cat", c.Key)" aria-current="@(Model.Cat == c.Key ? "true" : null)">@c.Value <i>@n.ToString("N0", es)</i></a>
+        }
+        @if (Model.ConteoTipo.GetValueOrDefault("REVISION") is int nr && (nr > 0 || Model.Cat == "REVISION"))
+        {
+            <a class="tr-chip" asp-action="Lote" asp-route-id="@l.Id" asp-all-route-data="@Con("cat", "REVISION")" aria-current="@(Model.Cat == "REVISION" ? "true" : null)">Para revisión <i>@nr.ToString("N0", es)</i></a>
         }
     </div>
-</div>
 
-<div class="cal-kpis" id="trKpis" data-url="@Url.Action("Estado", new { id = l.Id })" data-corriendo="@(corriendo ? "1" : "0")">
-    <div class="cal-kpi"><b>@l.Procesados / @l.Total</b><span>tickets procesados</span>@if (corriendo) { <small>corriendo… se actualiza solo</small> }</div>
-    <div class="cal-kpi"><b>@l.PorReglas</b><span>decididos con los datos del sobre</span></div>
-    <div class="cal-kpi"><b>@l.PorOcr</b><span>decididos con las fechas del OCR</span><small>@l.OcrDocumentos documentos leídos</small></div>
-    <div class="cal-kpi"><b>@l.PorIa</b><span>decididos por la IA</span><small>@l.IaLlamadas llamadas · @((l.IaTokensEntrada + l.IaTokensSalida).ToString("N0")) tokens</small></div>
-    <div class="cal-kpi"><b>@l.ParaRevision</b><span>para revisión de una persona</span></div>
-    <div class="cal-kpi"><b>@Pct(l.Coinciden, l.ConTipoZendesk)</b><span>coinciden con Zendesk</span><small>@l.Coinciden de @l.ConTipoZendesk con tipo en Zendesk</small></div>
-    <div class="cal-kpi"><b>@l.Errores</b><span>con error</span>@if (l.SinSobre > 0) { <small>y @l.SinSobre tickets sin número de sobre</small> }</div>
-</div>
+    <form method="get" class="tr-filtros" role="search">
+        <input type="hidden" name="id" value="@l.Id" />
+        @if (Model.Cat != null) { <input type="hidden" name="cat" value="@Model.Cat" /> }
+        @if (Model.Paso != null) { <input type="hidden" name="paso" value="@Model.Paso" /> }
+        <div class="tr-buscar">
+            <i class="fa fa-search" aria-hidden="true"></i>
+            <input name="q" value="@Model.Q" placeholder="Ticket, sobre, agente o beneficiario" aria-label="Buscar" />
+        </div>
+        <select name="coincide" aria-label="Contra Zendesk">
+            <option value="">Contra Zendesk: todos</option>
+            <option value="no" selected="@(Model.Coincide == "no")">No coincide con Zendesk</option>
+            <option value="si" selected="@(Model.Coincide == "si")">Coincide con Zendesk</option>
+            <option value="vacio" selected="@(Model.Coincide == "vacio")">Sin tipo en Zendesk</option>
+        </select>
+        <button class="st-btn is-suave">Buscar</button>
+        @if (hayFiltro) { <a class="st-btn is-suave" asp-action="Lote" asp-route-id="@l.Id">Limpiar</a> }
+        <span class="tr-total">@Model.Total.ToString("N0", es) ticket@(Model.Total == 1 ? "" : "s")</span>
+    </form>
 
-<form method="get" class="cal-filtro" style="margin:14px 0">
-    <input type="hidden" name="id" value="@l.Id" />
-    <select name="cat" aria-label="Tipo según Nexus">
-        <option value="">Todos los tipos (Nexus)</option>
-        @foreach (var c in Model.Categorias) { <option value="@c.Key" selected="@(Model.Cat == c.Key)">@c.Value</option> }
-        <option value="REVISION" selected="@(Model.Cat == "REVISION")">Para revisión</option>
-    </select>
-    <select name="coincide" aria-label="Contra Zendesk">
-        <option value="">Contra Zendesk: todos</option>
-        <option value="si" selected="@(Model.Coincide == "si")">Coinciden</option>
-        <option value="no" selected="@(Model.Coincide == "no")">No coinciden</option>
-        <option value="vacio" selected="@(Model.Coincide == "vacio")">Sin tipo en Zendesk</option>
-    </select>
-    <select name="paso" aria-label="Quién decidió">
-        <option value="">Decidido por: todos</option>
-        <option value="0" selected="@(Model.Paso == "0")">Onco (producto + diagnóstico)</option>
-        <option value="1" selected="@(Model.Paso == "1")">Monto / parto</option>
-        <option value="2" selected="@(Model.Paso == "2")">Señales</option>
-        <option value="3" selected="@(Model.Paso == "3")">Fechas del OCR</option>
-        <option value="4" selected="@(Model.Paso == "4")">IA</option>
-        <option value="5" selected="@(Model.Paso == "5")">Revisión</option>
-        <option value="error" selected="@(Model.Paso == "error")">Con error</option>
-        <option value="pendiente" selected="@(Model.Paso == "pendiente")">Aún sin procesar</option>
-    </select>
-    <input name="q" value="@Model.Q" placeholder="Ticket, sobre, agente o beneficiario" class="tr-input" />
-    <button class="st-btn is-suave"><i class="fa fa-search"></i> Buscar</button>
-    <a class="st-btn is-suave" asp-action="Lote" asp-route-id="@l.Id">Limpiar</a>
-    <span class="rev-muted">@Model.Total ticket(s)</span>
-</form>
-
-<div class="st-card">
-    <div class="st-card-cuerpo cal-scroll">
-        <table class="cal-tabla">
-            <thead>
-                <tr><th>Ticket</th><th>Sobre</th><th>Estado</th><th>Agente</th><th class="num">Valor</th><th>Zendesk</th><th>Nexus</th><th>Por qué</th></tr>
-            </thead>
-            <tbody>
-                @foreach (var f in Model.Filas)
-                {
-                    var distinto = f.CategoriaZendesk != null && f.EvaluacionId != null && f.CategoriaZendesk != f.Categoria;
-                    <tr class="@(distinto || f.Error != null ? "is-no" : null)">
-                        <td>@f.Ticket</td>
-                        <td>@if (f.NumeroSobre != null) { <a asp-action="Sobre" asp-route-numero="@f.NumeroSobre">@f.NumeroSobre</a> }</td>
-                        <td>@f.EstadoTicket</td>
-                        <td>@f.Agente</td>
-                        <td class="num">@f.Valor?.ToString("N2")</td>
-                        <td>@(f.CategoriaZendesk == null ? "—" : N(f.CategoriaZendesk))</td>
-                        <td>
-                            @if (f.Error != null) { <span class="tr-chip is-err">Error</span> }
-                            else if (f.EvaluacionId == null) { <span class="rev-muted">pendiente</span> }
-                            else if (f.Categoria == null) { <span class="tr-chip is-rev">Para revisión</span> }
-                            else { <span class="tr-chip">@N(f.Categoria)</span> }
-                        </td>
-                        <td><small>@(f.Error ?? f.Explicacion)</small>@if (f.PasoEval != null) { <br /><small class="rev-muted">paso @f.PasoEval@(f.IaConfianza != null ? $" · IA {f.IaConfianza:P0}" : "")</small> }</td>
-                    </tr>
-                }
-            </tbody>
-        </table>
+    <div class="tr-tabla-caja">
+        @if (Model.Filas.Count == 0)
+        {
+            <div class="tr-vacio">@(hayFiltro ? "Ningún ticket con estos filtros." : corriendo ? "Leyendo la bandeja…" : "La corrida no tiene tickets.")</div>
+        }
+        else
+        {
+            <table class="tr-tabla">
+                <thead>
+                    <tr><th>Ticket</th><th>Sobre</th><th>Beneficiario y agente</th><th class="num">Valor</th><th>En Zendesk</th><th>Según Nexus</th><th>Por qué</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var f in Model.Filas)
+                    {
+                        var distinto = f.CategoriaZendesk != null && f.EvaluacionId != null && f.CategoriaZendesk != f.Categoria;
+                        <tr>
+                            <td class="num" style="text-align:left">@f.Ticket<div class="tr-suave">@f.EstadoTicket</div></td>
+                            <td>
+                                @if (f.NumeroSobre != null)
+                                {
+                                    <a class="tr-link" asp-action="Sobre" asp-route-numero="@f.NumeroSobre" data-tr-sobre="@f.NumeroSobre">@f.NumeroSobre</a>
+                                }
+                                else { <span class="tr-suave">sin número</span> }
+                            </td>
+                            <td>@(f.Beneficiario ?? "—")<div class="tr-suave">@f.Agente</div></td>
+                            <td class="num">@(f.Valor is decimal v ? "US$ " + v.ToString("N2", es) : "—")</td>
+                            <td>@if (f.CategoriaZendesk == null) { <span class="tr-suave">vacío</span> } else { <span class="tr-tipo is-zd">@N(f.CategoriaZendesk)</span> }</td>
+                            <td>
+                                @if (f.Error != null) { <span class="tr-tipo is-err">No se leyó</span> }
+                                else if (f.EvaluacionId == null) { <span class="tr-suave">por procesar</span> }
+                                else if (f.Categoria == null) { <span class="tr-tipo is-rev">Para revisión</span> }
+                                else { <span class="tr-tipo">@N(f.Categoria)</span> }
+                                @if (distinto) { <span class="tr-difiere">distinto a Zendesk</span> }
+                            </td>
+                            <td class="tr-por">
+                                @(f.Error ?? f.Explicacion)
+                                @if (f.PasoEval != null) { <div class="tr-suave">@PasoTxt(f.PasoEval)@(f.IaConfianza != null ? $" · confianza {f.IaConfianza:P0}" : "")</div> }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
     </div>
+
+    @if (paginas > 1)
+    {
+        <nav class="tr-pag" aria-label="Páginas">
+            @if (Model.Pagina > 1) { <a class="st-btn is-suave" asp-action="Lote" asp-route-id="@l.Id" asp-all-route-data="@(new Dictionary<string, string?>(ruta) { ["pagina"] = (Model.Pagina - 1).ToString() })">Anterior</a> }
+            <span>Página @Model.Pagina de @paginas</span>
+            @if (Model.Pagina < paginas) { <a class="st-btn is-suave" asp-action="Lote" asp-route-id="@l.Id" asp-all-route-data="@(new Dictionary<string, string?>(ruta) { ["pagina"] = (Model.Pagina + 1).ToString() })">Siguiente</a> }
+        </nav>
+    }
 </div>
 
-@if (paginas > 1)
-{
-    <div class="cal-filtro" style="margin-top:12px">
-        @if (Model.Pagina > 1) { <a class="st-btn is-suave" asp-action="Lote" asp-route-id="@l.Id" asp-all-route-data="@(new Dictionary<string, string?>(filtros) { ["pagina"] = (Model.Pagina - 1).ToString() })">‹ Anterior</a> }
-        <span class="rev-muted">Página @Model.Pagina de @paginas</span>
-        @if (Model.Pagina < paginas) { <a class="st-btn is-suave" asp-action="Lote" asp-route-id="@l.Id" asp-all-route-data="@(new Dictionary<string, string?>(filtros) { ["pagina"] = (Model.Pagina + 1).ToString() })">Siguiente ›</a> }
+<aside class="hp" id="trSobre" data-url="@Url.Action("Sobre")" hiddenaria-labelledby="trSobreT" role="dialog">
+    <div class="hp-cab">
+        <div class="hp-cab-ico"><i class="fa fa-envelope-o" aria-hidden="true"></i></div>
+        <div class="hp-cab-txt"><h3 id="trSobreT">Sobre</h3><small>Tipo según Nexus y por qué</small></div>
+        <a class="hp-btn-ico" id="trSobrePagina" href="#" title="Abrir en su página" aria-label="Abrir en su página" style="display:grid;place-items:center"><i class="fa fa-external-link" aria-hidden="true"></i></a>
+        <button type="button" class="hp-btn-ico" data-tr-cerrar aria-label="Cerrar"><i class="fa fa-times" aria-hidden="true"></i></button>
     </div>
-}
+    <div class="hp-cuerpo" id="trSobreCuerpo"></div>
+</aside>
 
-@section Scripts {
-<script>
-    (function () {
-        var k = document.getElementById('trKpis');
-        if (!k || k.dataset.corriendo !== '1') return;
-        // Mientras corre: se consulta el avance cada 5 s; al terminar se recarga para ver la tabla completa.
-        var t = setInterval(function () {
-            fetch(k.dataset.url, { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (e) {
-                if (e.estado !== 'EnCola' && e.estado !== 'Corriendo') { clearInterval(t); location.reload(); return; }
-                k.querySelector('.cal-kpi b').textContent = e.procesados + ' / ' + e.total;
-            }).catch(function () { });
-        }, 5000);
-    })();
-</script>
-}
+@section Scripts { <script src="~/js/app/st-tipo-reembolso.js" asp-append-version="true"></script> }

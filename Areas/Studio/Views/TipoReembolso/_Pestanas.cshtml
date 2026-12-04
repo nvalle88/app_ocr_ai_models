@@ -1,0 +1,10 @@
+@* Pestañas de Tipo de reembolso. ViewData["TrPestana"] = corridas | reglas | bitacora. *@
+@{
+    var act = ViewData["TrPestana"] as string ?? "corridas";
+    string? Cur(string p) => p == act ? "page" : null;
+}
+<nav class="tr-tabs" aria-label="Tipo de reembolso">
+    <a asp-controller="TipoReembolso" asp-action="Index" aria-current="@Cur("corridas")"><i class="fa fa-list-ul"></i>Corridas</a>
+    <a asp-controller="TipoReembolsoReglas" asp-action="Index" aria-current="@Cur("reglas")"><i class="fa fa-sliders"></i>Reglas por tipo</a>
+    <a asp-controller="TipoReembolsoReglas" asp-action="Bitacora" aria-current="@Cur("bitacora")"><i class="fa fa-history"></i>Bitácora de cambios</a>
+</nav>
