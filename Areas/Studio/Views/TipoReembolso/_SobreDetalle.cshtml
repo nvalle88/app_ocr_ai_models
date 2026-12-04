@@ -72,16 +72,27 @@ else
         </form>
     }
 
-    @if (ev != null && (ev.Reglas.Count > 0 || ev.Fechas != null || ev.Ia != null))
+    var frases = ev?.Senales.Where(x => x.StartsWith("texto «")).Select(x => x[7..].TrimEnd('»')).ToList() ?? new List<string>();
+    var hayFechas = ev?.Fechas != null && (ev.Fechas.Ingresos.Count > 0 || ev.Fechas.Altas.Count > 0);
+    if (ev != null && (ev.Reglas.Count > 0 || frases.Count > 0 || hayFechas || ev.Ia != null))
     {
         <h5 class="tr-sec">Lo que vio</h5>
+        @if (frases.Count > 0)
+        {
+            <p style="margin:0 0 6px">En los documentos encontró:</p>
+            <div class="tr-linea" style="flex-wrap:wrap;margin-bottom:8px">@foreach (var f in frases) { <span class="tr-est borde">@f</span> }</div>
+        }
         @if (ev.Reglas.Count > 0)
         {
             <ul class="tr-lista-txt">
                 @foreach (var r in ev.Reglas) { <li>@SenalesLegibles.Regla(r.Senal) → <b>@N(r.Categoria)</b>@(r.Precision != null ? $" (acertó {r.Precision:P0})" : "")</li> }
             </ul>
         }
-        @if (ev.Fechas != null && (ev.Fechas.Ingresos.Count > 0 || ev.Fechas.Altas.Count > 0))
+        else if (v?.Categoria == null)
+        {
+            <p class="tr-suave" style="margin:0 0 6px">Ninguna regla prendida usa estas señales. Para decidir con ellas, agrega una regla en Reglas por tipo.</p>
+        }
+        @if (hayFechas)
         {
             <p>Fechas en el documento: ingreso @string.Join(", ", ev.Fechas.Ingresos), alta @string.Join(", ", ev.Fechas.Altas).</p>
         }

@@ -37,7 +37,7 @@
         cuerpo.innerHTML = '<div class="tr-vacio">Cargando el sobre…</div>';
         abrir(p, desde);
         history.replaceState(null, '', volver + '#sobre=' + encodeURIComponent(numero));
-        fetch(url + '&parcial=true&volver=' + encodeURIComponent(volver), { credentials: 'same-origin' })
+        fetch(url + '&parcial=true&volver=' + encodeURIComponent(volver), { credentials: 'same-origin', cache: 'no-store' })
             .then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); })
             .then(function (html) { cuerpo.innerHTML = html; })
             .catch(function () { cuerpo.innerHTML = '<div class="tr-vacio">No se pudo traer el sobre. <a href="' + url + '">Ábrelo en su página</a>.</div>'; });
@@ -92,7 +92,7 @@
     var av = document.getElementById('trAvance');
     if (av && av.getAttribute('data-corriendo') === '1') {
         var t = setInterval(function () {
-            fetch(av.getAttribute('data-url'), { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (x) {
+            fetch(av.getAttribute('data-url'), { credentials: 'same-origin', cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (x) {
                 if (x.estado !== 'EnCola' && x.estado !== 'Corriendo') { clearInterval(t); location.reload(); return; }
                 var est = document.getElementById('trEstado');
                 if (est) est.textContent = 'Corriendo: ' + x.procesados.toLocaleString('es-EC') + ' de ' + x.total.toLocaleString('es-EC');
