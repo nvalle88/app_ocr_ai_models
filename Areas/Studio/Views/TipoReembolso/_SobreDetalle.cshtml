@@ -26,9 +26,10 @@ else
 {
     <div class="tr-veredicto" style="--c:@Color(v.Categoria)">
         <div>
+            <small>Tipo según Nexus</small>
             <h4>@(v.Categoria == null ? "Para revisión" : N(v.Categoria))</h4>
             <p>@v.Explicacion</p>
-            <p class="tr-suave">Decidió: @PasoTxt(v.Paso)@(v.IaConfianza != null ? $", con {v.IaConfianza:P0} de confianza" : ""). Miró @Etapas(v.Etapas).</p>
+            <p class="tr-de">Decidió: @PasoTxt(v.Paso)@(v.IaConfianza != null ? $", con {v.IaConfianza:P0} de confianza" : ""). Miró @Etapas(v.Etapas).</p>
         </div>
     </div>
 
@@ -38,7 +39,7 @@ else
             @(v.CategoriaZendesk == null ? "sin tipo" : N(v.CategoriaZendesk))
             @if (v.CategoriaZendesk != null && v.Categoria != null)
             {
-                <span class="tr-tipo @(v.CategoriaZendesk == v.Categoria ? "" : "is-err")">@(v.CategoriaZendesk == v.Categoria ? "coincide" : "no coincide")</span>
+                <span class="tr-est @(v.CategoriaZendesk == v.Categoria ? "ok" : "mal")">@(v.CategoriaZendesk == v.Categoria ? "coincide" : "no coincide")</span>
             }
         </dd>
         @if (v.TicketZendesk != null) { <dt>Ticket</dt><dd>@v.TicketZendesk</dd> }
@@ -59,15 +60,15 @@ else
         {
             <p>@(ultimaRev.Nombre ?? ultimaRev.Usuario) dijo <b>@N(ultimaRev.Categoria)</b> el @Hora(ultimaRev.FechaHora)@(ultimaRev.Motivo != null ? $": {ultimaRev.Motivo}" : ".")</p>
         }
-        <form method="post" asp-controller="TipoReembolso" asp-action="Revisar" class="tr-filtros">
+        <form method="post" asp-controller="TipoReembolso" asp-action="Revisar" class="tr-linea">
             <input type="hidden" name="evaluacionId" value="@v.Id" />
             <input type="hidden" name="numero" value="@Model.NumeroSobre" />
             <input type="hidden" name="volver" value="@Model.Volver" />
-            <select name="categoria" aria-label="Tipo correcto">
+            <select name="categoria" aria-label="Tipo correcto" class="tr-input">
                 @foreach (var c in Model.Categorias) { <option value="@c.Key" selected="@(c.Key == v.Categoria)">@c.Value</option> }
             </select>
             <input name="motivo" maxlength="600" class="tr-input" style="flex:1;min-width:180px" placeholder="Motivo (obligatorio si corriges)" aria-label="Motivo" />
-            <button class="st-btn">Guardar revisión</button>
+            <button class="tr-btn-p is-chico"><i class="fa fa-check" aria-hidden="true"></i> Guardar revisión</button>
         </form>
     }
 
@@ -76,7 +77,7 @@ else
         <h5 class="tr-sec">Lo que vio</h5>
         @if (ev.Reglas.Count > 0)
         {
-            <ul class="tr-lista">
+            <ul class="tr-lista-txt">
                 @foreach (var r in ev.Reglas) { <li>@SenalesLegibles.Regla(r.Senal) → <b>@N(r.Categoria)</b>@(r.Precision != null ? $" (acertó {r.Precision:P0})" : "")</li> }
             </ul>
         }
@@ -94,7 +95,7 @@ else
     @if (Model.Documentos.Count > 0)
     {
         <h5 class="tr-sec">Documentos leídos</h5>
-        <ul class="tr-lista">
+        <ul class="tr-lista-txt">
             @foreach (var d in Model.Documentos) { <li>@d.Nombre <span class="tr-suave">· @(d.Error ?? $"{d.Caracteres:N0} caracteres") · @Hora(d.FechaHora)</span></li> }
         </ul>
     }
@@ -102,29 +103,29 @@ else
     @if (Model.EsAdmin)
     {
         <h5 class="tr-sec">Volver a clasificar</h5>
-        <form method="post" asp-controller="TipoReembolso" asp-action="Recalificar" class="tr-filtros">
+        <form method="post" asp-controller="TipoReembolso" asp-action="Recalificar" class="tr-linea">
             <input type="hidden" name="numero" value="@Model.NumeroSobre" />
             <input type="hidden" name="volver" value="@Model.Volver" />
             <label><input type="checkbox" name="leerOcr" value="true" /> leer documentos</label>
             <label><input type="checkbox" name="usarIa" value="true" /> preguntar a la IA</label>
-            <button class="st-btn is-suave"><i class="fa fa-refresh" aria-hidden="true"></i> Recalificar</button>
+            <button class="tr-btn is-chico"><i class="fa fa-refresh" aria-hidden="true"></i> Recalificar</button>
         </form>
     }
 
     @if (Model.Evaluaciones.Count > 1)
     {
         <h5 class="tr-sec">Historial</h5>
-        <div class="tr-tabla-caja">
-            <table class="tr-tabla">
-                <thead><tr><th>Fecha</th><th>Tipo</th><th>Decidió</th><th>Origen</th></tr></thead>
-                <tbody>
-                    @foreach (var e in Model.Evaluaciones)
-                    {
-                        <tr><td>@Hora(e.FechaHora)@(e.Vigente ? " (vigente)" : "")</td><td>@(e.Categoria == null ? "Para revisión" : N(e.Categoria))</td><td>@PasoTxt(e.Paso)</td>
-                            <td>@(e.Origen switch { "AUTOMATICO" => "Automática", "LOTE" => "Corrida", "AL_ABRIR" => "Al abrir", "RECALIFICAR" => "Recalificado", _ => e.Origen })</td></tr>
-                    }
-                </tbody>
-            </table>
+        <div class="tr-lista">
+            @foreach (var e in Model.Evaluaciones)
+            {
+                <div class="tr-fila" style="padding:9px 14px">
+                    <span class="tr-txt">
+                        <span class="tr-nom" style="font-size:13px">@(e.Categoria == null ? "Para revisión" : N(e.Categoria))@(e.Vigente ? " · vigente" : "")</span>
+                        <span class="tr-meta"><span>@Hora(e.FechaHora)</span><span>@PasoTxt(e.Paso)</span>
+                            <span>@(e.Origen switch { "AUTOMATICO" => "revisión automática", "LOTE" => "corrida", "AL_ABRIR" => "al abrir", "RECALIFICAR" => "recalificado", _ => e.Origen })</span></span>
+                    </span>
+                </div>
+            }
         </div>
     }
 }

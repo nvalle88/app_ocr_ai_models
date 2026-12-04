@@ -1,17 +1,19 @@
 @model app_ocr_ai_models.Areas.Studio.Controllers.TipoReembolsoSobreVM
 @{
     ViewData["Title"] = $"{Model.NumeroSobre} · Tipo de reembolso";
-    ViewData["TrPestana"] = "corridas";
+    ViewData["TrPestana"] = "sobre";
 }
 @section Styles { <link rel="stylesheet" href="~/css/app/st-tipo-reembolso.css" asp-append-version="true" /> }
 
-<div class="tr" style="max-width:880px">
+<div class="tr" style="max-width:900px">
     <header class="tr-cab">
         <div>
-            <div class="tr-migas"><a asp-action="Index">Tipo de reembolso</a> / Sobre</div>
-            <h1>@Model.NumeroSobre</h1>
+            <div class="tr-migas"><a asp-action="Index">Studio · Tipo de reembolso</a></div>
+            <h1><i class="fa fa-envelope-o" aria-hidden="true"></i> @Model.NumeroSobre</h1>
         </div>
+        <div class="tr-acciones"><partial name="_Pestanas" /></div>
     </header>
-    <partial name="_Pestanas" />
-    <partial name="_SobreDetalle" model="Model" />
+    <section class="tr-card">
+        <partial name="_SobreDetalle" model="Model" />
+    </section>
 </div>

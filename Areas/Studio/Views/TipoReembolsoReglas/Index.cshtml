@@ -6,277 +6,269 @@
     ViewData["Title"] = "Reglas por tipo · Tipo de reembolso";
     ViewData["TrPestana"] = "reglas";
     var es = System.Globalization.CultureInfo.GetCultureInfo("es-EC");
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
     var esGen = Model.Tipo == TipoReembolsoReglasController.Generales;
     var nombre = esGen ? "Generales" : Model.Categorias.GetValueOrDefault(Model.Tipo, Model.Tipo);
-    var valores = Model.Parametros.ToDictionary(p => p.Clave, p => p.Valor?.Valor);
-    // Para los pasos: los valores vigentes, también los de otros tipos.
-    string V(string clave, string? def = null) => valores.GetValueOrDefault(clave) ?? Model.Todos.GetValueOrDefault(clave) ?? def ?? "";
-    string Usd(string clave) => decimal.TryParse(V(clave), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var d) ? "US$ " + d.ToString("N0", es) : V(clave);
-    string Pct(string clave) => decimal.TryParse(V(clave), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var d) ? (d * 100).ToString("0") + " %" : V(clave);
+    string V(string clave) => Model.Todos.GetValueOrDefault(clave) ?? "";
+    string Usd(string clave) => decimal.TryParse(V(clave), System.Globalization.NumberStyles.Number, inv, out var d) ? "US$ " + d.ToString("N0", es) : V(clave);
+    string Pct(string clave) => decimal.TryParse(V(clave), System.Globalization.NumberStyles.Number, inv, out var d) ? (d * 100).ToString("0") + " %" : V(clave);
     string Mostrar(string clave, string? valor)
     {
-        if (valor == null) return "—";
+        if (valor == null) return "";
         var ui = TipoReembolsoReglasController.Parametros[clave];
-        if (!decimal.TryParse(valor, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var d)) return valor;
-        return ui.Formato == "pct" ? (d * 100).ToString("0.#", es) : d.ToString(ui.Formato == "usd" ? "0.##" : "0", System.Globalization.CultureInfo.InvariantCulture);
+        if (!decimal.TryParse(valor, System.Globalization.NumberStyles.Number, inv, out var d)) return valor;
+        return ui.Formato == "pct" ? (d * 100).ToString("0.#", inv) : d.ToString(ui.Formato == "usd" ? "0.##" : "0", inv);
     }
-    string Unidad(string f) => f switch { "usd" => "US$", "pct" => "%", "dias" => "días", _ => "" };
+    string Unidad(string f) => f switch { "pct" => "%", "dias" => "días", _ => "" };
     var tipos = new[] { MotorTipoReembolso.Onco, MotorTipoReembolso.Ambulatorio, MotorTipoReembolso.Hospitalario, MotorTipoReembolso.HospitalDia, MotorTipoReembolso.HH, MotorTipoReembolso.Mixto };
     var paginas = Math.Max(1, (Model.Total + Model.PorPagina - 1) / Model.PorPagina);
     var hayFiltro = !string.IsNullOrWhiteSpace(Model.Q) || Model.Estado != null;
+    string? Cur(bool si) => si ? "true" : null;
 }
 @section Styles { <link rel="stylesheet" href="~/css/app/st-tipo-reembolso.css" asp-append-version="true" /> }
 
 <div class="tr">
     <header class="tr-cab">
         <div>
-            <div class="tr-migas"><a asp-controller="TipoReembolso" asp-action="Index">Tipo de reembolso</a> / Reglas por tipo</div>
-            <h1>Reglas por tipo</h1>
+            <div class="tr-migas"><a asp-controller="TipoReembolso" asp-action="Index">Studio · Tipo de reembolso</a></div>
+            <h1><i class="fa fa-sliders" aria-hidden="true"></i> Reglas por tipo</h1>
             <p>Montos, diagnósticos, frases del documento y reglas con que Nexus decide cada tipo. Un cambio vale desde la próxima corrida: los sobres ya clasificados se vuelven a evaluar.</p>
         </div>
+        <div class="tr-acciones"><partial name="~/Areas/Studio/Views/TipoReembolso/_Pestanas.cshtml" /></div>
     </header>
 
-    <partial name="~/Areas/Studio/Views/TipoReembolso/_Pestanas.cshtml" />
-
     @if (TempData["Error"] is string err) { <div class="tr-aviso is-error" role="alert"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> @err</div> }
-    @if (TempData["Aviso"] is string av) { <div class="tr-aviso" role="status"><i class="fa fa-check" aria-hidden="true"></i> @av</div> }
-    @if (!Model.EsAdmin) { <p class="tr-suave" style="margin-top:-6px">Solo lectura: cambiar las reglas necesita el permiso «Tipo de reembolso: reglas».</p> }
+    @if (TempData["Aviso"] is string av) { <div class="tr-aviso" role="status"><i class="fa fa-check-circle" aria-hidden="true"></i> @av</div> }
+    @if (!Model.EsAdmin) { <div class="tr-aviso" style="color:var(--st-muted)"><i class="fa fa-lock" aria-hidden="true"></i> Solo lectura: cambiar las reglas necesita el permiso «Tipo de reembolso: reglas».</div> }
 
-    <div class="tr-reglas">
-        <nav class="tr-rail" aria-label="Tipos">
-            @foreach (var t in tipos)
+    <nav class="tr-tipos" aria-label="Tipos de reembolso">
+        @foreach (var t in tipos)
+        {
+            <a class="tr-chip" asp-action="Index" asp-route-tipo="@t" aria-current="@Cur(Model.Tipo == t)">@Model.Categorias.GetValueOrDefault(t, t) <i title="Reglas prendidas">@Model.ReglasActivas.GetValueOrDefault(t)</i></a>
+        }
+        <a class="tr-chip" asp-action="Index" asp-route-tipo="@TipoReembolsoReglasController.Generales" aria-current="@Cur(esGen)"><i class="fa fa-cog" aria-hidden="true" style="opacity:1"></i> Generales</a>
+    </nav>
+
+    <section class="tr-card">
+        <h2><i class="fa fa-random" aria-hidden="true"></i> @(esGen ? "Lo que vale para todos los tipos" : $"Cómo llega Nexus a «{nombre}»")</h2>
+        @switch (Model.Tipo)
+        {
+            case MotorTipoReembolso.Onco:
+                <ol class="tr-pasos"><li>El sobre es de un <b>producto oncológico</b> y tiene un <b>diagnóstico de cáncer</b> (las dos listas de abajo). Es lo primero que se mira: gana a cualquier otra regla.</li></ol>
+                break;
+            case MotorTipoReembolso.Ambulatorio:
+                <ol class="tr-pasos">
+                    <li>El cliente no marcó «Atención hospitalaria» y el sobre no pasa de <b>@Usd("MONTO_ZONA")</b>.</li>
+                    <li>O marcó «Atención hospitalaria» pero el sobre vale menos de <b>@Usd("MONTO_ATE_HOS")</b>.</li>
+                    <li>En los dos casos, si tiene un diagnóstico de parto es Hospitalario, no Ambulatorio.</li>
+                    <li>Sobre esos montos, cuando una regla de abajo dice Ambulatorio y ninguna otra la contradice.</li>
+                </ol>
+                break;
+            case MotorTipoReembolso.Hospitalario:
+                <ol class="tr-pasos">
+                    <li>Un <b>diagnóstico de parto</b>, aunque el monto sea bajo.</li>
+                    <li>Un sobre de más de <b>@Usd("MONTO_ALTO")</b>.</li>
+                    <li>Una regla de abajo dice Hospitalario y ninguna otra la contradice.</li>
+                    <li>En el documento, el paciente pasó al menos una noche: ingreso y alta en días distintos (hasta <b>@V("FECHAS_MAX_DIAS") días</b>), notas clínicas en días seguidos o días de estancia escritos.</li>
+                </ol>
+                break;
+            case MotorTipoReembolso.HospitalDia:
+                <ol class="tr-pasos">
+                    <li>Una regla de abajo dice Hospital del día y ninguna otra la contradice.</li>
+                    <li>En el documento, <b>ingreso y alta el mismo día</b> y el diagnóstico no está en la lista HH.</li>
+                </ol>
+                break;
+            case MotorTipoReembolso.HH:
+                <ol class="tr-pasos">
+                    <li>Una regla de abajo dice HH y ninguna otra la contradice.</li>
+                    <li>En el documento, <b>ingreso y alta el mismo día</b> con un diagnóstico de la lista HH.</li>
+                    <li>La IA solo puede decir HH si el diagnóstico está en la lista; si no, lo pasa a Hospital del día.</li>
+                </ol>
+                break;
+            case MotorTipoReembolso.Mixto:
+                <p style="margin:0">Mixto no tiene una regla fija todavía: falta la definición de Auditoría. Hoy lo deciden las reglas de abajo, la IA o una persona.</p>
+                break;
+            default:
+                <ol class="tr-pasos">
+                    <li>Primero los datos del sobre: producto, monto, diagnósticos y lo que marcó el cliente.</li>
+                    <li>Luego las reglas de cada tipo. Una regla aprendida decide solo si acertó al menos <b>@Pct("PRECISION_MINIMA")</b>; las agregadas a mano deciden siempre.</li>
+                    <li>Si no alcanza, las fechas del documento (si la corrida lee documentos).</li>
+                    <li>Al final la IA (si está prendida): decide solo con <b>@Pct("IA_CONFIANZA_MINIMA")</b> de confianza y citando el documento. Si no, queda para revisión.</li>
+                </ol>
+                break;
+        }
+        @if (!esGen)
+        {
+            <p class="tr-nota">Si nada de esto alcanza y la corrida pregunta a la IA, la IA lee el documento y decide solo con @Pct("IA_CONFIANZA_MINIMA") de confianza. Ese umbral está en <a asp-action="Index" asp-route-tipo="@TipoReembolsoReglasController.Generales">Generales</a>.</p>
+        }
+    </section>
+
+    @if (Model.Parametros.Count > 0)
+    {
+        <section class="tr-card">
+            <h2><i class="fa fa-usd" aria-hidden="true"></i> @(esGen ? "Umbrales y topes" : "Montos")</h2>
+            @foreach (var (clave, p) in Model.Parametros)
             {
-                <a asp-action="Index" asp-route-tipo="@t" aria-current="@(Model.Tipo == t ? "page" : null)">
-                    @Model.Categorias.GetValueOrDefault(t, t) <i title="Reglas prendidas">@Model.ReglasActivas.GetValueOrDefault(t)</i>
-                </a>
-            }
-            <hr />
-            <a asp-action="Index" asp-route-tipo="@TipoReembolsoReglasController.Generales" aria-current="@(esGen ? "page" : null)">Generales</a>
-        </nav>
-
-        <div>
-            <section class="tr-bloque">
-                <h2>@(esGen ? "Lo que vale para todos los tipos" : $"Cómo llega Nexus a «{nombre}»")</h2>
-                @switch (Model.Tipo)
-                {
-                    case MotorTipoReembolso.Onco:
-                        <ol class="tr-pasos"><li>El sobre es de un <b>producto oncológico</b> y tiene un <b>diagnóstico de cáncer</b> (las dos listas de abajo). Es lo primero que se mira: gana a cualquier otra regla.</li></ol>
-                        break;
-                    case MotorTipoReembolso.Ambulatorio:
-                        <ol class="tr-pasos">
-                            <li>El cliente no marcó «Atención hospitalaria» y el sobre no pasa de <b>@Usd("MONTO_ZONA")</b>.</li>
-                            <li>O marcó «Atención hospitalaria» pero el sobre vale menos de <b>@Usd("MONTO_ATE_HOS")</b>.</li>
-                            <li>En los dos casos, si tiene un diagnóstico de parto no es Ambulatorio sino Hospitalario.</li>
-                            <li>Sobre esos montos, cuando una regla de abajo dice Ambulatorio y ninguna otra la contradice.</li>
-                        </ol>
-                        break;
-                    case MotorTipoReembolso.Hospitalario:
-                        <ol class="tr-pasos">
-                            <li>Un <b>diagnóstico de parto</b>, aunque el monto sea bajo.</li>
-                            <li>Un sobre de más de <b>@Usd("MONTO_ALTO")</b>.</li>
-                            <li>Una regla de abajo dice Hospitalario y ninguna otra la contradice.</li>
-                            <li>En el documento, el paciente pasó al menos una noche: ingreso y alta en días distintos (hasta <b>@V("FECHAS_MAX_DIAS") días</b> de diferencia), notas clínicas en días seguidos o días de estancia escritos.</li>
-                        </ol>
-                        break;
-                    case MotorTipoReembolso.HospitalDia:
-                        <ol class="tr-pasos">
-                            <li>Una regla de abajo dice Hospital del día y ninguna otra la contradice.</li>
-                            <li>En el documento, <b>ingreso y alta el mismo día</b> y el diagnóstico no está en la lista HH.</li>
-                        </ol>
-                        break;
-                    case MotorTipoReembolso.HH:
-                        <ol class="tr-pasos">
-                            <li>Una regla de abajo dice HH y ninguna otra la contradice.</li>
-                            <li>En el documento, <b>ingreso y alta el mismo día</b> con un diagnóstico de la lista HH.</li>
-                            <li>La IA solo puede decir HH si el diagnóstico está en la lista; si no, lo pasa a Hospital del día.</li>
-                        </ol>
-                        break;
-                    case MotorTipoReembolso.Mixto:
-                        <p>Mixto no tiene una regla fija todavía: falta la definición de Auditoría. Hoy lo deciden las reglas de abajo, la IA o una persona.</p>
-                        break;
-                    default:
-                        <ol class="tr-pasos">
-                            <li>Primero los datos del sobre: producto, monto, diagnósticos y lo que marcó el cliente.</li>
-                            <li>Luego las reglas de cada tipo. Una regla aprendida decide solo si acertó al menos <b>@Pct("PRECISION_MINIMA")</b>; las manuales deciden siempre.</li>
-                            <li>Si no alcanza, las fechas del documento (si la corrida lee el OCR).</li>
-                            <li>Al final la IA (si está prendida): decide solo con <b>@Pct("IA_CONFIANZA_MINIMA")</b> de confianza y citando el documento. Si no, queda para revisión.</li>
-                        </ol>
-                        break;
-                }
-                @if (!esGen)
-                {
-                    <p class="tr-suave" style="margin-top:10px">Si nada de esto alcanza y la corrida pregunta a la IA, la IA lee el documento y decide solo con @Pct("IA_CONFIANZA_MINIMA") de confianza. Los umbrales están en <a asp-action="Index" asp-route-tipo="@TipoReembolsoReglasController.Generales">Generales</a>.</p>
-                }
-            </section>
-
-            @if (Model.Parametros.Count > 0)
-            {
-                <section class="tr-bloque">
-                    <h2>@(esGen ? "Umbrales y topes" : "Montos")</h2>
-                    @foreach (var (clave, p) in Model.Parametros)
-                    {
-                        var ui = TipoReembolsoReglasController.Parametros[clave];
-                        <div class="tr-param">
-                            <strong>@ui.Nombre</strong>
-                            <small>@ui.Ayuda@if (p?.ModificadoPor != null && p.Modificado != null) { <text> Último cambio: @p.ModificadoPor, @HoraEcuador.DeUtc(p.Modificado.Value).ToString("dd/MM/yyyy").</text> }</small>
-                            @if (Model.EsAdmin)
-                            {
-                                <form method="post" asp-action="Parametro">
-                                    <input type="hidden" name="clave" value="@clave" /><input type="hidden" name="tipo" value="@Model.Tipo" />
-                                    @if (ui.Formato == "usd") { <span class="tr-unidad">US$</span> }
-                                    <input name="valor" value="@Mostrar(clave, p?.Valor)" class="tr-input tr-num" inputmode="decimal" aria-label="@ui.Nombre" />
-                                    @if (ui.Formato != "usd") { <span class="tr-unidad">@Unidad(ui.Formato)</span> }
-                                    <button class="st-btn is-suave">Guardar</button>
-                                </form>
-                            }
-                            else
-                            {
-                                <span class="tr-valor">@(ui.Formato == "usd" ? "US$ " : "")@Mostrar(clave, p?.Valor) @(ui.Formato == "usd" ? "" : Unidad(ui.Formato))</span>
-                            }
-                        </div>
-                    }
-                </section>
-            }
-
-            @foreach (var (lista, items) in Model.Listas)
-            {
-                var ui = TipoReembolsoReglasController.Listas[lista];
-                <section class="tr-bloque">
-                    <h2>@ui.Nombre <span class="tr-suave">@items.Count(i => i.Activa) prendidos</span></h2>
-                    <p>@ui.Ayuda</p>
-                    <ul class="tr-fichas">
-                        @foreach (var it in items)
-                        {
-                            var ver = lista == "FRASE" ? (it.Etiqueta ?? it.Valor) : it.Valor;
-                            var det = lista == "FRASE" ? SenalesLegibles.FraseLegible(it.Valor) : it.Etiqueta;
-                            <li class="tr-ficha-v @(it.Activa ? "" : "is-apagada")" title="@(lista == "FRASE" ? "Busca: " + det : det)">
-                                <b>@ver</b>@if (!string.IsNullOrEmpty(det) && det != ver) { <span>@det</span> }
-                                @if (Model.EsAdmin)
-                                {
-                                    <form method="post" asp-action="ListaActivar" style="display:inline">
-                                        <input type="hidden" name="id" value="@it.Id" /><input type="hidden" name="tipo" value="@Model.Tipo" />
-                                        <input type="hidden" name="activa" value="@(it.Activa ? "false" : "true")" />
-                                        <button aria-label="@(it.Activa ? "Apagar" : "Prender") @ver" title="@(it.Activa ? "Apagar" : "Prender")"><i class="fa @(it.Activa ? "fa-times" : "fa-undo")" aria-hidden="true"></i></button>
-                                    </form>
-                                }
-                            </li>
-                        }
-                        @if (items.Count == 0) { <li class="tr-suave">La lista está vacía.</li> }
-                    </ul>
-                    @if (Model.EsAdmin)
-                    {
-                        <form method="post" asp-action="ListaAgregar" class="tr-agregar">
-                            <input type="hidden" name="lista" value="@lista" /><input type="hidden" name="tipo" value="@Model.Tipo" />
-                            <input name="valor" class="tr-input" placeholder="@ui.Ejemplo" aria-label="@ui.Ejemplo" required />
-                            @if (lista != "FRASE") { <input name="etiqueta" class="tr-input" placeholder="Descripción (opcional)" aria-label="Descripción" /> }
-                            <button class="st-btn is-suave"><i class="fa fa-plus" aria-hidden="true"></i> Agregar</button>
-                        </form>
-                    }
-                </section>
-            }
-
-            @if (!esGen)
-            {
-                <section class="tr-bloque">
-                    <h2>Reglas que dicen «@nombre» <span class="tr-suave">@Model.ReglasActivas.GetValueOrDefault(Model.Tipo) prendidas</span></h2>
-                    <p>Cada regla junta una o dos condiciones. Las aprendidas salen de sobres ya revisados y dicen cuánto acertaron; las manuales las agrega una persona.</p>
-
-                    @if (Model.EsAdmin)
-                    {
-                        <form method="post" asp-action="ReglaAgregar" class="tr-armar" aria-label="Agregar regla">
-                            <input type="hidden" name="tipo" value="@Model.Tipo" />
-                            @for (var i = 1; i <= 2; i++)
-                            {
-                                if (i == 2) { <span class="tr-y">y</span> }
-                                <select name="tipo@(i)" data-tr-cond="@i" aria-label="Condición @i" class="tr-input" required="@(i == 1)">
-                                    @if (i == 2) { <option value="">(sin segunda condición)</option> }
-                                    @foreach (var (cod, nom) in SenalesLegibles.TiposCondicion) { <option value="@cod">@nom</option> }
-                                </select>
-                                <span data-tr-valores="@i">
-                                    <input name="valor@(i)" data-para="dx" class="tr-input" placeholder="J34" aria-label="Diagnóstico" />
-                                    <input name="valor@(i)" data-para="dxgrupo" class="tr-input" placeholder="O" maxlength="1" aria-label="Grupo" hidden disabled />
-                                    <select name="valor@(i)" data-para="monto<" class="tr-input" aria-label="Monto" hidden disabled>@foreach (var k in SenalesLegibles.Cortes) { <option value="@k">US$ @k.ToString("N0", es)</option> }</select>
-                                    <select name="valor@(i)" data-para="monto>=" class="tr-input" aria-label="Monto" hidden disabled>@foreach (var k in SenalesLegibles.Cortes) { <option value="@k">US$ @k.ToString("N0", es)</option> }</select>
-                                    <select name="valor@(i)" data-para="cliente" class="tr-input" aria-label="Qué marcó" hidden disabled>@foreach (var c in SenalesLegibles.CategoriasCliente) { <option value="@c.Key">@c.Value</option> }</select>
-                                    <select name="valor@(i)" data-para="texto" class="tr-input" aria-label="Frase" hidden disabled>@foreach (var f in Model.Frases) { <option value="@f">@f</option> }</select>
-                                    <input name="valor@(i)" data-para="producto" class="tr-input" placeholder="ONC" aria-label="Producto" hidden disabled />
-                                    <input name="valor@(i)" data-para="ruc" class="tr-input" placeholder="1791889789001" inputmode="numeric" aria-label="RUC" hidden disabled />
-                                </span>
-                            }
-                            <div class="tr-pie">
-                                <input name="nota" class="tr-input" maxlength="400" placeholder="Por qué (opcional): de dónde sale esta regla" aria-label="Nota" />
-                                <button class="st-btn"><i class="fa fa-plus" aria-hidden="true"></i> Agregar regla</button>
-                            </div>
-                        </form>
-                    }
-
-                    <form method="get" class="tr-filtros" role="search">
-                        <input type="hidden" name="tipo" value="@Model.Tipo" />
-                        <div class="tr-buscar"><i class="fa fa-search" aria-hidden="true"></i><input name="q" value="@Model.Q" placeholder="Diagnóstico, frase, monto o RUC" aria-label="Buscar regla" /></div>
-                        <select name="estado" aria-label="Estado">
-                            <option value="">Todas</option>
-                            <option value="activas" selected="@(Model.Estado == "activas")">Prendidas</option>
-                            <option value="apagadas" selected="@(Model.Estado == "apagadas")">Apagadas</option>
-                            <option value="manuales" selected="@(Model.Estado == "manuales")">Agregadas a mano</option>
-                        </select>
-                        <button class="st-btn is-suave">Buscar</button>
-                        @if (hayFiltro) { <a class="st-btn is-suave" asp-action="Index" asp-route-tipo="@Model.Tipo">Limpiar</a> }
-                        <span class="tr-total">@Model.Total.ToString("N0", es) regla@(Model.Total == 1 ? "" : "s")</span>
-                    </form>
-
-                    <div class="tr-tabla-caja">
-                        @if (Model.Reglas.Count == 0)
-                        {
-                            <div class="tr-vacio">@(hayFiltro ? "Ninguna regla con estos filtros." : $"No hay reglas que digan «{nombre}».")</div>
-                        }
-                        else
-                        {
-                            <table class="tr-tabla">
-                                <thead><tr><th>Regla</th><th>Acierto</th><th class="num">Sobres medidos</th><th>Origen</th><th>Estado</th></tr></thead>
-                                <tbody>
-                                    @foreach (var r in Model.Reglas)
-                                    {
-                                        var bajo = r.PrecisionMinima is decimal pm && pm < Model.PrecisionMinima;
-                                        <tr class="@(r.Activa ? null : "is-apagada")">
-                                            <td>@SenalesLegibles.Regla(r.Senal)@if (r.Nota != null) { <div class="tr-suave">@r.Nota</div> }</td>
-                                            <td>
-                                                @if (r.Precision is decimal p) { <span class="tr-acierto" style="--p:@((p * 100).ToString("0", System.Globalization.CultureInfo.InvariantCulture))%">@p.ToString("P0", es)</span> }
-                                                else { <span class="tr-suave">sin medir</span> }
-                                                @if (bajo) { <div class="tr-suave">no decide: el mínimo seguro es @r.PrecisionMinima!.Value.ToString("P0", es)</div> }
-                                            </td>
-                                            <td class="num">@(r.Muestra?.ToString("N0", es) ?? "—")</td>
-                                            <td>@(r.Origen == "MANUAL" ? "A mano" : "Aprendida")<div class="tr-suave">@r.ModificadoPor</div></td>
-                                            <td>
-                                                @if (Model.EsAdmin)
-                                                {
-                                                    <form method="post" asp-action="ReglaActivar">
-                                                        <input type="hidden" name="id" value="@r.Id" /><input type="hidden" name="tipo" value="@Model.Tipo" />
-                                                        <input type="hidden" name="q" value="@Model.Q" /><input type="hidden" name="estado" value="@Model.Estado" /><input type="hidden" name="pagina" value="@Model.Pagina" />
-                                                        <input type="hidden" name="activa" value="@(r.Activa ? "false" : "true")" />
-                                                        <button class="tr-interruptor" aria-pressed="@(r.Activa ? "true" : "false")" title="@(r.Activa ? "Apagar" : "Prender") esta regla">@(r.Activa ? "Prendida" : "Apagada")</button>
-                                                    </form>
-                                                }
-                                                else { <span class="tr-estado @(r.Activa ? "is-ok" : "is-off")">@(r.Activa ? "Prendida" : "Apagada")</span> }
-                                            </td>
-                                        </tr>
-                                    }
-                                </tbody>
-                            </table>
-                        }
+                var ui = TipoReembolsoReglasController.Parametros[clave];
+                <div class="tr-param">
+                    <div class="tr-txt">
+                        <strong>@ui.Nombre</strong>
+                        <small>@ui.Ayuda@if (p?.ModificadoPor != null && p.Modificado != null) { <text> Último cambio: @p.ModificadoPor, @HoraEcuador.DeUtc(p.Modificado.Value).ToString("dd/MM/yyyy").</text> }</small>
                     </div>
-
-                    @if (paginas > 1)
+                    @if (Model.EsAdmin)
                     {
-                        <nav class="tr-pag" aria-label="Páginas">
-                            @if (Model.Pagina > 1) { <a class="st-btn is-suave" asp-action="Index" asp-route-tipo="@Model.Tipo" asp-route-q="@Model.Q" asp-route-estado="@Model.Estado" asp-route-pagina="@(Model.Pagina - 1)">Anterior</a> }
-                            <span>Página @Model.Pagina de @paginas</span>
-                            @if (Model.Pagina < paginas) { <a class="st-btn is-suave" asp-action="Index" asp-route-tipo="@Model.Tipo" asp-route-q="@Model.Q" asp-route-estado="@Model.Estado" asp-route-pagina="@(Model.Pagina + 1)">Siguiente</a> }
-                        </nav>
+                        <form method="post" asp-action="Parametro">
+                            <input type="hidden" name="clave" value="@clave" /><input type="hidden" name="tipo" value="@Model.Tipo" />
+                            @if (ui.Formato == "usd") { <span class="tr-unidad">US$</span> }
+                            <input name="valor" value="@Mostrar(clave, p?.Valor)" class="tr-input is-num" inputmode="decimal" aria-label="@ui.Nombre" />
+                            @if (ui.Formato != "usd" && Unidad(ui.Formato) != "") { <span class="tr-unidad">@Unidad(ui.Formato)</span> }
+                            <button class="tr-btn is-chico">Guardar</button>
+                        </form>
                     }
-                </section>
+                    else
+                    {
+                        <span class="tr-valor">@(ui.Formato == "usd" ? "US$ " : "")@Mostrar(clave, p?.Valor) @Unidad(ui.Formato)</span>
+                    }
+                </div>
             }
-        </div>
-    </div>
+        </section>
+    }
+
+    @foreach (var (lista, items) in Model.Listas)
+    {
+        var ui = TipoReembolsoReglasController.Listas[lista];
+        <section class="tr-card">
+            <h2><i class="fa @(lista == "FRASE" ? "fa-quote-left" : "fa-stethoscope")" aria-hidden="true"></i> @ui.Nombre <small>@items.Count(i => i.Activa) prendidos</small></h2>
+            <p>@ui.Ayuda</p>
+            <ul class="tr-fichas">
+                @foreach (var it in items)
+                {
+                    var ver = lista == "FRASE" ? (it.Etiqueta ?? it.Valor) : it.Valor;
+                    var det = lista == "FRASE" ? SenalesLegibles.FraseLegible(it.Valor) : it.Etiqueta;
+                    <li class="tr-ficha-v @(it.Activa ? "" : "is-apagada")" title="@(lista == "FRASE" ? "Busca: " + det : det)">
+                        <b>@ver</b>@if (!string.IsNullOrEmpty(det) && det != ver) { <span>@det</span> }
+                        @if (Model.EsAdmin)
+                        {
+                            <form method="post" asp-action="ListaActivar" style="display:inline">
+                                <input type="hidden" name="id" value="@it.Id" /><input type="hidden" name="tipo" value="@Model.Tipo" />
+                                <input type="hidden" name="activa" value="@(it.Activa ? "false" : "true")" />
+                                <button aria-label="@(it.Activa ? "Apagar" : "Prender") @ver" title="@(it.Activa ? "Apagar" : "Prender")"><i class="fa @(it.Activa ? "fa-times" : "fa-undo")" aria-hidden="true"></i></button>
+                            </form>
+                        }
+                    </li>
+                }
+                @if (items.Count == 0) { <li class="tr-conteo">La lista está vacía.</li> }
+            </ul>
+            @if (Model.EsAdmin)
+            {
+                <form method="post" asp-action="ListaAgregar" class="tr-agregar">
+                    <input type="hidden" name="lista" value="@lista" /><input type="hidden" name="tipo" value="@Model.Tipo" />
+                    <input name="valor" class="tr-input" placeholder="@ui.Ejemplo" aria-label="@ui.Ejemplo" required />
+                    @if (lista != "FRASE") { <input name="etiqueta" class="tr-input" placeholder="Descripción (opcional)" aria-label="Descripción" /> }
+                    <button class="tr-btn is-chico"><i class="fa fa-plus" aria-hidden="true"></i> Agregar</button>
+                </form>
+            }
+        </section>
+    }
+
+    @if (!esGen)
+    {
+        <section class="tr-card">
+            <h2><i class="fa fa-list-ol" aria-hidden="true"></i> Reglas que dicen «@nombre» <small>@Model.ReglasActivas.GetValueOrDefault(Model.Tipo) prendidas</small></h2>
+            <p>Cada regla junta una o dos condiciones. Las aprendidas salen de sobres ya revisados y dicen cuánto acertaron; las agregadas a mano deciden siempre.</p>
+
+            @if (Model.EsAdmin)
+            {
+                <form method="post" asp-action="ReglaAgregar" class="tr-armar" aria-label="Agregar regla">
+                    <input type="hidden" name="tipo" value="@Model.Tipo" />
+                    @for (var i = 1; i <= 2; i++)
+                    {
+                        if (i == 2) { <span class="tr-y">y</span> }
+                        <select name="tipo@(i)" data-tr-cond="@i" aria-label="Condición @i" class="tr-input">
+                            @if (i == 2) { <option value="">sin segunda condición</option> }
+                            @foreach (var (cod, nom) in SenalesLegibles.TiposCondicion) { <option value="@cod">@nom</option> }
+                        </select>
+                        <span data-tr-valores="@i">
+                            <input name="valor@(i)" data-para="dx" class="tr-input" placeholder="J34" aria-label="Diagnóstico" size="8" />
+                            <input name="valor@(i)" data-para="dxgrupo" class="tr-input" placeholder="O" maxlength="1" aria-label="Grupo" size="3" hidden disabled />
+                            <select name="valor@(i)" data-para="monto<" class="tr-input" aria-label="Monto" hidden disabled>@foreach (var k in SenalesLegibles.Cortes) { <option value="@k">US$ @k.ToString("N0", es)</option> }</select>
+                            <select name="valor@(i)" data-para="monto>=" class="tr-input" aria-label="Monto" hidden disabled>@foreach (var k in SenalesLegibles.Cortes) { <option value="@k">US$ @k.ToString("N0", es)</option> }</select>
+                            <select name="valor@(i)" data-para="cliente" class="tr-input" aria-label="Qué marcó" hidden disabled>@foreach (var c in SenalesLegibles.CategoriasCliente) { <option value="@c.Key">@c.Value</option> }</select>
+                            <select name="valor@(i)" data-para="texto" class="tr-input" aria-label="Frase" hidden disabled>@foreach (var f in Model.Frases) { <option value="@f">@f</option> }</select>
+                            <input name="valor@(i)" data-para="producto" class="tr-input" placeholder="ONC" aria-label="Producto" size="8" hidden disabled />
+                            <input name="valor@(i)" data-para="ruc" class="tr-input" placeholder="1791889789001" inputmode="numeric" aria-label="RUC" hidden disabled />
+                        </span>
+                    }
+                    <div class="tr-fin">
+                        <input name="nota" class="tr-input" maxlength="400" placeholder="Por qué (opcional): de dónde sale esta regla" aria-label="Nota" />
+                        <button class="tr-btn-p is-chico"><i class="fa fa-plus" aria-hidden="true"></i> Agregar regla</button>
+                    </div>
+                </form>
+            }
+
+            <form method="get" class="tr-barra" role="search">
+                <input type="hidden" name="tipo" value="@Model.Tipo" />
+                @if (Model.Estado != null) { <input type="hidden" name="estado" value="@Model.Estado" /> }
+                <input type="search" name="q" value="@Model.Q" placeholder="Diagnóstico, frase, monto o RUC…" aria-label="Buscar regla" autocomplete="off" />
+                <button class="tr-btn-p"><i class="fa fa-search" aria-hidden="true"></i> Buscar</button>
+                @if (hayFiltro) { <a class="tr-btn" asp-action="Index" asp-route-tipo="@Model.Tipo">Limpiar</a> }
+                <span class="tr-conteo">@Model.Total.ToString("N0", es) regla@(Model.Total == 1 ? "" : "s")</span>
+            </form>
+            <div class="tr-filtros">
+                <a class="tr-chip" asp-action="Index" asp-route-tipo="@Model.Tipo" asp-route-q="@Model.Q" aria-current="@Cur(Model.Estado == null)">Todas</a>
+                <a class="tr-chip" asp-action="Index" asp-route-tipo="@Model.Tipo" asp-route-q="@Model.Q" asp-route-estado="activas" aria-current="@Cur(Model.Estado == "activas")">Prendidas</a>
+                <a class="tr-chip" asp-action="Index" asp-route-tipo="@Model.Tipo" asp-route-q="@Model.Q" asp-route-estado="apagadas" aria-current="@Cur(Model.Estado == "apagadas")">Apagadas</a>
+                <a class="tr-chip" asp-action="Index" asp-route-tipo="@Model.Tipo" asp-route-q="@Model.Q" asp-route-estado="manuales" aria-current="@Cur(Model.Estado == "manuales")">Agregadas a mano</a>
+            </div>
+
+            <div class="tr-lista">
+                @if (Model.Reglas.Count == 0)
+                {
+                    <div class="tr-vacio">@(hayFiltro ? "Ninguna regla con estos filtros." : $"No hay reglas que digan «{nombre}».")</div>
+                }
+                @foreach (var r in Model.Reglas)
+                {
+                    var bajo = r.PrecisionMinima is decimal pm && pm < Model.PrecisionMinima;
+                    <div class="tr-fila @(r.Activa ? "" : "is-apagada")">
+                        <span class="tr-ico @(r.Origen == "MANUAL" ? "" : "is-ok")"><i class="fa @(r.Origen == "MANUAL" ? "fa-hand-pointer-o" : "fa-line-chart")" aria-hidden="true"></i></span>
+                        <span class="tr-txt">
+                            <span class="tr-nom">@SenalesLegibles.Regla(r.Senal)</span>
+                            <span class="tr-meta">
+                                <span>@(r.Origen == "MANUAL" ? "Agregada a mano" : "Aprendida")@(r.Muestra != null ? $" de {r.Muestra.Value.ToString("N0", es)} sobres" : "")</span>
+                                @if (r.ModificadoPor != null) { <span><i class="fa fa-user" aria-hidden="true"></i>@r.ModificadoPor</span> }
+                                @if (bajo) { <span>no decide: su acierto seguro (@r.PrecisionMinima!.Value.ToString("P0", es)) no llega al mínimo</span> }
+                                @if (r.Nota != null) { <span>@r.Nota</span> }
+                            </span>
+                        </span>
+                        @if (r.Precision is decimal p)
+                        {
+                            <span class="tr-acierto" style="--p:@((p * 100).ToString("0", inv))%"><b>@p.ToString("P0", es)</b></span>
+                        }
+                        else { <span class="tr-num">sin medir</span> }
+                        @if (Model.EsAdmin)
+                        {
+                            <form method="post" asp-action="ReglaActivar">
+                                <input type="hidden" name="id" value="@r.Id" /><input type="hidden" name="tipo" value="@Model.Tipo" />
+                                <input type="hidden" name="q" value="@Model.Q" /><input type="hidden" name="estado" value="@Model.Estado" /><input type="hidden" name="pagina" value="@Model.Pagina" />
+                                <input type="hidden" name="activa" value="@(r.Activa ? "false" : "true")" />
+                                <button class="tr-interruptor" aria-pressed="@(r.Activa ? "true" : "false")" title="@(r.Activa ? "Apagar" : "Prender") esta regla"><span class="tr-sw" aria-hidden="true"></span>@(r.Activa ? "Prendida" : "Apagada")</button>
+                            </form>
+                        }
+                        else { <span class="tr-est @(r.Activa ? "ok" : "")">@(r.Activa ? "Prendida" : "Apagada")</span> }
+                    </div>
+                }
+            </div>
+
+            @if (paginas > 1)
+            {
+                <nav class="tr-pag" aria-label="Páginas">
+                    @if (Model.Pagina > 1) { <a class="tr-btn is-chico" asp-action="Index" asp-route-tipo="@Model.Tipo" asp-route-q="@Model.Q" asp-route-estado="@Model.Estado" asp-route-pagina="@(Model.Pagina - 1)"><i class="fa fa-chevron-left" aria-hidden="true"></i> Anterior</a> }
+                    <span>Página @Model.Pagina de @paginas</span>
+                    @if (Model.Pagina < paginas) { <a class="tr-btn is-chico" asp-action="Index" asp-route-tipo="@Model.Tipo" asp-route-q="@Model.Q" asp-route-estado="@Model.Estado" asp-route-pagina="@(Model.Pagina + 1)">Siguiente <i class="fa fa-chevron-right" aria-hidden="true"></i></a> }
+                </nav>
+            }
+        </section>
+    }
 </div>
 
 @section Scripts { <script src="~/js/app/st-tipo-reembolso.js" asp-append-version="true"></script> }

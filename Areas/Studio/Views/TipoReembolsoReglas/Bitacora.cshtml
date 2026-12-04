@@ -43,52 +43,50 @@
 <div class="tr">
     <header class="tr-cab">
         <div>
-            <div class="tr-migas"><a asp-controller="TipoReembolso" asp-action="Index">Tipo de reembolso</a> / Bitácora</div>
-            <h1>Bitácora de cambios</h1>
+            <div class="tr-migas"><a asp-controller="TipoReembolso" asp-action="Index">Studio · Tipo de reembolso</a></div>
+            <h1><i class="fa fa-history" aria-hidden="true"></i> Bitácora de cambios</h1>
             <p>Quién cambió qué y cuándo: montos, listas, reglas y la revisión automática.</p>
         </div>
+        <div class="tr-acciones"><partial name="~/Areas/Studio/Views/TipoReembolso/_Pestanas.cshtml" /></div>
     </header>
 
-    <partial name="~/Areas/Studio/Views/TipoReembolso/_Pestanas.cshtml" />
-
-    <form method="get" class="tr-filtros" role="search">
-        <div class="tr-buscar"><i class="fa fa-search" aria-hidden="true"></i><input name="q" value="@Model.Q" placeholder="Usuario, diagnóstico o frase" aria-label="Buscar en la bitácora" /></div>
-        <button class="st-btn is-suave">Buscar</button>
-        @if (!string.IsNullOrWhiteSpace(Model.Q)) { <a class="st-btn is-suave" asp-action="Bitacora">Limpiar</a> }
-        <span class="tr-total">@Model.Total.ToString("N0", es) cambio@(Model.Total == 1 ? "" : "s")</span>
+    <form method="get" class="tr-barra" role="search">
+        <input type="search" name="q" value="@Model.Q" placeholder="Usuario, diagnóstico o frase…" aria-label="Buscar en la bitácora" autocomplete="off" />
+        <button class="tr-btn-p"><i class="fa fa-search" aria-hidden="true"></i> Buscar</button>
+        @if (!string.IsNullOrWhiteSpace(Model.Q)) { <a class="tr-btn" asp-action="Bitacora">Limpiar</a> }
+        <span class="tr-conteo">@Model.Total.ToString("N0", es) cambio@(Model.Total == 1 ? "" : "s")</span>
     </form>
 
-    <div class="tr-tabla-caja">
+    <div class="tr-lista">
         @if (Model.Cambios.Count == 0)
         {
             <div class="tr-vacio">@(string.IsNullOrWhiteSpace(Model.Q) ? "Todavía no hay cambios." : "Ningún cambio con esa búsqueda.")</div>
         }
-        else
+        @foreach (var c in Model.Cambios)
         {
-            <table class="tr-tabla">
-                <thead><tr><th>Fecha</th><th>Quién</th><th>Qué</th><th>Antes</th><th>Después</th></tr></thead>
-                <tbody>
-                    @foreach (var c in Model.Cambios)
-                    {
-                        <tr>
-                            <td style="white-space:nowrap">@HoraEcuador.DeUtc(c.FechaHora).ToString("dd/MM/yyyy HH:mm")</td>
-                            <td>@c.Usuario</td>
-                            <td>@Que(c)</td>
-                            <td class="tr-suave">@Valor(c, c.Antes)</td>
-                            <td>@Valor(c, c.Despues)</td>
-                        </tr>
-                    }
-                </tbody>
-            </table>
+            <div class="tr-fila">
+                <span class="tr-ico"><i class="fa @(c.Tabla switch { "TipoReembolsoRegla" => "fa-list-ol", "TipoReembolsoLista" => "fa-stethoscope", _ => "fa-sliders" })" aria-hidden="true"></i></span>
+                <span class="tr-txt">
+                    <span class="tr-nom">@Que(c)</span>
+                    <span class="tr-meta">
+                        <span>@HoraEcuador.DeUtc(c.FechaHora).ToString("dd/MM/yyyy HH:mm")</span>
+                        <span><i class="fa fa-user" aria-hidden="true"></i>@c.Usuario</span>
+                    </span>
+                </span>
+                <span class="tr-linea">
+                    @if (c.Antes != null) { <span class="tr-est">@Valor(c, c.Antes)</span><i class="fa fa-long-arrow-right" aria-hidden="true" style="color:var(--st-muted)"></i> }
+                    <span class="tr-est curso">@Valor(c, c.Despues)</span>
+                </span>
+            </div>
         }
     </div>
 
     @if (paginas > 1)
     {
         <nav class="tr-pag" aria-label="Páginas">
-            @if (Model.Pagina > 1) { <a class="st-btn is-suave" asp-action="Bitacora" asp-route-q="@Model.Q" asp-route-pagina="@(Model.Pagina - 1)">Anterior</a> }
+            @if (Model.Pagina > 1) { <a class="tr-btn is-chico" asp-action="Bitacora" asp-route-q="@Model.Q" asp-route-pagina="@(Model.Pagina - 1)"><i class="fa fa-chevron-left" aria-hidden="true"></i> Anterior</a> }
             <span>Página @Model.Pagina de @paginas</span>
-            @if (Model.Pagina < paginas) { <a class="st-btn is-suave" asp-action="Bitacora" asp-route-q="@Model.Q" asp-route-pagina="@(Model.Pagina + 1)">Siguiente</a> }
+            @if (Model.Pagina < paginas) { <a class="tr-btn is-chico" asp-action="Bitacora" asp-route-q="@Model.Q" asp-route-pagina="@(Model.Pagina + 1)">Siguiente <i class="fa fa-chevron-right" aria-hidden="true"></i></a> }
         </nav>
     }
 </div>

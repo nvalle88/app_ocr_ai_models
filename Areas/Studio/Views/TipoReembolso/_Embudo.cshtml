@@ -1,42 +1,42 @@
 @model app_ocr_ai_models.Areas.Studio.Controllers.EmbudoVM
-@* El embudo de una corrida: cuántos tickets decidió cada etapa. Grande (con los pasos como filtros) o mini (en la tabla). *@
+@* Cómo se decidió cada ticket de una corrida. Grande (cada paso filtra la lista) o mini (en la lista de corridas). *@
 @{
     var l = Model.Lote;
     var otros = l.Errores + l.SinSobre;
     var pend = Math.Max(0, l.Total - l.Procesados);
     var tramos = new (string Paso, string Color, int N, string Nombre, string? Detalle)[]
     {
-        ("R", "var(--tr-reglas)", l.PorReglas, "con los datos del sobre", "monto, diagnóstico, lo que marcó el cliente"),
-        ("3", "var(--tr-ocr)", l.PorOcr, "con las fechas del documento", l.OcrDocumentos > 0 ? $"{l.OcrDocumentos:N0} documentos leídos" : "ingreso y alta en el OCR"),
-        ("4", "var(--tr-ia)", l.PorIa, "por la IA", l.IaLlamadas > 0 ? $"{l.IaLlamadas:N0} preguntas · {(l.IaTokensEntrada + l.IaTokensSalida):N0} tokens" : (l.UsarIa ? "sin preguntas todavía" : "apagada en esta corrida")),
-        ("5", "var(--tr-rev)", l.ParaRevision, "para revisión", "una persona tiene que decidir"),
-        ("error", "var(--tr-err)", otros, "no se pudieron leer", l.SinSobre > 0 ? $"{l.SinSobre} tickets sin número de sobre" : "error al leer el sobre"),
-        ("pendiente", "var(--tr-pend)", pend, "por procesar", null),
+        ("R", "var(--c-reglas)", l.PorReglas, "Datos del sobre", "monto, diagnóstico, lo marcado"),
+        ("3", "var(--c-ocr)", l.PorOcr, "Fechas del documento", l.OcrDocumentos > 0 ? $"{l.OcrDocumentos:N0} documentos leídos" : (l.LeerOcr ? "ingreso y alta" : "no se leyó en esta corrida")),
+        ("4", "var(--c-ia)", l.PorIa, "IA", l.IaLlamadas > 0 ? $"{l.IaLlamadas:N0} preguntas" : (l.UsarIa ? "sin preguntas" : "apagada en esta corrida")),
+        ("5", "var(--c-rev)", l.ParaRevision, "Para revisión", "lo decide una persona"),
+        ("error", "var(--c-err)", otros, "No se leyó", l.SinSobre > 0 ? $"{l.SinSobre} sin número de sobre" : "error al leer el sobre"),
+        ("pendiente", "var(--c-pend)", pend, "Por procesar", null),
     };
     string P(int n) => l.Total == 0 ? "0%" : (n * 100.0 / l.Total).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "%";
-    string Titulo(int n, string nombre) => $"{n:N0} {nombre}";
+    var resumen = string.Join(", ", tramos.Where(t => t.N > 0).Select(t => $"{t.N:N0} {t.Nombre.ToLowerInvariant()}"));
 }
 @if (Model.Mini)
 {
-    <div class="tr-mini" role="img" aria-label="@string.Join(", ", tramos.Where(t => t.N > 0).Select(t => Titulo(t.N, t.Nombre)))">
-        @foreach (var t in tramos.Where(t => t.N > 0)) { <span style="--p:@P(t.N);--c:@t.Color" title="@Titulo(t.N, t.Nombre)"></span> }
+    <div class="tr-mini" role="img" aria-label="@resumen" title="@resumen">
+        @foreach (var t in tramos.Where(t => t.N > 0)) { <span style="--p:@P(t.N);--c:@t.Color"></span> }
     </div>
-    <div class="tr-mini-txt">@l.PorReglas reglas · @l.PorOcr OCR · @l.PorIa IA · @l.ParaRevision revisión@(otros > 0 ? $" · {otros} sin leer" : "")</div>
 }
 else
 {
-    <section class="tr-embudo" aria-label="Cómo se decidió cada ticket">
-        <div class="tr-embudo-barra" role="img" aria-label="@string.Join(", ", tramos.Where(t => t.N > 0).Select(t => Titulo(t.N, t.Nombre)))">
-            @foreach (var t in tramos.Where(t => t.N > 0)) { <span data-paso="@t.Paso" style="--p:@P(t.N);--c:@t.Color" title="@Titulo(t.N, t.Nombre)"></span> }
+    <section class="tr-card" aria-label="Cómo se decidió cada ticket">
+        <h2><i class="fa fa-filter" aria-hidden="true"></i> Cómo se decidió <small>· toca un paso para ver solo esos tickets</small></h2>
+        <div class="tr-embudo-barra" role="img" aria-label="@resumen">
+            @foreach (var t in tramos.Where(t => t.N > 0)) { <span style="--p:@P(t.N);--c:@t.Color" title="@t.N.ToString("N0") @t.Nombre.ToLowerInvariant()"></span> }
         </div>
         <ul class="tr-embudo-pasos">
             @foreach (var t in tramos.Where(t => t.Paso != "pendiente" || t.N > 0))
             {
                 var ruta = new Dictionary<string, string?>(Model.Ruta) { ["paso"] = Model.PasoActual == t.Paso ? null : t.Paso, ["pagina"] = null };
                 <li>
-                    <a asp-action="Lote" asp-route-id="@l.Id" asp-all-route-data="@ruta" style="--c:@t.Color" aria-current="@(Model.PasoActual == t.Paso ? "true" : null)"
-                       data-embudo="@t.Paso">
-                        <b>@t.N.ToString("N0")</b><span>@t.Nombre</span>@if (t.Detalle != null) { <small>@t.Detalle</small> }
+                    <a asp-action="Lote" asp-route-id="@l.Id" asp-all-route-data="@ruta" aria-current="@(Model.PasoActual == t.Paso ? "true" : null)">
+                        <i style="--c:@t.Color" aria-hidden="true"></i>
+                        <span><b>@t.N.ToString("N0")</b><span>@t.Nombre</span>@if (t.Detalle != null) { <small>@t.Detalle</small> }</span>
                     </a>
                 </li>
             }

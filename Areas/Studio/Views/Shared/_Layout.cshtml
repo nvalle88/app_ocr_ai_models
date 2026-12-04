@@ -54,7 +54,7 @@
                    // Seguridad no es un módulo de la barra: ninguno queda marcado.
                    : string.Equals(_rolCtrl, "Seguridad", StringComparison.OrdinalIgnoreCase)      ? "seg"
                    : string.Equals(_rolCtrl, "Calidad", StringComparison.OrdinalIgnoreCase)        ? "cal"
-                   : string.Equals(_rolCtrl, "TipoReembolso", StringComparison.OrdinalIgnoreCase)  ? "tr"
+                   : (_rolCtrl ?? "").StartsWith("TipoReembolso", StringComparison.OrdinalIgnoreCase)  ? "tr"
                    : "aud";
     var _enMas = _rolActivo is "aud" or "cli" or "chat" or "cal" or "tr";
 

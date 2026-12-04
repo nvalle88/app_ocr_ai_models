@@ -220,8 +220,9 @@ public sealed class ColaTipoReembolso : BackgroundService
                     lote.OcrDocumentos += h.R.OcrLeidos;
                     if (h.R.IaLlamada) { lote.IaLlamadas++; lote.IaTokensEntrada += h.R.IaTokensEntrada; lote.IaTokensSalida += h.R.IaTokensSalida; }
                 }
+                // Contadores al día ticket por ticket: el embudo no se queda en 0 mientras la fila ya muestra el tipo.
+                await db.SaveChangesAsync(stop);
             }
-            await db.SaveChangesAsync(stop);
         }
 
         lote.Estado = EstadosLote.Terminado;

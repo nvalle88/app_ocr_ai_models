@@ -1,10 +1,17 @@
-@* Pestañas de Tipo de reembolso. ViewData["TrPestana"] = corridas | reglas | bitacora. *@
+@* Botones de la cabecera para moverse entre Corridas, Reglas por tipo y Bitácora (como «Volver / Calidad» del Historial).
+   ViewData["TrPestana"] = corridas | reglas | bitacora: el de la página actual no se muestra. *@
 @{
     var act = ViewData["TrPestana"] as string ?? "corridas";
-    string? Cur(string p) => p == act ? "page" : null;
 }
-<nav class="tr-tabs" aria-label="Tipo de reembolso">
-    <a asp-controller="TipoReembolso" asp-action="Index" aria-current="@Cur("corridas")"><i class="fa fa-list-ul"></i>Corridas</a>
-    <a asp-controller="TipoReembolsoReglas" asp-action="Index" aria-current="@Cur("reglas")"><i class="fa fa-sliders"></i>Reglas por tipo</a>
-    <a asp-controller="TipoReembolsoReglas" asp-action="Bitacora" aria-current="@Cur("bitacora")"><i class="fa fa-history"></i>Bitácora de cambios</a>
-</nav>
+@if (act != "corridas")
+{
+    <a class="tr-btn" asp-controller="TipoReembolso" asp-action="Index"><i class="fa fa-list-ul" aria-hidden="true"></i> Corridas</a>
+}
+@if (act != "reglas")
+{
+    <a class="tr-btn" asp-controller="TipoReembolsoReglas" asp-action="Index"><i class="fa fa-sliders" aria-hidden="true"></i> Reglas por tipo</a>
+}
+@if (act != "bitacora")
+{
+    <a class="tr-btn" asp-controller="TipoReembolsoReglas" asp-action="Bitacora"><i class="fa fa-history" aria-hidden="true"></i> Bitácora</a>
+}
