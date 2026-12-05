@@ -17,7 +17,8 @@
     string Parametro(string k) => k switch
     {
         "AUTO_ACTIVO" => "Revisión automática", "AUTO_INTERVALO_MINUTOS" => "Revisión automática: cada cuántos minutos",
-        "AUTO_LEER_OCR" => "Revisión automática: leer documentos", "AUTO_USAR_IA" => "Revisión automática: preguntar a la IA", _ => k,
+        "AUTO_LEER_OCR" => "Revisión automática: leer documentos", "AUTO_USAR_IA" => "Revisión automática: preguntar a la IA",
+        _ => TipoReembolsoEnviosController.Nombres.TryGetValue(k, out var zn) ? zn : k,
     };
     string Lista(string k)
     {
@@ -31,6 +32,7 @@
     {
         if (v == null) return "—";
         if (c.Tabla == "TipoReembolsoParametro" && c.Clave.StartsWith("AUTO_") && c.Clave != "AUTO_INTERVALO_MINUTOS") return v == "1" ? "sí" : "no";
+        if (c.Tabla == "TipoReembolsoParametro" && c.Clave.StartsWith("ZD_") && c.Clave is not ("ZD_MAX_INTENTOS" or "ZD_POR_MINUTO")) return v == "1" ? "sí" : "no";
         if (c.Tabla == "TipoReembolsoParametro" && TipoReembolsoReglasController.Parametros.TryGetValue(c.Clave, out var p)
             && decimal.TryParse(v, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var d))
             return p.Formato switch { "pct" => (d * 100).ToString("0.#", es) + " %", "usd" => "US$ " + d.ToString("N0", es), _ => d.ToString("N0", es) };

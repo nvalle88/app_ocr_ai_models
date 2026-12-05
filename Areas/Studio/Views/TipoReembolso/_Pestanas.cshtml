@@ -1,5 +1,5 @@
 @* Botones de la cabecera para moverse entre Bandeja, Corridas, Tipos de reembolso y Bitácora (como «Volver / Calidad» del Historial).
-   ViewData["TrPestana"] = bandeja | corridas | reglas | prompt | bitacora: el de la página actual no se muestra.
+   ViewData["TrPestana"] = bandeja | corridas | reglas | prompt | envios | bitacora: el de la página actual no se muestra.
    Quien revisa ve solo la Bandeja; Corridas, Tipos y Bitácora son del administrador. *@
 @using app_ocr_ai_models.Services.Seguridad
 @{
@@ -21,6 +21,10 @@
 @if (admin && act != "prompt")
 {
     <a class="tr-btn" asp-controller="TipoReembolsoReglas" asp-action="Prompt"><i class="fa fa-magic" aria-hidden="true"></i> Prompt de la IA</a>
+}
+@if (admin && act != "envios")
+{
+    <a class="tr-btn" asp-controller="TipoReembolsoEnvios" asp-action="Index"><i class="fa fa-paper-plane" aria-hidden="true"></i> Envíos a Zendesk</a>
 }
 @if (admin && act != "bitacora")
 {

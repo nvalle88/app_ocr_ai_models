@@ -293,3 +293,19 @@ button.tr-fila { width: 100%; border: 0; border-bottom: 1px solid var(--st-bg-so
 .tr-version .tr-btn { margin-top: 10px; }
 .tr-est.is-vigente { color: var(--st-ok); background: color-mix(in srgb, var(--st-ok) 10%, #fff); }
 @media (max-width: 760px) { .tr-probar, .tr-sim-fichas { grid-template-columns: 1fr; } }
+
+/* ── Envíos a Zendesk ── */
+.tr-zd-config { display: flex; flex-direction: column; gap: 12px; }
+.tr-zd-principal { font-size: 14px; font-weight: 800; color: var(--tr-azul); }
+.tr-zd-que { border: 1px solid var(--st-line); border-radius: 10px; padding: 10px 14px; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.tr-zd-que legend { font-size: 12px; font-weight: 700; color: var(--st-muted); padding: 0 4px; }
+.tr-envio { border-bottom: 1px solid var(--st-line); }
+.tr-envio:last-child { border-bottom: 0; }
+.tr-envio > summary { list-style: none; cursor: pointer; border-bottom: 0; }
+.tr-envio > summary::-webkit-details-marker { display: none; }
+.tr-envio[open] > summary .tr-flecha { transform: rotate(180deg); }
+.tr-envio-det { padding: 4px 18px 14px 64px; }
+.tr-envio-det .tr-acciones form { display: inline; }
+.tr-intentos { margin: 10px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.tr-intentos small { color: var(--st-muted); margin-left: 6px; }
+.tr-intentos span { display: block; color: var(--st-ink); }

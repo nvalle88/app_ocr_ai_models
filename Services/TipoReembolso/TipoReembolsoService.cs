@@ -59,6 +59,7 @@ public sealed class TipoReembolsoService
     private readonly ILogger<TipoReembolsoService> _log;
     private readonly IServiceScopeFactory _scopes;
     private readonly AiCompletionServiceFactory _ia;
+    private readonly EnviosZendeskTipo _envios;
 
     private const string ClaveConfig = "tipo-reembolso:config";
     private static readonly TimeSpan VidaConfig = TimeSpan.FromMinutes(5);
@@ -73,9 +74,10 @@ public sealed class TipoReembolsoService
 
     public TipoReembolsoService(ApplicationDbContext db, OCRDbContext ocr, IConfiguration config, ParametrosZendesk zendesk,
                                 IHttpClientFactory http, IMemoryCache cache, ILogger<TipoReembolsoService> log,
-                                IServiceScopeFactory scopes, AiCompletionServiceFactory ia)
+                                IServiceScopeFactory scopes, AiCompletionServiceFactory ia, EnviosZendeskTipo envios)
     {
         _db = db; _ocr = ocr; _config = config; _zendesk = zendesk; _http = http; _cache = cache; _log = log; _scopes = scopes; _ia = ia;
+        _envios = envios;
     }
 
     // ------------------------------------------------------------------ evaluar
@@ -183,6 +185,9 @@ public sealed class TipoReembolsoService
             await _db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
             res.Evaluacion = nueva;
+            // Lo que Nexus decide solo va a Zendesk solo si ZD_ESCRIBIR_NEXUS está prendido (y la escritura también).
+            if (nueva.Categoria != null && nueva.Categoria != nueva.CategoriaZendesk)
+                await _envios.EncolarAsync(numeroSobre, nueva.TicketZendesk, nueva.Categoria, EnviosZendeskTipo.OrigenNexus, nueva.Id, null, usuario, ct);
         }
         catch (DbUpdateException ex)
         {
@@ -455,6 +460,9 @@ public sealed class TipoReembolsoService
         };
         _db.Add(r);
         await _db.SaveChangesAsync(ct);
+        // Zendesk: si la escritura está prendida y el tipo no es el que ya tiene el ticket, queda anotado para enviarse.
+        if (categoria != ev.CategoriaZendesk)
+            await _envios.EncolarAsync(ev.NumeroSobre, ev.TicketZendesk, categoria, EnviosZendeskTipo.OrigenRevision, ev.Id, r.Id, usuario, ct);
         return r;
     }
 

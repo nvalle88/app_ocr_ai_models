@@ -57,6 +57,17 @@ else
             }
         </dd>
         @if (v.TicketZendesk != null) { <dt>Ticket</dt><dd>@v.TicketZendesk</dd> }
+        @if (Model.Envio is { } env)
+        {
+            <dt>Envío a Zendesk</dt>
+            <dd>
+                <span class="tr-est @(env.Estado switch { EstadoEnvio.Escrito => "ok", EstadoEnvio.Fallido => "mal", EstadoEnvio.Pendiente => "curso", _ => "pend" })">@(env.Estado switch
+                    { EstadoEnvio.Escrito => "Escrito", EstadoEnvio.Fallido => "Falló", EstadoEnvio.Pendiente => "Pendiente", EstadoEnvio.Omitido => "No se escribió", _ => "Cancelado" })</span>
+                @N(env.Categoria)@(env.Escrito is DateTime w ? ", " + Hora(w) : "")
+                @if (env.Estado != EstadoEnvio.Escrito && !string.IsNullOrWhiteSpace(env.Motivo)) { <small style="display:block">@env.Motivo</small> }
+                @if (Model.EsAdmin) { <a asp-controller="TipoReembolsoEnvios" asp-action="Index" asp-route-q="@Model.NumeroSobre" style="display:block">Ver los intentos</a> }
+            </dd>
+        }
         @if (ev != null)
         {
             <dt>Valor</dt><dd>US$ @ev.Valor.ToString("N2", es)</dd>

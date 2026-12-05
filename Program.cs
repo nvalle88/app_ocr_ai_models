@@ -221,6 +221,9 @@ namespace app_ocr_ai_models
             // Clasificador de tipo de reembolso (embudo de 6 categorías; tablas TipoReembolso*).
             builder.Services.AddScoped<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoService>();
             builder.Services.AddScoped<app_ocr_ai_models.Services.TipoReembolso.BandejaZendesk>();
+            // Escritura del tipo en Zendesk (apagada por defecto: ZD_ESCRIBIR), trazada y con reintentos.
+            builder.Services.AddScoped<app_ocr_ai_models.Services.TipoReembolso.EnviosZendeskTipo>();
+            builder.Services.AddHostedService<app_ocr_ai_models.Services.TipoReembolso.EnvioZendeskTipoWorker>();
             // Corridas sobre la bandeja de Zendesk y su revisión automática cada AUTO_INTERVALO_MINUTOS (apagada hasta AUTO_ACTIVO = 1).
             builder.Services.AddSingleton<app_ocr_ai_models.Services.TipoReembolso.ColaTipoReembolso>();
             builder.Services.AddHostedService(sp => sp.GetRequiredService<app_ocr_ai_models.Services.TipoReembolso.ColaTipoReembolso>());

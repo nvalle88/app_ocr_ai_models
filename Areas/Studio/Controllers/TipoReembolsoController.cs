@@ -337,6 +337,7 @@ public sealed class TipoReembolsoController : Controller
             Categorias = (await _svc.ConfiguracionAsync(ct)).NombreCategoria,
             Documentos = await _db.Set<TipoReembolsoDocumento>().AsNoTracking().Where(d => d.NumeroSobre == numero)
                                   .Select(d => new DocumentoLeidoVM(d.Nombre, d.Texto == null ? 0 : d.Texto.Length, d.Error, d.FechaHora)).ToListAsync(ct),
+            Envio = await _db.Set<TipoReembolsoEnvio>().AsNoTracking().Where(e => e.NumeroSobre == numero).OrderByDescending(e => e.Id).FirstOrDefaultAsync(ct),
         };
         return parcial ? PartialView("_SobreDetalle", vm) : View(vm);
     }
@@ -508,4 +509,6 @@ public sealed class TipoReembolsoSobreVM
     /// <summary>A dónde volver tras recalificar o revisar (la corrida, cuando se abrió en el cajón).</summary>
     public string? Volver { get; set; }
     public Dictionary<string, string> Categorias { get; set; } = new();
+    /// <summary>El último envío del tipo a Zendesk de este sobre (si hubo).</summary>
+    public TipoReembolsoEnvio? Envio { get; set; }
 }

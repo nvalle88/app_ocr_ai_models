@@ -250,6 +250,30 @@ namespace app_ocr_ai_models.Data
                 e.Property(x => x.CategoriaZendesk).HasMaxLength(20).IsUnicode(false);
                 e.Property(x => x.Error).HasMaxLength(400);
             });
+            modelBuilder.Entity<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoEnvio>(e =>
+            {
+                e.ToTable("TipoReembolsoEnvio"); e.HasKey(x => x.Id);
+                e.Property(x => x.NumeroSobre).HasMaxLength(20).IsUnicode(false).IsRequired();
+                e.Property(x => x.Categoria).HasMaxLength(30).IsUnicode(false).IsRequired();
+                e.Property(x => x.ValorZendesk).HasMaxLength(120).IsRequired();
+                e.Property(x => x.Origen).HasMaxLength(20).IsUnicode(false).IsRequired();
+                e.Property(x => x.Estado).HasMaxLength(20).IsUnicode(false).IsRequired();
+                e.Property(x => x.Motivo).HasMaxLength(600);
+                e.Property(x => x.ValorAntes).HasMaxLength(120);
+                e.Property(x => x.Usuario).HasMaxLength(256).IsRequired();
+                e.HasIndex(x => new { x.Estado, x.ProximoIntento });
+                e.HasIndex(x => new { x.NumeroSobre, x.Id });
+            });
+            modelBuilder.Entity<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoEnvioIntento>(e =>
+            {
+                e.ToTable("TipoReembolsoEnvioIntento"); e.HasKey(x => x.Id);
+                e.Property(x => x.Resultado).HasMaxLength(20).IsUnicode(false).IsRequired();
+                e.Property(x => x.Mensaje).HasMaxLength(1000);
+                e.Property(x => x.ValorAntes).HasMaxLength(120);
+                e.Property(x => x.ValorDespues).HasMaxLength(120);
+                e.Property(x => x.Usuario).HasMaxLength(256);
+                e.HasIndex(x => new { x.EnvioId, x.Id });
+            });
             modelBuilder.Entity<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoPrompt>(e =>
             {
                 e.ToTable("TipoReembolsoPrompt"); e.HasKey(x => x.Id);
