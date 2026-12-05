@@ -246,3 +246,50 @@ button.tr-fila { width: 100%; border: 0; border-bottom: 1px solid var(--st-bg-so
 .tr-ficha-v.is-apagada { background: #fff; border: 1px dashed var(--st-line); }
 .tr-ficha-v.is-apagada b, .tr-ficha-v.is-apagada span { text-decoration: none; }
 .tr-ficha-v.is-apagada b { color: var(--st-muted); }
+
+/* ── Prompt de la IA: borrador, simulador y versiones ── */
+.tr [hidden] { display: none !important; }
+.tr code { font-size: 12.5px; background: var(--tr-suave-azul); color: var(--tr-azul); padding: 1px 5px; border-radius: 4px; }
+.tr-prompt-txt { width: 100%; box-sizing: border-box; font-family: Consolas, "Cascadia Mono", monospace; font-size: 12.5px !important;
+                 line-height: 1.5 !important; resize: vertical; min-height: 280px; }
+.tr-borrador-est { margin-left: auto; font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px;
+                   color: var(--st-ok); background: color-mix(in srgb, var(--st-ok) 10%, #fff); }
+.tr-borrador-est.is-sucio { color: #936B00; background: #FFF6E5; }
+.tr-prompt .tr-aviso { margin: 10px 0 0; }
+.tr-aviso .tr-btn { margin-left: 8px; }
+.tr-cambios { margin-top: 10px; border: 1px solid var(--st-line); border-radius: 10px; padding: 8px 12px; }
+.tr-cambios summary, .tr-mandado summary, .tr-respuesta summary { cursor: pointer; font-weight: 700; color: var(--tr-azul); }
+.tr-diff { font-family: Consolas, "Cascadia Mono", monospace; font-size: 12px; line-height: 1.5; white-space: pre-wrap; margin-top: 8px;
+           max-height: 360px; overflow: auto; }
+.tr-diff > div { padding: 0 6px; border-radius: 3px; }
+.tr-diff .is-mas { background: #EAF5EB; color: #1A7F37; }
+.tr-diff .is-menos { background: #FDECEA; color: #D42118; text-decoration: line-through; text-decoration-color: color-mix(in srgb, #D42118 40%, transparent); }
+.tr-diff-salto { color: var(--st-muted); }
+.tr-guardar { align-items: flex-end; margin-top: 12px; }
+.tr-guardar .tr-col { flex: 1 1 360px; }
+.tr-probar { display: grid; grid-template-columns: 220px 1fr; gap: 16px; align-items: start; margin-bottom: 10px; }
+.tr-tipos-ia { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.tr-tipos-ia legend { font-size: 12px; font-weight: 700; color: var(--st-muted); margin-bottom: 6px; padding: 0; }
+.tr-tipos-ia small { color: var(--st-muted); }
+.tr-pre { white-space: pre-wrap; word-break: break-word; font-family: Consolas, "Cascadia Mono", monospace; font-size: 12px; line-height: 1.5;
+          background: #F7F7F7; border: 1px solid var(--st-line); border-radius: 8px; padding: 10px 12px; max-height: 420px; overflow: auto; margin: 8px 0 0; }
+.tr-mandado { margin-top: 12px; }
+.tr-sim-fichas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 8px 0 10px; }
+.tr-sim-ficha { border: 1px solid var(--st-line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.tr-sim-ficha > span { font-size: 12px; font-weight: 700; color: var(--st-muted); }
+.tr-sim-ficha > b { font-size: 16px; color: var(--tr-azul); font-variant-numeric: tabular-nums; }
+.tr-sim-ficha > small { color: var(--st-muted); font-size: 12px; line-height: 1.35; }
+.tr-respuesta { border: 1px solid var(--st-line); border-left: 4px solid var(--tr-acento); border-radius: 10px; padding: 12px 14px; margin: 12px 0; }
+.tr-respuesta.is-ok { border-left-color: var(--st-ok); }
+.tr-respuesta.is-error { border-left-color: var(--st-err); color: var(--st-err); }
+.tr-respuesta p { margin: 8px 0 0; line-height: 1.45; }
+.tr-resp-cab { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 14px; }
+.tr-citas { margin: 8px 0 0; padding-left: 18px; color: var(--st-ink); font-style: italic; }
+.tr-versiones { display: flex; flex-direction: column; gap: 6px; }
+.tr-version { border: 1px solid var(--st-line); border-radius: 10px; padding: 10px 14px; }
+.tr-version summary { cursor: pointer; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tr-version summary b { color: var(--tr-azul); }
+.tr-version-nota { flex-basis: 100%; color: var(--st-ink); font-size: 13px; }
+.tr-version .tr-btn { margin-top: 10px; }
+.tr-est.is-vigente { color: var(--st-ok); background: color-mix(in srgb, var(--st-ok) 10%, #fff); }
+@media (max-width: 760px) { .tr-probar, .tr-sim-fichas { grid-template-columns: 1fr; } }

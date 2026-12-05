@@ -250,6 +250,14 @@ namespace app_ocr_ai_models.Data
                 e.Property(x => x.CategoriaZendesk).HasMaxLength(20).IsUnicode(false);
                 e.Property(x => x.Error).HasMaxLength(400);
             });
+            modelBuilder.Entity<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoPrompt>(e =>
+            {
+                e.ToTable("TipoReembolsoPrompt"); e.HasKey(x => x.Id);
+                e.HasIndex(x => x.Version).IsUnique();
+                e.Property(x => x.Texto).IsRequired();
+                e.Property(x => x.Nota).HasMaxLength(400);
+                e.Property(x => x.Usuario).HasMaxLength(256).IsRequired();
+            });
             modelBuilder.Entity<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoCambio>(e =>
             {
                 e.ToTable("TipoReembolsoCambio"); e.HasKey(x => x.Id);

@@ -108,6 +108,8 @@ public sealed class TipoReembolsoEvaluacion
     public decimal? IaConfianza { get; set; }
     public int? IaTokensEntrada { get; set; }
     public int? IaTokensSalida { get; set; }
+    /// <summary>Versión del prompt con que contestó la IA (TipoReembolsoPrompt.Version).</summary>
+    public int? IaPromptVersion { get; set; }
 }
 
 /// <summary>
@@ -201,6 +203,18 @@ public sealed class TipoReembolsoRevision
     public string? Motivo { get; set; }
     public string Usuario { get; set; } = null!;
     public string? Nombre { get; set; }
+    public DateTime FechaHora { get; set; }
+}
+
+/// <summary>Una versión guardada del prompt general de la IA. Solo una vigente; la vigente se copia al agente.</summary>
+public sealed class TipoReembolsoPrompt
+{
+    public int Id { get; set; }
+    public int Version { get; set; }
+    public string Texto { get; set; } = null!;
+    public string? Nota { get; set; }
+    public bool Vigente { get; set; }
+    public string Usuario { get; set; } = null!;
     public DateTime FechaHora { get; set; }
 }
 

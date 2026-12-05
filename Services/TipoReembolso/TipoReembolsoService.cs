@@ -134,7 +134,7 @@ public sealed class TipoReembolsoService
         if (op.LeerOcr && algunoConDocumentos && !etapas.Contains('O')) etapas += "O";
 
         // 3 · IA
-        string? iaModelo = null;
+        string? iaModelo = null; int? iaPromptVersion = null;
         if (motor.Categoria is null && op.UsarIa && algunoConIa)
         {
             etapas += "I";
@@ -142,8 +142,10 @@ public sealed class TipoReembolsoService
                 motor.Explicacion += " No se le preguntó a la IA: no hay texto que leer.";
             else
             {
-                var (ev, modelo, tin, tout) = await PreguntarIaAsync(datos, motor, cfg, ct);
+                var ll = await PreguntarIaAsync(datos, motor, cfg, ct);
+                var (ev, modelo, tin, tout) = (ll.Ev, ll.Modelo, ll.TokIn, ll.TokOut);
                 res.IaLlamada = modelo != null; res.IaTokensEntrada = tin; res.IaTokensSalida = tout; iaModelo = modelo;
+                iaPromptVersion = ll.PromptVersion;
                 motor.Evidencia.Ia = ev;
                 if (ev.Decidio)
                 {
@@ -169,6 +171,7 @@ public sealed class TipoReembolsoService
             Etapas = etapas, DocumentosOcr = datos.Documentos.Count(d => !string.IsNullOrWhiteSpace(d.Texto)),
             IaModelo = Cortar(iaModelo, 80), IaConfianza = motor.Evidencia.Ia?.Confianza,
             IaTokensEntrada = res.IaLlamada ? res.IaTokensEntrada : null, IaTokensSalida = res.IaLlamada ? res.IaTokensSalida : null,
+            IaPromptVersion = res.IaLlamada ? iaPromptVersion : null,
         };
         await using var tx = await _db.Database.BeginTransactionAsync(ct);
         try
@@ -245,27 +248,39 @@ public sealed class TipoReembolsoService
         return n;
     }
 
-    /// <summary>Paso 4. Devuelve lo que dijo la IA, el modelo y los tokens. Nunca lanza: un fallo queda en ev.Error.</summary>
-    private async Task<(EvidenciaIa Ev, string? Modelo, int TokIn, int TokOut)> PreguntarIaAsync(DatosSobreTipo datos, ResultadoTipo motor,
-                                                                                               ConfiguracionTipoReembolso cfg, CancellationToken ct)
+    /// <summary>Lo que se le mandó a la IA y lo que contestó (para el simulador).</summary>
+    public sealed record LlamadaIa(EvidenciaIa Ev, string? Modelo, int TokIn, int TokOut, string Sistema, string Mensaje, string? Respuesta, int? PromptVersion);
+
+    /// <summary>
+    /// Paso 4. Nunca lanza: un fallo queda en Ev.Error. Con <paramref name="prompt"/> y <paramref name="tipos"/> se prueba un
+    /// borrador (simulador); sin ellos va el prompt del agente y los tipos que deciden con IA.
+    /// </summary>
+    private async Task<LlamadaIa> PreguntarIaAsync(DatosSobreTipo datos, ResultadoTipo motor, ConfiguracionTipoReembolso cfg, CancellationToken ct,
+                                                   string? prompt = null, List<ConfiguracionTipoReembolso.TipoEmbudo>? tipos = null, bool llamar = true)
     {
+        var permitidos = tipos ?? cfg.Tipos.Values.Where(t => t.Ia).ToList();
+        string sistema = "", mensaje = ""; int? version = null;
         try
         {
             var agente = await _ocr.Agent.AsNoTracking().Where(a => a.Code == IaTipoReembolso.AgenteCode && a.IsActive)
                                    .Select(a => new { a.ConfigCode, a.ModelId, a.MaxTokens, a.SystemPrompt }).FirstOrDefaultAsync(ct);
+            var texto = prompt ?? agente?.SystemPrompt;
+            sistema = IaTipoReembolso.Prompt(texto, permitidos);
+            mensaje = IaTipoReembolso.ArmarMensaje(datos, motor, cfg, cfg.IaMaxCaracteres, permitidos);
+            version = await VersionDeTextoAsync(string.IsNullOrWhiteSpace(texto) ? IaTipoReembolso.PromptPorDefecto : texto!, ct);
+            if (!llamar) return new LlamadaIa(new EvidenciaIa(), null, 0, 0, sistema, mensaje, null, version);
             var opai = await _ocr.OPAIConfiguration.AsNoTracking()
                                  .FirstOrDefaultAsync(c => c.IsActive && (agente == null ? c.Provider == "Anthropic" : c.Code == agente.ConfigCode), ct);
-            if (opai == null) return (new EvidenciaIa { Error = "no hay configuración de IA activa" }, null, 0, 0);
+            if (opai == null) return new LlamadaIa(new EvidenciaIa { Error = "no hay configuración de IA activa" }, null, 0, 0, sistema, mensaje, null, version);
             // Sin fila propia se usa el modelo más barato del catálogo (Sonnet), no Opus: es una pregunta corta.
             var modelo = agente?.ModelId
                          ?? ModelosClaude.Catalogo(_config).FirstOrDefault(m => m.Id.Contains("sonnet", StringComparison.OrdinalIgnoreCase))?.Id;
             // Solo los tipos que deciden con IA, cada uno con cómo se le explica.
-            var permitidos = cfg.Tipos.Values.Where(t => t.Ia).ToList();
             var r = await _ia.Create(opai).CompleteAsync(new AiCompletionRequest
             {
                 Model = modelo,
-                SystemPrompt = IaTipoReembolso.Prompt(agente?.SystemPrompt, permitidos),
-                UserMessage = IaTipoReembolso.ArmarMensaje(datos, motor, cfg, cfg.IaMaxCaracteres, permitidos),
+                SystemPrompt = sistema,
+                UserMessage = mensaje,
                 MaxTokens = Math.Clamp(agente?.MaxTokens ?? 800, 300, 2000),
                 Temperature = 0,
             }, ct);
@@ -278,13 +293,130 @@ public sealed class TipoReembolsoService
                 var tipo = permitidos.FirstOrDefault(t => t.Codigo == ev.Categoria);
                 ev.Decidio = tipo != null && ev.Confianza >= tipo.IaConfianzaMinima;
             }
-            return (ev, r.Modelo ?? modelo ?? "?", r.PromptTokens, r.CompletionTokens);
+            return new LlamadaIa(ev, r.Modelo ?? modelo ?? "?", r.PromptTokens, r.CompletionTokens, sistema, mensaje, r.Text, version);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _log.LogWarning(ex, "La IA no pudo clasificar el sobre {Sobre}.", datos.NumeroSobre);
-            return (new EvidenciaIa { Error = Cortar(ex.Message, 200) }, null, 0, 0);
+            return new LlamadaIa(new EvidenciaIa { Error = Cortar(ex.Message, 200) }, null, 0, 0, sistema, mensaje, null, version);
         }
+    }
+
+    // ------------------------------------------------------------------ prompt de la IA: versiones y simulador
+
+    /// <summary>Número de la versión guardada cuyo texto es este (null si es un texto que no se guardó como versión).</summary>
+    private async Task<int?> VersionDeTextoAsync(string texto, CancellationToken ct)
+    {
+        var t = Normal(texto);
+        var vigente = await _db.Set<TipoReembolsoPrompt>().AsNoTracking().Where(x => x.Vigente).Select(x => new { x.Version, x.Texto }).FirstOrDefaultAsync(ct);
+        if (vigente != null && Normal(vigente.Texto) == t) return vigente.Version;
+        var todas = await _db.Set<TipoReembolsoPrompt>().AsNoTracking().OrderByDescending(x => x.Version).Select(x => new { x.Version, x.Texto }).Take(50).ToListAsync(ct);
+        return todas.FirstOrDefault(x => Normal(x.Texto) == t)?.Version;
+    }
+
+    /// <summary>Saltos de línea y espacios al final no cuentan como cambio.</summary>
+    public static string Normal(string? t) => string.Join("\n", (t ?? "").Replace("\r\n", "\n").Split('\n').Select(l => l.TrimEnd())).Trim();
+
+    public sealed record EstadoPrompt(TipoReembolsoPrompt Vigente, List<TipoReembolsoPrompt> Versiones, string? DelAgente, DateTime? AgenteModificado,
+                                      bool AgenteExiste)
+    {
+        /// <summary>El prompt del agente se cambió fuera del simulador (Mantenedores › Agentes).</summary>
+        public bool CambiadoFuera => AgenteExiste && Normal(DelAgente ?? IaTipoReembolso.PromptPorDefecto) != Normal(Vigente.Texto);
+    }
+
+    /// <summary>Versiones del prompt. La primera vez crea la versión 1 con lo que tenga el agente (o el prompt de respaldo).</summary>
+    public async Task<EstadoPrompt> PromptAsync(string usuario, CancellationToken ct = default)
+    {
+        var agente = await _ocr.Agent.AsNoTracking().Where(a => a.Code == IaTipoReembolso.AgenteCode)
+                               .Select(a => new { a.SystemPrompt, a.ModifiedDate }).FirstOrDefaultAsync(ct);
+        if (!await _db.Set<TipoReembolsoPrompt>().AnyAsync(ct))
+        {
+            _db.Add(new TipoReembolsoPrompt
+            {
+                Version = 1, Texto = string.IsNullOrWhiteSpace(agente?.SystemPrompt) ? IaTipoReembolso.PromptPorDefecto : agente!.SystemPrompt!,
+                Nota = string.IsNullOrWhiteSpace(agente?.SystemPrompt) ? "El prompt de respaldo de Nexus (el agente no tenía prompt en esta base)."
+                       : "El prompt que tenía el agente al empezar el control de versiones.", Vigente = true, Usuario = usuario, FechaHora = DateTime.UtcNow,
+            });
+            try { await _db.SaveChangesAsync(ct); }
+            catch (DbUpdateException) { _db.ChangeTracker.Clear(); }   // otro la creó al mismo tiempo
+        }
+        var versiones = await _db.Set<TipoReembolsoPrompt>().AsNoTracking().OrderByDescending(x => x.Version).ToListAsync(ct);
+        var vigente = versiones.FirstOrDefault(x => x.Vigente) ?? versiones[0];
+        return new EstadoPrompt(vigente, versiones, agente?.SystemPrompt, agente?.ModifiedDate, agente != null);
+    }
+
+    /// <summary>
+    /// Guarda el texto como versión nueva y vigente, y lo copia al agente (es lo que usa la corrida). Exige {TIPOS}: la lista de
+    /// tipos sale de la configuración de cada tipo, no del prompt.
+    /// </summary>
+    public async Task<TipoReembolsoPrompt> GuardarPromptAsync(string texto, string? nota, string usuario, CancellationToken ct = default)
+    {
+        texto = (texto ?? "").Replace("\r\n", "\n").Trim();
+        if (texto.Length < 50) throw new ArgumentException("El prompt está casi vacío.");
+        if (!texto.Contains("{TIPOS}", StringComparison.Ordinal))
+            throw new ArgumentException("Falta {TIPOS}: ahí Nexus pone los tipos que deciden con IA, cada uno con su explicación.");
+        var estado = await PromptAsync(usuario, ct);
+        if (Normal(texto) == Normal(estado.Vigente.Texto) && !estado.CambiadoFuera)
+            throw new ArgumentException($"No hay cambios frente a la versión {estado.Vigente.Version}.");
+        var agente = await _ocr.Agent.FirstOrDefaultAsync(a => a.Code == IaTipoReembolso.AgenteCode, ct)
+                     ?? throw new ArgumentException("No existe el agente «Tipo de reembolso» (AGENTE_TIPO_REEMBOLSO) en Mantenedores › Agentes de esta base: créalo primero, que es lo que usan las corridas.");
+        var nueva = new TipoReembolsoPrompt
+        {
+            Version = estado.Versiones.Max(x => x.Version) + 1, Texto = texto, Nota = Cortar(string.IsNullOrWhiteSpace(nota) ? null : nota.Trim(), 400),
+            Vigente = true, Usuario = usuario, FechaHora = DateTime.UtcNow,
+        };
+        await using (var tx = await _db.Database.BeginTransactionAsync(ct))
+        {
+            await _db.Set<TipoReembolsoPrompt>().Where(x => x.Vigente).ExecuteUpdateAsync(u => u.SetProperty(x => x.Vigente, false), ct);
+            _db.Add(nueva);
+            _db.Add(new TipoReembolsoCambio
+            {
+                Tabla = "TipoReembolsoPrompt", Clave = $"Prompt de la IA v{nueva.Version}",
+                Antes = estado.CambiadoFuera ? $"v{estado.Vigente.Version} (el agente tenía un texto cambiado fuera del simulador)" : $"v{estado.Vigente.Version}",
+                Despues = $"v{nueva.Version}" + (nueva.Nota != null ? $": {nueva.Nota}" : ""), Usuario = usuario, FechaHora = nueva.FechaHora,
+            });
+            await _db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+        agente.SystemPrompt = texto; agente.VersionNumber = nueva.Version; agente.ModifiedDate = DateTime.UtcNow;
+        await _ocr.SaveChangesAsync(ct);
+        return nueva;
+    }
+
+    public sealed class Simulacion
+    {
+        public string NumeroSobre { get; set; } = "";
+        public bool Encontrado { get; set; }
+        public DatosSobreTipo? Datos { get; set; }
+        public ResultadoTipo? Motor { get; set; }
+        public int DocumentosConTexto { get; set; }
+        public List<ConfiguracionTipoReembolso.TipoEmbudo> Tipos { get; set; } = new();
+        public LlamadaIa? Llamada { get; set; }
+        public bool Llamo { get; set; }
+    }
+
+    /// <summary>
+    /// Simulador: arma lo que se le mandaría a la IA con un borrador de prompt y unos tipos, y si se pide, pregunta.
+    /// No guarda nada: ni evaluación, ni documentos (no lee OCR nuevo: usa lo ya leído), ni escribe en Zendesk.
+    /// </summary>
+    public async Task<Simulacion> SimularIaAsync(string numeroSobre, string prompt, IReadOnlyCollection<string> tipos, bool llamar, CancellationToken ct = default)
+    {
+        var sim = new Simulacion { NumeroSobre = (numeroSobre ?? "").Trim().ToUpperInvariant() };
+        var leido = sim.NumeroSobre.Length == 0 ? null : await LeerSobreAsync(sim.NumeroSobre, ct);
+        if (leido is null) return sim;
+        sim.Encontrado = true;
+        var (datos, _) = leido.Value;
+        var vigente = await VigenteAsync(sim.NumeroSobre, ct);
+        datos.Documentos = await DocumentosAsync(sim.NumeroSobre, vigente?.CaseCode, ct);
+        var cfg = await ConfiguracionAsync(ct);
+        sim.Datos = datos;
+        sim.Motor = MotorTipoReembolso.Evaluar(datos, cfg);
+        sim.DocumentosConTexto = datos.Documentos.Count(d => !string.IsNullOrWhiteSpace(d.Texto));
+        // Los tipos elegidos, como si decidieran con IA (con su confianza mínima y su explicación).
+        sim.Tipos = cfg.Tipos.Values.Where(t => tipos.Contains(t.Codigo)).Select(t => t with { Ia = true }).ToList();
+        sim.Llamo = llamar && sim.DocumentosConTexto > 0 && sim.Tipos.Count > 0;
+        sim.Llamada = await PreguntarIaAsync(datos, sim.Motor, cfg, ct, prompt, sim.Tipos, sim.Llamo);
+        return sim;
     }
 
     public Task<TipoReembolsoEvaluacion?> VigenteAsync(string numeroSobre, CancellationToken ct = default) =>

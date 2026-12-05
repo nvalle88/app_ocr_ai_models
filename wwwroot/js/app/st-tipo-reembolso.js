@@ -5,6 +5,8 @@
 //   · #trAvance con data-corriendo="1" consulta el avance cada 5 s y recarga al terminar.
 //   · form[data-tr-ajax] y a[data-tr-ir] cambian solo las zonas [data-tr-zona], sin recargar (ver abajo).
 //   · [data-tr-recargar="10"] recarga la página cada N segundos mientras haya una corrida en curso (lista de corridas).
+//   · Prompt de la IA: #trTexto avisa si hay cambios sin guardar frente a la versión vigente, muestra qué cambia,
+//     avisa si falta {TIPOS} y pregunta antes de salir; las versiones muestran su cambio frente a la anterior.
 (function () {
     var abiertoPor = null;
 
@@ -82,7 +84,121 @@
     }
     function iniciar(raiz) {
         raiz.querySelectorAll('[data-tr-cond]').forEach(function (s) { condicion(s); });
+        prompt();
     }
+
+    // ── Prompt de la IA: cambios sin guardar y control de versiones ─────────────────────────────────────────────
+    function normal(t) { return (t || '').replace(/\r\n/g, '\n').split('\n').map(function (l) { return l.replace(/\s+$/, ''); }).join('\n').trim(); }
+
+    // Diferencia por líneas (subsecuencia común más larga). Devuelve [{t:' '|'+'|'-', l:'línea'}].
+    function diferencia(a, b) {
+        a = normal(a).split('\n'); b = normal(b).split('\n');
+        var n = a.length, m = b.length, i, j, L = [];
+        for (i = 0; i <= n; i++) { L.push(new Array(m + 1).fill(0)); }
+        for (i = n - 1; i >= 0; i--) for (j = m - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+        var r = []; i = 0; j = 0;
+        while (i < n && j < m) {
+            if (a[i] === b[j]) { r.push({ t: ' ', l: a[i] }); i++; j++; }
+            else if (L[i + 1][j] >= L[i][j + 1]) r.push({ t: '-', l: a[i++] });
+            else r.push({ t: '+', l: b[j++] });
+        }
+        while (i < n) r.push({ t: '-', l: a[i++] });
+        while (j < m) r.push({ t: '+', l: b[j++] });
+        return r;
+    }
+
+    // Pinta solo lo que cambia, con dos líneas de contexto alrededor.
+    function pintarDiferencia(caja, d) {
+        caja.textContent = '';
+        var cambios = d.filter(function (x) { return x.t !== ' '; }).length;
+        if (!cambios) { caja.textContent = 'Sin cambios.'; return 0; }
+        var ver = d.map(function (x, k) {
+            for (var q = Math.max(0, k - 2); q <= Math.min(d.length - 1, k + 2); q++) if (d[q].t !== ' ') return true;
+            return false;
+        });
+        var saltado = false;
+        d.forEach(function (x, k) {
+            if (!ver[k]) { if (!saltado) { var s = document.createElement('div'); s.className = 'tr-diff-salto'; s.textContent = '…'; caja.appendChild(s); } saltado = true; return; }
+            saltado = false;
+            var div = document.createElement('div');
+            div.className = x.t === '+' ? 'is-mas' : x.t === '-' ? 'is-menos' : '';
+            div.textContent = (x.t === ' ' ? '  ' : x.t + ' ') + x.l;
+            caja.appendChild(div);
+        });
+        return cambios;
+    }
+
+    function textoVersion(v) { var t = document.querySelector('textarea[data-tr-version="' + v + '"]'); return t ? t.value : null; }
+
+    var promptSucio = false;
+    function prompt() {
+        var t = document.getElementById('trTexto');
+        if (!t) return;
+        var orig = t.getAttribute('data-original') || '';
+        var sucio = normal(t.value) !== normal(orig);
+        promptSucio = sucio;
+        var est = document.getElementById('trBorradorEst');
+        if (est) {
+            est.textContent = sucio ? 'Cambios sin guardar' : 'Igual a la versión ' + t.getAttribute('data-version');
+            est.classList.toggle('is-sucio', sucio);
+        }
+        var sinTipos = document.getElementById('trSinTipos');
+        if (sinTipos) sinTipos.hidden = t.value.indexOf('{TIPOS}') >= 0;
+        var cambios = document.getElementById('trCambios');
+        if (cambios) {
+            cambios.hidden = !sucio;
+            if (sucio) {
+                var n = pintarDiferencia(document.getElementById('trDiff'), diferencia(orig, t.value));
+                document.getElementById('trCambiosN').textContent = '(' + n + ' línea' + (n === 1 ? '' : 's') + ')';
+            }
+        }
+        var g = document.getElementById('trGuardar');
+        if (g) g.title = sucio ? '' : 'No hay cambios frente a la versión vigente';
+    }
+    var promptT = null;
+    document.addEventListener('input', function (e) {
+        if (e.target.id !== 'trTexto') return;
+        clearTimeout(promptT); promptT = setTimeout(prompt, 150);
+    });
+    window.addEventListener('beforeunload', function (e) {
+        if (!promptSucio || enviandoPrompt) return;
+        e.preventDefault(); e.returnValue = '';
+    });
+    var enviandoPrompt = false;
+
+    document.addEventListener('click', function (e) {
+        if (!e.target.closest) return;
+        // Cambiar la lista fija de tipos por {TIPOS} (y el JSON que la repetía).
+        if (e.target.closest('#trPonerTipos')) {
+            var t = document.getElementById('trTexto');
+            var v = t.value.replace(/\r\n/g, '\n');
+            var nuevo = v.replace(/^Tipos posibles[^\n]*\n(?:[^\n]+\n)*/m, 'Tipos posibles (solo estos):\n{TIPOS}\n');
+            if (nuevo === v) nuevo = v + '\n\nTipos posibles (solo estos):\n{TIPOS}';
+            nuevo = nuevo.replace(/"categoria"\s*:\s*"[A-Z_|]+"/, '"categoria":"CODIGO_DEL_TIPO o NINGUNA"');
+            t.value = nuevo; prompt(); t.focus();
+            return;
+        }
+        // Llevar una versión (o el texto del agente) al borrador.
+        var u = e.target.closest('[data-tr-usar]');
+        if (u) {
+            var txt = textoVersion(u.getAttribute('data-tr-usar')), ta = document.getElementById('trTexto');
+            if (txt == null || !ta) return;
+            if (promptSucio && !confirm('El borrador tiene cambios sin guardar. ¿Reemplazarlo?')) return;
+            ta.value = txt; prompt();
+            ta.scrollIntoView({ behavior: 'smooth', block: 'center' }); ta.focus({ preventScroll: true });
+        }
+    });
+
+    // Al abrir una versión, se pinta su cambio frente a la anterior.
+    document.addEventListener('toggle', function (e) {
+        var d = e.target;
+        if (!d.matches || !d.matches('details[data-tr-diff]') || !d.open) return;
+        var contra = d.getAttribute('data-tr-contra');
+        var caja = d.querySelector('[data-tr-diff-de]');
+        if (!contra || !caja || caja.getAttribute('data-listo')) return;
+        pintarDiferencia(caja, diferencia(textoVersion(contra), textoVersion(d.getAttribute('data-tr-diff'))));
+        caja.setAttribute('data-listo', '1');
+    }, true);
     document.addEventListener('change', function (e) {
         var s = e.target.closest && e.target.closest('[data-tr-cond]');
         if (!s) return;
@@ -146,12 +262,15 @@
         var f = e.target;
         if (!f.matches || !f.matches('form[data-tr-ajax]') || !window.fetch) return;
         e.preventDefault();
-        var ids = zonasDe(f.getAttribute('data-tr-zonas'));
+        // Un botón con formaction / data-tr-zonas manda a otra acción y cambia otras zonas.
+        var sub = e.submitter;
+        var ids = zonasDe((sub && sub.getAttribute('data-tr-zonas')) || f.getAttribute('data-tr-zonas'));
         if (ids.indexOf('trAvisos') < 0 && document.getElementById('trAvisos')) ids.push('trAvisos');
         var datos = new FormData(f);
         if (e.submitter && e.submitter.name) datos.append(e.submitter.name, e.submitter.value);
         var get = (f.getAttribute('method') || 'get').toLowerCase() === 'get';
-        var url = f.getAttribute('action') || location.pathname;
+        var url = (sub && sub.getAttribute('formaction')) || f.getAttribute('action') || location.pathname;
+        if (sub && sub.getAttribute('formaction')) enviandoPrompt = true;
         var p;
         if (get) p = traer(url + (url.indexOf('?') < 0 ? '?' : '&') + new URLSearchParams(datos).toString(), null, ids, 'push');
         else {
@@ -162,7 +281,7 @@
         var enSobre = f.closest('#trSobre');
         if (enSobre) p.then(function () { var n = document.getElementById('trSobreT'); if (n && document.contains(enSobre)) sobre(n.textContent, null); });
         if (f.hasAttribute('data-tr-cierra')) p.then(function () { var h = f.closest('.hp'); if (h) { cerrar(h); f.reset(); } });
-        p.then(function () { f.querySelectorAll('button').forEach(function (b) { b.disabled = false; }); });
+        p.then(function () { f.querySelectorAll('button').forEach(function (b) { b.disabled = false; }); enviandoPrompt = false; });
     });
 
     // Filtros: cambiar una lista o una fecha ya filtra (no hay que buscar el botón).

@@ -1,0 +1,198 @@
+@model app_ocr_ai_models.Areas.Studio.Controllers.PromptTipoVM
+@using app_ocr_ai_models.Services
+@using app_ocr_ai_models.Services.TipoReembolso
+@using app_ocr_ai_models.Areas.Studio.Controllers
+@{
+    ViewData["Title"] = "Prompt de la IA · Tipo de reembolso";
+    ViewData["TrPestana"] = "prompt";
+    var es = System.Globalization.CultureInfo.GetCultureInfo("es-EC");
+    var e = Model.Estado;
+    var vig = e.Vigente;
+    var sim = Model.Sim;
+    var ll = sim?.Llamada;
+    var nombres = Model.Tipos.ToDictionary(t => t.Codigo, t => t.Nombre);
+    string Nom(string? c) => c == null ? "—" : c == IaTipoReembolso.Ninguna ? "Ninguno (no lo sabe)" : nombres.GetValueOrDefault(c, c);
+    string Fecha(DateTime d) => HoraEcuador.DeUtc(d).ToString("dd/MM/yyyy HH:mm");
+    int Tok(int chars) => (chars + 3) / 4;
+}
+@section Styles {
+    <link rel="stylesheet" href="~/css/app/aud-historial.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/st-tipo-reembolso.css" asp-append-version="true" />
+}
+
+<div class="tr">
+    <header class="tr-cab">
+        <div>
+            <div class="tr-migas"><a asp-controller="TipoReembolso" asp-action="Index">Studio · Tipo de reembolso</a></div>
+            <h1><i class="fa fa-magic" aria-hidden="true"></i> Prompt de la IA</h1>
+            <p>Las instrucciones generales que recibe la IA cuando las reglas no alcanzan. Los tipos que puede responder no se escriben aquí:
+               salen de cada tipo («Decide con IA» y «Cómo se le explica a la IA») y Nexus los pone donde diga <code>{TIPOS}</code>.</p>
+        </div>
+        <div class="tr-acciones"><partial name="~/Areas/Studio/Views/TipoReembolso/_Pestanas.cshtml" /></div>
+    </header>
+
+    <div id="trAvisos" data-tr-zona>
+        @if (Model.Error is string err) { <div class="tr-aviso is-error" role="alert"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> @err</div> }
+        @if (TempData["Aviso"] is string av) { <div class="tr-aviso" role="status"><i class="fa fa-check-circle" aria-hidden="true"></i> @av</div> }
+    </div>
+
+    <form method="post" asp-action="Prompt" id="trPromptForm" data-tr-ajax data-tr-zonas="trSim">
+        <div id="trEditor" data-tr-zona>
+            @if (!e.AgenteExiste)
+            {
+                <div class="tr-aviso is-error" role="alert"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i>
+                    <span>En esta base no existe el agente «Tipo de reembolso» (Mantenedores › Agentes). Se puede probar el borrador, pero no guardarlo:
+                          las corridas no tienen de dónde sacar el prompt ni el modelo.</span></div>
+            }
+            @if (e.CambiadoFuera)
+            {
+                <div class="tr-aviso is-error" role="alert">
+                    <i class="fa fa-exclamation-triangle" aria-hidden="true"></i>
+                    <span>El prompt del agente se cambió fuera de esta pantalla@(e.AgenteModificado is DateTime am ? $" ({Fecha(am)})" : "") y no es ninguna versión guardada.
+                          Las corridas usan ese texto. <button type="button" class="tr-btn is-chico" data-tr-usar="agente">Traerlo al borrador</button></span>
+                </div>
+                <textarea hidden readonly data-tr-version="agente">@e.DelAgente</textarea>
+            }
+            <section class="tr-card tr-prompt">
+                <h2><i class="fa fa-pencil" aria-hidden="true"></i> Borrador
+                    <span class="tr-borrador-est" id="trBorradorEst" aria-live="polite">Igual a la versión @vig.Version</span></h2>
+                <p>Se carga con la versión vigente (la @vig.Version, de @vig.Usuario, @Fecha(vig.FechaHora)). Cámbialo y pruébalo con un sobre: nada se guarda hasta «Guardar como versión nueva».</p>
+                <textarea name="texto" id="trTexto" class="tr-input tr-prompt-txt" rows="18" spellcheck="false" required
+                          data-original="@vig.Texto" data-version="@vig.Version" aria-label="Texto del prompt">@Model.Borrador</textarea>
+                <div class="tr-aviso is-error" id="trSinTipos" hidden>
+                    <i class="fa fa-exclamation-triangle" aria-hidden="true"></i>
+                    <span>Falta <code>{TIPOS}</code>: sin eso la IA recibe una lista fija escrita a mano y no ve la configuración de cada tipo.
+                          <button type="button" class="tr-btn is-chico" id="trPonerTipos">Poner {TIPOS} en lugar de la lista</button></span>
+                </div>
+                <details class="tr-cambios" id="trCambios" hidden>
+                    <summary>Qué cambia frente a la versión @vig.Version <span id="trCambiosN"></span></summary>
+                    <div class="tr-diff" id="trDiff"></div>
+                </details>
+                <div class="tr-fin tr-guardar">
+                    <label class="tr-col">Por qué se cambia <input name="nota" class="tr-input" maxlength="400" placeholder="Por ejemplo: la lista de tipos sale de la configuración" /></label>
+                    <button class="tr-btn-p" formaction="@Url.Action("PromptGuardar")" data-tr-zonas="trEditor trSim trVersiones" id="trGuardar">
+                        <i class="fa fa-save" aria-hidden="true"></i> Guardar como versión nueva</button>
+                </div>
+                <p class="tr-nota">Guardar crea la versión @(e.Versiones.Max(x => x.Version) + 1), la deja vigente y la copia al agente: es la que usan las corridas desde ese momento. Queda en la bitácora.</p>
+            </section>
+        </div>
+
+        <section class="tr-card">
+            <h2><i class="fa fa-flask" aria-hidden="true"></i> Probar con un sobre</h2>
+            <p>Usa lo que Nexus ya leyó del sobre: no lee documentos nuevos, no guarda la evaluación y no toca Zendesk.</p>
+            <div class="tr-probar">
+                <label class="tr-col">Sobre <input name="numero" value="@Model.NumeroSobre" class="tr-input" placeholder="NA-1234567" autocomplete="off" /></label>
+                <fieldset class="tr-tipos-ia">
+                    <legend>Tipos que la IA puede responder</legend>
+                    @foreach (var t in Model.Tipos)
+                    {
+                        <label class="tr-check"><input type="checkbox" name="tipos" value="@t.Codigo" checked="@Model.Elegidos.Contains(t.Codigo)" /> @t.Nombre
+                            @if (t.DecideConIa) { <small>(hoy con IA)</small> }</label>
+                    }
+                </fieldset>
+            </div>
+            <div class="tr-fin">
+                <button class="tr-btn" name="llamar" value="false"><i class="fa fa-eye" aria-hidden="true"></i> Ver lo que se manda</button>
+                <button class="tr-btn-p" name="llamar" value="true"><i class="fa fa-magic" aria-hidden="true"></i> Probar con la IA</button>
+                <span class="tr-nota">«Ver lo que se manda» no cuesta. «Probar con la IA» hace una pregunta real (unos centavos).</span>
+            </div>
+        </section>
+    </form>
+
+    <div id="trSim" data-tr-zona>
+        @if (sim is { Encontrado: true } && ll != null)
+        {
+            var chars = ll.Sistema.Length + ll.Mensaje.Length;
+            <section class="tr-card">
+                <h2><i class="fa fa-search" aria-hidden="true"></i> Sobre @sim.NumeroSobre
+                    <small>@(ll.PromptVersion is int pv ? $"con la versión {pv}" : "con el borrador sin guardar")</small></h2>
+                <div class="tr-sim-fichas">
+                    <div class="tr-sim-ficha"><span>Las reglas dicen</span>
+                        <b>@(sim.Motor?.Categoria is string mc ? Nom(mc) : "No deciden")</b>
+                        <small>@sim.Motor?.Explicacion</small></div>
+                    <div class="tr-sim-ficha"><span>Documentos con texto</span>
+                        <b>@sim.DocumentosConTexto</b>
+                        <small>@(sim.DocumentosConTexto == 0 ? "Sin texto leído no se le pregunta a la IA." : "Ya leídos por Nexus.")</small></div>
+                    <div class="tr-sim-ficha"><span>Lo que se manda</span>
+                        <b>@chars.ToString("N0", es) caracteres</b>
+                        <small>≈ @Tok(chars).ToString("N0", es) tokens de entrada</small></div>
+                </div>
+                @if (sim.Motor?.Categoria != null)
+                {
+                    <p class="tr-nota"><i class="fa fa-info-circle" aria-hidden="true"></i> En una corrida no se le preguntaría a la IA: las reglas ya deciden este sobre. Aquí se prueba igual, para ver qué contestaría.</p>
+                }
+
+                @if (sim.Llamo)
+                {
+                    var ev = ll.Ev;
+                    <div class="tr-respuesta @(ev.Error != null ? "is-error" : ev.Decidio ? "is-ok" : "")">
+                        @if (ev.Error != null)
+                        {
+                            <b><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> La IA no contestó:</b> @ev.Error
+                        }
+                        else
+                        {
+                            <div class="tr-resp-cab">
+                                <span>La IA dice <b>@Nom(ev.Categoria)</b> con @((ev.Confianza * 100).ToString("0", es)) % de confianza</span>
+                                <span class="tr-est">@(ev.Decidio ? "Decidiría" : "Quedaría para revisión")</span>
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(ev.Razon)) { <p>@ev.Razon</p> }
+                            @if (ev.Citas.Count > 0)
+                            {
+                                <ul class="tr-citas">@foreach (var c in ev.Citas) { <li>«@c»</li> }</ul>
+                            }
+                            else { <p class="tr-nota">No citó nada que esté en el documento: la confianza se baja a 50 %.</p> }
+                            <p class="tr-nota">@ll.Modelo · @ll.TokIn.ToString("N0", es) tokens de entrada, @ll.TokOut.ToString("N0", es) de salida.</p>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(ll.Respuesta))
+                        {
+                            <details><summary>Respuesta tal cual</summary><pre class="tr-pre">@ll.Respuesta</pre></details>
+                        }
+                    </div>
+                }
+                else if (sim.Tipos.Count > 0 && sim.DocumentosConTexto == 0)
+                {
+                    <p class="tr-nota">No se le preguntó a la IA: el sobre no tiene texto leído.</p>
+                }
+
+                <details class="tr-mandado" open>
+                    <summary>Instrucciones (prompt de sistema), con los tipos ya puestos</summary>
+                    <pre class="tr-pre">@ll.Sistema</pre>
+                </details>
+                <details class="tr-mandado">
+                    <summary>Datos del sobre (mensaje)</summary>
+                    <pre class="tr-pre">@ll.Mensaje</pre>
+                </details>
+            </section>
+        }
+        else
+        {
+            <div class="tr-card"><div class="tr-vacio">Escribe un sobre y elige «Ver lo que se manda» para ver el prompt armado, o «Probar con la IA» para ver qué contesta.</div></div>
+        }
+    </div>
+
+    <section class="tr-card" id="trVersiones" data-tr-zona>
+        <h2><i class="fa fa-history" aria-hidden="true"></i> Versiones <small>@e.Versiones.Count</small></h2>
+        <p>Cada vez que se guarda queda una versión con quién, cuándo y por qué. Abre una para ver qué cambió frente a la anterior.</p>
+        <div class="tr-versiones">
+            @for (var i = 0; i < e.Versiones.Count; i++)
+            {
+                var v = e.Versiones[i];
+                var anterior = i + 1 < e.Versiones.Count ? e.Versiones[i + 1] : null;
+                <details class="tr-version" data-tr-diff="@v.Version" data-tr-contra="@(anterior?.Version)">
+                    <summary>
+                        <b>Versión @v.Version</b>
+                        @if (v.Vigente) { <span class="tr-est is-vigente">Vigente</span> }
+                        <span class="tr-meta">@v.Usuario · @Fecha(v.FechaHora)</span>
+                        @if (v.Nota != null) { <span class="tr-version-nota">@v.Nota</span> }
+                    </summary>
+                    <textarea hidden readonly data-tr-version="@v.Version">@v.Texto</textarea>
+                    <div class="tr-diff" data-tr-diff-de="@v.Version">@(anterior == null ? "Primera versión." : "")</div>
+                    @if (!v.Vigente) { <button type="button" class="tr-btn is-chico" data-tr-usar="@v.Version"><i class="fa fa-undo" aria-hidden="true"></i> Usar esta versión en el borrador</button> }
+                </details>
+            }
+        </div>
+    </section>
+</div>
+
+@section Scripts { <script src="~/js/app/st-tipo-reembolso.js" asp-append-version="true"></script> }

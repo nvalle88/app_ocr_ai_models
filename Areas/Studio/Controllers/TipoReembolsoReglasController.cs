@@ -370,6 +370,70 @@ public sealed class TipoReembolsoReglasController : Controller
         return Volver(tipo, q, estado, pagina);
     }
 
+    // ------------------------------------------------------------------ prompt de la IA: simulador y versiones
+
+    // GET /Studio/TipoReembolsoReglas/Prompt — el prompt general de la IA, sus versiones y el simulador.
+    [HttpGet]
+    public async Task<IActionResult> Prompt(CancellationToken ct)
+    {
+        if (!EsAdmin) return Forbid();
+        return View(await PromptVmAsync(null, null, null, null, ct));
+    }
+
+    // POST /Studio/TipoReembolsoReglas/Prompt — simula con el borrador. No guarda nada.
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> Prompt(string texto, string? numero, string[]? tipos, bool llamar, CancellationToken ct)
+    {
+        if (!EsAdmin) return Forbid();
+        texto = (texto ?? "").Replace("\r\n", "\n");
+        var elegidos = (tipos ?? Array.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)).ToHashSet(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(numero))
+            return View(await PromptVmAsync(texto, null, elegidos, "Escribe el número del sobre para probar (por ejemplo NA-1234567).", ct));
+        if (elegidos.Count == 0)
+            return View(await PromptVmAsync(texto, null, elegidos, "Marca al menos un tipo: son los que la IA puede responder.", ct));
+        var sim = await _svc.SimularIaAsync(numero, texto, elegidos, llamar, ct);
+        return View(await PromptVmAsync(texto, sim, elegidos, sim.Encontrado ? null : $"No se encontró el sobre {sim.NumeroSobre}.", ct));
+    }
+
+    // Si guardar no pasó, la página queda en esta dirección: recargarla vuelve al simulador.
+    [HttpGet]
+    public IActionResult PromptGuardar() => RedirectToAction(nameof(Prompt));
+
+    // POST /Studio/TipoReembolsoReglas/PromptGuardar — versión nueva y vigente; se copia al agente.
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> PromptGuardar(string texto, string? nota, CancellationToken ct)
+    {
+        if (!EsAdmin) return Forbid();
+        try
+        {
+            var v = await _svc.GuardarPromptAsync(texto, nota, Usuario, ct);
+            TempData["Aviso"] = $"Versión {v.Version} guardada. Es la que usan las corridas desde ahora.";
+            return RedirectToAction(nameof(Prompt));
+        }
+        catch (ArgumentException ex)
+        {
+            return View(nameof(Prompt), await PromptVmAsync((texto ?? "").Replace("\r\n", "\n"), null, null, ex.Message, ct));
+        }
+    }
+
+    private async Task<PromptTipoVM> PromptVmAsync(string? borrador, TipoReembolsoService.Simulacion? sim, HashSet<string>? elegidos, string? error,
+                                                   CancellationToken ct)
+    {
+        var estado = await _svc.PromptAsync(Usuario, ct);
+        var tipos = await _db.Set<TipoReembolsoCategoria>().AsNoTracking().Where(t => t.Activa).OrderBy(t => t.Orden).ThenBy(t => t.Nombre).ToListAsync(ct);
+        if (elegidos is null || elegidos.Count == 0)
+        {
+            // Los que hoy deciden con IA; si ninguno, todos menos Onco (que lo decide el producto, no la IA).
+            elegidos = tipos.Where(t => t.DecideConIa).Select(t => t.Codigo).ToHashSet(StringComparer.Ordinal);
+            if (elegidos.Count == 0) elegidos = tipos.Where(t => t.Codigo != MotorTipoReembolso.Onco).Select(t => t.Codigo).ToHashSet(StringComparer.Ordinal);
+        }
+        return new PromptTipoVM
+        {
+            Estado = estado, Borrador = borrador ?? estado.Vigente.Texto, Tipos = tipos, Elegidos = elegidos, Sim = sim, Error = error,
+            NumeroSobre = sim?.NumeroSobre,
+        };
+    }
+
     // GET /Studio/TipoReembolsoReglas/Bitacora — quién cambió qué y cuándo (incluye la revisión automática).
     public async Task<IActionResult> Bitacora(string? q, int pagina = 1, CancellationToken ct = default)
     {
@@ -438,6 +502,17 @@ public sealed class ReglasTipoVM
     public List<TipoReembolsoLista> FrasesSinTipo { get; set; } = new();
     /// <summary>Todos los parámetros (clave → valor), para citar los montos en los pasos.</summary>
     public Dictionary<string, string> Todos { get; set; } = new();
+}
+
+public sealed class PromptTipoVM
+{
+    public TipoReembolsoService.EstadoPrompt Estado { get; set; } = null!;
+    public string Borrador { get; set; } = "";
+    public List<TipoReembolsoCategoria> Tipos { get; set; } = new();
+    public HashSet<string> Elegidos { get; set; } = new();
+    public TipoReembolsoService.Simulacion? Sim { get; set; }
+    public string? NumeroSobre { get; set; }
+    public string? Error { get; set; }
 }
 
 public sealed class BitacoraTipoVM
