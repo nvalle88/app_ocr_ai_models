@@ -39,7 +39,7 @@ public sealed class TipoReembolsoReglasController : Controller
     public static readonly IReadOnlyDictionary<string, (string[] Parametros, string[] Listas)> Fijos = new Dictionary<string, (string[], string[])>
     {
         [MotorTipoReembolso.Onco] = (Array.Empty<string>(), new[] { "PRODUCTO_ONCO", "DX_CANCER" }),
-        [MotorTipoReembolso.Ambulatorio] = (new[] { "MONTO_ATE_HOS", "MONTO_ZONA" }, Array.Empty<string>()),
+        [MotorTipoReembolso.Ambulatorio] = (new[] { "MONTO_ZONA" }, Array.Empty<string>()),
         [MotorTipoReembolso.Hospitalario] = (new[] { "MONTO_ALTO", "FECHAS_MAX_DIAS" }, new[] { "DX_PARTO" }),
         [MotorTipoReembolso.HH] = (Array.Empty<string>(), new[] { "DX_HH" }),
     };
@@ -114,10 +114,51 @@ public sealed class TipoReembolsoReglasController : Controller
             Todos = valores.ToDictionary(x => x.Key, x => x.Value.Valor),
             FrasesSinTipo = listas.Where(x => x.Lista == "FRASE" && x.Categoria == null).OrderBy(x => x.Etiqueta ?? x.Valor).ToList(),
         };
+        vm.Confianzas = await ConfianzasAsync(tipo, valores, ct);
         foreach (var l in (fijos.Listas ?? Array.Empty<string>()).Concat(ListasPorTipo))
             vm.Listas.Add((l, listas.Where(x => x.Lista == l && x.Categoria == tipo)
                                     .OrderByDescending(x => x.Activa).ThenByDescending(x => x.Decide).ThenBy(x => l == "FRASE" ? (x.Etiqueta ?? x.Valor) : x.Valor).ToList()));
         return View(vm);
+    }
+
+    /// <summary>
+    /// Las reglas que votan por este tipo, con el % que les pusimos y lo medido: de los sobres que revisó una persona, en
+    /// cuántos votó la regla y en cuántos la persona dijo ese mismo tipo. Se lee del voto guardado en cada evaluación, así
+    /// la regla del OCR se mide aunque haya decidido otra antes.
+    /// </summary>
+    private async Task<List<ConfianzaReglaVM>> ConfianzasAsync(string tipo, Dictionary<string, TipoReembolsoParametro> valores, CancellationToken ct)
+    {
+        var nombres = await _db.Set<TipoReembolsoCategoria>().AsNoTracking().ToDictionaryAsync(c => c.Codigo, c => c.Nombre, ct);
+        var claves = ReglaFija.Fijas.Where(f => f.Tipo == tipo).Select(f => (f.Clave, f.Fuente)).ToList();
+        claves.Add((ReglaFija.Lista(tipo), "Listas del tipo"));
+        var filas = claves.Select(k =>
+        {
+            valores.TryGetValue(ReglaFija.Prefijo + k.Clave, out var p);
+            decimal? v = p != null && decimal.TryParse(p.Valor, NumberStyles.Number, CultureInfo.InvariantCulture, out var d) ? d : null;
+            return new ConfianzaReglaVM { Clave = k.Clave, Nombre = ReglaFija.Nombre(k.Clave, nombres), Fuente = k.Fuente, Valor = v,
+                                          ModificadoPor = p?.ModificadoPor, Modificado = p?.Modificado, Editable = true };
+        }).ToList();
+        filas.Add(new ConfianzaReglaVM { Clave = ReglaFija.Ia, Nombre = ReglaFija.Nombre(ReglaFija.Ia), Fuente = "Documentos (IA)", Editable = false });
+
+        // La última revisión de cada sobre contra los votos de la evaluación que se revisó.
+        var revisadas = await (from r in _db.Set<TipoReembolsoRevision>().AsNoTracking()
+                               where r.Id == _db.Set<TipoReembolsoRevision>().Where(x => x.NumeroSobre == r.NumeroSobre).Max(x => x.Id)
+                               join e in _db.Set<TipoReembolsoEvaluacion>().AsNoTracking() on r.EvaluacionId equals e.Id
+                               where e.EvidenciaJson != null && e.EvidenciaJson.Contains("\"votos\"")
+                               select new { r.Categoria, e.EvidenciaJson }).Take(20000).ToListAsync(ct);
+        var op = new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        foreach (var x in revisadas)
+        {
+            EvidenciaTipo? ev;
+            try { ev = System.Text.Json.JsonSerializer.Deserialize<EvidenciaTipo>(x.EvidenciaJson!, op); } catch (System.Text.Json.JsonException) { continue; }
+            foreach (var voto in ev?.Votos ?? new())
+            {
+                if (voto.Tipo != tipo || filas.FirstOrDefault(f => f.Clave == voto.Regla) is not { } f) continue;
+                f.Medidos++;
+                if (x.Categoria == tipo) f.Aciertos++;
+            }
+        }
+        return filas;
     }
 
     // POST — un tipo nuevo. Nace activo, sin documentos ni IA, con los umbrales de hoy.
@@ -218,8 +259,9 @@ public sealed class TipoReembolsoReglasController : Controller
     public async Task<IActionResult> Parametro(string clave, string valor, string? tipo, string? volver, CancellationToken ct)
     {
         if (!EsAdmin) return Forbid();
-        if (!Parametros.TryGetValue(clave, out var ui)) return BadRequest();
         IActionResult Ir() => volver != null && Url.IsLocalUrl(volver) ? Redirect(volver) : Volver(tipo);
+        if (clave.StartsWith(ReglaFija.Prefijo, StringComparison.Ordinal)) return await ConfianzaReglaAsync(clave, valor, Ir, ct);
+        if (!Parametros.TryGetValue(clave, out var ui)) return BadRequest();
         if (!decimal.TryParse((valor ?? "").Replace("US$", "").Replace("%", "").Trim().Replace(',', '.'), NumberStyles.Number, CultureInfo.InvariantCulture, out var n)
             || n < ui.Minimo || n > ui.Maximo)
         {
@@ -236,6 +278,32 @@ public sealed class TipoReembolsoReglasController : Controller
         await GuardarAsync(ct);
         TempData["Aviso"] = $"«{ui.Nombre}» guardado.";
         return Ir();
+    }
+
+    /// <summary>El % de una regla fija o de la lista de un tipo (0 a 100). Vacío = sin medir: la regla decide como siempre.</summary>
+    private async Task<IActionResult> ConfianzaReglaAsync(string clave, string? valor, Func<IActionResult> ir, CancellationToken ct)
+    {
+        var regla = clave[ReglaFija.Prefijo.Length..];
+        var tipos = await _db.Set<TipoReembolsoCategoria>().AsNoTracking().Select(c => c.Codigo).ToListAsync(ct);
+        if (!ReglaFija.Fijas.Any(f => f.Clave == regla) && !tipos.Any(c => ReglaFija.Lista(c) == regla)) return BadRequest();
+        var nombre = ReglaFija.Nombre(regla);
+        string? guardar = null;
+        var txt = (valor ?? "").Replace("%", "").Trim().Replace(',', '.');
+        if (txt.Length > 0)
+        {
+            if (!decimal.TryParse(txt, NumberStyles.Number, CultureInfo.InvariantCulture, out var n) || n < 0 || n > 100)
+            { TempData["Error"] = $"La confianza de «{nombre}» va entre 0 y 100 %, o vacía si todavía no se mide."; return ir(); }
+            guardar = (n / 100m).ToString("0.####", CultureInfo.InvariantCulture);
+        }
+        var p = await _db.Set<TipoReembolsoParametro>().FirstOrDefaultAsync(x => x.Clave == clave, ct);
+        if (p?.Valor == guardar) return ir();
+        Bitacora("TipoReembolsoParametro", clave, p?.Valor, guardar);
+        if (guardar is null) { if (p != null) _db.Remove(p); }
+        else if (p is null) _db.Add(new TipoReembolsoParametro { Clave = clave, Valor = guardar, ModificadoPor = Usuario, Modificado = DateTime.UtcNow });
+        else { p.Valor = guardar; p.ModificadoPor = Usuario; p.Modificado = DateTime.UtcNow; }
+        await GuardarAsync(ct);
+        TempData["Aviso"] = guardar is null ? $"«{nombre}»: sin medir, decide como siempre." : $"«{nombre}»: {txt} % de confianza.";
+        return ir();
     }
 
     // POST — agrega un diagnóstico, producto o frase al tipo (o reactiva / trae el que ya estaba).
@@ -502,6 +570,24 @@ public sealed class ReglasTipoVM
     public List<TipoReembolsoLista> FrasesSinTipo { get; set; } = new();
     /// <summary>Todos los parámetros (clave → valor), para citar los montos en los pasos.</summary>
     public Dictionary<string, string> Todos { get; set; } = new();
+    /// <summary>Las reglas que votan por este tipo: su % y lo medido con las revisiones.</summary>
+    public List<ConfianzaReglaVM> Confianzas { get; set; } = new();
+}
+
+public sealed class ConfianzaReglaVM
+{
+    public string Clave { get; set; } = "";
+    public string Nombre { get; set; } = "";
+    public string Fuente { get; set; } = "";
+    /// <summary>El % que le pusimos (0–1). Null = sin medir.</summary>
+    public decimal? Valor { get; set; }
+    public string? ModificadoPor { get; set; }
+    public DateTime? Modificado { get; set; }
+    public bool Editable { get; set; }
+    /// <summary>Sobres revisados por una persona en los que esta regla votó por el tipo.</summary>
+    public int Medidos { get; set; }
+    /// <summary>De esos, en cuántos la persona dijo el mismo tipo.</summary>
+    public int Aciertos { get; set; }
 }
 
 public sealed class PromptTipoVM

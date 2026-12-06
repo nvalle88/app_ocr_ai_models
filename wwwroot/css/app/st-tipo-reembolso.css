@@ -309,3 +309,11 @@ button.tr-fila { width: 100%; border: 0; border-bottom: 1px solid var(--st-bg-so
 .tr-intentos { margin: 10px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .tr-intentos small { color: var(--st-muted); margin-left: 6px; }
 .tr-intentos span { display: block; color: var(--st-ink); }
+
+/* Qué dijo cada regla (detalle del sobre) y confianza de cada regla (Tipos de reembolso) */
+.tr-tabla { width: 100%; border-collapse: collapse; font-size: 12.5px; margin: 0 0 14px; }
+.tr-tabla th { text-align: left; color: var(--st-muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--st-line); }
+.tr-tabla td { padding: 6px 8px; border-bottom: 1px solid var(--st-line); vertical-align: top; color: var(--st-ink); }
+.tr-tabla .tr-num { text-align: right; min-width: 0; font-size: 12.5px; color: var(--st-ink); white-space: nowrap; }
+.tr-tabla small { display: block; color: var(--st-muted); }
+.tr-tabla form { display: inline-flex; gap: 6px; align-items: center; }

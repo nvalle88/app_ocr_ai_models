@@ -2,7 +2,7 @@
 @using System.Text.Json
 @using app_ocr_ai_models.Services
 @using app_ocr_ai_models.Services.TipoReembolso
-@* El detalle de un sobre: lo básico arriba (tipo, por qué, Zendesk) y lo demás abajo. Va en el cajón de la corrida y en su página. *@
+@* El detalle de un sobre: lo básico arriba (tipo y por qué; el tipo que tenía Zendesk no se muestra: el tipo lo pone Nexus) y lo demás abajo. Va en el cajón de la corrida y en su página. *@
 @{
     var es = System.Globalization.CultureInfo.GetCultureInfo("es-EC");
     string N(string? c) => c == null ? "—" : Model.Categorias.GetValueOrDefault(c, c);
@@ -31,7 +31,7 @@ else
                 <small>Tipo según @(ultimaRev.Nombre ?? ultimaRev.Usuario)</small>
                 <h4>@N(ultimaRev.Categoria)</h4>
                 <p>@(string.IsNullOrWhiteSpace(ultimaRev.Motivo) ? "Lo decidió una persona." : ultimaRev.Motivo)</p>
-                <p class="tr-de">Revisado el @Hora(ultimaRev.FechaHora). Nexus había dicho: @(v.Categoria == null ? "para revisión" : N(v.Categoria)) — @v.Explicacion</p>
+                <p class="tr-de">Revisado el @Hora(ultimaRev.FechaHora). Nexus había dicho: @(v.Categoria != null ? N(v.Categoria) : v.Sugerencia != null ? $"para revisión, sugería {N(v.Sugerencia)}" : "para revisión")@(v.Confianza is decimal nc ? $" ({nc.ToString("P0", es)})" : "") — @v.Explicacion</p>
             </div>
         </div>
     }
@@ -40,22 +40,14 @@ else
         <div class="tr-veredicto" style="--c:@Color(v.Categoria)">
             <div>
                 <small>Tipo según Nexus</small>
-                <h4>@(v.Categoria == null ? "Para revisión" : N(v.Categoria))</h4>
+                <h4>@(v.Categoria != null ? N(v.Categoria) : v.Sugerencia != null ? $"Para revisión · sugiere {N(v.Sugerencia)}" : "Para revisión")</h4>
                 <p>@v.Explicacion</p>
-                <p class="tr-de">Decidió: @PasoTxt(v.Paso)@(v.IaConfianza != null ? $", con {v.IaConfianza:P0} de confianza" : ""). Miró @Etapas(v.Etapas).</p>
+                <p class="tr-de">@(v.Categoria != null ? "Decidió: " + PasoTxt(v.Paso) : "Sugerencia de: " + (v.Regla == null ? "ninguna regla" : ReglaFija.Nombre(v.Regla, Model.Categorias)))@(v.Confianza is decimal cf ? $", con {cf.ToString("P0", es)} de confianza" : v.Regla != null ? ", regla sin medir" : ""). Miró @Etapas(v.Etapas).</p>
             </div>
         </div>
     }
 
     <dl class="tr-ficha">
-        <dt>En Zendesk</dt>
-        <dd>
-            @(v.CategoriaZendesk == null ? "sin tipo" : N(v.CategoriaZendesk))
-            @if (v.CategoriaZendesk != null && v.Categoria != null)
-            {
-                <span class="tr-est @(v.CategoriaZendesk == v.Categoria ? "ok" : "mal")">@(v.CategoriaZendesk == v.Categoria ? "coincide" : "no coincide")</span>
-            }
-        </dd>
         @if (v.TicketZendesk != null) { <dt>Ticket</dt><dd>@v.TicketZendesk</dd> }
         @if (Model.Envio is { } env)
         {
@@ -87,11 +79,32 @@ else
             <input type="hidden" name="numero" value="@Model.NumeroSobre" />
             <input type="hidden" name="volver" value="@Model.Volver" />
             <select name="categoria" aria-label="Tipo correcto" class="tr-input">
-                @foreach (var c in Model.Categorias) { <option value="@c.Key" selected="@(c.Key == (ultimaRev?.Categoria ?? v.Categoria))">@c.Value</option> }
+                @foreach (var c in Model.Categorias) { <option value="@c.Key" selected="@(c.Key == (ultimaRev?.Categoria ?? v.Categoria ?? v.Sugerencia))">@c.Value</option> }
             </select>
-            <input name="motivo" maxlength="600" class="tr-input" style="flex:1;min-width:180px" placeholder="Motivo (obligatorio si corriges)" aria-label="Motivo" />
+            <input name="motivo" maxlength="600" class="tr-input" style="flex:1;min-width:180px" placeholder="Motivo (obligatorio si cambias el tipo de Nexus)" aria-label="Motivo" />
             <button class="tr-btn-p is-chico"><i class="fa fa-check" aria-hidden="true"></i> Guardar revisión</button>
         </form>
+    }
+
+    if (ev != null && ev.Votos.Count > 0)
+    {
+        <h5 class="tr-sec">Qué dijo cada regla</h5>
+        <p class="tr-suave" style="margin:0 0 6px">En el orden del embudo: decide la primera que llega a la confianza mínima de su tipo.</p>
+        <table class="tr-tabla">
+            <thead><tr><th>Regla</th><th>Tipo</th><th class="tr-num">Confianza</th><th>Resultado</th></tr></thead>
+            <tbody>
+                @foreach (var x in ev.Votos)
+                {
+                    var gano = v.Categoria != null && x.Regla == v.Regla;
+                    <tr>
+                        <td>@ReglaFija.Nombre(x.Regla, Model.Categorias)</td>
+                        <td>@(x.Tipo == IaTipoReembolso.Ninguna ? "No sabe" : N(x.Tipo))</td>
+                        <td class="tr-num">@(x.Confianza is decimal k ? k.ToString("P0", es) : "sin medir")</td>
+                        <td>@(gano ? "Decidió" : x.NoDecide != null ? "No decide: " + x.NoDecide : v.Categoria != null ? "Podía decidir; decidió una regla anterior" : "—")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
     }
 
     var frases = ev?.Senales.Where(x => x.StartsWith("texto «")).Select(x => x[7..].TrimEnd('»')).ToList() ?? new List<string>();

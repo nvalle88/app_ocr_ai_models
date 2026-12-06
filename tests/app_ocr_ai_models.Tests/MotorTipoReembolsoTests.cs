@@ -47,8 +47,10 @@ public class MotorTipoReembolsoTests
     [Fact]
     public void Fuera_de_zona_es_ambulatorio_salvo_parto()
     {
-        var a = MotorTipoReembolso.Evaluar(Sobre(450, cats: new[] { "ATE_HOS" }), Cfg());
+        var a = MotorTipoReembolso.Evaluar(Sobre(450, cats: new[] { "CON_MED" }), Cfg());
         Assert.Equal(("AMBULATORIO", "1 Ambulatorio"), (a.Categoria, a.Paso));
+        // Si marcó «Atención hospitalaria», el monto bajo ya no lo vuelve Ambulatorio: sigue el embudo.
+        Assert.NotEqual("1 Ambulatorio", MotorTipoReembolso.Evaluar(Sobre(226.70m, cats: new[] { "ATE_HOS" }), Cfg()).Paso);
         var p = MotorTipoReembolso.Evaluar(Sobre(200, dx: new[] { "Z37" }), Cfg());
         Assert.Equal(("HOSPITALARIO", "1 parto"), (p.Categoria, p.Paso));
         // Sin «Atención hospitalaria», 3.000 exactos todavía es ambulatorio; 3.000,01 ya entra a la zona.

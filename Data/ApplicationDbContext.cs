@@ -206,6 +206,9 @@ namespace app_ocr_ai_models.Data
                 e.Property(x => x.Etapas).HasMaxLength(10).IsUnicode(false).IsRequired();
                 e.Property(x => x.IaModelo).HasMaxLength(80).IsUnicode(false);
                 e.Property(x => x.IaConfianza).HasPrecision(4, 3);
+                e.Property(x => x.Confianza).HasPrecision(5, 4);
+                e.Property(x => x.Regla).HasMaxLength(60).IsUnicode(false);
+                e.Property(x => x.Sugerencia).HasMaxLength(20).IsUnicode(false);
             });
             modelBuilder.Entity<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoRevision>(e =>
             {

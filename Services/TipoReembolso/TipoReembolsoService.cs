@@ -149,9 +149,16 @@ public sealed class TipoReembolsoService
                 res.IaLlamada = modelo != null; res.IaTokensEntrada = tin; res.IaTokensSalida = tout; iaModelo = modelo;
                 iaPromptVersion = ll.PromptVersion;
                 motor.Evidencia.Ia = ev;
+                if (ev.Error == null)
+                {
+                    var tipoIa = cfg.Tipo(ev.Categoria);
+                    motor.Evidencia.Votos.Add(new VotoRegla(ReglaFija.Ia, ev.Categoria ?? IaTipoReembolso.Ninguna, ev.Confianza, ev.Decidio,
+                        ev.Decidio ? null : tipoIa is null ? "no dice un tipo" : $"tiene {ev.Confianza:P0} y el mínimo del tipo es {tipoIa.ConfianzaMinima:P0}",
+                        "4 IA", ev.Razon ?? ""));
+                }
                 if (ev.Decidio)
                 {
-                    motor.Categoria = ev.Categoria; motor.Paso = "4 IA";
+                    motor.Categoria = ev.Categoria; motor.Paso = "4 IA"; motor.Confianza = ev.Confianza; motor.Regla = ReglaFija.Ia;
                     motor.Explicacion = $"{ev.Razon} (IA, confianza {ev.Confianza:P0}).";
                 }
                 else if (ev.Error != null) motor.Explicacion += $" La IA no respondió: {ev.Error}";
@@ -161,6 +168,7 @@ public sealed class TipoReembolsoService
             }
         }
 
+        MotorTipoReembolso.Sugerir(motor, cfg);
         var zd = op.ZendeskConocido ? op.CategoriaZendesk : ticket is long tk ? await CategoriaZendeskAsync(tk, ct) : null;
         var nueva = new TipoReembolsoEvaluacion
         {
@@ -174,6 +182,7 @@ public sealed class TipoReembolsoService
             IaModelo = Cortar(iaModelo, 80), IaConfianza = motor.Evidencia.Ia?.Confianza,
             IaTokensEntrada = res.IaLlamada ? res.IaTokensEntrada : null, IaTokensSalida = res.IaLlamada ? res.IaTokensSalida : null,
             IaPromptVersion = res.IaLlamada ? iaPromptVersion : null,
+            Confianza = motor.Confianza, Regla = Cortar(motor.Regla, 60), Sugerencia = motor.Sugerencia,
         };
         await using var tx = await _db.Database.BeginTransactionAsync(ct);
         try
@@ -296,7 +305,7 @@ public sealed class TipoReembolsoService
                 // HH solo con diagnóstico de la lista; si no, es hospital del día.
                 if (ev.Categoria == MotorTipoReembolso.HH && !datos.Diagnosticos.Any(cfg.DxHH.Contains)) ev.Categoria = MotorTipoReembolso.HospitalDia;
                 var tipo = permitidos.FirstOrDefault(t => t.Codigo == ev.Categoria);
-                ev.Decidio = tipo != null && ev.Confianza >= tipo.IaConfianzaMinima;
+                ev.Decidio = tipo != null && ev.Confianza >= tipo.ConfianzaMinima;
             }
             return new LlamadaIa(ev, r.Modelo ?? modelo ?? "?", r.PromptTokens, r.CompletionTokens, sistema, mensaje, r.Text, version);
         }
@@ -450,11 +459,14 @@ public sealed class TipoReembolsoService
                  ?? throw new InvalidOperationException("La evaluación no existe.");
         var cfg = await ConfiguracionAsync(ct);
         if (!cfg.NombreCategoria.ContainsKey(categoria)) throw new ArgumentException("Categoría no válida.", nameof(categoria));
-        if (categoria != ev.Categoria && string.IsNullOrWhiteSpace(motivo))
-            throw new ArgumentException("Para corregir al motor hay que decir por qué.", nameof(motivo));
+        // Lo que dijo Nexus: el tipo que decidió o, si lo dejó para revisión, su sugerencia. Aceptarlo es confirmar; cambiarlo
+        // es corregir y pide el motivo.
+        var dijo = ev.Categoria ?? ev.Sugerencia;
+        if (categoria != dijo && string.IsNullOrWhiteSpace(motivo))
+            throw new ArgumentException("Para corregir a Nexus hay que decir por qué.", nameof(motivo));
         var r = new TipoReembolsoRevision
         {
-            EvaluacionId = ev.Id, NumeroSobre = ev.NumeroSobre, Categoria = categoria, CategoriaMotor = ev.Categoria,
+            EvaluacionId = ev.Id, NumeroSobre = ev.NumeroSobre, Categoria = categoria, CategoriaMotor = dijo,
             CategoriaZendesk = ev.CategoriaZendesk, Motivo = Cortar(motivo?.Trim(), 600), Usuario = usuario,
             Nombre = Cortar(nombre, 200), FechaHora = DateTime.UtcNow,
         };
@@ -485,14 +497,19 @@ public sealed class TipoReembolsoService
             MontoAteHos = Decimal(p, "MONTO_ATE_HOS", 500m), MontoZona = Decimal(p, "MONTO_ZONA", 3000m),
             MontoAlto = Decimal(p, "MONTO_ALTO", 10000m), PrecisionMinima = Decimal(p, "PRECISION_MINIMA", 0.80m),
             FechasMaxDias = Entero(p, "FECHAS_MAX_DIAS", 30),
-            IaConfianzaMinima = Decimal(p, "IA_CONFIANZA_MINIMA", 0.75m), IaMaxCaracteres = Entero(p, "IA_MAX_CARACTERES", 30000),
+            ConfianzaMinima = Decimal(p, "IA_CONFIANZA_MINIMA", 0.75m), IaMaxCaracteres = Entero(p, "IA_MAX_CARACTERES", 30000),
             DxHH = Lista("DX_HH"), DxParto = Lista("DX_PARTO"), DxCancerPrefijos = Lista("DX_CANCER").ToList(),
             ProductosOnco = new HashSet<string>(Lista("PRODUCTO_ONCO"), StringComparer.OrdinalIgnoreCase),
             NombreCategoria = cats.ToDictionary(x => x.Codigo, x => x.Nombre, StringComparer.Ordinal),
         };
         foreach (var t in cats)
             c.Tipos[t.Codigo] = new ConfiguracionTipoReembolso.TipoEmbudo(t.Codigo, t.Nombre, t.DecideConDocumentos, t.DecideConIa,
-                t.IaConfianzaMinima ?? c.IaConfianzaMinima, t.PrecisionMinima ?? c.PrecisionMinima, t.DefinicionIa ?? t.Descripcion);
+                t.IaConfianzaMinima ?? c.ConfianzaMinima, t.PrecisionMinima ?? c.PrecisionMinima, t.DefinicionIa ?? t.Descripcion);
+        // % de cada regla fija, puesto después de medirla (CONF_AMB_MONTO = 0.92). Sin parámetro = sin medir.
+        foreach (var (k, v) in p)
+            if (k.StartsWith(ReglaFija.Prefijo, StringComparison.Ordinal)
+                && decimal.TryParse(v.Replace(',', '.'), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var conf))
+                c.ConfianzaRegla[k[ReglaFija.Prefijo.Length..]] = Math.Clamp(conf, 0m, 1m);
         c.Votos = listas.Where(x => x.Categoria != null && c.Tipos.ContainsKey(x.Categoria)
                                     && (x.Lista is "DX" or "PRODUCTO" || (x.Lista == "FRASE" && x.Decide)))
                         .Select(x => new ConfiguracionTipoReembolso.VotoLista(x.Id, x.Lista, x.Valor.Trim().ToUpperInvariant(),

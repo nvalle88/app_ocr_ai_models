@@ -107,13 +107,17 @@
                         <li>
                             <span class="tr-etapa-ico"><i class="fa fa-magic" aria-hidden="true"></i></span>
                             <span><b>IA</b><small>Si lo anterior no alcanza, la IA lee el documento y dice el tipo citándolo.</small>
-                                <label class="tr-check"><input type="checkbox" name="decideConIa" value="true" checked="@t.DecideConIa" disabled="@(!Model.EsAdmin)" /><input type="hidden" name="decideConIa" value="false" /> Decide con IA, con al menos
-                                    <input name="iaConfianza" value="@P(t.IaConfianzaMinima)" class="tr-input is-num is-corto" inputmode="decimal" aria-label="Confianza mínima de la IA" disabled="@(!Model.EsAdmin)" /> % de confianza</label>
+                                <label class="tr-check"><input type="checkbox" name="decideConIa" value="true" checked="@t.DecideConIa" disabled="@(!Model.EsAdmin)" /><input type="hidden" name="decideConIa" value="false" /> Decide con IA</label>
                             </span>
                         </li>
                     </ol>
                     <label class="tr-col">Cómo se le explica a la IA
                         <textarea name="definicionIa" class="tr-input" rows="3" maxlength="1000" placeholder="@(t.Descripcion ?? "Qué tiene que ver en el documento para decir este tipo")" disabled="@(!Model.EsAdmin)">@t.DefinicionIa</textarea></label>
+                    <div class="tr-fin">
+                        <label>Nexus dice «@nombre» solo con al menos
+                            <input name="iaConfianza" value="@P(t.IaConfianzaMinima)" class="tr-input is-num is-corto" inputmode="decimal" aria-label="Confianza mínima para decidir" disabled="@(!Model.EsAdmin)" /> % de confianza</label>
+                    </div>
+                    <p class="tr-nota">Vale igual para las reglas, los documentos y la IA. Si la regla o la IA no llega a este %, el sobre va a «Para revisión» con su sugerencia y su %.</p>
                     <div class="tr-fin">
                         <label>Una regla aprendida decide si acertó al menos
                             <input name="precisionMinima" value="@P(t.PrecisionMinima)" class="tr-input is-num is-corto" inputmode="decimal" aria-label="Acierto mínimo de las reglas" disabled="@(!Model.EsAdmin)" /> %</label>
@@ -132,7 +136,7 @@
                         <li>El sobre es de un <b>producto oncológico</b> y tiene un <b>diagnóstico de cáncer</b> (sus dos listas). Es lo primero que se mira.</li>
                         break;
                     case MotorTipoReembolso.Ambulatorio:
-                        <li>El cliente no marcó «Atención hospitalaria» y el sobre no pasa de <b>@Usd("MONTO_ZONA")</b>; o la marcó pero vale menos de <b>@Usd("MONTO_ATE_HOS")</b>. Con diagnóstico de parto, en cambio, es Hospitalario.</li>
+                        <li>El cliente no marcó «Atención hospitalaria» y el sobre no pasa de <b>@Usd("MONTO_ZONA")</b>. Si la marcó, nunca es Ambulatorio por el monto. Con diagnóstico de parto, en cambio, es Hospitalario.</li>
                         break;
                     case MotorTipoReembolso.Hospitalario:
                         <li>Un <b>diagnóstico de parto</b>, aunque el monto sea bajo, o un sobre de más de <b>@Usd("MONTO_ALTO")</b>.</li>
@@ -162,13 +166,55 @@
                 {
                     <li>La IA lo dice con <b>@P(t.IaConfianzaMinima) %</b> de confianza o más, citando el documento.@if (t.Codigo == MotorTipoReembolso.HH) { <text> Solo si el diagnóstico está en la lista HH.</text> }</li>
                 }
-                <li>Si nada de esto alcanza, el sobre queda <b>para revisión</b>.</li>
+                <li>Cada regla decide solo si su confianza llega a <b>@P(t.IaConfianzaMinima) %</b>. Si nada llega, el sobre queda <b>para revisión</b> con la sugerencia de más confianza.</li>
             </ol>
             @if (cuantasListas == 0 && Model.ReglasActivas.GetValueOrDefault(t.Codigo) == 0 && !t.DecideConIa && !Model.Parametros.Any())
             {
                 <p class="tr-nota is-warn"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> Hoy Nexus no puede decir «@nombre» solo: agrégale diagnósticos, frases o reglas, o préndele la IA.</p>
             }
         </section>
+
+        @if (Model.Confianzas.Count > 0)
+        {
+            <section class="tr-card">
+                <h2><i class="fa fa-percent" aria-hidden="true"></i> Confianza de cada regla</h2>
+                <p class="tr-nota">El % de cada regla lo ponemos nosotros después de medirla. Vacío = todavía sin medir: la regla decide como hasta hoy.
+                    «Medido» cuenta los sobres que revisó una persona en los que la regla dijo «@nombre», y en cuántos la persona dijo lo mismo.</p>
+                <table class="tr-tabla">
+                    <thead><tr><th>Regla</th><th>De dónde sale</th><th class="tr-num">Confianza</th><th class="tr-num">Medido</th></tr></thead>
+                    <tbody>
+                        @foreach (var r in Model.Confianzas)
+                        {
+                            <tr>
+                                <td>@r.Nombre
+                                    @if (r.ModificadoPor != null && r.Modificado != null) { <small>Último cambio: @r.ModificadoPor, @HoraEcuador.DeUtc(r.Modificado.Value).ToString("dd/MM/yyyy").</small> }</td>
+                                <td>@r.Fuente</td>
+                                <td class="tr-num">
+                                    @if (!r.Editable)
+                                    {
+                                        <span>La suya en cada sobre</span>
+                                    }
+                                    else if (Model.EsAdmin)
+                                    {
+                                        <form method="post" asp-action="Parametro" data-tr-ajax>
+                                            <input type="hidden" name="clave" value="@(ReglaFija.Prefijo + r.Clave)" /><input type="hidden" name="tipo" value="@Model.Tipo" />
+                                            <input name="valor" value="@P(r.Valor)" class="tr-input is-num is-corto" inputmode="decimal" placeholder="sin medir" aria-label="Confianza de @r.Nombre" />
+                                            <span class="tr-unidad">%</span>
+                                            <button class="tr-btn is-chico">Guardar</button>
+                                        </form>
+                                    }
+                                    else
+                                    {
+                                        <span>@(r.Valor is decimal rv ? P(rv) + " %" : "sin medir")</span>
+                                    }
+                                </td>
+                                <td class="tr-num">@(r.Medidos == 0 ? "sin revisiones" : $"{r.Aciertos} de {r.Medidos} ({((decimal)r.Aciertos / r.Medidos).ToString("P0", es)})")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </section>
+        }
 
         @if (Model.Parametros.Count > 0)
         {

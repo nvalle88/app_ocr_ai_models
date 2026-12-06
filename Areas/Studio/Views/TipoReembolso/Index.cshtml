@@ -37,7 +37,7 @@
         <div>
             <div class="tr-migas">Studio · Reembolsos</div>
             <h1><i class="fa fa-tags" aria-hidden="true"></i> Tipo de reembolso</h1>
-            <p>Los sobres que Nexus ya clasificó: su tipo, cuándo empezó, cuándo terminó y por qué. Abre uno para confirmarlo o corregirlo. Nexus solo lee Zendesk.</p>
+            <p>Los sobres que Nexus ya clasificó: su tipo, cuándo empezó, cuándo terminó y por qué. Abre uno para confirmarlo o corregirlo.</p>
         </div>
         <div class="tr-acciones"><partial name="_Pestanas" /></div>
     </header>
@@ -69,13 +69,6 @@
                         <option value="ia" selected="@(f.Como == "ia")">Con la IA</option>
                         <option value="persona" selected="@(f.Como == "persona")">Lo revisó una persona</option>
                     </select></label>
-                <label>Frente a Zendesk
-                    <select name="zendesk" class="tr-sel">
-                        <option value="">Todos</option>
-                        <option value="coincide" selected="@(f.Zendesk == "coincide")">Igual que Zendesk</option>
-                        <option value="distinto" selected="@(f.Zendesk == "distinto")">Distinto de Zendesk</option>
-                        <option value="vacio" selected="@(f.Zendesk == "vacio")">Zendesk sin tipo</option>
-                    </select></label>
                 <label>Agente
                     <input name="agente" value="@f.Agente" class="tr-sel" list="trAgentes" placeholder="Cualquiera" autocomplete="off" />
                     <datalist id="trAgentes">@foreach (var a in Model.Agentes) { <option value="@a"></option> }</datalist></label>
@@ -103,7 +96,6 @@
             @foreach (var x in Model.Filas)
             {
                 var ui = EstadoUi(x.Estado);
-                var difiere = x.CategoriaZendesk != null && x.TipoFinal != null && x.CategoriaZendesk != x.TipoFinal;
                 <a class="tr-fila" asp-action="Sobre" asp-route-numero="@x.NumeroSobre" data-tr-sobre="@x.NumeroSobre">
                     <span class="tr-ico @(x.Estado == "revision" ? "is-warn" : x.Estado == "corregidos" ? "is-err" : "is-ok")"><i class="fa @ui.Ico" aria-hidden="true"></i></span>
                     <span class="tr-txt">
@@ -118,10 +110,18 @@
                         @if (!string.IsNullOrWhiteSpace(x.Porque)) { <span class="tr-por">@x.Porque</span> }
                     </span>
                     <span class="tr-num" style="min-width:150px">
-                        <b>@(x.TipoFinal == null ? "Sin tipo" : N(x.TipoFinal))</b>
-                        @(x.Como != "" ? x.Como + (x.Como == "IA" && x.IaConfianza != null ? $" ({x.IaConfianza:P0})" : "") : "")
+                        @if (x.TipoFinal == null && x.Sugerencia != null)
+                        {
+                            <b>Sugiere @N(x.Sugerencia)</b>
+                            <span style="display:block">@(x.Confianza is decimal sc ? $"{sc.ToString("P0", es)} de confianza" : "regla sin medir")</span>
+                        }
+                        else
+                        {
+                            <b>@(x.TipoFinal == null ? "Sin sugerencia" : N(x.TipoFinal))</b>
+                            @(x.Como != "" ? x.Como + (x.RevisionId == null && x.Confianza is decimal dc ? $" ({dc.ToString("P0", es)})" : "") : "")
+                        }
                         @if (x.RevisionId != null) { <span style="display:block">@(x.RevisoNombre ?? x.RevisoUsuario)</span> }
-                        @if (difiere) { <span class="tr-difiere">Zendesk: @N(x.CategoriaZendesk)</span> }
+                        @if (x.Estado == "corregidos") { <span style="display:block">Nexus dijo: @(x.RevMotor == null ? "sin sugerencia" : N(x.RevMotor))@(x.Confianza is decimal nc ? $" ({nc.ToString("P0", es)})" : "")</span> }
                     </span>
                     <span class="tr-est @ui.Cls">@x.EstadoTexto</span>
                     <i class="fa fa-chevron-right tr-flecha" aria-hidden="true"></i>

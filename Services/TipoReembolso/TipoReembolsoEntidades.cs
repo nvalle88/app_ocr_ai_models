@@ -110,6 +110,12 @@ public sealed class TipoReembolsoEvaluacion
     public int? IaTokensSalida { get; set; }
     /// <summary>Versión del prompt con que contestó la IA (TipoReembolsoPrompt.Version).</summary>
     public int? IaPromptVersion { get; set; }
+    /// <summary>% de la regla que decidió; si va a revisión, el de la sugerencia. Null = regla sin medir.</summary>
+    public decimal? Confianza { get; set; }
+    /// <summary>La regla que decidió o que sugiere (AMB_MONTO, OCR_INGRESO_ALTA, REGLA_12, LISTA_HH, IA…).</summary>
+    public string? Regla { get; set; }
+    /// <summary>Si va a revisión: el tipo que sugiere Nexus (el voto con más confianza).</summary>
+    public string? Sugerencia { get; set; }
 }
 
 /// <summary>

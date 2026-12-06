@@ -13,7 +13,7 @@ namespace app_ocr_ai_models.Areas.Studio.Controllers;
 // =============================================================================
 // Tipo de reembolso: la bandeja de Zendesk clasificada por Nexus.
 //   · Index (quien revisa): los sobres evaluados con su tipo, cuándo empezó, cuándo terminó y por qué; filtros por
-//     estado, tipo, cómo se decidió, Zendesk, fechas y agente; paginado en la base; descarga. Sin entrar a corridas.
+//     estado, tipo, cómo se decidió, fechas y agente; paginado en la base; descarga. Sin entrar a corridas.
 //   · Corridas (administrador): las corridas con lo que hizo cada una, los topes y la revisión automática.
 //   · Lote (administrador): los tickets de una corrida; filtros y paginado en la base; descarga.
 //   · Leer documentos y preguntar a la IA ya no se elige por corrida: lo decide cada tipo (Tipos de reembolso).
@@ -71,13 +71,15 @@ public sealed class TipoReembolsoController : Controller
         static string C(string? v) => v is null ? "" : v.Contains(';') || v.Contains('"') || v.Contains('\n') ? "\"" + v.Replace("\"", "\"\"") + "\"" : v;
         static string H(DateTime? d) => d == null ? "" : HoraEcuador.DeUtc(d.Value).ToString("yyyy-MM-dd HH:mm");
         var sb = new StringBuilder();
-        sb.AppendLine("Sobre;Ticket;Beneficiario;Agente;Estado del ticket;Valor;Tipo;Estado;Cómo se decidió;Tipo en Zendesk;Coincide;Inició;Terminó;Por qué;Revisó");
+        sb.AppendLine("Sobre;Ticket;Beneficiario;Agente;Estado del ticket;Valor;Tipo;Estado;Cómo se decidió;Confianza;Sugerencia de Nexus;Nexus dijo;Regla de Nexus;Inició;Terminó;Por qué;Revisó");
         foreach (var x in filas)
             sb.AppendLine(string.Join(';', new[]
             {
                 C(x.NumeroSobre), x.Ticket?.ToString(CultureInfo.InvariantCulture) ?? "", C(x.Beneficiario), C(x.Agente), C(x.EstadoTicket),
-                x.Valor?.ToString("0.00", es) ?? "", N(x.TipoFinal), x.EstadoTexto, x.Como, N(x.CategoriaZendesk),
-                x.CategoriaZendesk == null || x.TipoFinal == null ? "" : x.CategoriaZendesk == x.TipoFinal ? "Sí" : "No",
+                x.Valor?.ToString("0.00", es) ?? "", N(x.TipoFinal), x.EstadoTexto, x.Como,
+                x.RevisionId == null && x.Confianza != null ? x.Confianza.Value.ToString("P0", es) : "",
+                x.RevisionId == null && x.Categoria == null ? N(x.Sugerencia) : "",
+                N(x.Categoria ?? x.Sugerencia), C(x.Regla == null ? null : ReglaFija.Nombre(x.Regla, nombres)),
                 H(x.Inicio), H(x.Termino), C(x.Porque), C(x.RevisoNombre ?? x.RevisoUsuario),
             }));
         var bytes = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(sb.ToString())).ToArray();
@@ -93,7 +95,7 @@ public sealed class TipoReembolsoController : Controller
         select new FilaBandeja
         {
             NumeroSobre = e.NumeroSobre, Categoria = e.Categoria, Paso = e.Paso, Explicacion = e.Explicacion, Evaluado = e.FechaHora,
-            CategoriaZendesk = e.CategoriaZendesk, IaConfianza = e.IaConfianza,
+            CategoriaZendesk = e.CategoriaZendesk, IaConfianza = e.IaConfianza, Confianza = e.Confianza, Sugerencia = e.Sugerencia, Regla = e.Regla,
             Inicio = _db.Set<TipoReembolsoEvaluacion>().Where(x => x.NumeroSobre == e.NumeroSobre).Min(x => x.FechaHora),
             Ticket = it != null ? it.Ticket : e.TicketZendesk, Beneficiario = it!.Beneficiario, Agente = it.Agente, EstadoTicket = it.EstadoTicket, Valor = it.ValorZendesk,
             RevisionId = rv != null ? rv.Id : null, RevCategoria = rv!.Categoria, RevMotor = rv.CategoriaMotor, RevMotivo = rv.Motivo,
@@ -435,6 +437,10 @@ public sealed class FilaBandeja
     public DateTime Inicio { get; set; }
     public string? CategoriaZendesk { get; set; }
     public decimal? IaConfianza { get; set; }
+    /// <summary>% de la regla que decidió o, si va a revisión, de la sugerencia (null = sin medir).</summary>
+    public decimal? Confianza { get; set; }
+    public string? Sugerencia { get; set; }
+    public string? Regla { get; set; }
     public long? Ticket { get; set; }
     public string? Beneficiario { get; set; }
     public string? Agente { get; set; }
