@@ -77,14 +77,15 @@
                     <div class="tr-campos">
                         <label>Nombre <input name="nombre" value="@t.Nombre" class="tr-input" maxlength="60" required disabled="@(!Model.PuedeEditar)" /></label>
                         <label>Valor en Zendesk <input name="valorZendesk" value="@t.ValorZendesk" class="tr-input" maxlength="60" required disabled="@(!Model.PuedeEditar)" />
-                            <small>Lo que va en el campo «Tipo de Reembolso» del ticket. Nexus solo lo compara: no escribe en Zendesk.</small></label>
+                            <small>Lo que Nexus pone en el campo «Tipo de Reembolso» del ticket cuando la escritura en Zendesk está prendida.</small></label>
                     </div>
                     <label class="tr-col">Qué es, para quien revisa
                         <textarea name="descripcion" class="tr-input" rows="2" maxlength="400" disabled="@(!Model.PuedeEditar)">@t.Descripcion</textarea></label>
                     <div class="tr-fin">
-                        <label class="tr-check"><input type="checkbox" name="activa" value="true" checked="@t.Activa" disabled="@(!Model.PuedeEditar)" /><input type="hidden" name="activa" value="false" /> Activo: Nexus lo puede asignar</label>
+                        <label class="tr-check"><input type="checkbox" name="activa" value="true" checked="@t.Activa" disabled="@(!Model.PuedeEditar)" /><input type="hidden" name="activa" value="false" /> Nexus usa este tipo</label>
                         @if (Model.PuedeEditar) { <button class="tr-btn is-chico">Guardar</button> }
                     </div>
+                    <p class="tr-nota">Si lo apagas, Nexus no se lo pone a ningún sobre y deja de salir en los filtros y al corregir. Los sobres que ya lo tienen no cambian.</p>
                     @if (t.ModificadoPor != null && t.Modificado != null) { <p class="tr-nota">Último cambio: @t.ModificadoPor, @HoraEcuador.DeUtc(t.Modificado.Value).ToString("dd/MM/yyyy HH:mm").</p> }
                 </form>
             </section>

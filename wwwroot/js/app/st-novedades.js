@@ -13,8 +13,11 @@
    - El panel de «Ayuda» tiene los primeros pasos (con su avance) y las novedades,
      cada uno con «Muéstrame».
 
-   El catálogo es wwwroot/novedades.json. Un paso cuyo elemento no aparece se
-   salta (otro rol, sin datos); algo solo cuenta como visto si se llegó a mostrar.
+   El catálogo es wwwroot/novedades.json, separado por proceso (Auditoría de casos,
+   Tipo de reembolso…): en una pantalla de un proceso, la ayuda es solo de ese
+   proceso; en una pantalla común, cada proceso aparte. Un paso cuyo elemento no
+   aparece se salta (otro rol, sin datos); algo solo cuenta como visto si se llegó
+   a mostrar.
    Lo visto se guarda en este navegador, por usuario.
    ══════════════════════════════════════════════════════════════════════════ */
 (function () {
@@ -25,11 +28,12 @@
 
     var USUARIO = (boton.getAttribute('data-usuario') || 'anonimo').toLowerCase();
     var CLAVE_VISTAS = 'nx-novedades-vistas:' + USUARIO;
-    var CLAVE_GUIA = 'nx-guia:' + USUARIO;            // activa | omitida | hecha
     var CLAVE_PENDIENTE = 'nx-novedad-pendiente';
     var CLAVE_POSPUESTO = 'nx-novedades-pospuesto:' + location.pathname.toLowerCase();
     var reducir = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     var punto = boton.querySelector('.nx-novedades-punto');
+    // El proceso de esta pantalla (null en las comunes) y los que la persona tiene en el menú.
+    var procesos = [], actual = null;
     var novedades = [], capitulos = [], bienvenida = null;
     var tour = null, panel = null, aviso = null, relojAviso = null, velo = null;
 
@@ -42,9 +46,12 @@
         var v = vistas();
         if (v.indexOf(n.id) < 0) { v.push(n.id); poner(localStorage, CLAVE_VISTAS, JSON.stringify(v)); }
     }
-    function guia() { return leer(localStorage, CLAVE_GUIA); }
-    // Nuevo: en este navegador nunca vio la ayuda (ni la bienvenida ni una novedad).
-    function esNuevo() { return !guia() && leer(localStorage, CLAVE_VISTAS) == null; }
+    // Los primeros pasos van por proceso (activa | omitida | hecha). Auditoría conserva la clave de antes.
+    function claveGuia() { return actual && actual.id !== 'auditoria' ? 'nx-guia:' + actual.id + ':' + USUARIO : 'nx-guia:' + USUARIO; }
+    function guia() { return leer(localStorage, claveGuia()); }
+    function ponerGuia(v) { poner(localStorage, claveGuia(), v); }
+    // Nuevo en este proceso: no empezó ni omitió sus primeros pasos y no vio nada de su ayuda.
+    function esNuevo() { return !guia() && !todos().some(esVista); }
     function esCapitulo(n) { return capitulos.indexOf(n) >= 0; }
     function todos() { return capitulos.concat(novedades); }
     function capitulosPendientes() { return capitulos.filter(function (c) { return !esVista(c); }); }
@@ -94,7 +101,7 @@
     // ── El botón: lo que falta ver (los capítulos pendientes de quien está empezando, y las novedades) ──
     function pintarBoton() {
         var n = novedades.filter(function (x) { return !esVista(x); }).length;
-        if (esNuevo()) n = capitulos.length;
+        if (esNuevo() && capitulos.length) n = capitulos.length;
         else if (guia() === 'activa') n += capitulosPendientes().length;
         boton.hidden = !novedades.length && !capitulos.length;
         punto.hidden = n === 0;
@@ -156,7 +163,7 @@
         var empezar = boton_('Empezar los primeros pasos', null, function () { cerrarBienvenida(); empezarGuia(); });
         acc.appendChild(empezar);
         acc.appendChild(boton_('Ya conozco Nexus', 'is-texto', function () {
-            poner(localStorage, CLAVE_GUIA, 'omitida');
+            ponerGuia('omitida');
             cerrarBienvenida(); pintarBoton(); ofrecerAqui();
         }));
         d.appendChild(acc);
@@ -175,7 +182,7 @@
     }
     function cerrarBienvenida() { if (velo) { velo.remove(); velo = null; } }
     function empezarGuia() {
-        poner(localStorage, CLAVE_GUIA, 'activa');
+        ponerGuia('activa');
         // Lo que hoy es novedad, para quien empieza ya es parte de lo que aprende.
         novedades.forEach(marcarVista);
         pintarBoton();
@@ -411,7 +418,7 @@
     function cerrarCapitulo() {
         var faltan = capitulosPendientes();
         if (!faltan.length) {
-            poner(localStorage, CLAVE_GUIA, 'hecha');
+            ponerGuia('hecha');
             pintarBoton();
             mensaje('Terminaste los primeros pasos', 'Lo que se agregue a Nexus te lo mostramos en Ayuda, arriba a la derecha.', null, 8);
             return;
@@ -469,13 +476,14 @@
         s.appendChild(ul);
         return s;
     }
-    function seccionNovedades() {
+    function seccionNovedades(lista, titulo) {
         var s = nodo('section', 'nxn-seccion');
         var cab = nodo('div', 'nxn-seccion-cab');
-        cab.appendChild(nodo('h3', null, 'Novedades'));
+        cab.appendChild(nodo('h3', null, titulo || 'Novedades'));
+        if (titulo) cab.appendChild(nodo('span', null, 'Novedades'));
         s.appendChild(cab);
         var ul = nodo('ul', 'nxn-lista');
-        novedades.slice().sort(function (a, b) { return (b.fecha || '').localeCompare(a.fecha || ''); })
+        lista.slice().sort(function (a, b) { return (b.fecha || '').localeCompare(a.fecha || ''); })
             .forEach(function (n) { ul.appendChild(itemPanel(n, false)); });
         s.appendChild(ul);
         return s;
@@ -483,10 +491,16 @@
     function llenarPanel() {
         var c = panel.querySelector('.nxn-panel-cuerpo');
         c.textContent = '';
-        // Quien está empezando ve primero sus primeros pasos; quien ya conoce Nexus, primero las novedades.
+        panel.querySelector('#nxnPanelTitulo').textContent = actual ? 'Ayuda de ' + actual.nombre : 'Ayuda';
+        if (!actual) {
+            // Pantalla común (Anexos, Seguridad…): cada proceso por separado, con lo suyo.
+            procesos.forEach(function (p) { if ((p.novedades || []).length) c.appendChild(seccionNovedades(p.novedades, p.nombre)); });
+            return;
+        }
+        // Quien está empezando ve primero sus primeros pasos; quien ya conoce el proceso, primero las novedades.
         var empezando = esNuevo() || guia() === 'activa';
         if (empezando && capitulos.length) c.appendChild(seccionPrimerosPasos());
-        if (novedades.length) c.appendChild(seccionNovedades());
+        if (novedades.length) c.appendChild(seccionNovedades(novedades));
         if (!empezando && capitulos.length) c.appendChild(seccionPrimerosPasos());
     }
     function abrirPanel() {
@@ -509,7 +523,7 @@
     // «Muéstrame»: aquí mismo, o llevando a su pantalla; si esa pantalla necesita un caso o un sobre, queda pendiente.
     function mostrarItem(n) {
         // Quien abre los primeros pasos desde Ayuda ya no es «nuevo»: no se le muestra la bienvenida encima.
-        if (esCapitulo(n) && !guia()) poner(localStorage, CLAVE_GUIA, 'activa');
+        if (esCapitulo(n) && !guia()) ponerGuia('activa');
         if (deAqui(n)) { iniciarRecorrido([n]); return; }
         poner(sessionStorage, CLAVE_PENDIENTE, n.id);
         if (n.ir) { location.assign(n.ir); return; }
@@ -552,12 +566,18 @@
     fetch(boton.getAttribute('data-catalogo'), { credentials: 'same-origin', cache: 'no-cache' })
         .then(function (r) { return r.ok ? r.json() : {}; })
         .then(function (c) {
-            // La novedad de un módulo («modulo»: su dirección) sale solo a quien lo tiene en el menú de arriba, que ya
-            // respeta los roles: a un auditor no se le anuncia lo que no puede abrir.
-            novedades = ((c && c.novedades) || []).filter(function (n) {
-                return !n.modulo || !!document.querySelector('.nx-nav a[href="' + n.modulo + '"]');
+            // Un proceso sale solo a quien lo tiene en el menú de arriba, que ya respeta los roles: a un clasificador no
+            // se le habla de Auditoría ni a un auditor de Tipo de reembolso.
+            procesos = ((c && c.procesos) || []).filter(function (p) {
+                return !p.menu || !!document.querySelector('.nx-nav a[href="' + p.menu + '"]');
             });
-            var pp = c && c.primerosPasos;
+            var aqui = ruta(location.pathname);
+            actual = procesos.filter(function (p) {
+                return (p.rutas || []).some(function (r) { var x = ruta(r); return aqui === x || (x !== '/' && aqui.indexOf(x + '/') === 0); });
+            })[0] || null;
+            // En la pantalla de un proceso, solo lo suyo; en una común, las novedades de cada proceso (sin bienvenida).
+            novedades = [].concat.apply([], (actual ? [actual] : procesos).map(function (p) { return p.novedades || []; }));
+            var pp = actual && actual.primerosPasos;
             capitulos = (pp && pp.capitulos) || [];
             bienvenida = pp && pp.bienvenida;
             arrancar();

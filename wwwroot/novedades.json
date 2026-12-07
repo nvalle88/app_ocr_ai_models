@@ -1,890 +1,912 @@
 {
-  "_nota": "Novedades de Nexus. Cada una: en qué pantalla está (ruta sin parámetros), y los pasos del recorrido: el elemento real a resaltar (selector CSS), qué decir y, si es de práctica, qué tiene que hacer la persona para seguir (click, submit o change sobre 'en'). Un paso cuyo elemento no aparece se salta: así respeta los roles sin decir nada. 'modulo' (opcional, la dirección de un módulo del menú): la novedad sale solo a quien tiene ese módulo en el menú. 'ir': adónde llevar al pulsar «Muéstrame» (null = se muestra la próxima vez que se entre a esa pantalla, con 'irTexto' explicándolo). La novedad viaja en el mismo commit que el cambio.",
-  "primerosPasos": {
-    "_nota": "Para quien entra por primera vez: una bienvenida y un capítulo por pantalla, que se ofrece cuando la persona llega a esa pantalla trabajando (el del caso, al abrir su primer caso). Quien elige «Empezar» no ve como nuevas las novedades de hoy: ya forman parte de lo que aprende.",
-    "bienvenida": {
-      "titulo": "Te damos la bienvenida a Nexus",
-      "texto": "Aquí auditas los sobres de reembolso: buscas el sobre, Nexus junta la ficha del paciente, los documentos y lo que Armonix ya le pagó, y te propone un dictamen que tú revisas y decides.",
-      "nota": "Cada parte se muestra en su pantalla, mientras trabajas. Las retomas cuando quieras en Ayuda, arriba a la derecha."
-    },
-    "capitulos": [
-      {
-        "id": "pp-inicio",
-        "titulo": "Empieza por el sobre",
-        "donde": "En el inicio",
-        "pantalla": "/",
-        "ir": "/",
-        "pasos": [
-          {
-            "el": ".nx-pasos",
-            "titulo": "Así se audita en Nexus",
-            "texto": "Buscas el sobre, Nexus lee los documentos y arma el contexto, y tú revisas el dictamen que propone. La decisión siempre es tuya."
-          },
-          {
-            "el": ".nx-casos",
-            "titulo": "Tus casos recientes",
-            "texto": "Retoma un caso donde lo dejaste. Solo ves los tuyos, salvo que supervises."
-          },
-          {
-            "el": "a[href$='/Studio/AuditoriaCasos/Historial']",
-            "titulo": "Todos tus casos, en el historial",
-            "texto": "Búscalos por cédula, sobre o nombre, y filtra lo que falta revisar."
-          },
-          {
-            "el": ".nx-buscar",
-            "titulo": "Busca tu primer sobre",
-            "texto": "Escribe el número de sobre (NA-…) o la cédula del afiliado. Antes de auditar verás la ficha, el ticket y lo que ya se le pagó.",
-            "practica": {
-              "tipo": "submit",
-              "en": ".nx-buscar",
-              "pide": "Escribe un sobre o una cédula y pulsa Auditar.",
-              "foco": ".nx-buscar input"
-            }
-          }
-        ]
-      },
-      {
-        "id": "pp-buscar",
-        "titulo": "Mira el sobre antes de auditar",
-        "donde": "Al buscar un sobre",
-        "pantalla": "/Studio/AuditoriaCasos/Buscar",
-        "ir": null,
-        "irTexto": "Se muestra cuando busques tu primer sobre.",
-        "pasos": [
-          {
-            "el": ".axc-res-top",
-            "esperar": 4000,
-            "titulo": "El sobre y en qué va",
-            "texto": "Número, producto, región y contrato, y el estado del trámite en Armonix."
-          },
-          {
-            "el": ".axc-res-body",
-            "esperar": 4000,
-            "titulo": "La ficha del paciente",
-            "texto": "Si el contrato está vigente, las carencias, las preexistencias y el plan, resueltos de la base. No hace falta abrir Armonix."
-          },
-          {
-            "el": ".axc-zd-cont",
-            "esperar": 6000,
-            "titulo": "El ticket de Zendesk",
-            "texto": "Lo que escribió el afiliado y lo que se le respondió, con los adjuntos."
-          },
-          {
-            "el": ".axc-hist",
-            "esperar": 6000,
-            "titulo": "Lo que ya se le pagó o negó",
-            "texto": "Las liquidaciones del paciente en 12 meses: mismo diagnóstico, negativas y su motivo."
-          },
-          {
-            "el": ".axc-res-cta",
-            "esperar": 4000,
-            "titulo": "Audita el sobre",
-            "texto": "Nexus trae los documentos, los lee y prepara el dictamen en un par de minutos. Si el sobre ya fue auditado, abre su caso."
-          }
-        ]
-      },
-      {
-        "id": "pp-caso",
-        "titulo": "Revisa el caso y decide",
-        "donde": "En el caso",
-        "pantalla": "/Studio/AuditoriaCasos/Caso",
-        "ir": null,
-        "irTexto": "Se muestra cuando abras tu primer caso.",
-        "pasos": [
-          {
-            "el": "#audVisor",
-            "esperar": 4000,
-            "titulo": "Los documentos del sobre",
-            "texto": "Facturas, documentos clínicos y recetas, ya leídos. Se abren aquí, sin salir del caso."
-          },
-          {
-            "el": "#audDocsFiltros",
-            "titulo": "Filtra o busca un documento",
-            "texto": "Por tipo, por nombre o por número de factura. La estrella deja solo los que cita el dictamen. Al final de la lista están el anexo del plan y el contrato."
-          },
-          {
-            "el": ".aud-ficha-pac",
-            "esperar": 4000,
-            "titulo": "Para quién es el reembolso",
-            "texto": "El paciente que dice el sobre. Si no es esa persona, o el sobre no lo dice, elígelo entre los beneficiarios del contrato: nunca se asume el titular."
-          },
-          {
-            "el": ".aud-ficha-grid",
-            "titulo": "Contrato, plan y carencias",
-            "texto": "El contrato, su plan y deducible, y hasta cuándo corre cada carencia. Arriba a la derecha, si el contrato está vigente y desde cuándo está incluido el paciente."
-          },
-          {
-            "el": ".aud-ficha-chips",
-            "titulo": "Lo que se consulta, en chips",
-            "texto": "Contratos, preexistencias, prestadores y liquidaciones. Cada chip abre su detalle y su ↻ vuelve a consultar."
-          },
-          {
-            "el": ".aud-rc-chip",
-            "esperar": 6000,
-            "titulo": "Todos sus contratos",
-            "texto": "Cuántos contratos tiene o tuvo el paciente y cuáles lo cubrían el día de la atención. En ámbar si eran dos o más."
-          },
-          {
-            "el": "[data-prest-slot=chip] > *",
-            "esperar": 3000,
-            "titulo": "Los prestadores, verificados",
-            "texto": "Quién facturó y quién atendió, comprobado en el SRI, en nuestra base, en ARCSA y en ACESS. El detalle dice qué respondió cada fuente y abre cada factura en su hoja.",
-            "practica": {
-              "tipo": "click",
-              "en": ".aud-prest-chip",
-              "pide": "Abre el detalle de los prestadores."
-            }
-          },
-          {
-            "el": "[data-hist-slot=chip] > *",
-            "esperar": 3000,
-            "titulo": "Lo que ya se le pagó o negó",
-            "texto": "Las liquidaciones del paciente en Armonix de los últimos 12 meses: las del mismo diagnóstico, las negadas y su motivo. El resumen abre el detalle."
-          },
-          {
-            "el": ".aud-vinc",
-            "titulo": "El anexo con el que se audita",
-            "texto": "El código del plan y su versión, con el anexo y el contrato vinculados al caso: «automático» si lo resolvió Nexus, «elegido por ti» si lo cambiaste. Ábrelos para confirmar coberturas y exclusiones."
-          },
-          {
-            "el": ".aud-vinc-cambiar",
-            "titulo": "¿Plan equivocado? Cámbialo",
-            "texto": "Elige otro plan del mismo producto: queda guardado en el caso como «elegido por ti». Después regenera el dictamen para que lo use."
-          },
-          {
-            "el": "#audDictBody",
-            "esperar": 4000,
-            "titulo": "El dictamen que propone Nexus",
-            "texto": "Aprobar, pago parcial, negar, devolver o escalar, con el análisis clínico y del contrato."
-          },
-          {
-            "el": "#audDictBody .js-verfuente",
-            "titulo": "Cada afirmación lleva a su fuente",
-            "texto": "Abre el anexo, el contrato o el documento del sobre en la página de donde sale, con el texto marcado."
-          },
-          {
-            "el": "#audGenBtn",
-            "titulo": "Regenera cuando algo cambie",
-            "texto": "Si cambiaste el paciente o el plan, o el sobre trae documentos nuevos. Tarda un par de minutos y puedes seguir revisando mientras."
-          },
-          {
-            "el": "#audRevision",
-            "esperar": 3000,
-            "titulo": "Tú decides",
-            "texto": "Revisa el dictamen: confírmalo o corrígelo. Lo negado o de riesgo alto necesita además el visto bueno del supervisor."
-          },
-          {
-            "el": "#audChatBtn",
-            "esperar": 3000,
-            "titulo": "Pregúntale al caso",
-            "texto": "Pregunta sobre los documentos, la cobertura o el historial. Lo que afirmes en la pregunta lo comprueba primero en los documentos, y cada respuesta dice de qué hoja sale."
-          },
-          {
-            "el": ".aud-tabs",
-            "esperar": 3000,
-            "titulo": "Zendesk, Liquidaciones y Contratos, a un lado",
-            "texto": "Las pestañas laterales los abren sin tapar el dictamen. Contratos muestra todos los contratos del paciente y cuáles lo cubrían el día de la atención."
-          },
-          {
-            "el": "a[href*='/Exportar']",
-            "esperar": 2000,
-            "titulo": "Lleva el caso a PDF",
-            "texto": "La resolución y el chat en un documento para imprimir o adjuntar."
-          }
-        ]
-      },
-      {
-        "id": "pp-historial",
-        "titulo": "Encuentra tus casos",
-        "donde": "En el historial",
-        "pantalla": "/Studio/AuditoriaCasos/Historial",
-        "ir": "/Studio/AuditoriaCasos/Historial",
-        "pasos": [
-          {
-            "el": ".axh-filtro",
-            "titulo": "Busca por cédula, sobre, contrato o nombre",
-            "texto": "La cédula puede ser la del titular o la del paciente, con o sin el cero inicial. La búsqueda empieza cuando pulsas Buscar o Enter."
-          },
-          {
-            "el": ".axh-filtros",
-            "titulo": "Filtra",
-            "texto": "Fecha, resolución, riesgo alto, casos sin documentos o con una consulta que falló. El número de cada opción dice cuántos quedarían."
-          },
-          {
-            "el": ".axh-revfiltro",
-            "titulo": "Lo que falta revisar",
-            "texto": "Sin revisar, falta el visto bueno del supervisor, con discrepancia o ya revisados."
-          },
-          {
-            "el": ".axh-exp:has(a[href*='revisar=true'])",
-            "titulo": "Revisa o exporta desde la lista",
-            "texto": "Revisar abre el caso listo para revisar. Completo, Resolución y Chat sacan el PDF de todo el caso, solo de la resolución o solo de las preguntas que se le hicieron."
-          }
-        ]
-      }
+    "_nota": "Ayuda de Nexus, separada por PROCESO. Cada proceso: 'menu' (la dirección de su entrada en el menú de arriba: el proceso sale solo a quien la tiene, que ya respeta los roles), 'rutas' (sus pantallas: la ruta exacta o lo que cuelga de ella) y, opcionales, 'primerosPasos' (bienvenida + capítulos) y 'novedades'. En una pantalla de un proceso, Ayuda muestra solo lo de ese proceso; en una pantalla común (Anexos, Seguridad…), cada proceso aparte. Cada novedad: en qué pantalla está (ruta sin parámetros) y los pasos del recorrido: el elemento real a resaltar (selector CSS), qué decir y, si es de práctica, qué tiene que hacer la persona para seguir (click, submit o change sobre 'en'). Un paso cuyo elemento no aparece se salta: así respeta los roles sin decir nada. 'ir': adónde llevar al pulsar «Muéstrame» (null = se muestra la próxima vez que se entre a esa pantalla, con 'irTexto' explicándolo). La novedad viaja en el mismo commit que el cambio, dentro de su proceso.",
+    "procesos": [
+        {
+            "id": "auditoria",
+            "nombre": "Auditoría de casos",
+            "menu": "/Studio/AuditoriaCasos",
+            "rutas": [
+                "/",
+                "/Studio/AuditoriaCasos"
+            ],
+            "primerosPasos": {
+                "_nota": "Para quien entra por primera vez: una bienvenida y un capítulo por pantalla, que se ofrece cuando la persona llega a esa pantalla trabajando (el del caso, al abrir su primer caso). Quien elige «Empezar» no ve como nuevas las novedades de hoy: ya forman parte de lo que aprende.",
+                "bienvenida": {
+                    "titulo": "Te damos la bienvenida a Nexus",
+                    "texto": "Aquí auditas los sobres de reembolso: buscas el sobre, Nexus junta la ficha del paciente, los documentos y lo que Armonix ya le pagó, y te propone un dictamen que tú revisas y decides.",
+                    "nota": "Cada parte se muestra en su pantalla, mientras trabajas. Las retomas cuando quieras en Ayuda, arriba a la derecha."
+                },
+                "capitulos": [
+                    {
+                        "id": "pp-inicio",
+                        "titulo": "Empieza por el sobre",
+                        "donde": "En el inicio",
+                        "pantalla": "/",
+                        "ir": "/",
+                        "pasos": [
+                            {
+                                "el": ".nx-pasos",
+                                "titulo": "Así se audita en Nexus",
+                                "texto": "Buscas el sobre, Nexus lee los documentos y arma el contexto, y tú revisas el dictamen que propone. La decisión siempre es tuya."
+                            },
+                            {
+                                "el": ".nx-casos",
+                                "titulo": "Tus casos recientes",
+                                "texto": "Retoma un caso donde lo dejaste. Solo ves los tuyos, salvo que supervises."
+                            },
+                            {
+                                "el": "a[href$='/Studio/AuditoriaCasos/Historial']",
+                                "titulo": "Todos tus casos, en el historial",
+                                "texto": "Búscalos por cédula, sobre o nombre, y filtra lo que falta revisar."
+                            },
+                            {
+                                "el": ".nx-buscar",
+                                "titulo": "Busca tu primer sobre",
+                                "texto": "Escribe el número de sobre (NA-…) o la cédula del afiliado. Antes de auditar verás la ficha, el ticket y lo que ya se le pagó.",
+                                "practica": {
+                                    "tipo": "submit",
+                                    "en": ".nx-buscar",
+                                    "pide": "Escribe un sobre o una cédula y pulsa Auditar.",
+                                    "foco": ".nx-buscar input"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "id": "pp-buscar",
+                        "titulo": "Mira el sobre antes de auditar",
+                        "donde": "Al buscar un sobre",
+                        "pantalla": "/Studio/AuditoriaCasos/Buscar",
+                        "ir": null,
+                        "irTexto": "Se muestra cuando busques tu primer sobre.",
+                        "pasos": [
+                            {
+                                "el": ".axc-res-top",
+                                "esperar": 4000,
+                                "titulo": "El sobre y en qué va",
+                                "texto": "Número, producto, región y contrato, y el estado del trámite en Armonix."
+                            },
+                            {
+                                "el": ".axc-res-body",
+                                "esperar": 4000,
+                                "titulo": "La ficha del paciente",
+                                "texto": "Si el contrato está vigente, las carencias, las preexistencias y el plan, resueltos de la base. No hace falta abrir Armonix."
+                            },
+                            {
+                                "el": ".axc-zd-cont",
+                                "esperar": 6000,
+                                "titulo": "El ticket de Zendesk",
+                                "texto": "Lo que escribió el afiliado y lo que se le respondió, con los adjuntos."
+                            },
+                            {
+                                "el": ".axc-hist",
+                                "esperar": 6000,
+                                "titulo": "Lo que ya se le pagó o negó",
+                                "texto": "Las liquidaciones del paciente en 12 meses: mismo diagnóstico, negativas y su motivo."
+                            },
+                            {
+                                "el": ".axc-res-cta",
+                                "esperar": 4000,
+                                "titulo": "Audita el sobre",
+                                "texto": "Nexus trae los documentos, los lee y prepara el dictamen en un par de minutos. Si el sobre ya fue auditado, abre su caso."
+                            }
+                        ]
+                    },
+                    {
+                        "id": "pp-caso",
+                        "titulo": "Revisa el caso y decide",
+                        "donde": "En el caso",
+                        "pantalla": "/Studio/AuditoriaCasos/Caso",
+                        "ir": null,
+                        "irTexto": "Se muestra cuando abras tu primer caso.",
+                        "pasos": [
+                            {
+                                "el": "#audVisor",
+                                "esperar": 4000,
+                                "titulo": "Los documentos del sobre",
+                                "texto": "Facturas, documentos clínicos y recetas, ya leídos. Se abren aquí, sin salir del caso."
+                            },
+                            {
+                                "el": "#audDocsFiltros",
+                                "titulo": "Filtra o busca un documento",
+                                "texto": "Por tipo, por nombre o por número de factura. La estrella deja solo los que cita el dictamen. Al final de la lista están el anexo del plan y el contrato."
+                            },
+                            {
+                                "el": ".aud-ficha-pac",
+                                "esperar": 4000,
+                                "titulo": "Para quién es el reembolso",
+                                "texto": "El paciente que dice el sobre. Si no es esa persona, o el sobre no lo dice, elígelo entre los beneficiarios del contrato: nunca se asume el titular."
+                            },
+                            {
+                                "el": ".aud-ficha-grid",
+                                "titulo": "Contrato, plan y carencias",
+                                "texto": "El contrato, su plan y deducible, y hasta cuándo corre cada carencia. Arriba a la derecha, si el contrato está vigente y desde cuándo está incluido el paciente."
+                            },
+                            {
+                                "el": ".aud-ficha-chips",
+                                "titulo": "Lo que se consulta, en chips",
+                                "texto": "Contratos, preexistencias, prestadores y liquidaciones. Cada chip abre su detalle y su ↻ vuelve a consultar."
+                            },
+                            {
+                                "el": ".aud-rc-chip",
+                                "esperar": 6000,
+                                "titulo": "Todos sus contratos",
+                                "texto": "Cuántos contratos tiene o tuvo el paciente y cuáles lo cubrían el día de la atención. En ámbar si eran dos o más."
+                            },
+                            {
+                                "el": "[data-prest-slot=chip] > *",
+                                "esperar": 3000,
+                                "titulo": "Los prestadores, verificados",
+                                "texto": "Quién facturó y quién atendió, comprobado en el SRI, en nuestra base, en ARCSA y en ACESS. El detalle dice qué respondió cada fuente y abre cada factura en su hoja.",
+                                "practica": {
+                                    "tipo": "click",
+                                    "en": ".aud-prest-chip",
+                                    "pide": "Abre el detalle de los prestadores."
+                                }
+                            },
+                            {
+                                "el": "[data-hist-slot=chip] > *",
+                                "esperar": 3000,
+                                "titulo": "Lo que ya se le pagó o negó",
+                                "texto": "Las liquidaciones del paciente en Armonix de los últimos 12 meses: las del mismo diagnóstico, las negadas y su motivo. El resumen abre el detalle."
+                            },
+                            {
+                                "el": ".aud-vinc",
+                                "titulo": "El anexo con el que se audita",
+                                "texto": "El código del plan y su versión, con el anexo y el contrato vinculados al caso: «automático» si lo resolvió Nexus, «elegido por ti» si lo cambiaste. Ábrelos para confirmar coberturas y exclusiones."
+                            },
+                            {
+                                "el": ".aud-vinc-cambiar",
+                                "titulo": "¿Plan equivocado? Cámbialo",
+                                "texto": "Elige otro plan del mismo producto: queda guardado en el caso como «elegido por ti». Después regenera el dictamen para que lo use."
+                            },
+                            {
+                                "el": "#audDictBody",
+                                "esperar": 4000,
+                                "titulo": "El dictamen que propone Nexus",
+                                "texto": "Aprobar, pago parcial, negar, devolver o escalar, con el análisis clínico y del contrato."
+                            },
+                            {
+                                "el": "#audDictBody .js-verfuente",
+                                "titulo": "Cada afirmación lleva a su fuente",
+                                "texto": "Abre el anexo, el contrato o el documento del sobre en la página de donde sale, con el texto marcado."
+                            },
+                            {
+                                "el": "#audGenBtn",
+                                "titulo": "Regenera cuando algo cambie",
+                                "texto": "Si cambiaste el paciente o el plan, o el sobre trae documentos nuevos. Tarda un par de minutos y puedes seguir revisando mientras."
+                            },
+                            {
+                                "el": "#audRevision",
+                                "esperar": 3000,
+                                "titulo": "Tú decides",
+                                "texto": "Revisa el dictamen: confírmalo o corrígelo. Lo negado o de riesgo alto necesita además el visto bueno del supervisor."
+                            },
+                            {
+                                "el": "#audChatBtn",
+                                "esperar": 3000,
+                                "titulo": "Pregúntale al caso",
+                                "texto": "Pregunta sobre los documentos, la cobertura o el historial. Lo que afirmes en la pregunta lo comprueba primero en los documentos, y cada respuesta dice de qué hoja sale."
+                            },
+                            {
+                                "el": ".aud-tabs",
+                                "esperar": 3000,
+                                "titulo": "Zendesk, Liquidaciones y Contratos, a un lado",
+                                "texto": "Las pestañas laterales los abren sin tapar el dictamen. Contratos muestra todos los contratos del paciente y cuáles lo cubrían el día de la atención."
+                            },
+                            {
+                                "el": "a[href*='/Exportar']",
+                                "esperar": 2000,
+                                "titulo": "Lleva el caso a PDF",
+                                "texto": "La resolución y el chat en un documento para imprimir o adjuntar."
+                            }
+                        ]
+                    },
+                    {
+                        "id": "pp-historial",
+                        "titulo": "Encuentra tus casos",
+                        "donde": "En el historial",
+                        "pantalla": "/Studio/AuditoriaCasos/Historial",
+                        "ir": "/Studio/AuditoriaCasos/Historial",
+                        "pasos": [
+                            {
+                                "el": ".axh-filtro",
+                                "titulo": "Busca por cédula, sobre, contrato o nombre",
+                                "texto": "La cédula puede ser la del titular o la del paciente, con o sin el cero inicial. La búsqueda empieza cuando pulsas Buscar o Enter."
+                            },
+                            {
+                                "el": ".axh-filtros",
+                                "titulo": "Filtra",
+                                "texto": "Fecha, resolución, riesgo alto, casos sin documentos o con una consulta que falló. El número de cada opción dice cuántos quedarían."
+                            },
+                            {
+                                "el": ".axh-revfiltro",
+                                "titulo": "Lo que falta revisar",
+                                "texto": "Sin revisar, falta el visto bueno del supervisor, con discrepancia o ya revisados."
+                            },
+                            {
+                                "el": ".axh-exp:has(a[href*='revisar=true'])",
+                                "titulo": "Revisa o exporta desde la lista",
+                                "texto": "Revisar abre el caso listo para revisar. Completo, Resolución y Chat sacan el PDF de todo el caso, solo de la resolución o solo de las preguntas que se le hicieron."
+                            }
+                        ]
+                    }
+                ]
+            },
+            "novedades": [
+                {
+                    "id": "caso-previos-lo-que-dice-zendesk-2026-11-30",
+                    "fecha": "2026-11-30",
+                    "titulo": "Previos: lo que solo dice Zendesk también cuenta",
+                    "resumen": "Si buscas algo que no escribe ningún documento pero sí una nota de Zendesk (por ejemplo «alto costo»), ya no sale «No está en sus reembolsos». Dice en cuántos sobres lo menciona Zendesk, trae los documentos de esos sobres como «pueden servir» para agregarlos al caso, y la búsqueda cuenta como «con algo».",
+                    "pantalla": "/Studio/AuditoriaCasos/Caso",
+                    "ir": null,
+                    "irTexto": "Se muestra en el próximo caso que abras.",
+                    "requiere": "[data-docprev-slot] .aud-visa-chip",
+                    "requiereTexto": "Los sobres anteriores de este caso todavía se están buscando: vuelve a intentarlo en unos segundos.",
+                    "pasos": [
+                        {
+                            "el": "[data-docprev-slot] .aud-visa-chip",
+                            "titulo": "Busca en Previos",
+                            "texto": "Ábrelo y busca algo como «alto costo»: si Zendesk lo dice, verás esos sobres y sus documentos."
+                        }
+                    ]
+                },
+                {
+                    "id": "caso-milena-todo-el-contrato-2026-11-13",
+                    "fecha": "2026-11-13",
+                    "titulo": "Caso: el crédito de farmacia se revisa en todo el contrato",
+                    "resumen": "Una medicina puede sacarse por crédito de farmacia (Milena) a nombre del titular o de otro beneficiario y cobrarse después por reembolso a nombre del paciente. Ahora se revisa el crédito de todo el contrato, medicina por medicina contra las facturas del sobre. Se ve en el cajón «Farmacia» (cuántas personas y ventas del contrato se revisaron, y la marca «Crédito del titular» en cada coincidencia) y, al generar el dictamen, en «Verificando si las medicinas entraron por Milena», con tres líneas: el crédito del paciente, el del resto del contrato y la comparación medicina por medicina.",
+                    "pantalla": "/Studio/AuditoriaCasos/Caso",
+                    "ir": null,
+                    "irTexto": "Se muestra en el próximo caso que abras.",
+                    "requiere": "[data-cf-slot] .aud-visa-chip",
+                    "requiereTexto": "El crédito de farmacia de este caso todavía se está buscando: vuelve a intentarlo en unos segundos.",
+                    "pasos": [
+                        {
+                            "el": "[data-cf-slot] .aud-visa-chip",
+                            "titulo": "Crédito de farmacia del contrato",
+                            "texto": "Ábrelo: arriba dice cuántas personas más del contrato se revisaron, y cada coincidencia dice si el crédito era del paciente, del titular o de otro beneficiario, con «Ver el crédito N°» que lleva a su tarjeta. El buscador de arriba busca en las alertas y en todos los créditos, por texto o por número de crédito."
+                        }
+                    ]
+                },
+                {
+                    "id": "caso-previos-listos-al-abrir-2026-11-13",
+                    "fecha": "2026-11-13",
+                    "titulo": "Caso: «Previos» ya está cargado al abrirlo",
+                    "resumen": "Los documentos de sobres anteriores se cargan por detrás desde que se genera el dictamen y apenas abres el caso: los sobres con sus soportes (leídos de M-Files) y lo que pasó con cada uno en Zendesk. Al abrir «Previos» ya está listo, o casi, y la búsqueda es inmediata. Si algo no llegó, se carga al abrirlo, como antes, con su «Reintentar».",
+                    "pantalla": "/Studio/AuditoriaCasos/Caso",
+                    "ir": null,
+                    "irTexto": "Se muestra en el próximo caso que abras.",
+                    "requiere": "[data-docprev-slot] .aud-visa-chip",
+                    "requiereTexto": "Los sobres anteriores de este caso todavía se están buscando: vuelve a intentarlo en unos segundos.",
+                    "pasos": [
+                        {
+                            "el": "[data-docprev-slot] .aud-visa-chip",
+                            "titulo": "Previos, ya cargado",
+                            "texto": "Ábrelo: los sobres, sus documentos y lo de Zendesk ya se cargaron por detrás mientras revisabas el caso."
+                        }
+                    ]
+                },
+                {
+                    "id": "caso-facturas-existen-repositorio-2026-11-12",
+                    "fecha": "2026-11-12",
+                    "titulo": "Caso: cada factura dice si existe en el SRI y si está en el repositorio",
+                    "resumen": "Además de si ya se pagó en otro reclamo de Armonix, cada factura con clave de acceso se consulta en el SRI (¿está autorizada?) y en el repositorio de comprobantes de Saludsa (¿está cargada?, con su emisor, fecha, total y a nombre de quién está). Si está en el repositorio o el SRI la devuelve autorizada, existe. Si no está en el repositorio y el SRI no la devuelve, queda «sin confirmar» para verificarla en el portal del SRI (ese servicio a veces responde vacío). Se ve en «Validar facturas» y, al generar el dictamen, en «Verificando las facturas». Las medicinas tienen su propio paso, «Verificando si las medicinas entraron por Milena (crédito de farmacia)», que busca medicina por medicina (las líneas de la factura del SRI contra lo que despachó el crédito del paciente, por nombre, cantidad y principio activo): la misma factura ya pagada por crédito; la misma medicina y cantidad esa misma semana en otra factura (alerta: la misma compra cobrada dos veces); o el mismo principio activo esa semana (a revisar). Lo que el crédito despachó más de una semana antes es la recompra del tratamiento y no se marca. El dictamen también lo recibe.",
+                    "pantalla": "/Studio/AuditoriaCasos/Caso",
+                    "ir": null,
+                    "irTexto": "Se muestra en el próximo caso que abras.",
+                    "requiere": "[data-fact-slot] .aud-visa-chip",
+                    "requiereTexto": "Las facturas de este caso todavía se están buscando: vuelve a intentarlo en unos segundos.",
+                    "pasos": [
+                        {
+                            "el": "[data-fact-slot] .aud-visa-chip",
+                            "titulo": "¿Existe? ¿Ya se pagó?",
+                            "texto": "Abre «Validar facturas»: cada factura dice si existe en el SRI, si está en el repositorio y si ya se pagó en otro reclamo.",
+                            "practica": {
+                                "tipo": "click",
+                                "pide": "Pulsa el chip para abrirlo."
+                            }
+                        },
+                        {
+                            "el": "#audFacturas .vf-repo",
+                            "titulo": "SRI y repositorio",
+                            "texto": "SRI: si la factura está autorizada. Repositorio de Saludsa: si está cargada, con emisor, fecha, total y a nombre de quién está. Si queda sin confirmar o está a nombre de otra persona, se marca para revisarla."
+                        }
+                    ]
+                },
+                {
+                    "id": "caso-validar-facturas-2026-11-11",
+                    "fecha": "2026-11-11",
+                    "titulo": "Caso: «Validar facturas», cada factura del sobre buscada en Armonix",
+                    "resumen": "Nuevo chip y pestaña «Facturas»: cada factura del sobre buscada en todos los reclamos de Armonix, por su clave de acceso y por su número con el RUC del prestador, con lo que salió: pagada antes o después de este sobre, en otro sobre sin pago, anulada o en ningún otro reclamo. Cada factura dice en qué documento y hoja de este sobre se leyó («Ver factura»), y cada otro reclamo trae su liquidación en el visor, su ticket de Zendesk y su sobre en Armonix. Si la lectura no captó una factura, la escribes en «¿Falta una factura?» (clave, o número con RUC): se busca, queda en el caso y el dictamen también la busca al regenerarse.",
+                    "pantalla": "/Studio/AuditoriaCasos/Caso",
+                    "ir": null,
+                    "irTexto": "Se muestra en el próximo caso que abras.",
+                    "requiere": "[data-fact-slot] .aud-visa-chip",
+                    "requiereTexto": "Las facturas de este caso todavía se están buscando: vuelve a intentarlo en unos segundos.",
+                    "pasos": [
+                        {
+                            "el": "[data-fact-slot] .aud-visa-chip",
+                            "titulo": "Validar facturas",
+                            "texto": "Nuevo: este chip dice si alguna factura del sobre ya está en otro reclamo de Armonix. Primero lo que pide atención: «pagada antes en otro sobre».",
+                            "practica": {
+                                "tipo": "click",
+                                "pide": "Pulsa el chip para abrirlo."
+                            }
+                        },
+                        {
+                            "el": "#audFacturas .vf-factura",
+                            "titulo": "Una factura de este sobre",
+                            "texto": "Arriba, el sobre de este caso. Cada factura dice dónde se leyó («Ver factura» la abre en Soportes) y, si está en otro reclamo, ese sobre con su liquidación, su ticket de Zendesk y sus documentos en Armonix."
+                        },
+                        {
+                            "el": "#audFacturas [data-fact-form]",
+                            "titulo": "¿Falta una factura?",
+                            "texto": "Si la lectura no captó una factura, escribe su clave de acceso, o su número con el RUC del prestador, y pulsa «Buscar y agregar». Queda en el caso y el dictamen también la busca."
+                        }
+                    ]
+                },
+                {
+                    "id": "caso-dictamen-factura-pagada-y-carencia-2026-11-11",
+                    "fecha": "2026-11-11",
+                    "titulo": "Caso: el dictamen comprueba en Armonix si una factura ya se pagó",
+                    "resumen": "El dictamen ya no da por pagada una factura solo porque aparece en un sobre anterior: Nexus busca cada factura del sobre en todos los reclamos de Armonix, por su clave de acceso y por su número con el RUC del prestador (así también las que no traen la clave legible), y le dice si está pagada —antes o después de este sobre—, presentada sin pago (un reingreso), anulada o en ningún otro reclamo. Y una preexistencia declarada que está en carencia se propone como negativa: el monto máximo de esa preexistencia rige después de la carencia, no durante.",
+                    "pantalla": "/Studio/AuditoriaCasos/Caso",
+                    "ir": null,
+                    "irTexto": "Se muestra en el próximo caso con dictamen que abras.",
+                    "requiere": "#audDictBody",
+                    "requiereTexto": "Este caso todavía no tiene dictamen.",
+                    "pasos": [
+                        {
+                            "el": "#audDictBody",
+                            "titulo": "Lo que cambió en el dictamen",
+                            "texto": "Desde hoy, solo dice que una factura «ya fue pagada» si Armonix la muestra pagada en otro reclamo. Si estaba en un sobre anterior sin pago, la trata como un reingreso. Y si el gasto es de una preexistencia declarada todavía en carencia, propone la negativa. Al regenerar un dictamen viejo, sale con esto."
+                        }
+                    ]
+                },
+                {
+                    "id": "caso-carta-siempre-2026-11-11",
+                    "fecha": "2026-11-11",
+                    "titulo": "Caso: la carta al cliente sale en todos los casos",
+                    "resumen": "La tarjeta «Carta al cliente» ya no depende de la resolución: sale en todo caso con dictamen, también cuando se pagó todo o una parte sin negar nada. Al abrirla, «Qué comunica la carta» viene marcado con lo que dice el dictamen o tu revisión; si vas a comunicar otra cosa, cámbialo antes de redactar. Pueden ir varias juntas. Si solo se pagó, la carta explica lo que redujo el pago, sin montos.",
+                    "pantalla": "/Studio/AuditoriaCasos/Caso",
+                    "ir": null,
+                    "irTexto": "Se muestra en el próximo caso que abras.",
+                    "requiere": ".ct-tarjeta",
+                    "requiereTexto": "Este caso todavía no tiene dictamen: la carta sale cuando lo tenga.",
+                    "pasos": [
+                        {
+                            "el": ".ct-tarjeta",
+                            "titulo": "La carta, en todos los casos",
+                            "texto": "Nuevo: la carta al cliente sale con cualquier resolución, también cuando se pagó."
+                        },
+                        {
+                            "el": ".ct-tarjeta [data-carta-ir]",
+                            "titulo": "Revisa qué comunica la carta",
+                            "texto": "Al abrirla, en «Qué comunica la carta» viene marcado lo que dice el dictamen. Si vas a comunicar otra cosa, cámbialo: pueden ir varias juntas.",
+                            "practica": {
+                                "tipo": "click",
+                                "pide": "Pulsa el botón de la carta."
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "caso-carta-en-casos-escalados-2026-11-10",
+                    "fecha": "2026-11-10",
+                    "titulo": "Caso: la carta al cliente también cuando el dictamen escala el caso",
+                    "resumen": "Cuando el dictamen dice «Escalar», la IA no decidió el caso y la tarjeta «Carta al cliente» no aparecía. Ahora aparece: cuando lo resuelvas, marcas qué comunica la carta y Nexus la redacta con tu decisión. Puedes marcar varias cosas juntas: que se piden documentos, que se niega todo o una parte, y que se pagó una parte. Viene marcado lo más frecuente en estos casos, pedir documentos, y al lado ves lo que dice el Bloque para redactor. Las cartas de Negado, Pago parcial y Devolución siguen igual.",
+                    "pantalla": "/Studio/AuditoriaCasos/Caso",
+                    "ir": null,
+                    "irTexto": "Se muestra en el próximo caso escalado que abras.",
+                    "requiere": ".ct-tarjeta[data-carta-escala]",
+                    "requiereTexto": "Este caso no está escalado: la elección aparece solo cuando el dictamen dice «Escalar».",
+                    "pasos": [
+                        {
+                            "el": ".ct-tarjeta[data-carta-escala]",
+                            "titulo": "La carta, también en un caso escalado",
+                            "texto": "Nuevo: el dictamen dice «Escalar», así que la IA no decidió. Cuando resuelvas el caso, la carta comunica tu decisión."
+                        },
+                        {
+                            "el": ".ct-tarjeta[data-carta-escala] [data-carta-ir]",
+                            "titulo": "Marca qué comunica la carta",
+                            "texto": "Al abrirla, en «Qué comunica la carta» viene marcado lo más frecuente en los casos escalados: pedir documentos. Marca todo lo que aplique: «Se niega, todo o una parte» y «Se pagó una parte» pueden ir juntas con los documentos.",
+                            "practica": {
+                                "tipo": "click",
+                                "pide": "Pulsa «Redactar carta»."
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "caso-sobres-posteriores-y-sobre-por-numero-2026-11-10",
+                    "fecha": "2026-11-10",
+                    "titulo": "Caso: también los sobres que llegaron después, y buscar un sobre por su número",
+                    "resumen": "«Sobres anteriores» ahora trae también los sobres que el paciente envió después del sobre del caso, hasta hoy, cada uno con cuánto después llegó («llegó 3 meses después», en ámbar): un caso que se audita tarde puede tener ahí lo que falta. En la búsqueda del cajón puedes escribir el número de un sobre del paciente (NA-…) y lo trae con sus documentos, aunque sea de hace más de 12 meses. Y si en «Pregúntale al caso» nombras un sobre, el chat te dice si es uno de los sobres del paciente y cómo traer sus documentos al caso.",
+                    "pantalla": "/Studio/AuditoriaCasos/Caso",
+                    "ir": null,
+                    "irTexto": "Se muestra en el próximo caso que abras.",
+                    "requiere": "[data-docprev-slot]",
+                    "requiereTexto": "Este caso no tiene al paciente identificado.",
+                    "pasos": [
+                        {
+                            "el": "[data-docprev-slot=\"chip\"] .aud-visa-chip",
+                            "esperar": 10000,
+                            "titulo": "También los sobres que llegaron después",
+                            "texto": "Nuevo: el chip cuenta los sobres de los 12 meses antes de este y los que el paciente envió después, hasta hoy. En el cajón, cada uno de esos dice en ámbar cuánto después llegó, por ejemplo «llegó 3 meses después»."
+                        },
+                        {
+                            "el": "#audChatBtn",
+                            "esperar": 3000,
+                            "titulo": "Nombra un sobre en el chat",
+                            "texto": "Si nombras un sobre, por ejemplo «los documentos están en el NA-…», el chat te dice si es uno de sus sobres, cuándo llegó y cómo traerlo al caso: búscalo en «Previos» y pulsa «Agregar al caso». El chat no lee documentos que no están en el caso."
+                        },
+                        {
+                            "el": ".aud-reopen-docprev",
+                            "esperar": 15000,
+                            "titulo": "Busca un sobre por su número",
+                            "texto": "En la búsqueda del cajón escribe el número del sobre (NA-…) y pulsa «Buscar»: trae sus documentos aunque sea de hace más de 12 meses, si es del paciente.",
+                            "practica": {
+                                "tipo": "click",
+                                "pide": "Pulsa la pestaña Previos."
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "caso-credito-farmacia-2026-11-06",
+                    "fecha": "2026-11-06",
+                    "titulo": "Caso: el crédito de farmacia del paciente, también en el dictamen",
+                    "resumen": "Un chip nuevo, «Crédito farmacia», cuenta las ventas y negativas del paciente con el crédito de farmacia en 12 meses y avisa si una factura de este sobre ya la pagó el crédito o coincide con algo que se le despachó o negó. Su cajón muestra cada solicitud de la farmacia: si se vendió, qué aprobó o negó el crédito y por qué, cada medicina con su descripción y código de la farmacia y de Saludsa, y cómo se le pagó a la farmacia en Armonix, con su liquidación en PDF. El dictamen y «Pregúntale al caso» ya lo tienen en cuenta.",
+                    "pantalla": "/Studio/AuditoriaCasos/Caso",
+                    "ir": null,
+                    "irTexto": "Se muestra en el próximo caso que abras.",
+                    "requiere": "[data-cf-slot]",
+                    "requiereTexto": "Este caso no tiene al paciente identificado.",
+                    "pasos": [
+                        {
+                            "el": "[data-cf-slot=\"chip\"] .aud-visa-chip",
+                            "esperar": 15000,
+                            "titulo": "El crédito de farmacia del paciente",
+                            "texto": "Nuevo: cuántas ventas y negativas tuvo con el crédito de farmacia en 12 meses. En rojo si una factura de este sobre ya la pagó el crédito; en ámbar si coincide la farmacia o el medicamento. Si no usó el crédito, el chip lo dice."
+                        },
+                        {
+                            "el": "#audChatBtn",
+                            "esperar": 3000,
+                            "titulo": "También en el dictamen y el chat",
+                            "texto": "El dictamen y «Pregúntale al caso» ya saben si una factura del sobre la pagó el crédito y qué negó por cobertura. Puedes preguntar, por ejemplo: ¿qué le negó el crédito de farmacia?"
+                        },
+                        {
+                            "el": ".aud-reopen-cf",
+                            "esperar": 15000,
+                            "titulo": "Cada solicitud: ¿se vendió? ¿qué resolvió el crédito?",
+                            "texto": "Cada tarjeta responde primero eso: venta con el crédito N° o no se vendió, y aprobación total, rechazo parcial o total. Debajo, las medicinas como «Farmacia» y «Saludsa» con su código, el motivo de lo negado y el pago a la farmacia en Armonix, con «Ver la liquidación (PDF)».",
+                            "practica": {
+                                "tipo": "click",
+                                "pide": "Pulsa la pestaña Farmacia."
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "caso-quejas-y-zendesk-de-sobres-anteriores-2026-10-30",
+                    "fecha": "2026-10-30",
+                    "titulo": "Caso: las quejas del cliente y lo que pasó en Zendesk con sus sobres anteriores",
+                    "resumen": "Un chip nuevo, «Quejas», dice si el cliente tiene quejas en Zendesk en los últimos 12 meses (suyas, de su titular o de alguien de su contrato) y si alguna habla de este reembolso. «Sobres anteriores» ahora muestra todos sus sobres, también los que solo trajeron facturas, y al abrirlo trae de Zendesk lo que pasó con cada uno: lo que se le pidió al cliente, las notas, la respuesta y lo que mandó después. La búsqueda también mira esas notas y se prepara sola al abrir el cajón. Las pestañas de la izquierda son más pequeñas y salen siempre en el mismo orden.",
+                    "pantalla": "/Studio/AuditoriaCasos/Caso",
+                    "ir": null,
+                    "irTexto": "Se muestra en el próximo caso que abras.",
+                    "requiere": "[data-docprev-slot]",
+                    "requiereTexto": "Este caso no tiene al paciente identificado.",
+                    "pasos": [
+                        {
+                            "el": "[data-quejas-slot=\"chip\"] .aud-visa-chip",
+                            "esperar": 10000,
+                            "titulo": "Las quejas del cliente",
+                            "texto": "Se buscan en Zendesk por la cédula del paciente, la de su titular y su contrato (número, producto y región). Si hay, el chip abre el cajón con cada queja: cuándo entró, cómo está, qué escribió el cliente y lo que pasó con ella. Si no hay, el chip lo dice."
+                        },
+                        {
+                            "el": "[data-docprev-slot=\"chip\"] .aud-visa-chip",
+                            "esperar": 10000,
+                            "titulo": "Todos sus sobres, con lo que pasó en Zendesk",
+                            "texto": "El chip cuenta sus sobres de 12 meses, con soportes y facturas. Al abrir el cajón, cada sobre trae de Zendesk lo que se le pidió al cliente, las notas, la respuesta y lo que mandó después. La búsqueda se prepara sola mientras miras: al pulsar «Buscar», sale al instante y también mira las notas."
+                        },
+                        {
+                            "el": ".aud-reopen-docprev",
+                            "esperar": 3000,
+                            "titulo": "Pestañas más pequeñas",
+                            "texto": "Las pestañas de la izquierda reabren cada cajón. Ahora ocupan menos y salen siempre en el mismo orden, aunque el caso no tenga quejas o sobres anteriores."
+                        }
+                    ]
+                },
+                {
+                    "id": "caso-documentos-de-sobres-anteriores-2026-10-29",
+                    "fecha": "2026-10-29",
+                    "titulo": "Caso: los documentos que el paciente ya envió, y buscar ahí el que falta",
+                    "resumen": "Un chip nuevo en la ficha, «Sobres anteriores», abre los documentos que el paciente envió en sus reembolsos de los últimos 12 meses (sin las facturas), agrupados por diagnóstico: el mismo del caso, uno relacionado y los demás. Cada uno con su miniatura, su sobre, su fecha y su ticket de Zendesk. Si falta un documento, se busca ahí por sus palabras (o con IA, si se pide), se agrega al caso con un clic y la búsqueda queda guardada en el caso.",
+                    "pantalla": "/Studio/AuditoriaCasos/Caso",
+                    "ir": null,
+                    "irTexto": "Se muestra en el próximo caso que abras.",
+                    "requiere": "[data-docprev-slot]",
+                    "requiereTexto": "Este caso no tiene al paciente identificado.",
+                    "pasos": [
+                        {
+                            "el": "[data-docprev-slot=\"chip\"] .aud-visa-chip",
+                            "esperar": 10000,
+                            "titulo": "Lo que ya envió antes",
+                            "texto": "El chip dice cuántos documentos envió el paciente en sus reembolsos de los últimos 12 meses y cuántos son del mismo diagnóstico. En el cajón van agrupados: mismo diagnóstico, relacionado y los demás. Un clic en la miniatura abre el documento; el ticket abre la conversación en Zendesk."
+                        },
+                        {
+                            "el": "[data-dp-buscar-faltas]",
+                            "esperar": 3000,
+                            "titulo": "¿Falta un documento? Búscalo ahí",
+                            "texto": "Marca lo que pide el dictamen y pulsa «Buscar los marcados en reembolsos anteriores», o márcalo en el cajón y pulsa «Buscar». Busca por las palabras de cada documento; si no convence, «Buscar con IA». Lo que sirva se agrega al caso con un clic, y cada búsqueda queda guardada en el caso: «Limpiar» la quita de la pantalla, no de la base."
+                        }
+                    ]
+                },
+                {
+                    "id": "caso-visacion-del-caso-y-otros-contratos-2026-10-28",
+                    "fecha": "2026-10-28",
+                    "titulo": "Caso: la declaración del contrato del caso, arriba, y las de otros contratos, debajo",
+                    "resumen": "El cajón «Formulario de visaciones» muestra arriba, en azul, la declaración del contrato del caso, o dice que ese contrato no tiene una. Debajo, en gris y por fecha de firma, las que el paciente firmó en otros contratos suyos, cada una con su contrato y cómo se relaciona con el del caso; si una dice algo que la del caso no dice, se marca. «Contratos del paciente» se abre en el Historial.",
+                    "pantalla": "/Studio/AuditoriaCasos/Caso",
+                    "ir": null,
+                    "irTexto": "Se muestra en el próximo caso que abras.",
+                    "requiere": ".aud-visa-slot",
+                    "requiereTexto": "Este caso no tiene al paciente identificado.",
+                    "pasos": [
+                        {
+                            "el": "[data-visa-slot=\"chip\"] .aud-visa-chip",
+                            "esperar": 8000,
+                            "titulo": "Primero, la del contrato del caso",
+                            "texto": "El chip dice lo que declaró el paciente en el contrato del caso y cuántas firmó en otros contratos. En el cajón, la del caso va arriba, en azul; si ese contrato no tiene, lo dice. Debajo, en gris, las de otros contratos, con su fecha y cómo se relacionan con el del caso. «La del caso no lo dice» marca algo que declaró en otro contrato y no en este."
+                        },
+                        {
+                            "el": ".aud-reopen-contratos",
+                            "esperar": 6000,
+                            "titulo": "Contratos, en el Historial",
+                            "texto": "El cajón de los contratos del paciente se abre en el Historial: una línea por plan, desde que entró hasta que salió. «Cobertura» sigue en el botón de al lado."
+                        }
+                    ]
+                },
+                {
+                    "id": "caso-declaracion-y-lado-2026-10-23",
+                    "fecha": "2026-10-23",
+                    "titulo": "Caso: el formulario de visaciones del contrato y el lado de cada preexistencia",
+                    "resumen": "Un chip nuevo, «Formulario de visaciones», abre un cajón, como Contratos y Liquidaciones, con lo que el cliente declaró al contratar (del formulario digital o del PDF firmado del ticket de visación, sin ir a Zendesk): una tarjeta por persona, el paciente primero, con lo que declaró y lo que respondió que no; la declaración firmada para abrirla en el visor y lo que escribió quien visó. Las preexistencias muestran su lado (derecho, izquierdo o bilateral): no aplican a una atención del lado contrario.",
+                    "pantalla": "/Studio/AuditoriaCasos/Caso",
+                    "ir": null,
+                    "irTexto": "Se muestra en el próximo caso que abras.",
+                    "requiere": ".aud-visa-slot",
+                    "requiereTexto": "Este caso no tiene al paciente identificado.",
+                    "pasos": [
+                        {
+                            "el": "[data-visa-slot=\"chip\"] .aud-visa-chip",
+                            "esperar": 8000,
+                            "titulo": "El formulario de visaciones",
+                            "texto": "Lo que declaró el paciente al contratar. Abre un cajón (también con la pestaña «Visación» de la izquierda): arriba la fecha y la respuesta, y la declaración firmada para abrirla en el visor; abajo una tarjeta por persona, el paciente primero, con cada «sí» en ámbar. Sirve también para contratos de antes de julio de 2025: se lee del PDF del ticket."
+                        },
+                        {
+                            "el": ".aud-preex-chip[aria-controls=\"audPreex\"]",
+                            "titulo": "El lado de cada preexistencia",
+                            "texto": "Si la preexistencia tiene lado, va junto al código («C50 der.»). Como en Armonix, no aplica a una atención del lado contrario; si es bilateral, aplica a los dos."
+                        }
+                    ]
+                },
+                {
+                    "id": "caso-carta-al-cliente-2026-10-21",
+                    "fecha": "2026-10-21",
+                    "titulo": "Caso: la carta al cliente, redactada por Nexus (beta)",
+                    "resumen": "Cuando la resolución es Negar o Pago parcial, debajo del dictamen aparece «Carta al cliente». Eliges si es la primera comunicación o la respuesta a una revisión y quién firma; Nexus redacta con la instrucción de Auditoría Médica, busca cada cita en los documentos y la deja guardada en el caso. Tú la copias a Zendesk.",
+                    "pantalla": "/Studio/AuditoriaCasos/Caso",
+                    "ir": null,
+                    "irTexto": "Se muestra en el próximo caso negado o con pago parcial que abras.",
+                    "requiere": ".ct-tarjeta",
+                    "requiereTexto": "Este caso no tiene una negativa ni un pago parcial: la carta aparece solo en esos casos.",
+                    "pasos": [
+                        {
+                            "el": ".ct-tarjeta",
+                            "titulo": "Carta al cliente, debajo del dictamen",
+                            "texto": "Aparece solo si la resolución es Negar o Pago parcial. Si cambiaste el veredicto en tu revisión, manda el tuyo."
+                        },
+                        {
+                            "el": ".ct-tarjeta [data-carta-ir]",
+                            "titulo": "Redactar, revisar y copiar",
+                            "texto": "Nexus muestra primero lo que corrigió y lo que necesita que confirmes, y marca en verde cada cita que está en los documentos. Con tus respuestas, «Volver a redactar» ajusta la carta. Nexus no envía nada."
+                        }
+                    ]
+                },
+                {
+                    "id": "caso-ficha-ordenada-2026-10-20",
+                    "fecha": "2026-10-20",
+                    "titulo": "Caso: la ficha del paciente, ordenada",
+                    "resumen": "Arriba a la derecha, si el contrato está vigente y desde cuándo está incluido el paciente. Las carencias, dentro del contrato. Abajo, los chips: cada uno con su ↻ para volver a consultar, y su detalle se cierra con la X.",
+                    "pantalla": "/Studio/AuditoriaCasos/Caso",
+                    "ir": null,
+                    "irTexto": "Se muestra en el próximo caso que abras.",
+                    "requiere": ".aud-ficha-estado",
+                    "requiereEsperar": 4000,
+                    "requiereTexto": "Este caso todavía no tiene la ficha del paciente.",
+                    "pasos": [
+                        {
+                            "el": ".aud-ficha-estado",
+                            "titulo": "El contrato y el paciente, arriba",
+                            "texto": "Si el contrato está vigente, si el paciente es beneficiario de él y desde cuándo está incluido."
+                        },
+                        {
+                            "el": ".aud-ficha-car",
+                            "titulo": "Las carencias, dentro del contrato",
+                            "texto": "Cada una con su estado, desde cuándo se cumple y los días del plan."
+                        },
+                        {
+                            "el": ".aud-ficha-chips",
+                            "esperar": 6000,
+                            "titulo": "Un ↻ en cada chip",
+                            "texto": "Contratos, preexistencias, prestadores y liquidaciones: si algo no cargó o cambió en Armonix, el ↻ vuelve a consultar sin recargar el caso. Las liquidaciones se leen siempre en vivo al abrir el caso."
+                        },
+                        {
+                            "el": ".aud-preex-chip[aria-controls]",
+                            "titulo": "El detalle se abre debajo",
+                            "texto": "Al tocar un chip, su detalle aparece debajo de los chips; la X lo cierra.",
+                            "practica": {
+                                "tipo": "click",
+                                "pide": "Abre las preexistencias."
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "caso-contratos-del-paciente-2026-10-20",
+                    "fecha": "2026-10-20",
+                    "titulo": "Caso: todos los contratos del paciente",
+                    "resumen": "Ahora ves los planes que tiene o tuvo el paciente y cuáles lo cubrían el día de la atención. Si eran dos o más, el chip y la pestaña Contratos se ponen en ámbar.",
+                    "pantalla": "/Studio/AuditoriaCasos/Caso",
+                    "ir": null,
+                    "irTexto": "Se muestra en el próximo caso que abras.",
+                    "requiere": ".aud-rc-chip",
+                    "requiereEsperar": 8000,
+                    "requiereTexto": "Los contratos del paciente todavía no llegaron para este caso.",
+                    "pasos": [
+                        {
+                            "el": ".aud-rc-chip",
+                            "esperar": 3000,
+                            "titulo": "Nuevo: sus contratos",
+                            "texto": "Cuántos tiene o tuvo: activos, anulados y de los que salió. La pestaña Contratos, a la izquierda, muestra el número y abre lo mismo. Su ↻ vuelve a consultar.",
+                            "practica": {
+                                "tipo": "click",
+                                "pide": "Ábrelo."
+                            }
+                        },
+                        {
+                            "el": "#audContratos .rc-dia",
+                            "esperar": 8000,
+                            "titulo": "Quién lo cubría ese día",
+                            "texto": "Los planes del día de la atención, con su código y versión. Si son dos o más, revisa que no se reembolse dos veces."
+                        },
+                        {
+                            "el": "#audContratos .rc-plan.is-caso",
+                            "titulo": "Un plan por tarjeta",
+                            "texto": "El del caso primero. En los otros, lo que no coincide con él va en ámbar. Al tocar la tarjeta: preexistencias y quiénes están.",
+                            "practica": {
+                                "tipo": "click",
+                                "pide": "Toca la tarjeta del plan del caso."
+                            }
+                        },
+                        {
+                            "el": "#audContratos [data-rc-vista=historial]",
+                            "esperar": 2000,
+                            "titulo": "Historial",
+                            "texto": "Una línea por plan: cuándo entró, cuándo salió y qué tenía el día de la atención."
+                        }
+                    ]
+                },
+                {
+                    "id": "caso-copiloto-verifica-2026-10-15",
+                    "fecha": "2026-10-15",
+                    "titulo": "Caso: el copiloto comprueba lo que le dices",
+                    "resumen": "Si en la pregunta afirmas algo (un triaje, un diagnóstico, una fecha), el copiloto primero lo busca en todas las hojas del sobre; si no consta, te lo dice al comienzo. Lo que sí consta lo cita con su documento y su hoja.",
+                    "pantalla": "/Studio/AuditoriaCasos/Caso",
+                    "ir": null,
+                    "irTexto": "Se muestra en el próximo caso que abras.",
+                    "pasos": [
+                        {
+                            "el": "#audChatBtn",
+                            "esperar": 3000,
+                            "titulo": "Comprueba antes de responder",
+                            "texto": "Lee los documentos completos, no solo su comienzo. Si afirmas algo que no está en ninguna hoja, te lo dice antes de contestar; lo que sí consta lo cita con su documento y su hoja."
+                        }
+                    ]
+                },
+                {
+                    "id": "caso-chat-memoria-2026-10-15",
+                    "fecha": "2026-10-15",
+                    "titulo": "Caso: lo que ya se le preguntó al caso",
+                    "resumen": "El chat guarda lo que se le preguntó a cada caso y quién lo preguntó. Puedes retomar una conversación anterior o empezar una nueva, que no arrastra lo de antes.",
+                    "pantalla": "/Studio/AuditoriaCasos/Caso",
+                    "ir": null,
+                    "irTexto": "Se muestra en el próximo caso que abras con preguntas al chat.",
+                    "requiere": "#audChatBtn .aud-chat-n",
+                    "requiereEsperar": 6000,
+                    "requiereTexto": "A este caso todavía no se le ha preguntado nada en el chat.",
+                    "pasos": [
+                        {
+                            "el": "#audChatBtn",
+                            "esperar": 3000,
+                            "titulo": "El número dice cuántas preguntas tiene el caso",
+                            "texto": "Lo que se le preguntó al caso queda guardado, con quién lo preguntó y cómo se calificó cada respuesta.",
+                            "practica": {
+                                "tipo": "click",
+                                "pide": "Abre el chat."
+                            }
+                        },
+                        {
+                            "el": ".aud-chat-indice",
+                            "esperar": 4000,
+                            "titulo": "Lo que ya se preguntó",
+                            "texto": "Toca una pregunta para retomar esa conversación: vuelven sus respuestas y lo que preguntes sigue ese hilo."
+                        },
+                        {
+                            "el": "#audChatForm",
+                            "esperar": 2000,
+                            "titulo": "Lo nuevo empieza limpio",
+                            "texto": "Si escribes aquí sin retomar nada, es una conversación nueva: el copiloto no tiene en cuenta lo que se habló antes."
+                        }
+                    ]
+                },
+                {
+                    "id": "historial-2026-10-14",
+                    "fecha": "2026-10-14",
+                    "titulo": "Historial: busca por cédula y filtra todos los casos",
+                    "resumen": "Busca por la cédula del titular o del paciente, el sobre, el contrato o un nombre; filtra por fecha, resolución, riesgo y revisión, y recorre todos los casos página por página.",
+                    "pantalla": "/Studio/AuditoriaCasos/Historial",
+                    "ir": "/Studio/AuditoriaCasos/Historial",
+                    "pasos": [
+                        {
+                            "el": ".axh-filtro",
+                            "titulo": "Busca por cédula, sobre, contrato o nombre",
+                            "texto": "La cédula puede ser la del titular o la del paciente, con o sin el cero inicial. La búsqueda empieza cuando pulsas Buscar o Enter.",
+                            "practica": {
+                                "tipo": "submit",
+                                "en": "#axhForm",
+                                "pide": "Escribe un apellido o una cédula y pulsa Buscar.",
+                                "foco": "#axhFiltro"
+                            }
+                        },
+                        {
+                            "el": ".axh-filtros",
+                            "titulo": "Filtra sin perder tu búsqueda",
+                            "texto": "Fecha, resolución, riesgo alto, casos sin documentos o con una consulta que falló. El número junto a cada opción dice cuántos casos quedarían al elegirla."
+                        },
+                        {
+                            "el": "select[name=auditor]",
+                            "titulo": "Los casos de cada auditor",
+                            "texto": "Como supervisor ves los casos de todos; aquí eliges los de una persona."
+                        },
+                        {
+                            "el": ".axh-revfiltro",
+                            "titulo": "Lo pendiente de revisar, a un clic",
+                            "texto": "Sin revisar, falta el visto bueno del supervisor, con discrepancia o ya revisados."
+                        },
+                        {
+                            "el": ".axh-exp:has(a[href*='revisar=true'])",
+                            "titulo": "Revisa o exporta sin abrir el caso",
+                            "texto": "Revisar abre el caso listo para revisar el dictamen. Completo, Resolución y Chat sacan el PDF de lo que necesitas: todo el caso, solo la resolución o solo las preguntas que se le hicieron."
+                        },
+                        {
+                            "el": ".axh-pag",
+                            "titulo": "Todos los casos, de 25 en 25",
+                            "texto": "El historial ya no se corta en los más recientes: pasa de página sin que la pantalla se recargue."
+                        },
+                        {
+                            "el": "a[data-st-volver]",
+                            "titulo": "Volver te lleva a donde estabas",
+                            "texto": "Regresa a la pantalla de la que llegaste, aunque hayas cambiado filtros. Desde un caso, vuelve al historial con tus filtros puestos."
+                        }
+                    ]
+                },
+                {
+                    "id": "caso-liquidaciones-2026-10-13",
+                    "fecha": "2026-10-13",
+                    "titulo": "Caso: las liquidaciones del paciente de los últimos 12 meses",
+                    "resumen": "Lo que Armonix ya pagó o negó al paciente —con el mismo diagnóstico, lo negado y su motivo— con la liquidación, el ticket de Zendesk y Armonix web a un clic.",
+                    "pantalla": "/Studio/AuditoriaCasos/Caso",
+                    "ir": null,
+                    "irTexto": "Se muestra en el próximo caso que abras.",
+                    "requiere": ".aud-reopen-hist",
+                    "requiereTexto": "Este paciente no tiene atenciones en los últimos 12 meses, así que no hay liquidaciones que enseñarte.",
+                    "pasos": [
+                        {
+                            "el": "[data-hist-slot=chip]",
+                            "esperar": 9000,
+                            "titulo": "El resumen, junto a la ficha",
+                            "texto": "Cuántas atenciones tuvo el paciente en 12 meses y si alguna se negó."
+                        },
+                        {
+                            "el": ".aud-reopen-hist",
+                            "esperar": 9000,
+                            "titulo": "Abre Liquidaciones",
+                            "texto": "La pestaña lateral abre el historial del paciente en Armonix sin tapar el dictamen.",
+                            "practica": {
+                                "tipo": "click",
+                                "pide": "Pulsa la pestaña Liquidaciones."
+                            }
+                        },
+                        {
+                            "el": ".hp-tabs",
+                            "esperar": 4000,
+                            "titulo": "Mismo diagnóstico, lo negado, todas y este sobre",
+                            "texto": "Cada atención trae su liquidación en el visor, el ticket de Zendesk y el enlace a Armonix web, que se abren en otra pestaña."
+                        },
+                        {
+                            "el": ".hp-filtros",
+                            "esperar": 2000,
+                            "titulo": "Busca y filtra dentro del historial",
+                            "texto": "Escribe un prestador, una factura o un diagnóstico; elige reembolso o red, solo lo negado, un prestador o el período."
+                        }
+                    ]
+                },
+                {
+                    "id": "buscar-zendesk-liquidaciones-2026-10-13",
+                    "fecha": "2026-10-13",
+                    "titulo": "Buscar: el ticket y las liquidaciones lado a lado",
+                    "resumen": "Al buscar un sobre ves el ticket de Zendesk a la izquierda y las liquidaciones del paciente a la derecha, antes de auditar.",
+                    "pantalla": "/Studio/AuditoriaCasos/Buscar",
+                    "ir": null,
+                    "irTexto": "Se muestra la próxima vez que busques un sobre.",
+                    "pasos": [
+                        {
+                            "el": ".axc-zd-cont",
+                            "esperar": 6000,
+                            "titulo": "El ticket de Zendesk",
+                            "texto": "Los comentarios y adjuntos del ticket del sobre, sin salir de Nexus."
+                        },
+                        {
+                            "el": ".axc-hist",
+                            "esperar": 6000,
+                            "titulo": "Las liquidaciones del paciente",
+                            "texto": "Lo que Armonix pagó o negó en 12 meses, para auditar con el contexto completo."
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "id": "tipo-reembolso",
+            "nombre": "Tipo de reembolso",
+            "menu": "/Studio/TipoReembolso",
+            "rutas": [
+                "/Studio/TipoReembolso",
+                "/Studio/TipoReembolsoReglas",
+                "/Studio/TipoReembolsoEnvios"
+            ],
+            "novedades": [
+                {
+                    "id": "tipo-reembolso-modulo-2026-12-06",
+                    "fecha": "2026-12-06",
+                    "titulo": "Bandeja: Nexus clasifica el sobre y tú lo confirmas",
+                    "resumen": "Nuevo módulo en el menú de arriba. Nexus dice de qué tipo es cada sobre (ambulatorio, hospitalario, hospital del día…), cuándo empezó, cuándo terminó y por qué. Los filtros son de selección múltiple y se aplican con «Buscar»: solo cambia la lista. Cada persona ve lo que su rol le permite.",
+                    "pantalla": "/Studio/TipoReembolso",
+                    "ir": "/Studio/TipoReembolso",
+                    "pasos": [
+                        {
+                            "el": "#trFiltros .tr-filtros-grid",
+                            "titulo": "Filtros de selección múltiple",
+                            "texto": "Marca uno o varios tipos, formas de decidir o agentes y pulsa «Buscar». «Limpiar filtros» los quita todos."
+                        },
+                        {
+                            "el": "#trLista .tr-filtros",
+                            "titulo": "Por estado",
+                            "texto": "Para revisión, decididos por Nexus, confirmados o corregidos, con cuántos hay de cada uno con tus filtros."
+                        },
+                        {
+                            "el": "#trLista .tr-fila",
+                            "titulo": "Abre un sobre",
+                            "texto": "Ves el tipo, qué lo decidió y con cuánta confianza. Si tu rol revisa, lo confirmas o lo corriges ahí mismo."
+                        }
+                    ]
+                }
+            ]
+        }
     ]
-  },
-  "novedades": [
-    {
-      "id": "tipo-reembolso-modulo-2026-12-06",
-      "fecha": "2026-12-06",
-      "titulo": "Tipo de reembolso: Nexus clasifica el sobre y tú lo confirmas",
-      "resumen": "Nuevo módulo en el menú de arriba. Nexus dice de qué tipo es cada sobre (ambulatorio, hospitalario, hospital del día…), cuándo empezó, cuándo terminó y por qué. Los filtros son de selección múltiple y se aplican con «Buscar»: solo cambia la lista. Cada persona ve lo que su rol le permite.",
-      "modulo": "/Studio/TipoReembolso",
-      "pantalla": "/Studio/TipoReembolso",
-      "ir": "/Studio/TipoReembolso",
-      "pasos": [
-        {
-          "el": "#trFiltros .tr-filtros-grid",
-          "titulo": "Filtros de selección múltiple",
-          "texto": "Marca uno o varios tipos, formas de decidir o agentes y pulsa «Buscar». «Limpiar filtros» los quita todos."
-        },
-        {
-          "el": "#trLista .tr-filtros",
-          "titulo": "Por estado",
-          "texto": "Para revisión, decididos por Nexus, confirmados o corregidos, con cuántos hay de cada uno con tus filtros."
-        },
-        {
-          "el": "#trLista .tr-fila",
-          "titulo": "Abre un sobre",
-          "texto": "Ves el tipo, qué lo decidió y con cuánta confianza. Si tu rol revisa, lo confirmas o lo corriges ahí mismo."
-        }
-      ]
-    },
-    {
-      "id": "caso-previos-lo-que-dice-zendesk-2026-11-30",
-      "fecha": "2026-11-30",
-      "titulo": "Previos: lo que solo dice Zendesk también cuenta",
-      "resumen": "Si buscas algo que no escribe ningún documento pero sí una nota de Zendesk (por ejemplo «alto costo»), ya no sale «No está en sus reembolsos». Dice en cuántos sobres lo menciona Zendesk, trae los documentos de esos sobres como «pueden servir» para agregarlos al caso, y la búsqueda cuenta como «con algo».",
-      "pantalla": "/Studio/AuditoriaCasos/Caso",
-      "ir": null,
-      "irTexto": "Se muestra en el próximo caso que abras.",
-      "requiere": "[data-docprev-slot] .aud-visa-chip",
-      "requiereTexto": "Los sobres anteriores de este caso todavía se están buscando: vuelve a intentarlo en unos segundos.",
-      "pasos": [
-        {
-          "el": "[data-docprev-slot] .aud-visa-chip",
-          "titulo": "Busca en Previos",
-          "texto": "Ábrelo y busca algo como «alto costo»: si Zendesk lo dice, verás esos sobres y sus documentos."
-        }
-      ]
-    },
-    {
-      "id": "caso-milena-todo-el-contrato-2026-11-13",
-      "fecha": "2026-11-13",
-      "titulo": "Caso: el crédito de farmacia se revisa en todo el contrato",
-      "resumen": "Una medicina puede sacarse por crédito de farmacia (Milena) a nombre del titular o de otro beneficiario y cobrarse después por reembolso a nombre del paciente. Ahora se revisa el crédito de todo el contrato, medicina por medicina contra las facturas del sobre. Se ve en el cajón «Farmacia» (cuántas personas y ventas del contrato se revisaron, y la marca «Crédito del titular» en cada coincidencia) y, al generar el dictamen, en «Verificando si las medicinas entraron por Milena», con tres líneas: el crédito del paciente, el del resto del contrato y la comparación medicina por medicina.",
-      "pantalla": "/Studio/AuditoriaCasos/Caso",
-      "ir": null,
-      "irTexto": "Se muestra en el próximo caso que abras.",
-      "requiere": "[data-cf-slot] .aud-visa-chip",
-      "requiereTexto": "El crédito de farmacia de este caso todavía se está buscando: vuelve a intentarlo en unos segundos.",
-      "pasos": [
-        {
-          "el": "[data-cf-slot] .aud-visa-chip",
-          "titulo": "Crédito de farmacia del contrato",
-          "texto": "Ábrelo: arriba dice cuántas personas más del contrato se revisaron, y cada coincidencia dice si el crédito era del paciente, del titular o de otro beneficiario, con «Ver el crédito N°» que lleva a su tarjeta. El buscador de arriba busca en las alertas y en todos los créditos, por texto o por número de crédito."
-        }
-      ]
-    },
-    {
-      "id": "caso-previos-listos-al-abrir-2026-11-13",
-      "fecha": "2026-11-13",
-      "titulo": "Caso: «Previos» ya está cargado al abrirlo",
-      "resumen": "Los documentos de sobres anteriores se cargan por detrás desde que se genera el dictamen y apenas abres el caso: los sobres con sus soportes (leídos de M-Files) y lo que pasó con cada uno en Zendesk. Al abrir «Previos» ya está listo, o casi, y la búsqueda es inmediata. Si algo no llegó, se carga al abrirlo, como antes, con su «Reintentar».",
-      "pantalla": "/Studio/AuditoriaCasos/Caso",
-      "ir": null,
-      "irTexto": "Se muestra en el próximo caso que abras.",
-      "requiere": "[data-docprev-slot] .aud-visa-chip",
-      "requiereTexto": "Los sobres anteriores de este caso todavía se están buscando: vuelve a intentarlo en unos segundos.",
-      "pasos": [
-        {
-          "el": "[data-docprev-slot] .aud-visa-chip",
-          "titulo": "Previos, ya cargado",
-          "texto": "Ábrelo: los sobres, sus documentos y lo de Zendesk ya se cargaron por detrás mientras revisabas el caso."
-        }
-      ]
-    },
-    {
-      "id": "caso-facturas-existen-repositorio-2026-11-12",
-      "fecha": "2026-11-12",
-      "titulo": "Caso: cada factura dice si existe en el SRI y si está en el repositorio",
-      "resumen": "Además de si ya se pagó en otro reclamo de Armonix, cada factura con clave de acceso se consulta en el SRI (¿está autorizada?) y en el repositorio de comprobantes de Saludsa (¿está cargada?, con su emisor, fecha, total y a nombre de quién está). Si está en el repositorio o el SRI la devuelve autorizada, existe. Si no está en el repositorio y el SRI no la devuelve, queda «sin confirmar» para verificarla en el portal del SRI (ese servicio a veces responde vacío). Se ve en «Validar facturas» y, al generar el dictamen, en «Verificando las facturas». Las medicinas tienen su propio paso, «Verificando si las medicinas entraron por Milena (crédito de farmacia)», que busca medicina por medicina (las líneas de la factura del SRI contra lo que despachó el crédito del paciente, por nombre, cantidad y principio activo): la misma factura ya pagada por crédito; la misma medicina y cantidad esa misma semana en otra factura (alerta: la misma compra cobrada dos veces); o el mismo principio activo esa semana (a revisar). Lo que el crédito despachó más de una semana antes es la recompra del tratamiento y no se marca. El dictamen también lo recibe.",
-      "pantalla": "/Studio/AuditoriaCasos/Caso",
-      "ir": null,
-      "irTexto": "Se muestra en el próximo caso que abras.",
-      "requiere": "[data-fact-slot] .aud-visa-chip",
-      "requiereTexto": "Las facturas de este caso todavía se están buscando: vuelve a intentarlo en unos segundos.",
-      "pasos": [
-        {
-          "el": "[data-fact-slot] .aud-visa-chip",
-          "titulo": "¿Existe? ¿Ya se pagó?",
-          "texto": "Abre «Validar facturas»: cada factura dice si existe en el SRI, si está en el repositorio y si ya se pagó en otro reclamo.",
-          "practica": {
-            "tipo": "click",
-            "pide": "Pulsa el chip para abrirlo."
-          }
-        },
-        {
-          "el": "#audFacturas .vf-repo",
-          "titulo": "SRI y repositorio",
-          "texto": "SRI: si la factura está autorizada. Repositorio de Saludsa: si está cargada, con emisor, fecha, total y a nombre de quién está. Si queda sin confirmar o está a nombre de otra persona, se marca para revisarla."
-        }
-      ]
-    },
-    {
-      "id": "caso-validar-facturas-2026-11-11",
-      "fecha": "2026-11-11",
-      "titulo": "Caso: «Validar facturas», cada factura del sobre buscada en Armonix",
-      "resumen": "Nuevo chip y pestaña «Facturas»: cada factura del sobre buscada en todos los reclamos de Armonix, por su clave de acceso y por su número con el RUC del prestador, con lo que salió: pagada antes o después de este sobre, en otro sobre sin pago, anulada o en ningún otro reclamo. Cada factura dice en qué documento y hoja de este sobre se leyó («Ver factura»), y cada otro reclamo trae su liquidación en el visor, su ticket de Zendesk y su sobre en Armonix. Si la lectura no captó una factura, la escribes en «¿Falta una factura?» (clave, o número con RUC): se busca, queda en el caso y el dictamen también la busca al regenerarse.",
-      "pantalla": "/Studio/AuditoriaCasos/Caso",
-      "ir": null,
-      "irTexto": "Se muestra en el próximo caso que abras.",
-      "requiere": "[data-fact-slot] .aud-visa-chip",
-      "requiereTexto": "Las facturas de este caso todavía se están buscando: vuelve a intentarlo en unos segundos.",
-      "pasos": [
-        {
-          "el": "[data-fact-slot] .aud-visa-chip",
-          "titulo": "Validar facturas",
-          "texto": "Nuevo: este chip dice si alguna factura del sobre ya está en otro reclamo de Armonix. Primero lo que pide atención: «pagada antes en otro sobre».",
-          "practica": {
-            "tipo": "click",
-            "pide": "Pulsa el chip para abrirlo."
-          }
-        },
-        {
-          "el": "#audFacturas .vf-factura",
-          "titulo": "Una factura de este sobre",
-          "texto": "Arriba, el sobre de este caso. Cada factura dice dónde se leyó («Ver factura» la abre en Soportes) y, si está en otro reclamo, ese sobre con su liquidación, su ticket de Zendesk y sus documentos en Armonix."
-        },
-        {
-          "el": "#audFacturas [data-fact-form]",
-          "titulo": "¿Falta una factura?",
-          "texto": "Si la lectura no captó una factura, escribe su clave de acceso, o su número con el RUC del prestador, y pulsa «Buscar y agregar». Queda en el caso y el dictamen también la busca."
-        }
-      ]
-    },
-    {
-      "id": "caso-dictamen-factura-pagada-y-carencia-2026-11-11",
-      "fecha": "2026-11-11",
-      "titulo": "Caso: el dictamen comprueba en Armonix si una factura ya se pagó",
-      "resumen": "El dictamen ya no da por pagada una factura solo porque aparece en un sobre anterior: Nexus busca cada factura del sobre en todos los reclamos de Armonix, por su clave de acceso y por su número con el RUC del prestador (así también las que no traen la clave legible), y le dice si está pagada —antes o después de este sobre—, presentada sin pago (un reingreso), anulada o en ningún otro reclamo. Y una preexistencia declarada que está en carencia se propone como negativa: el monto máximo de esa preexistencia rige después de la carencia, no durante.",
-      "pantalla": "/Studio/AuditoriaCasos/Caso",
-      "ir": null,
-      "irTexto": "Se muestra en el próximo caso con dictamen que abras.",
-      "requiere": "#audDictBody",
-      "requiereTexto": "Este caso todavía no tiene dictamen.",
-      "pasos": [
-        {
-          "el": "#audDictBody",
-          "titulo": "Lo que cambió en el dictamen",
-          "texto": "Desde hoy, solo dice que una factura «ya fue pagada» si Armonix la muestra pagada en otro reclamo. Si estaba en un sobre anterior sin pago, la trata como un reingreso. Y si el gasto es de una preexistencia declarada todavía en carencia, propone la negativa. Al regenerar un dictamen viejo, sale con esto."
-        }
-      ]
-    },
-    {
-      "id": "caso-carta-siempre-2026-11-11",
-      "fecha": "2026-11-11",
-      "titulo": "Caso: la carta al cliente sale en todos los casos",
-      "resumen": "La tarjeta «Carta al cliente» ya no depende de la resolución: sale en todo caso con dictamen, también cuando se pagó todo o una parte sin negar nada. Al abrirla, «Qué comunica la carta» viene marcado con lo que dice el dictamen o tu revisión; si vas a comunicar otra cosa, cámbialo antes de redactar. Pueden ir varias juntas. Si solo se pagó, la carta explica lo que redujo el pago, sin montos.",
-      "pantalla": "/Studio/AuditoriaCasos/Caso",
-      "ir": null,
-      "irTexto": "Se muestra en el próximo caso que abras.",
-      "requiere": ".ct-tarjeta",
-      "requiereTexto": "Este caso todavía no tiene dictamen: la carta sale cuando lo tenga.",
-      "pasos": [
-        {
-          "el": ".ct-tarjeta",
-          "titulo": "La carta, en todos los casos",
-          "texto": "Nuevo: la carta al cliente sale con cualquier resolución, también cuando se pagó."
-        },
-        {
-          "el": ".ct-tarjeta [data-carta-ir]",
-          "titulo": "Revisa qué comunica la carta",
-          "texto": "Al abrirla, en «Qué comunica la carta» viene marcado lo que dice el dictamen. Si vas a comunicar otra cosa, cámbialo: pueden ir varias juntas.",
-          "practica": {
-            "tipo": "click",
-            "pide": "Pulsa el botón de la carta."
-          }
-        }
-      ]
-    },
-    {
-      "id": "caso-carta-en-casos-escalados-2026-11-10",
-      "fecha": "2026-11-10",
-      "titulo": "Caso: la carta al cliente también cuando el dictamen escala el caso",
-      "resumen": "Cuando el dictamen dice «Escalar», la IA no decidió el caso y la tarjeta «Carta al cliente» no aparecía. Ahora aparece: cuando lo resuelvas, marcas qué comunica la carta y Nexus la redacta con tu decisión. Puedes marcar varias cosas juntas: que se piden documentos, que se niega todo o una parte, y que se pagó una parte. Viene marcado lo más frecuente en estos casos, pedir documentos, y al lado ves lo que dice el Bloque para redactor. Las cartas de Negado, Pago parcial y Devolución siguen igual.",
-      "pantalla": "/Studio/AuditoriaCasos/Caso",
-      "ir": null,
-      "irTexto": "Se muestra en el próximo caso escalado que abras.",
-      "requiere": ".ct-tarjeta[data-carta-escala]",
-      "requiereTexto": "Este caso no está escalado: la elección aparece solo cuando el dictamen dice «Escalar».",
-      "pasos": [
-        {
-          "el": ".ct-tarjeta[data-carta-escala]",
-          "titulo": "La carta, también en un caso escalado",
-          "texto": "Nuevo: el dictamen dice «Escalar», así que la IA no decidió. Cuando resuelvas el caso, la carta comunica tu decisión."
-        },
-        {
-          "el": ".ct-tarjeta[data-carta-escala] [data-carta-ir]",
-          "titulo": "Marca qué comunica la carta",
-          "texto": "Al abrirla, en «Qué comunica la carta» viene marcado lo más frecuente en los casos escalados: pedir documentos. Marca todo lo que aplique: «Se niega, todo o una parte» y «Se pagó una parte» pueden ir juntas con los documentos.",
-          "practica": {
-            "tipo": "click",
-            "pide": "Pulsa «Redactar carta»."
-          }
-        }
-      ]
-    },
-    {
-      "id": "caso-sobres-posteriores-y-sobre-por-numero-2026-11-10",
-      "fecha": "2026-11-10",
-      "titulo": "Caso: también los sobres que llegaron después, y buscar un sobre por su número",
-      "resumen": "«Sobres anteriores» ahora trae también los sobres que el paciente envió después del sobre del caso, hasta hoy, cada uno con cuánto después llegó («llegó 3 meses después», en ámbar): un caso que se audita tarde puede tener ahí lo que falta. En la búsqueda del cajón puedes escribir el número de un sobre del paciente (NA-…) y lo trae con sus documentos, aunque sea de hace más de 12 meses. Y si en «Pregúntale al caso» nombras un sobre, el chat te dice si es uno de los sobres del paciente y cómo traer sus documentos al caso.",
-      "pantalla": "/Studio/AuditoriaCasos/Caso",
-      "ir": null,
-      "irTexto": "Se muestra en el próximo caso que abras.",
-      "requiere": "[data-docprev-slot]",
-      "requiereTexto": "Este caso no tiene al paciente identificado.",
-      "pasos": [
-        {
-          "el": "[data-docprev-slot=\"chip\"] .aud-visa-chip",
-          "esperar": 10000,
-          "titulo": "También los sobres que llegaron después",
-          "texto": "Nuevo: el chip cuenta los sobres de los 12 meses antes de este y los que el paciente envió después, hasta hoy. En el cajón, cada uno de esos dice en ámbar cuánto después llegó, por ejemplo «llegó 3 meses después»."
-        },
-        {
-          "el": "#audChatBtn",
-          "esperar": 3000,
-          "titulo": "Nombra un sobre en el chat",
-          "texto": "Si nombras un sobre, por ejemplo «los documentos están en el NA-…», el chat te dice si es uno de sus sobres, cuándo llegó y cómo traerlo al caso: búscalo en «Previos» y pulsa «Agregar al caso». El chat no lee documentos que no están en el caso."
-        },
-        {
-          "el": ".aud-reopen-docprev",
-          "esperar": 15000,
-          "titulo": "Busca un sobre por su número",
-          "texto": "En la búsqueda del cajón escribe el número del sobre (NA-…) y pulsa «Buscar»: trae sus documentos aunque sea de hace más de 12 meses, si es del paciente.",
-          "practica": {
-            "tipo": "click",
-            "pide": "Pulsa la pestaña Previos."
-          }
-        }
-      ]
-    },
-    {
-      "id": "caso-credito-farmacia-2026-11-06",
-      "fecha": "2026-11-06",
-      "titulo": "Caso: el crédito de farmacia del paciente, también en el dictamen",
-      "resumen": "Un chip nuevo, «Crédito farmacia», cuenta las ventas y negativas del paciente con el crédito de farmacia en 12 meses y avisa si una factura de este sobre ya la pagó el crédito o coincide con algo que se le despachó o negó. Su cajón muestra cada solicitud de la farmacia: si se vendió, qué aprobó o negó el crédito y por qué, cada medicina con su descripción y código de la farmacia y de Saludsa, y cómo se le pagó a la farmacia en Armonix, con su liquidación en PDF. El dictamen y «Pregúntale al caso» ya lo tienen en cuenta.",
-      "pantalla": "/Studio/AuditoriaCasos/Caso",
-      "ir": null,
-      "irTexto": "Se muestra en el próximo caso que abras.",
-      "requiere": "[data-cf-slot]",
-      "requiereTexto": "Este caso no tiene al paciente identificado.",
-      "pasos": [
-        {
-          "el": "[data-cf-slot=\"chip\"] .aud-visa-chip",
-          "esperar": 15000,
-          "titulo": "El crédito de farmacia del paciente",
-          "texto": "Nuevo: cuántas ventas y negativas tuvo con el crédito de farmacia en 12 meses. En rojo si una factura de este sobre ya la pagó el crédito; en ámbar si coincide la farmacia o el medicamento. Si no usó el crédito, el chip lo dice."
-        },
-        {
-          "el": "#audChatBtn",
-          "esperar": 3000,
-          "titulo": "También en el dictamen y el chat",
-          "texto": "El dictamen y «Pregúntale al caso» ya saben si una factura del sobre la pagó el crédito y qué negó por cobertura. Puedes preguntar, por ejemplo: ¿qué le negó el crédito de farmacia?"
-        },
-        {
-          "el": ".aud-reopen-cf",
-          "esperar": 15000,
-          "titulo": "Cada solicitud: ¿se vendió? ¿qué resolvió el crédito?",
-          "texto": "Cada tarjeta responde primero eso: venta con el crédito N° o no se vendió, y aprobación total, rechazo parcial o total. Debajo, las medicinas como «Farmacia» y «Saludsa» con su código, el motivo de lo negado y el pago a la farmacia en Armonix, con «Ver la liquidación (PDF)».",
-          "practica": {
-            "tipo": "click",
-            "pide": "Pulsa la pestaña Farmacia."
-          }
-        }
-      ]
-    },
-    {
-      "id": "caso-quejas-y-zendesk-de-sobres-anteriores-2026-10-30",
-      "fecha": "2026-10-30",
-      "titulo": "Caso: las quejas del cliente y lo que pasó en Zendesk con sus sobres anteriores",
-      "resumen": "Un chip nuevo, «Quejas», dice si el cliente tiene quejas en Zendesk en los últimos 12 meses (suyas, de su titular o de alguien de su contrato) y si alguna habla de este reembolso. «Sobres anteriores» ahora muestra todos sus sobres, también los que solo trajeron facturas, y al abrirlo trae de Zendesk lo que pasó con cada uno: lo que se le pidió al cliente, las notas, la respuesta y lo que mandó después. La búsqueda también mira esas notas y se prepara sola al abrir el cajón. Las pestañas de la izquierda son más pequeñas y salen siempre en el mismo orden.",
-      "pantalla": "/Studio/AuditoriaCasos/Caso",
-      "ir": null,
-      "irTexto": "Se muestra en el próximo caso que abras.",
-      "requiere": "[data-docprev-slot]",
-      "requiereTexto": "Este caso no tiene al paciente identificado.",
-      "pasos": [
-        {
-          "el": "[data-quejas-slot=\"chip\"] .aud-visa-chip",
-          "esperar": 10000,
-          "titulo": "Las quejas del cliente",
-          "texto": "Se buscan en Zendesk por la cédula del paciente, la de su titular y su contrato (número, producto y región). Si hay, el chip abre el cajón con cada queja: cuándo entró, cómo está, qué escribió el cliente y lo que pasó con ella. Si no hay, el chip lo dice."
-        },
-        {
-          "el": "[data-docprev-slot=\"chip\"] .aud-visa-chip",
-          "esperar": 10000,
-          "titulo": "Todos sus sobres, con lo que pasó en Zendesk",
-          "texto": "El chip cuenta sus sobres de 12 meses, con soportes y facturas. Al abrir el cajón, cada sobre trae de Zendesk lo que se le pidió al cliente, las notas, la respuesta y lo que mandó después. La búsqueda se prepara sola mientras miras: al pulsar «Buscar», sale al instante y también mira las notas."
-        },
-        {
-          "el": ".aud-reopen-docprev",
-          "esperar": 3000,
-          "titulo": "Pestañas más pequeñas",
-          "texto": "Las pestañas de la izquierda reabren cada cajón. Ahora ocupan menos y salen siempre en el mismo orden, aunque el caso no tenga quejas o sobres anteriores."
-        }
-      ]
-    },
-    {
-      "id": "caso-documentos-de-sobres-anteriores-2026-10-29",
-      "fecha": "2026-10-29",
-      "titulo": "Caso: los documentos que el paciente ya envió, y buscar ahí el que falta",
-      "resumen": "Un chip nuevo en la ficha, «Sobres anteriores», abre los documentos que el paciente envió en sus reembolsos de los últimos 12 meses (sin las facturas), agrupados por diagnóstico: el mismo del caso, uno relacionado y los demás. Cada uno con su miniatura, su sobre, su fecha y su ticket de Zendesk. Si falta un documento, se busca ahí por sus palabras (o con IA, si se pide), se agrega al caso con un clic y la búsqueda queda guardada en el caso.",
-      "pantalla": "/Studio/AuditoriaCasos/Caso",
-      "ir": null,
-      "irTexto": "Se muestra en el próximo caso que abras.",
-      "requiere": "[data-docprev-slot]",
-      "requiereTexto": "Este caso no tiene al paciente identificado.",
-      "pasos": [
-        {
-          "el": "[data-docprev-slot=\"chip\"] .aud-visa-chip",
-          "esperar": 10000,
-          "titulo": "Lo que ya envió antes",
-          "texto": "El chip dice cuántos documentos envió el paciente en sus reembolsos de los últimos 12 meses y cuántos son del mismo diagnóstico. En el cajón van agrupados: mismo diagnóstico, relacionado y los demás. Un clic en la miniatura abre el documento; el ticket abre la conversación en Zendesk."
-        },
-        {
-          "el": "[data-dp-buscar-faltas]",
-          "esperar": 3000,
-          "titulo": "¿Falta un documento? Búscalo ahí",
-          "texto": "Marca lo que pide el dictamen y pulsa «Buscar los marcados en reembolsos anteriores», o márcalo en el cajón y pulsa «Buscar». Busca por las palabras de cada documento; si no convence, «Buscar con IA». Lo que sirva se agrega al caso con un clic, y cada búsqueda queda guardada en el caso: «Limpiar» la quita de la pantalla, no de la base."
-        }
-      ]
-    },
-    {
-      "id": "caso-visacion-del-caso-y-otros-contratos-2026-10-28",
-      "fecha": "2026-10-28",
-      "titulo": "Caso: la declaración del contrato del caso, arriba, y las de otros contratos, debajo",
-      "resumen": "El cajón «Formulario de visaciones» muestra arriba, en azul, la declaración del contrato del caso, o dice que ese contrato no tiene una. Debajo, en gris y por fecha de firma, las que el paciente firmó en otros contratos suyos, cada una con su contrato y cómo se relaciona con el del caso; si una dice algo que la del caso no dice, se marca. «Contratos del paciente» se abre en el Historial.",
-      "pantalla": "/Studio/AuditoriaCasos/Caso",
-      "ir": null,
-      "irTexto": "Se muestra en el próximo caso que abras.",
-      "requiere": ".aud-visa-slot",
-      "requiereTexto": "Este caso no tiene al paciente identificado.",
-      "pasos": [
-        {
-          "el": "[data-visa-slot=\"chip\"] .aud-visa-chip",
-          "esperar": 8000,
-          "titulo": "Primero, la del contrato del caso",
-          "texto": "El chip dice lo que declaró el paciente en el contrato del caso y cuántas firmó en otros contratos. En el cajón, la del caso va arriba, en azul; si ese contrato no tiene, lo dice. Debajo, en gris, las de otros contratos, con su fecha y cómo se relacionan con el del caso. «La del caso no lo dice» marca algo que declaró en otro contrato y no en este."
-        },
-        {
-          "el": ".aud-reopen-contratos",
-          "esperar": 6000,
-          "titulo": "Contratos, en el Historial",
-          "texto": "El cajón de los contratos del paciente se abre en el Historial: una línea por plan, desde que entró hasta que salió. «Cobertura» sigue en el botón de al lado."
-        }
-      ]
-    },
-    {
-      "id": "caso-declaracion-y-lado-2026-10-23",
-      "fecha": "2026-10-23",
-      "titulo": "Caso: el formulario de visaciones del contrato y el lado de cada preexistencia",
-      "resumen": "Un chip nuevo, «Formulario de visaciones», abre un cajón, como Contratos y Liquidaciones, con lo que el cliente declaró al contratar (del formulario digital o del PDF firmado del ticket de visación, sin ir a Zendesk): una tarjeta por persona, el paciente primero, con lo que declaró y lo que respondió que no; la declaración firmada para abrirla en el visor y lo que escribió quien visó. Las preexistencias muestran su lado (derecho, izquierdo o bilateral): no aplican a una atención del lado contrario.",
-      "pantalla": "/Studio/AuditoriaCasos/Caso",
-      "ir": null,
-      "irTexto": "Se muestra en el próximo caso que abras.",
-      "requiere": ".aud-visa-slot",
-      "requiereTexto": "Este caso no tiene al paciente identificado.",
-      "pasos": [
-        {
-          "el": "[data-visa-slot=\"chip\"] .aud-visa-chip",
-          "esperar": 8000,
-          "titulo": "El formulario de visaciones",
-          "texto": "Lo que declaró el paciente al contratar. Abre un cajón (también con la pestaña «Visación» de la izquierda): arriba la fecha y la respuesta, y la declaración firmada para abrirla en el visor; abajo una tarjeta por persona, el paciente primero, con cada «sí» en ámbar. Sirve también para contratos de antes de julio de 2025: se lee del PDF del ticket."
-        },
-        {
-          "el": ".aud-preex-chip[aria-controls=\"audPreex\"]",
-          "titulo": "El lado de cada preexistencia",
-          "texto": "Si la preexistencia tiene lado, va junto al código («C50 der.»). Como en Armonix, no aplica a una atención del lado contrario; si es bilateral, aplica a los dos."
-        }
-      ]
-    },
-    {
-      "id": "caso-carta-al-cliente-2026-10-21",
-      "fecha": "2026-10-21",
-      "titulo": "Caso: la carta al cliente, redactada por Nexus (beta)",
-      "resumen": "Cuando la resolución es Negar o Pago parcial, debajo del dictamen aparece «Carta al cliente». Eliges si es la primera comunicación o la respuesta a una revisión y quién firma; Nexus redacta con la instrucción de Auditoría Médica, busca cada cita en los documentos y la deja guardada en el caso. Tú la copias a Zendesk.",
-      "pantalla": "/Studio/AuditoriaCasos/Caso",
-      "ir": null,
-      "irTexto": "Se muestra en el próximo caso negado o con pago parcial que abras.",
-      "requiere": ".ct-tarjeta",
-      "requiereTexto": "Este caso no tiene una negativa ni un pago parcial: la carta aparece solo en esos casos.",
-      "pasos": [
-        {
-          "el": ".ct-tarjeta",
-          "titulo": "Carta al cliente, debajo del dictamen",
-          "texto": "Aparece solo si la resolución es Negar o Pago parcial. Si cambiaste el veredicto en tu revisión, manda el tuyo."
-        },
-        {
-          "el": ".ct-tarjeta [data-carta-ir]",
-          "titulo": "Redactar, revisar y copiar",
-          "texto": "Nexus muestra primero lo que corrigió y lo que necesita que confirmes, y marca en verde cada cita que está en los documentos. Con tus respuestas, «Volver a redactar» ajusta la carta. Nexus no envía nada."
-        }
-      ]
-    },
-    {
-      "id": "caso-ficha-ordenada-2026-10-20",
-      "fecha": "2026-10-20",
-      "titulo": "Caso: la ficha del paciente, ordenada",
-      "resumen": "Arriba a la derecha, si el contrato está vigente y desde cuándo está incluido el paciente. Las carencias, dentro del contrato. Abajo, los chips: cada uno con su ↻ para volver a consultar, y su detalle se cierra con la X.",
-      "pantalla": "/Studio/AuditoriaCasos/Caso",
-      "ir": null,
-      "irTexto": "Se muestra en el próximo caso que abras.",
-      "requiere": ".aud-ficha-estado",
-      "requiereEsperar": 4000,
-      "requiereTexto": "Este caso todavía no tiene la ficha del paciente.",
-      "pasos": [
-        {
-          "el": ".aud-ficha-estado",
-          "titulo": "El contrato y el paciente, arriba",
-          "texto": "Si el contrato está vigente, si el paciente es beneficiario de él y desde cuándo está incluido."
-        },
-        {
-          "el": ".aud-ficha-car",
-          "titulo": "Las carencias, dentro del contrato",
-          "texto": "Cada una con su estado, desde cuándo se cumple y los días del plan."
-        },
-        {
-          "el": ".aud-ficha-chips",
-          "esperar": 6000,
-          "titulo": "Un ↻ en cada chip",
-          "texto": "Contratos, preexistencias, prestadores y liquidaciones: si algo no cargó o cambió en Armonix, el ↻ vuelve a consultar sin recargar el caso. Las liquidaciones se leen siempre en vivo al abrir el caso."
-        },
-        {
-          "el": ".aud-preex-chip[aria-controls]",
-          "titulo": "El detalle se abre debajo",
-          "texto": "Al tocar un chip, su detalle aparece debajo de los chips; la X lo cierra.",
-          "practica": {
-            "tipo": "click",
-            "pide": "Abre las preexistencias."
-          }
-        }
-      ]
-    },
-    {
-      "id": "caso-contratos-del-paciente-2026-10-20",
-      "fecha": "2026-10-20",
-      "titulo": "Caso: todos los contratos del paciente",
-      "resumen": "Ahora ves los planes que tiene o tuvo el paciente y cuáles lo cubrían el día de la atención. Si eran dos o más, el chip y la pestaña Contratos se ponen en ámbar.",
-      "pantalla": "/Studio/AuditoriaCasos/Caso",
-      "ir": null,
-      "irTexto": "Se muestra en el próximo caso que abras.",
-      "requiere": ".aud-rc-chip",
-      "requiereEsperar": 8000,
-      "requiereTexto": "Los contratos del paciente todavía no llegaron para este caso.",
-      "pasos": [
-        {
-          "el": ".aud-rc-chip",
-          "esperar": 3000,
-          "titulo": "Nuevo: sus contratos",
-          "texto": "Cuántos tiene o tuvo: activos, anulados y de los que salió. La pestaña Contratos, a la izquierda, muestra el número y abre lo mismo. Su ↻ vuelve a consultar.",
-          "practica": {
-            "tipo": "click",
-            "pide": "Ábrelo."
-          }
-        },
-        {
-          "el": "#audContratos .rc-dia",
-          "esperar": 8000,
-          "titulo": "Quién lo cubría ese día",
-          "texto": "Los planes del día de la atención, con su código y versión. Si son dos o más, revisa que no se reembolse dos veces."
-        },
-        {
-          "el": "#audContratos .rc-plan.is-caso",
-          "titulo": "Un plan por tarjeta",
-          "texto": "El del caso primero. En los otros, lo que no coincide con él va en ámbar. Al tocar la tarjeta: preexistencias y quiénes están.",
-          "practica": {
-            "tipo": "click",
-            "pide": "Toca la tarjeta del plan del caso."
-          }
-        },
-        {
-          "el": "#audContratos [data-rc-vista=historial]",
-          "esperar": 2000,
-          "titulo": "Historial",
-          "texto": "Una línea por plan: cuándo entró, cuándo salió y qué tenía el día de la atención."
-        }
-      ]
-    },
-    {
-      "id": "caso-copiloto-verifica-2026-10-15",
-      "fecha": "2026-10-15",
-      "titulo": "Caso: el copiloto comprueba lo que le dices",
-      "resumen": "Si en la pregunta afirmas algo (un triaje, un diagnóstico, una fecha), el copiloto primero lo busca en todas las hojas del sobre; si no consta, te lo dice al comienzo. Lo que sí consta lo cita con su documento y su hoja.",
-      "pantalla": "/Studio/AuditoriaCasos/Caso",
-      "ir": null,
-      "irTexto": "Se muestra en el próximo caso que abras.",
-      "pasos": [
-        {
-          "el": "#audChatBtn",
-          "esperar": 3000,
-          "titulo": "Comprueba antes de responder",
-          "texto": "Lee los documentos completos, no solo su comienzo. Si afirmas algo que no está en ninguna hoja, te lo dice antes de contestar; lo que sí consta lo cita con su documento y su hoja."
-        }
-      ]
-    },
-    {
-      "id": "caso-chat-memoria-2026-10-15",
-      "fecha": "2026-10-15",
-      "titulo": "Caso: lo que ya se le preguntó al caso",
-      "resumen": "El chat guarda lo que se le preguntó a cada caso y quién lo preguntó. Puedes retomar una conversación anterior o empezar una nueva, que no arrastra lo de antes.",
-      "pantalla": "/Studio/AuditoriaCasos/Caso",
-      "ir": null,
-      "irTexto": "Se muestra en el próximo caso que abras con preguntas al chat.",
-      "requiere": "#audChatBtn .aud-chat-n",
-      "requiereEsperar": 6000,
-      "requiereTexto": "A este caso todavía no se le ha preguntado nada en el chat.",
-      "pasos": [
-        {
-          "el": "#audChatBtn",
-          "esperar": 3000,
-          "titulo": "El número dice cuántas preguntas tiene el caso",
-          "texto": "Lo que se le preguntó al caso queda guardado, con quién lo preguntó y cómo se calificó cada respuesta.",
-          "practica": {
-            "tipo": "click",
-            "pide": "Abre el chat."
-          }
-        },
-        {
-          "el": ".aud-chat-indice",
-          "esperar": 4000,
-          "titulo": "Lo que ya se preguntó",
-          "texto": "Toca una pregunta para retomar esa conversación: vuelven sus respuestas y lo que preguntes sigue ese hilo."
-        },
-        {
-          "el": "#audChatForm",
-          "esperar": 2000,
-          "titulo": "Lo nuevo empieza limpio",
-          "texto": "Si escribes aquí sin retomar nada, es una conversación nueva: el copiloto no tiene en cuenta lo que se habló antes."
-        }
-      ]
-    },
-    {
-      "id": "historial-2026-10-14",
-      "fecha": "2026-10-14",
-      "titulo": "Historial: busca por cédula y filtra todos los casos",
-      "resumen": "Busca por la cédula del titular o del paciente, el sobre, el contrato o un nombre; filtra por fecha, resolución, riesgo y revisión, y recorre todos los casos página por página.",
-      "pantalla": "/Studio/AuditoriaCasos/Historial",
-      "ir": "/Studio/AuditoriaCasos/Historial",
-      "pasos": [
-        {
-          "el": ".axh-filtro",
-          "titulo": "Busca por cédula, sobre, contrato o nombre",
-          "texto": "La cédula puede ser la del titular o la del paciente, con o sin el cero inicial. La búsqueda empieza cuando pulsas Buscar o Enter.",
-          "practica": {
-            "tipo": "submit",
-            "en": "#axhForm",
-            "pide": "Escribe un apellido o una cédula y pulsa Buscar.",
-            "foco": "#axhFiltro"
-          }
-        },
-        {
-          "el": ".axh-filtros",
-          "titulo": "Filtra sin perder tu búsqueda",
-          "texto": "Fecha, resolución, riesgo alto, casos sin documentos o con una consulta que falló. El número junto a cada opción dice cuántos casos quedarían al elegirla."
-        },
-        {
-          "el": "select[name=auditor]",
-          "titulo": "Los casos de cada auditor",
-          "texto": "Como supervisor ves los casos de todos; aquí eliges los de una persona."
-        },
-        {
-          "el": ".axh-revfiltro",
-          "titulo": "Lo pendiente de revisar, a un clic",
-          "texto": "Sin revisar, falta el visto bueno del supervisor, con discrepancia o ya revisados."
-        },
-        {
-          "el": ".axh-exp:has(a[href*='revisar=true'])",
-          "titulo": "Revisa o exporta sin abrir el caso",
-          "texto": "Revisar abre el caso listo para revisar el dictamen. Completo, Resolución y Chat sacan el PDF de lo que necesitas: todo el caso, solo la resolución o solo las preguntas que se le hicieron."
-        },
-        {
-          "el": ".axh-pag",
-          "titulo": "Todos los casos, de 25 en 25",
-          "texto": "El historial ya no se corta en los más recientes: pasa de página sin que la pantalla se recargue."
-        },
-        {
-          "el": "a[data-st-volver]",
-          "titulo": "Volver te lleva a donde estabas",
-          "texto": "Regresa a la pantalla de la que llegaste, aunque hayas cambiado filtros. Desde un caso, vuelve al historial con tus filtros puestos."
-        }
-      ]
-    },
-    {
-      "id": "caso-liquidaciones-2026-10-13",
-      "fecha": "2026-10-13",
-      "titulo": "Caso: las liquidaciones del paciente de los últimos 12 meses",
-      "resumen": "Lo que Armonix ya pagó o negó al paciente —con el mismo diagnóstico, lo negado y su motivo— con la liquidación, el ticket de Zendesk y Armonix web a un clic.",
-      "pantalla": "/Studio/AuditoriaCasos/Caso",
-      "ir": null,
-      "irTexto": "Se muestra en el próximo caso que abras.",
-      "requiere": ".aud-reopen-hist",
-      "requiereTexto": "Este paciente no tiene atenciones en los últimos 12 meses, así que no hay liquidaciones que enseñarte.",
-      "pasos": [
-        {
-          "el": "[data-hist-slot=chip]",
-          "esperar": 9000,
-          "titulo": "El resumen, junto a la ficha",
-          "texto": "Cuántas atenciones tuvo el paciente en 12 meses y si alguna se negó."
-        },
-        {
-          "el": ".aud-reopen-hist",
-          "esperar": 9000,
-          "titulo": "Abre Liquidaciones",
-          "texto": "La pestaña lateral abre el historial del paciente en Armonix sin tapar el dictamen.",
-          "practica": {
-            "tipo": "click",
-            "pide": "Pulsa la pestaña Liquidaciones."
-          }
-        },
-        {
-          "el": ".hp-tabs",
-          "esperar": 4000,
-          "titulo": "Mismo diagnóstico, lo negado, todas y este sobre",
-          "texto": "Cada atención trae su liquidación en el visor, el ticket de Zendesk y el enlace a Armonix web, que se abren en otra pestaña."
-        },
-        {
-          "el": ".hp-filtros",
-          "esperar": 2000,
-          "titulo": "Busca y filtra dentro del historial",
-          "texto": "Escribe un prestador, una factura o un diagnóstico; elige reembolso o red, solo lo negado, un prestador o el período."
-        }
-      ]
-    },
-    {
-      "id": "buscar-zendesk-liquidaciones-2026-10-13",
-      "fecha": "2026-10-13",
-      "titulo": "Buscar: el ticket y las liquidaciones lado a lado",
-      "resumen": "Al buscar un sobre ves el ticket de Zendesk a la izquierda y las liquidaciones del paciente a la derecha, antes de auditar.",
-      "pantalla": "/Studio/AuditoriaCasos/Buscar",
-      "ir": null,
-      "irTexto": "Se muestra la próxima vez que busques un sobre.",
-      "pasos": [
-        {
-          "el": ".axc-zd-cont",
-          "esperar": 6000,
-          "titulo": "El ticket de Zendesk",
-          "texto": "Los comentarios y adjuntos del ticket del sobre, sin salir de Nexus."
-        },
-        {
-          "el": ".axc-hist",
-          "esperar": 6000,
-          "titulo": "Las liquidaciones del paciente",
-          "texto": "Lo que Armonix pagó o negó en 12 meses, para auditar con el contexto completo."
-        }
-      ]
-    }
-  ]
 }
