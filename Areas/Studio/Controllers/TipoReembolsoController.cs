@@ -38,6 +38,8 @@ public sealed class TipoReembolsoController : Controller
 
     private string Usuario => User.Identity?.Name ?? "anónimo";
     private bool EsAdmin => PermisosNexus.Tiene(User, Funcionalidades.TipoReembolsoAdmin);
+    /// <summary>Confirmar o corregir el tipo: permiso propio del módulo, no el de Auditoría de Casos.</summary>
+    private bool PuedeRevisar => EsAdmin || PermisosNexus.Tiene(User, Funcionalidades.TipoReembolsoRevisar);
 
     // GET /Studio/TipoReembolso?q=&estado=&tipo=&como=&zendesk=&desde=&hasta=&agente=&pagina=
     public async Task<IActionResult> Index([FromQuery] FiltroBandeja f, int pagina = 1, CancellationToken ct = default)
@@ -49,7 +51,7 @@ public sealed class TipoReembolsoController : Controller
         var vm = new BandejaVM
         {
             F = f, Pagina = pagina, Total = total, PorPagina = PorPagina, EsAdmin = EsAdmin, Categorias = cfg.NombreCategoria,
-            PuedeRevisar = PermisosNexus.Tiene(User, Funcionalidades.AuditoriaCasos) || EsAdmin,
+            PuedeRevisar = PuedeRevisar,
             Filas = await FiltrarBandeja(Bandeja(), f, conEstado: true).OrderByDescending(x => x.Evaluado).ThenBy(x => x.NumeroSobre)
                           .Skip((pagina - 1) * PorPagina).Take(PorPagina).ToListAsync(ct),
             Agentes = await _db.Set<TipoReembolsoLoteItem>().AsNoTracking().Where(i => i.Agente != null).Select(i => i.Agente!).Distinct().OrderBy(a => a).Take(300).ToListAsync(ct),
@@ -334,7 +336,7 @@ public sealed class TipoReembolsoController : Controller
         var vm = new TipoReembolsoSobreVM
         {
             NumeroSobre = numero, Evaluaciones = ev, Revisiones = rev, EsAdmin = EsAdmin,
-            PuedeRevisar = PermisosNexus.Tiene(User, Funcionalidades.AuditoriaCasos),
+            PuedeRevisar = PuedeRevisar,
             Volver = volver != null && Url.IsLocalUrl(volver) ? volver : null,
             Categorias = (await _svc.ConfiguracionAsync(ct)).NombreCategoria,
             Documentos = await _db.Set<TipoReembolsoDocumento>().AsNoTracking().Where(d => d.NumeroSobre == numero)
@@ -365,7 +367,7 @@ public sealed class TipoReembolsoController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> Revisar(long evaluacionId, string numero, string categoria, string? motivo, string? volver, CancellationToken ct)
     {
-        if (!PermisosNexus.Tiene(User, Funcionalidades.AuditoriaCasos) && !EsAdmin) return Forbid();
+        if (!PuedeRevisar) return Forbid();
         try
         {
             await _svc.RevisarAsync(evaluacionId, categoria, motivo, Usuario, User.FindFirst("name")?.Value, ct);

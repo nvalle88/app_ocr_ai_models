@@ -65,7 +65,7 @@
     var _vePortal = Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.PortalAfiliado);
     var _veChat   = Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.ConsultaAfiliado);
     var _veCalidad = Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.Calidad);
-    var _veTipo   = Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.AuditoriaCasos, app_ocr_ai_models.Services.Seguridad.Funcionalidades.Calidad, app_ocr_ai_models.Services.Seguridad.Funcionalidades.TipoReembolsoAdmin);
+    var _veTipo   = Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.TipoReembolsoRevisar, app_ocr_ai_models.Services.Seguridad.Funcionalidades.TipoReembolsoAdmin);
     var _veMas    = _veSobres || _vePortal || _veChat || _veCalidad || _veTipo;
 }
 @if (!_rolEmbed)

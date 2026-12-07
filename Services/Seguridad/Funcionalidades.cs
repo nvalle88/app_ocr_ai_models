@@ -29,6 +29,8 @@ public static class Funcionalidades
     public const string Configuracion    = "CONFIGURACION";
     public const string Seguridad        = "SEGURIDAD";
     public const string Calidad          = "CALIDAD";
+    // Tipo de reembolso: permisos propios, aparte de Auditoría de Casos (quien clasifica no es quien audita).
+    public const string TipoReembolsoRevisar = "TIPO_REEMBOLSO_REVISAR";
     public const string TipoReembolsoAdmin = "TIPO_REEMBOLSO_ADMIN";
 
     public static readonly IReadOnlyList<Funcionalidad> Catalogo = new[]
@@ -44,7 +46,8 @@ public static class Funcionalidades
         new Funcionalidad(CasosHistorico,   "Casos (histórico)",             "La lista clásica de casos de Nexus, con sus notas y documentos."),
         new Funcionalidad(Configuracion,    "Configuración",                 "Agentes, prompts, tools, procesos, OCR y almacenamiento."),
         new Funcionalidad(Seguridad,        "Seguridad",                     "Usuarios, roles y bitácora de seguridad."),
-        new Funcionalidad(TipoReembolsoAdmin, "Tipo de reembolso: reglas", "Mantener las categorías, montos, listas (diagnósticos, frases del OCR) y reglas con que Nexus clasifica el tipo de reembolso, y recalificar sobres."),
+        new Funcionalidad(TipoReembolsoRevisar, "Tipo de reembolso: revisar", "Ver los sobres que clasificó Nexus, con su sugerencia y su confianza, y confirmar o corregir el tipo. Lo que corrige sirve para medir las reglas."),
+        new Funcionalidad(TipoReembolsoAdmin, "Tipo de reembolso: reglas", "Mantener los tipos, montos, listas (diagnósticos, frases del OCR), reglas y su confianza; lanzar corridas, recalificar sobres y encender la escritura del tipo en Zendesk."),
         new Funcionalidad(Calidad,          "Calidad de los dictámenes",     "El tablero de calidad (acuerdo con la IA, motivos, comparación con Armonix) y los casos de control para probar un prompt o un modelo."),
     };
 
@@ -76,8 +79,8 @@ public static class Funcionalidades
                 "auditoriacasos" => new[] { AuditoriaCasos },
                 "seguridad"      => new[] { Seguridad },
                 "calidad"        => new[] { Calidad },
-                "tiporeembolso"  => new[] { AuditoriaCasos, Calidad, TipoReembolsoAdmin },
-                "tiporeembolsoreglas" => new[] { AuditoriaCasos, Calidad, TipoReembolsoAdmin },
+                "tiporeembolso"  => new[] { TipoReembolsoRevisar, TipoReembolsoAdmin },
+                "tiporeembolsoreglas" => new[] { TipoReembolsoRevisar, TipoReembolsoAdmin },
                 // El caso de Auditoría abre el anexo y el contrato de su plan.
                 "anexos" when x is "documento" or "contrato" => new[] { BibliotecaVer, BibliotecaAdmin, AuditoriaCasos },
                 "anexos" when x is "index" or "detalle"      => new[] { BibliotecaVer, BibliotecaAdmin },

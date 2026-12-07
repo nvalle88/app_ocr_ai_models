@@ -86,6 +86,8 @@ public class IngresoSaludsaTests
     [InlineData("", "Nexus", "DownloadCaseDocument", Funcionalidades.AuditoriaCasos)]
     [InlineData("", "Nexus", "GetNotes", Funcionalidades.CasosHistorico)]
     [InlineData("", "Mantenedores", "Config", Funcionalidades.Configuracion)]
+    [InlineData("Studio", "TipoReembolso", "Index", Funcionalidades.TipoReembolsoRevisar)]
+    [InlineData("Studio", "TipoReembolsoReglas", "Index", Funcionalidades.TipoReembolsoAdmin)]
     public void Cada_pantalla_pide_su_funcionalidad(string area, string controlador, string accion, string debeIncluir)
     {
         Assert.Contains(debeIncluir, Funcionalidades.Requeridas(area, controlador, accion)!);
@@ -106,6 +108,8 @@ public class IngresoSaludsaTests
         Assert.False(Puede("Studio", "Anexos", "Cargar"));
         Assert.False(Puede("Studio", "Seguridad", "Usuarios"));
         Assert.False(Puede("", "Commerce", "Index"));           // la plantilla de demo: cerrada
+        Assert.False(Puede("Studio", "TipoReembolso", "Index"));        // clasificar el tipo es de otro rol
+        Assert.False(Puede("Studio", "TipoReembolsoEnvios", "Index"));  // escribir en Zendesk: solo el Administrador
     }
 
     [Fact]
