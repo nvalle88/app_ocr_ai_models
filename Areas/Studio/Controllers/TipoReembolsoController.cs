@@ -390,14 +390,14 @@ public sealed partial class TipoReembolsoController : Controller
         return parcial ? PartialView("_SobreDetalle", vm) : View(vm);
     }
 
-    /// <summary>La bitácora del sobre, sin lo que se le mandó a la IA (es largo: se abre aparte con <see cref="PasoEnviado"/>).</summary>
+    /// <summary>La bitácora del sobre, sin los datos de cada paso (son largos: se abren aparte con <see cref="PasoDatos"/>).</summary>
     private async Task<List<PasoVM>> PasosAsync(string numero, CancellationToken ct)
     {
         try
         {
             return await _db.Set<TipoReembolsoPaso>().AsNoTracking().Where(p => p.NumeroSobre == numero)
                             .OrderBy(p => p.Inicio).ThenBy(p => p.Id).Take(500)
-                            .Select(p => new PasoVM(p.Id, p.Paso, p.Detalle, p.Resultado, p.Inicio, p.Fin, p.LoteId, p.Usuario, p.Respuesta, p.Enviado != null))
+                            .Select(p => new PasoVM(p.Id, p.Paso, p.Detalle, p.Resultado, p.Inicio, p.Fin, p.LoteId, p.Usuario, p.Respuesta, p.Datos != null))
                             .ToListAsync(ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -408,10 +408,10 @@ public sealed partial class TipoReembolsoController : Controller
         }
     }
 
-    // GET /Studio/TipoReembolso/PasoEnviado/123 — lo que se le mandó a la IA en ese paso, tal cual.
-    public async Task<IActionResult> PasoEnviado(long id, CancellationToken ct)
+    // GET /Studio/TipoReembolso/PasoDatos/123 — los datos del paso, tal cual: la foto del ticket o lo que se le mandó a la IA.
+    public async Task<IActionResult> PasoDatos(long id, CancellationToken ct)
     {
-        var texto = await _db.Set<TipoReembolsoPaso>().AsNoTracking().Where(p => p.Id == id).Select(p => p.Enviado).FirstOrDefaultAsync(ct);
+        var texto = await _db.Set<TipoReembolsoPaso>().AsNoTracking().Where(p => p.Id == id).Select(p => p.Datos).FirstOrDefaultAsync(ct);
         return texto is null ? NotFound() : Content(texto, "text/plain; charset=utf-8");
     }
 
@@ -440,7 +440,7 @@ public sealed partial class TipoReembolsoController : Controller
         if (!PuedeReglas) return Forbid();
         var r = await _svc.EvaluarConDetalleAsync(numero, null, "RECALIFICAR", Usuario,
                                                   new OpcionesEvaluacion { Forzar = true, ReleerDocumentos = true, LeerOcr = true, UsarIa = true }, ct);
-        TempData[r.Evaluacion is null ? "Error" : "Aviso"] = r.Evaluacion is null ? "El sobre no está en el broker."
+        TempData[r.Evaluacion is null ? "Error" : "Aviso"] = r.Evaluacion is null ? r.ErrorMensaje ?? "No se pudo evaluar el sobre."
             : "Recalificado" + (r.OcrLeidos > 0 ? $", con {r.OcrLeidos} documento(s) leídos" : "") + (r.IaLlamada ? ", con la IA" : "") + ".";
         return VolverA(numero, volver);
     }
@@ -634,7 +634,7 @@ public sealed class TipoReembolsoSobreVM
 }
 
 public sealed record PasoVM(long Id, string Paso, string? Detalle, string? Resultado, DateTime Inicio, DateTime? Fin, int? LoteId, string? Usuario,
-                            string? Respuesta, bool TieneEnviado)
+                            string? Respuesta, bool TieneDatos)
 {
     public string Nombre => PasosBitacora.Nombre(Paso);
 }

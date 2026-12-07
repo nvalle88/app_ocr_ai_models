@@ -1,4 +1,4 @@
-/* Deshace TipoReembolso08_Bitacora.sql. Pierde la bitácora de pasos y la hora de creación de los tickets en las corridas. */
+/* Deshace TipoReembolso08_Bitacora.sql. Pierde la bitácora de pasos (y la foto de los datos leídos de cada ticket). */
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
 GO
@@ -9,5 +9,4 @@ BEGIN
 END
 GO
 IF OBJECT_ID(N'dbo.TipoReembolsoPaso', N'U') IS NOT NULL DROP TABLE dbo.TipoReembolsoPaso;
-IF COL_LENGTH(N'dbo.TipoReembolsoLoteItem', N'TicketCreado') IS NOT NULL ALTER TABLE dbo.TipoReembolsoLoteItem DROP COLUMN TicketCreado;
 GO

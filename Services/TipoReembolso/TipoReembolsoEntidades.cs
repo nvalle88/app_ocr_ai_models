@@ -258,15 +258,14 @@ public sealed class TipoReembolsoLoteItem
     public decimal? ValorZendesk { get; set; }
     /// <summary>Lo que dice el campo «Tipo de Reembolso» del ticket, como código (null = vacío).</summary>
     public string? CategoriaZendesk { get; set; }
-    /// <summary>Cuándo se creó el ticket en Zendesk (UTC; null en las corridas de antes y en las de CSV).</summary>
-    public DateTime? TicketCreado { get; set; }
     public long? EvaluacionId { get; set; }
     public string? Error { get; set; }
 }
 
 /// <summary>
 /// Bitácora: un paso de un sobre o de una corrida, con su hora de inicio y de fin (script TipoReembolso08). Deja ver
-/// cuándo llegó el ticket, cuánto tardó cada documento, qué dio cada tipo y qué se le mandó a la IA y qué contestó.
+/// cuándo llegó el ticket, con qué datos del ticket se evaluó, cuánto tardó cada documento, qué dio cada tipo y qué se le
+/// mandó a la IA y qué contestó.
 /// </summary>
 public sealed class TipoReembolsoPaso
 {
@@ -282,8 +281,11 @@ public sealed class TipoReembolsoPaso
     public DateTime Inicio { get; set; }
     /// <summary>Null = no terminó (se cortó en ese paso).</summary>
     public DateTime? Fin { get; set; }
-    /// <summary>Lo que se le mandó a la IA (instrucciones y mensaje).</summary>
-    public string? Enviado { get; set; }
+    /// <summary>
+    /// Los datos del paso, tal cual: en «Datos del sobre», la foto de los campos del ticket con los que se evaluó (JSON); en
+    /// «Pregunta a la IA», lo que se le mandó (instrucciones y mensaje).
+    /// </summary>
+    public string? Datos { get; set; }
     /// <summary>Lo que contestó la IA, completo.</summary>
     public string? Respuesta { get; set; }
     public string? Usuario { get; set; }

@@ -1,11 +1,9 @@
-using System.Data;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using app_ocr_ai_models.Data;
 using app_tramites.Models.ViewModel;
 using app_tramites.Services.Ai;
 using app_tramites.Services.Zendesk;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 
@@ -13,9 +11,9 @@ namespace app_ocr_ai_models.Services.TipoReembolso;
 
 // =============================================================================
 // Clasificador de tipo de reembolso: lee el sobre, su ticket y su OCR, corre el embudo (reglas → OCR → IA) y guarda la evaluación.
-//   · El sobre sale de bdd_MessageBroker.dbo.Sobre (SOLO LECTURA, NOLOCK): monto, categorías que marcó el cliente,
-//     diagnósticos, marcas, producto (InformacionCliente) y el número de ticket de Zendesk.
-//   · El ticket se LEE (GET) para saber qué tipo le puso el agente; Nexus no escribe en Zendesk.
+//   · El sobre sale de su ticket de Zendesk (SOLO LECTURA, ver SobreZendesk; Néstor, 7-dic-2026): monto, categorías que
+//     marcó el cliente, diagnósticos, marcas, producto y el tipo que le puso el agente. De cada lectura queda la foto de
+//     esos campos en la bitácora. Antes se leía del Message Broker.
 //   · Todo sobre pasa por sus documentos antes de decidir (Néstor, 6-dic-2026: no se confía solo en lo que llena el
 //     cliente en el App). El texto es el del caso en Nexus (DataFile.Text) si el sobre está cargado; si no, el que leyó
 //     el propio clasificador (TipoReembolsoDocumento): TODOS los adjuntos de su ticket en Zendesk, pasados por Document
@@ -34,10 +32,7 @@ public sealed class OpcionesEvaluacion
     public bool LeerOcr { get; init; }
     /// <summary>Si tampoco deciden las fechas del OCR, preguntarle a la IA.</summary>
     public bool UsarIa { get; init; }
-    /// <summary>El lote ya trae el tipo del ticket (de la vista o del CSV): no se vuelve a pedir a Zendesk.</summary>
-    public bool ZendeskConocido { get; init; }
-    public string? CategoriaZendesk { get; init; }
-    /// <summary>El ticket que trae la corrida (de la vista o del CSV), por si el broker todavía no lo tiene anotado.</summary>
+    /// <summary>El ticket que trae la corrida (de la vista o del CSV): es el primero que se lee para sacar los datos del sobre.</summary>
     public long? Ticket { get; init; }
     /// <summary>Evaluar de nuevo aunque ya esté evaluado o espere a una persona (Recalificar, Relanzar).</summary>
     public bool Forzar { get; init; }
@@ -47,8 +42,6 @@ public sealed class OpcionesEvaluacion
     public bool SinLosQueFallaron { get; init; }
     /// <summary>La corrida que evalúa el sobre (para la bitácora).</summary>
     public int? LoteId { get; init; }
-    /// <summary>Cuándo se creó el ticket en Zendesk (lo trae la bandeja), en UTC.</summary>
-    public DateTime? TicketCreado { get; init; }
 }
 
 /// <summary>La evaluación y lo que costó: para contar en la corrida qué hizo.</summary>
@@ -84,13 +77,6 @@ public sealed class TipoReembolsoService
     private const string ClaveConfig = "tipo-reembolso:config";
     private static readonly TimeSpan VidaConfig = TimeSpan.FromMinutes(5);
     public static readonly string[] Origenes = { "AL_ABRIR", "RECALIFICAR", "LOTE", "AUTOMATICO" };
-
-    // Códigos de CategoriaReembolso del broker (mismo mapa que modelo2.CATM).
-    private static readonly Dictionary<string, string> CategoriaBroker = new()
-    {
-        ["1"] = "CON_MED", ["2"] = "MED", ["3"] = "LAB_CLI", ["4"] = "TER", ["5"] = "PRO", ["6"] = "ATE_HOS", ["7"] = "LAB_IMA", ["11"] = "BEN_ADI",
-    };
-    private static readonly Regex RxDx = new(@"\b([A-Z]\d{2})\d?\b", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     public TipoReembolsoService(ApplicationDbContext db, OCRDbContext ocr, IConfiguration config, ParametrosZendesk zendesk,
                                 IHttpClientFactory http, IMemoryCache cache, ILogger<TipoReembolsoService> log,
@@ -156,7 +142,7 @@ public sealed class TipoReembolsoService
         if (numeroSobre.Length == 0) return res;
         if (!Origenes.Contains(origen)) throw new ArgumentException("Origen no válido.", nameof(origen));
 
-        // 1 · ¿Ya evaluado? Se decide antes de tocar el broker, Zendesk, el OCR o la IA.
+        // 1 · ¿Ya evaluado? Se decide antes de tocar Zendesk, el OCR o la IA.
         var vigente = await VigenteAsync(numeroSobre, ct);
         var error = await _db.Set<TipoReembolsoError>().AsNoTracking().FirstOrDefaultAsync(e => e.NumeroSobre == numeroSobre, ct);
         switch (QueHacer(op, vigente?.Etapas, error?.Intentos))
@@ -181,27 +167,31 @@ public sealed class TipoReembolsoService
     {
         // Solo las evaluaciones de verdad (corridas, Recalificar, Relanzar) anotan errores; abrir un sobre no.
         var anotar = op.LeerOcr;
-        if (op.TicketCreado is DateTime creado)
-            b.Anotar(PasosBitacora.Ticket, creado, creado, op.Ticket is long t0 ? $"Ticket {t0}" : null, "Se creó el ticket en Zendesk");
 
-        var pSobre = b.Abrir(PasosBitacora.Sobre, "Message Broker");
-        (DatosSobreTipo Datos, long? Ticket)? leido;
-        try { leido = await LeerSobreAsync(numeroSobre, ct); }
+        // Los datos del sobre, de su ticket de Zendesk; la foto de lo leído queda en el paso.
+        var pSobre = b.Abrir(PasosBitacora.Sobre, "Ticket de Zendesk");
+        var conocido = op.Ticket ?? vigente?.TicketZendesk;
+        TicketSobre? tz;
+        try { tz = await TicketDelSobreAsync(numeroSobre, new[] { op.Ticket, vigente?.TicketZendesk }, ct); }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _log.LogWarning(ex, "No se pudo leer el sobre {Sobre} del broker.", numeroSobre);
+            _log.LogWarning(ex, "No se pudo leer el ticket del sobre {Sobre} en Zendesk.", numeroSobre);
             Bitacora.Cerrar(pSobre, "No se pudo leer: " + ex.Message);
-            return await FallaAsync(res, numeroSobre, vigente?.TicketZendesk, PasosError.Sobre,
-                                    "No se pudo leer el sobre del broker: " + ex.Message, usuario, anotar, ct);
+            return await FallaAsync(res, numeroSobre, conocido, PasosError.Sobre,
+                                    "No se pudo leer el ticket del sobre en Zendesk: " + ex.Message, usuario, anotar, ct);
         }
-        if (leido is null)
+        if (tz is null)
         {
-            Bitacora.Cerrar(pSobre, "El sobre no está en el broker.");
-            return await FallaAsync(res, numeroSobre, vigente?.TicketZendesk, PasosError.Sobre, "El sobre no está en el broker.", usuario, anotar, ct);
+            Bitacora.Cerrar(pSobre, "Zendesk no tiene un ticket con este número de sobre.");
+            return await FallaAsync(res, numeroSobre, conocido, PasosError.Sobre, "Zendesk no tiene un ticket con este número de sobre.", usuario, anotar, ct);
         }
-        var (datos, ticket) = leido.Value;
-        Bitacora.Cerrar(pSobre, ticket is long tkb ? $"Leído; ticket {tkb}" : "Leído; el broker todavía no tiene su ticket");
-        ticket ??= op.Ticket;
+        if (tz.CreadoUtc is DateTime creado)
+            b.Anotar(PasosBitacora.Ticket, creado, creado, $"Ticket {tz.Ticket}", "Se creó el ticket en Zendesk");
+        var datos = SobreZendesk.Datos(tz, numeroSobre, out var sinCodigo);
+        pSobre.Detalle = $"Ticket {tz.Ticket} de Zendesk";
+        pSobre.Datos = SobreZendesk.Foto(tz, pSobre.Inicio);
+        Bitacora.Cerrar(pSobre, SobreZendesk.Resumen(datos, sinCodigo));
+        long? ticket = tz.Ticket;
         caseCode ??= vigente?.CaseCode;
         var (docs, delCaso) = await DocumentosDelSobreAsync(numeroSobre, caseCode, ct);
         datos.Documentos = docs;
@@ -287,7 +277,8 @@ public sealed class TipoReembolsoService
 
         if (faltan != null) motor.Explicacion += $" Se clasificó sin los documentos que no se pudieron leer: {faltan}.";
         MotorTipoReembolso.Sugerir(motor, cfg);
-        var zd = op.ZendeskConocido ? op.CategoriaZendesk : ticket is long tk ? await CategoriaZendeskAsync(tk, ct) : null;
+        // El tipo que tiene hoy el ticket: se leyó junto con los datos del sobre.
+        var zd = BandejaZendesk.CodigoDeTexto(tz.TipoZendesk, await _db.Set<TipoReembolsoCategoria>().AsNoTracking().ToListAsync(ct));
         var nueva = new TipoReembolsoEvaluacion
         {
             NumeroSobre = numeroSobre, CaseCode = caseCode, TicketZendesk = ticket,
@@ -331,7 +322,7 @@ public sealed class TipoReembolsoService
             }
             else if (nueva.Categoria != null)
             {
-                var pZd = b.Abrir(PasosBitacora.Zendesk, nueva.TicketZendesk is long tz ? $"Ticket {tz}" : "Sin ticket");
+                var pZd = b.Abrir(PasosBitacora.Zendesk, nueva.TicketZendesk is long tkz ? $"Ticket {tkz}" : "Sin ticket");
                 var envio = await _envios.EncolarAsync(numeroSobre, nueva.TicketZendesk, nueva.Categoria, EnviosZendeskTipo.OrigenNexus, nueva.Id, null, usuario, ct);
                 Bitacora.Cerrar(pZd, envio is null ? await PorQueNoVaAZendeskAsync(ct)
                     : envio.Estado == EstadoEnvio.Omitido ? "No se manda: " + envio.Motivo
@@ -389,7 +380,7 @@ public sealed class TipoReembolsoService
             ll.Modelo, ll.PromptVersion is int v ? $"prompt v{v}" : null,
             ll.TokIn > 0 ? $"{ll.TokIn.ToString("N0", es)} tokens de entrada y {ll.TokOut.ToString("N0", es)} de salida" : null,
         }.Where(x => x != null)), 300);
-        p.Enviado = string.IsNullOrEmpty(ll.Mensaje) ? null : ll.Sistema + "\n\n----- mensaje -----\n\n" + ll.Mensaje;
+        p.Datos = string.IsNullOrEmpty(ll.Mensaje) ? null : ll.Sistema + "\n\n----- mensaje -----\n\n" + ll.Mensaje;
         p.Respuesta = ll.Respuesta;
         var ev = ll.Ev;
         string N(string? c) => c == null ? "ningún tipo" : c == IaTipoReembolso.Ninguna ? "ningún tipo" : cfg.NombreCategoria.GetValueOrDefault(c, c);
@@ -763,11 +754,12 @@ public sealed class TipoReembolsoService
     public async Task<Simulacion> SimularIaAsync(string numeroSobre, string prompt, IReadOnlyCollection<string> tipos, bool llamar, CancellationToken ct = default)
     {
         var sim = new Simulacion { NumeroSobre = (numeroSobre ?? "").Trim().ToUpperInvariant() };
-        var leido = sim.NumeroSobre.Length == 0 ? null : await LeerSobreAsync(sim.NumeroSobre, ct);
-        if (leido is null) return sim;
-        sim.Encontrado = true;
-        var (datos, _) = leido.Value;
+        if (sim.NumeroSobre.Length == 0) return sim;
         var vigente = await VigenteAsync(sim.NumeroSobre, ct);
+        var tz = await TicketDelSobreAsync(sim.NumeroSobre, new[] { vigente?.TicketZendesk }, ct);
+        if (tz is null) return sim;
+        sim.Encontrado = true;
+        var datos = SobreZendesk.Datos(tz, sim.NumeroSobre, out _);
         datos.Documentos = await DocumentosAsync(sim.NumeroSobre, vigente?.CaseCode, ct);
         var cfg = await ConfiguracionAsync(ct);
         sim.Datos = datos;
@@ -894,92 +886,21 @@ public sealed class TipoReembolsoService
 
     // ------------------------------------------------------------------ lecturas externas (solo lectura)
 
-    private async Task<(DatosSobreTipo Datos, long? Ticket)?> LeerSobreAsync(string numeroSobre, CancellationToken ct)
+    /// <summary>
+    /// El ticket de Zendesk del sobre (solo lectura). Se mira primero el que trae la corrida, después el de la evaluación
+    /// anterior y el de la última corrida que lo tuvo; vale el primero cuyo campo «Número de Sobre» es este sobre. Si ninguno
+    /// lo es, se busca en Zendesk por ese campo y se toma el más nuevo. Null si no hay ticket; lanza si Zendesk no responde.
+    /// </summary>
+    private async Task<TicketSobre?> TicketDelSobreAsync(string numeroSobre, IEnumerable<long?> conocidos, CancellationToken ct)
     {
-        var cs = _config.GetConnectionString("SaludMessageBroker");
-        if (string.IsNullOrWhiteSpace(cs)) { _log.LogWarning("ConnectionStrings:SaludMessageBroker no configurada; no se puede clasificar el sobre."); return null; }
-        await using var cn = new SqlConnection(cs);
-        await cn.OpenAsync(ct);
-        await using var cmd = new SqlCommand(
-            @"SET LOCK_TIMEOUT 5000;
-              SELECT TOP 1 NumeroSobre, NULLIF(NumeroTicketZendesk, 0) Ticket, FechaCreacion, CAST(ValorPresentado AS decimal(18,2)) Valor,
-                     CategoriaReembolso, GastoOncologico, MedicinaContinua, Maternidad, EsCoordinarBeneficios,
-                     DiagnosticoCliente, ListaDiagnosticosIngresados, InformacionCliente
-              FROM dbo.Sobre WITH (NOLOCK) WHERE NumeroSobre = @s ORDER BY FechaCreacion DESC", cn) { CommandTimeout = 20 };
-        // varchar, no nvarchar: con nvarchar la columna varchar pierde el índice (ver memoria addwithvalue-nvarchar).
-        cmd.Parameters.Add("@s", SqlDbType.VarChar, 20).Value = numeroSobre;
-        await using var r = await cmd.ExecuteReaderAsync(ct);
-        if (!await r.ReadAsync(ct)) return null;
-
-        string? Txt(string col) => r[col] == DBNull.Value ? null : Convert.ToString(r[col]);
-        bool Si(string col) => r[col] != DBNull.Value && Convert.ToBoolean(r[col]);
-        var d = new DatosSobreTipo
-        {
-            NumeroSobre = numeroSobre,
-            FechaSobre = r["FechaCreacion"] == DBNull.Value ? null : Convert.ToDateTime(r["FechaCreacion"]),
-            Valor = r["Valor"] == DBNull.Value ? 0m : Convert.ToDecimal(r["Valor"]),
-        };
-        foreach (var c in (Txt("CategoriaReembolso") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            if (CategoriaBroker.TryGetValue(c, out var cod)) d.Categorias.Add(cod);
-        if (Si("GastoOncologico")) d.Marcas.Add("onco");
-        if (Si("Maternidad")) d.Marcas.Add("maternidad");
-        if (Si("MedicinaContinua")) d.Marcas.Add("med_continua");
-        if (Si("EsCoordinarBeneficios")) d.Marcas.Add("coord_benef");
-        foreach (Match m in RxDx.Matches((Txt("DiagnosticoCliente") ?? "").ToUpperInvariant())) d.Diagnosticos.Add(m.Groups[1].Value);
-        try
-        {
-            using var lista = JsonDocument.Parse(Txt("ListaDiagnosticosIngresados") ?? "[]");
-            if (lista.RootElement.ValueKind == JsonValueKind.Array)
-                foreach (var q in lista.RootElement.EnumerateArray())
-                    if (q.ValueKind == JsonValueKind.Object && q.TryGetProperty("Codigo", out var cod) && cod.GetString() is { Length: >= 3 } s)
-                        d.Diagnosticos.Add(s.ToUpperInvariant()[..3]);
-        }
-        catch (JsonException) { }
-        try
-        {
-            using var info = JsonDocument.Parse(Txt("InformacionCliente") ?? "{}");
-            if (info.RootElement.ValueKind == JsonValueKind.Object && info.RootElement.TryGetProperty("Producto", out var pr) && pr.ValueKind == JsonValueKind.String)
-                d.Producto = pr.GetString()?.Trim();
-        }
-        catch (JsonException) { }
-        long? ticket = r["Ticket"] == DBNull.Value ? null : Convert.ToInt64(r["Ticket"]);
-        return (d, ticket);
-    }
-
-    /// <summary>Lo que dice hoy el campo «Tipo de Reembolso» del ticket, como código de categoría. Null si está vacío o Zendesk no respondió.</summary>
-    public async Task<string?> CategoriaZendeskAsync(long ticket, CancellationToken ct = default)
-    {
-        try
-        {
-            var campo =await _db.Set<TipoReembolsoParametro>().AsNoTracking().Where(x => x.Clave == "CODIGO_ZENDESK_TIPO").Select(x => x.Valor).FirstOrDefaultAsync(ct);
-            if (!long.TryParse(campo, out var idCampo)) return null;
-            var (token, raiz) = await _zendesk.ObtenerAsync(ParametrosZendesk.Reembolso, ct);
-            using var cli = _http.CreateClient();
-            cli.Timeout = TimeSpan.FromSeconds(15);
-            cli.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Bearer " + token);
-            cli.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/json");
-            var resp = await cli.GetAsync($"{raiz}/api/v2/tickets/{ticket}.json", ct);
-            if (!resp.IsSuccessStatusCode) { _log.LogWarning("Zendesk respondió {Estado} al leer el tipo del ticket {Ticket}.", (int)resp.StatusCode, ticket); return null; }
-            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
-            if (!doc.RootElement.TryGetProperty("ticket", out var t) || !t.TryGetProperty("custom_fields", out var cf) || cf.ValueKind != JsonValueKind.Array) return null;
-            foreach (var f in cf.EnumerateArray())
-                if (f.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number && id.GetInt64() == idCampo
-                    && f.TryGetProperty("value", out var v) && v.ValueKind == JsonValueKind.String)
-                    return await CodigoDeValorZendeskAsync(v.GetString(), ct);
-            return null;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            _log.LogWarning(ex, "No se pudo leer el tipo de reembolso del ticket {Ticket}.", ticket);
-            return null;
-        }
-    }
-
-    private async Task<string?> CodigoDeValorZendeskAsync(string? valor, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(valor)) return null;
-        var cats = await _db.Set<TipoReembolsoCategoria>().AsNoTracking().ToListAsync(ct);
-        return cats.FirstOrDefault(c => string.Equals(c.ValorZendesk, valor, StringComparison.OrdinalIgnoreCase))?.Codigo;
+        var candidatos = conocidos.OfType<long>().ToList();
+        candidatos.AddRange(await _db.Set<TipoReembolsoLoteItem>().AsNoTracking().Where(i => i.NumeroSobre == numeroSobre)
+                                     .OrderByDescending(i => i.Id).Select(i => i.Ticket).Take(2).ToListAsync(ct));
+        using var scope = _scopes.CreateScope();
+        var zd = scope.ServiceProvider.GetRequiredService<BandejaZendesk>();
+        foreach (var t in candidatos.Distinct().Take(3))
+            if (await zd.TicketSobreAsync(t, ct) is { } leido && leido.NumeroSobre == numeroSobre) return leido;
+        return (await zd.BuscarTicketsDelSobreAsync(numeroSobre, ct)).FirstOrDefault();
     }
 
     private static string? Cortar(string? s, int n) => s is null ? null : s.Length <= n ? s : s[..n];

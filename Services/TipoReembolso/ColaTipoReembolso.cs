@@ -79,7 +79,7 @@ public sealed class ColaTipoReembolso : BackgroundService
             db.Add(new TipoReembolsoLoteItem
             {
                 LoteId = lote.Id, Ticket = t.Ticket, NumeroSobre = t.NumeroSobre, EstadoTicket = t.Estado, Agente = t.Agente,
-                Beneficiario = t.Beneficiario, ValorZendesk = t.Valor, CategoriaZendesk = t.CategoriaZendesk, TicketCreado = t.Creado,
+                Beneficiario = t.Beneficiario, ValorZendesk = t.Valor, CategoriaZendesk = t.CategoriaZendesk,
             });
         await db.SaveChangesAsync(ct);
         Encolar(lote.Id);
@@ -204,7 +204,7 @@ public sealed class ColaTipoReembolso : BackgroundService
             db.Add(new TipoReembolsoLoteItem
             {
                 LoteId = lote.Id, Ticket = t.Ticket, NumeroSobre = t.NumeroSobre, EstadoTicket = t.Estado, Agente = t.Agente,
-                Beneficiario = t.Beneficiario, ValorZendesk = t.Valor, CategoriaZendesk = t.CategoriaZendesk, TicketCreado = t.Creado,
+                Beneficiario = t.Beneficiario, ValorZendesk = t.Valor, CategoriaZendesk = t.CategoriaZendesk,
             });
         await db.SaveChangesAsync(stop);   // la corrida y sus tickets juntos: si se reinicia antes, se vuelve a leer
         return true;
@@ -286,8 +286,7 @@ public sealed class ColaTipoReembolso : BackgroundService
                         LeerOcr = lote.LeerOcr,
                         UsarIa = lote.UsarIa,
                         Forzar = relanzar,
-                        ZendeskConocido = true, CategoriaZendesk = it.CategoriaZendesk, Ticket = it.Ticket,
-                        LoteId = id, TicketCreado = it.TicketCreado,
+                        Ticket = it.Ticket, LoteId = id,
                     }, stop);
                     if (r.OcrLeidos > 0) Interlocked.Increment(ref ocrSobres);
                     if (r.IaLlamada) Interlocked.Increment(ref iaLlamadas);

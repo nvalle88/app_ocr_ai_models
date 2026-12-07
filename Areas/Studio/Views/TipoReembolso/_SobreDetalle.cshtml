@@ -84,7 +84,7 @@
 
 @if (v == null)
 {
-    <div class="tr-vacio">El sobre @Model.NumeroSobre no está en el broker de reembolsos.</div>
+    <div class="tr-vacio">El sobre @Model.NumeroSobre no tiene evaluación: no se encontró su ticket en Zendesk o no se pudo leer. El paso a paso de abajo dice qué pasó.</div>
 }
 else
 {
@@ -370,13 +370,17 @@ else
                             <td class="tr-hora">@HoraSeg(p.Inicio)</td>
                             <td><b>@p.Nombre</b>@if (p.Detalle != null) { <br /><span class="tr-suave">@p.Detalle</span> }</td>
                             <td>@p.Resultado
-                                @if (p.Respuesta != null || p.TieneEnviado)
+                                @if (p.Paso == PasosBitacora.Ia && (p.Respuesta != null || p.TieneDatos))
                                 {
                                     <details class="tr-ia-resp">
                                         <summary>Lo que contestó la IA</summary>
                                         @if (p.Respuesta != null) { <pre>@p.Respuesta</pre> } else { <p class="tr-suave">No llegó respuesta.</p> }
-                                        @if (p.TieneEnviado) { <a href="@Url.Action("PasoEnviado", "TipoReembolso", new { id = p.Id })" target="_blank" rel="noopener">Ver lo que se le mandó</a> }
+                                        @if (p.TieneDatos) { <a href="@Url.Action("PasoDatos", "TipoReembolso", new { id = p.Id })" target="_blank" rel="noopener">Ver lo que se le mandó</a> }
                                     </details>
+                                }
+                                else if (p.TieneDatos)
+                                {
+                                    <br /><a href="@Url.Action("PasoDatos", "TipoReembolso", new { id = p.Id })" target="_blank" rel="noopener">Ver los datos leídos</a>
                                 }
                             </td>
                             <td class="num">@BitacoraVista.Duracion(p.Inicio, p.Fin)</td>

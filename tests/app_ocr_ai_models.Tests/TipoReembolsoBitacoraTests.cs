@@ -95,8 +95,8 @@ public class TipoReembolsoBitacoraTests
         TipoReembolsoService.AnotarIa(p, new TipoReembolsoService.LlamadaIa(ev, "claude-sonnet", 12400, 180, "INSTRUCCIONES", "DOCUMENTOS",
                                                                           "{\"tipo\":\"HOSPITAL_DIA\"}", 3), c);
         Assert.Equal("claude-sonnet, prompt v3, 12.400 tokens de entrada y 180 de salida", p.Detalle);
-        Assert.Contains("INSTRUCCIONES", p.Enviado);
-        Assert.Contains("DOCUMENTOS", p.Enviado);
+        Assert.Contains("INSTRUCCIONES", p.Datos);
+        Assert.Contains("DOCUMENTOS", p.Datos);
         Assert.Equal("{\"tipo\":\"HOSPITAL_DIA\"}", p.Respuesta);
         Assert.Equal("Dice Hospital del día con 62 %: no alcanza para decidir", p.Resultado);
         Assert.NotNull(p.Fin);

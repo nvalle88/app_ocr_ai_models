@@ -28,8 +28,6 @@ public sealed class TicketBandeja
     public string? Beneficiario { get; set; }
     public decimal? Valor { get; set; }
     public string? CategoriaZendesk { get; set; }
-    /// <summary>Cuándo se creó el ticket en Zendesk, en UTC (null en el CSV).</summary>
-    public DateTime? Creado { get; set; }
 }
 
 public sealed class BandejaZendesk
@@ -44,7 +42,7 @@ public sealed class BandejaZendesk
     private const long CampoSobrePorDefecto = 360029154411, CampoTipoPorDefecto = 360029618432;
     public const string VistaPorDefecto = "360157274612";
 
-    private static readonly Dictionary<string, string> EstadoEs = new()
+    internal static readonly Dictionary<string, string> EstadoEs = new()
     {
         ["new"] = "Nuevo", ["open"] = "Abierto", ["pending"] = "Pendiente", ["hold"] = "En espera", ["solved"] = "Resuelto", ["closed"] = "Cerrado",
     };
@@ -91,7 +89,6 @@ public sealed class BandejaZendesk
                 var it = new TicketBandeja
                 {
                     Ticket = t.GetProperty("id").GetInt64(),
-                    Creado = FechaUtc(t, "created_at"),
                     Estado = t.TryGetProperty("status", out var st) && st.GetString() is { } e ? EstadoEs.GetValueOrDefault(e, e) : null,
                 };
                 if (t.TryGetProperty("custom_fields", out var cf) && cf.ValueKind == JsonValueKind.Array)
@@ -132,6 +129,57 @@ public sealed class BandejaZendesk
         return await resp.Content.ReadAsStringAsync(ct);
     }
 
+    // ------------------------------------------------------------------ el ticket del sobre
+
+    private async Task<(long Sobre, long Tipo)> CamposSobreAsync(CancellationToken ct) =>
+        (long.TryParse(await Parametro("CAMPO_ZENDESK_SOBRE", ct), out var cs) ? cs : CampoSobrePorDefecto,
+         long.TryParse(await Parametro("CODIGO_ZENDESK_TIPO", ct), out var cti) ? cti : CampoTipoPorDefecto);
+
+    private async Task<(HttpClient Cli, string Raiz)> ClienteAsync(int segundos, CancellationToken ct)
+    {
+        var (token, raiz) = await _zendesk.ObtenerAsync(ParametrosZendesk.Reembolso, ct);
+        var cli = _http.CreateClient();
+        cli.Timeout = TimeSpan.FromSeconds(segundos);
+        cli.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Bearer " + token);
+        cli.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/json");
+        return (cli, raiz);
+    }
+
+    /// <summary>Un ticket con los campos del sobre (solo lectura). Null si el ticket no existe; lanza si Zendesk no responde.</summary>
+    public async Task<TicketSobre?> TicketSobreAsync(long ticket, CancellationToken ct = default)
+    {
+        var (campoSobre, campoTipo) = await CamposSobreAsync(ct);
+        var (cli, raiz) = await ClienteAsync(30, ct);
+        using (cli)
+        {
+            using var resp = await PedirAsync(cli, $"{raiz}/api/v2/tickets/{ticket}.json", $"el ticket {ticket}", ct, aceptarNoExiste: true);
+            if (resp.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+            return SobreZendesk.Leer(doc.RootElement.GetProperty("ticket"), campoSobre, campoTipo, EstadoEs);
+        }
+    }
+
+    /// <summary>
+    /// Los tickets cuyo campo «Número de Sobre» es este, del más nuevo al más viejo (búsqueda de Zendesk, solo lectura). Se
+    /// queda solo con los que de verdad tienen ese sobre en el campo.
+    /// </summary>
+    public async Task<List<TicketSobre>> BuscarTicketsDelSobreAsync(string numeroSobre, CancellationToken ct = default)
+    {
+        var sobre = Sobre(numeroSobre);
+        if (sobre is null || !sobre.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '-')) return new();
+        var (campoSobre, campoTipo) = await CamposSobreAsync(ct);
+        var (cli, raiz) = await ClienteAsync(30, ct);
+        using (cli)
+        {
+            var q = Uri.EscapeDataString($"type:ticket custom_field_{campoSobre}:\"{sobre}\"");
+            using var doc = JsonDocument.Parse(await GetAsync(cli, $"{raiz}/api/v2/search.json?query={q}", ct, $"la búsqueda del sobre {sobre}"));
+            if (!doc.RootElement.TryGetProperty("results", out var rs) || rs.ValueKind != JsonValueKind.Array) return new();
+            return rs.EnumerateArray().Select(r => SobreZendesk.Leer(r, campoSobre, campoTipo, EstadoEs))
+                     .Where(t => t.Ticket != 0 && t.NumeroSobre == sobre)
+                     .OrderByDescending(t => t.CreadoUtc ?? DateTime.MinValue).ToList();
+        }
+    }
+
     // Hasta cuándo esperar antes del siguiente pedido, común a todas las corridas y pantallas de esta instancia.
     private static readonly object _cupoLock = new();
     private static DateTime _pausaHasta = DateTime.MinValue;
@@ -153,7 +201,7 @@ public sealed class BandejaZendesk
     /// GET con hasta 3 esperas si Zendesk pide bajar el ritmo (429), y bajando el ritmo si al cupo le queda poco. Falla con
     /// un mensaje que dice qué se leía.
     /// </summary>
-    private async Task<HttpResponseMessage> PedirAsync(HttpClient cli, string url, string que, CancellationToken ct)
+    private async Task<HttpResponseMessage> PedirAsync(HttpClient cli, string url, string que, CancellationToken ct, bool aceptarNoExiste = false)
     {
         for (var intento = 1; ; intento++)
         {
@@ -177,6 +225,7 @@ public sealed class BandejaZendesk
                 await Task.Delay(espera, ct);
                 continue;
             }
+            if (aceptarNoExiste && resp.StatusCode == System.Net.HttpStatusCode.NotFound) return resp;
             if (!resp.IsSuccessStatusCode)
             {
                 var codigo = (int)resp.StatusCode;

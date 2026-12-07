@@ -4,12 +4,12 @@
 
    QUÉ CAMBIA (solo agrega; no borra ni cambia datos)
      TipoReembolsoPaso        un paso por fila, con hora de inicio y de fin:
-                                por sobre   TICKET (llegó a Zendesk), SOBRE (datos del broker), ADJUNTOS (lista de
+                                por sobre   TICKET (llegó a Zendesk), SOBRE (datos del ticket, con la foto de lo
+                                            leído), ADJUNTOS (lista de
                                             adjuntos del ticket), DOCUMENTO (cada adjunto leído con OCR), TIPO (el
                                             análisis de cada tipo y su resultado), IA (lo que se le mandó y lo que
                                             contestó, completo), DECISION, ZENDESK (si se manda el tipo o por qué no).
                                 por corrida BANDEJA (lectura de la vista de Zendesk: cuántos tickets).
-     TipoReembolsoLoteItem    + TicketCreado  cuándo se creó el ticket en Zendesk (lo trae la bandeja).
 
    Este script NO escribe en Zendesk ni en ninguna base de Saludsa. Idempotente. Correr primero en db-nexus-test.
    Rollback: TipoReembolso08_ROLLBACK.sql
@@ -39,7 +39,7 @@ BEGIN
         Resultado     nvarchar(400)  NULL,          -- lo que salió: leído, el error, Confirmado, 3.916 tickets…
         Inicio        datetime2(3)   NOT NULL,      -- UTC
         Fin           datetime2(3)   NULL,          -- UTC; null = no terminó
-        Enviado       nvarchar(max)  NULL,          -- lo que se le mandó a la IA
+        Datos         nvarchar(max)  NULL,          -- SOBRE: foto de los campos del ticket leídos; IA: lo que se le mandó
         Respuesta     nvarchar(max)  NULL,          -- lo que contestó la IA, completo
         Usuario       nvarchar(256)  NULL
     );
@@ -49,12 +49,5 @@ BEGIN
 END
 GO
 
-IF COL_LENGTH(N'dbo.TipoReembolsoLoteItem', N'TicketCreado') IS NULL
-BEGIN
-    ALTER TABLE dbo.TipoReembolsoLoteItem ADD TicketCreado datetime2(0) NULL;
-    PRINT 'TipoReembolsoLoteItem.TicketCreado agregada.';
-END
-GO
-
-SELECT OBJECT_ID(N'dbo.TipoReembolsoPaso', N'U') AS TablaPaso, COL_LENGTH(N'dbo.TipoReembolsoLoteItem', N'TicketCreado') AS ColTicketCreado;
+SELECT OBJECT_ID(N'dbo.TipoReembolsoPaso', N'U') AS TablaPaso, COL_LENGTH(N'dbo.TipoReembolsoPaso', N'Datos') AS ColDatos;
 GO

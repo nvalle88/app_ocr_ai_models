@@ -264,7 +264,6 @@ namespace app_ocr_ai_models.Data
                 e.Property(x => x.Beneficiario).HasMaxLength(200);
                 e.Property(x => x.ValorZendesk).HasPrecision(18, 2);
                 e.Property(x => x.CategoriaZendesk).HasMaxLength(20).IsUnicode(false);
-                e.Property(x => x.TicketCreado).HasColumnType("datetime2(0)");
                 e.Property(x => x.Error).HasMaxLength(400);
             });
             modelBuilder.Entity<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoPaso>(e =>
