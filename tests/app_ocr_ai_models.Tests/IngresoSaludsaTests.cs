@@ -89,7 +89,7 @@ public class IngresoSaludsaTests
     [InlineData("Studio", "TipoReembolso", "Index", Funcionalidades.TipoReembolsoVer)]
     [InlineData("Studio", "TipoReembolso", "Revisar", Funcionalidades.TipoReembolsoRevisar)]
     [InlineData("Studio", "TipoReembolso", "Lanzar", Funcionalidades.TipoReembolsoCorridas)]
-    [InlineData("Studio", "TipoReembolsoReglas", "ReglaAgregar", Funcionalidades.TipoReembolsoReglas)]
+    [InlineData("Studio", "TipoReembolsoReglas", "ListaAgregar", Funcionalidades.TipoReembolsoReglas)]
     [InlineData("Studio", "TipoReembolsoReglas", "PromptGuardar", Funcionalidades.TipoReembolsoIa)]
     [InlineData("Studio", "TipoReembolsoEnvios", "Config", Funcionalidades.TipoReembolsoZendesk)]
     public void Cada_pantalla_pide_su_funcionalidad(string area, string controlador, string accion, string debeIncluir)
@@ -130,7 +130,7 @@ public class IngresoSaludsaTests
         Assert.True(Puede("TipoReembolso", "Index"));                 // todos ven la bandeja
         Assert.True(Puede("TipoReembolsoReglas", "Index"));           // y los tipos con su medición
         Assert.Equal(revisa,   Puede("TipoReembolso", "Revisar"));
-        Assert.Equal(reglas,   Puede("TipoReembolsoReglas", "ReglaAgregar"));
+        Assert.Equal(reglas,   Puede("TipoReembolsoReglas", "ListaAgregar"));
         Assert.Equal(prompt,   Puede("TipoReembolsoReglas", "PromptGuardar"));
         Assert.Equal(corridas, Puede("TipoReembolso", "Lanzar"));
         Assert.Equal(zendesk,  Puede("TipoReembolsoEnvios", "Config"));

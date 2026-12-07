@@ -7,7 +7,7 @@
     var tramos = new (string Paso, string Color, int N, string Nombre, string? Detalle)[]
     {
         ("R", "var(--c-reglas)", l.PorReglas, "Datos del sobre", "monto, diagnóstico, lo marcado"),
-        ("3", "var(--c-ocr)", l.PorOcr, "Fechas del documento", l.OcrDocumentos > 0 ? $"{l.OcrDocumentos:N0} documentos leídos" : (l.LeerOcr ? "ingreso y alta" : "no se leyó en esta corrida")),
+        ("3", "var(--c-ocr)", l.PorOcr, "Documentos", l.OcrDocumentos > 0 ? $"{l.OcrDocumentos:N0} documentos leídos" : "lo que muestran los adjuntos"),
         ("4", "var(--c-ia)", l.PorIa, "IA", l.IaLlamadas > 0 ? $"{l.IaLlamadas:N0} preguntas" : (l.UsarIa ? "sin preguntas" : "apagada en esta corrida")),
         ("5", "var(--c-rev)", l.ParaRevision, "Para revisión", "lo decide una persona"),
         ("error", "var(--c-err)", otros, "No se leyó", l.SinSobre > 0 ? $"{l.SinSobre} sin número de sobre" : "error al leer el sobre"),
@@ -30,7 +30,7 @@ else
             @foreach (var t in tramos.Where(t => t.N > 0)) { <span style="--p:@P(t.N);--c:@t.Color" title="@t.N.ToString("N0") @t.Nombre.ToLowerInvariant()"></span> }
         </div>
         <ul class="tr-embudo-pasos">
-            @foreach (var t in tramos.Where(t => t.Paso != "pendiente" || t.N > 0))
+            @foreach (var t in tramos.Where(t => (t.Paso != "pendiente" && t.Paso != "R") || t.N > 0))
             {
                 var ruta = new Dictionary<string, string?>(Model.Ruta) { ["paso"] = Model.PasoActual == t.Paso ? null : t.Paso, ["pagina"] = null };
                 <li>

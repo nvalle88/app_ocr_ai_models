@@ -882,6 +882,81 @@
             ],
             "novedades": [
                 {
+                    "id": "tipo-reembolso-documentos-deciden-2026-12-07",
+                    "fecha": "2026-12-07",
+                    "titulo": "El tipo lo deciden los documentos",
+                    "resumen": "Nexus mira cada tipo por separado en los documentos del sobre: qué encontró, qué falta y qué va en contra. Decide el único tipo que los documentos confirman; si no hay uno solo, pregunta a la IA en los tipos que la usan o lo deja para revisión. Lo que llenó el cliente en el App ya no decide: se compara con los documentos y se guarda para estadísticas.",
+                    "pantalla": "/Studio/TipoReembolso",
+                    "ir": "/Studio/TipoReembolso",
+                    "pasos": [
+                        {
+                            "el": "#trLista .tr-fila",
+                            "titulo": "Abre un sobre",
+                            "texto": "En el detalle está lo que mostraron sus documentos, tipo por tipo.",
+                            "practica": {
+                                "tipo": "click",
+                                "pide": "Ábrelo."
+                            }
+                        },
+                        {
+                            "el": "#trTiposAnalisis",
+                            "esperar": 8000,
+                            "titulo": "Tipo por tipo",
+                            "texto": "Cada fila es un tipo: Confirmado, Probable o Descartado. Ábrela para ver lo que encontró, lo que falta y lo que va en contra, con el documento de donde salió."
+                        },
+                        {
+                            "el": "#trComparacion",
+                            "titulo": "El App frente a los documentos",
+                            "texto": "Lo que marcó el cliente (atención hospitalaria, valor y diagnósticos) junto a lo que dicen los documentos. Es para estadísticas: no cambia el tipo."
+                        }
+                    ]
+                },
+                {
+                    "id": "tipo-reembolso-errores-2026-12-07",
+                    "fecha": "2026-12-07",
+                    "titulo": "Sobres con error: dónde se quedó cada uno y Relanzar",
+                    "resumen": "Si un sobre no se puede clasificar (no está en el broker, Zendesk no responde, un documento no se puede leer o la IA falla), queda en «Con error» con el paso donde se quedó. La corrida lo vuelve a intentar sola hasta 3 veces; después espera a que alguien lo relance. Relanzar va por partes, con los mismos límites de una corrida, y la corrida se detiene sola si fallan 5 sobres seguidos en el mismo paso.",
+                    "pantalla": "/Studio/TipoReembolso/Errores",
+                    "ir": "/Studio/TipoReembolso/Errores",
+                    "pasos": [
+                        {
+                            "el": "#trErrPasos",
+                            "titulo": "Dónde se quedó",
+                            "texto": "Filtra por el paso en que falló. «Esperan a una persona» son los que ya se intentaron 3 veces."
+                        },
+                        {
+                            "el": "#trErrores .tr-lista",
+                            "titulo": "Cada sobre con error",
+                            "texto": "Qué pasó, cuántas veces se intentó y qué sigue. «Relanzar» lo manda a una corrida. Si un documento no se pudo leer, también puedes clasificarlo con lo que sí se leyó."
+                        }
+                    ]
+                },
+                {
+                    "id": "tipo-reembolso-documentos-2026-12-06",
+                    "fecha": "2026-12-06",
+                    "titulo": "Cada sobre pasa por sus documentos",
+                    "resumen": "Nexus ya no decide solo con lo que llenó el cliente en el App: antes de clasificar, lee todos los adjuntos de su ticket en Zendesk, de todos los comentarios. Un sobre ya clasificado no se vuelve a clasificar; «Recalificar» lo hace de nuevo y vuelve a leer todos sus documentos.",
+                    "pantalla": "/Studio/TipoReembolso",
+                    "ir": "/Studio/TipoReembolso",
+                    "pasos": [
+                        {
+                            "el": "#trLista .tr-fila",
+                            "titulo": "Abre un sobre",
+                            "texto": "En el detalle está lo que Nexus leyó de sus documentos.",
+                            "practica": {
+                                "tipo": "click",
+                                "pide": "Ábrelo."
+                            }
+                        },
+                        {
+                            "el": "#trDocsLeidos",
+                            "esperar": 8000,
+                            "titulo": "Documentos leídos",
+                            "texto": "Todos los adjuntos del ticket, con cuánto texto sacó Nexus de cada uno o por qué no lo pudo leer. Si el ticket no trae documentos, lo dice."
+                        }
+                    ]
+                },
+                {
                     "id": "tipo-reembolso-modulo-2026-12-06",
                     "fecha": "2026-12-06",
                     "titulo": "Bandeja: Nexus clasifica el sobre y tú lo confirmas",

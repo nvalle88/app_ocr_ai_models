@@ -209,6 +209,10 @@ namespace app_ocr_ai_models.Data
                 e.Property(x => x.Confianza).HasPrecision(5, 4);
                 e.Property(x => x.Regla).HasMaxLength(60).IsUnicode(false);
                 e.Property(x => x.Sugerencia).HasMaxLength(20).IsUnicode(false);
+                e.Property(x => x.ValorApp).HasPrecision(18, 2);
+                e.Property(x => x.ValorDocumentos).HasPrecision(18, 2);
+                e.Property(x => x.DxApp).HasMaxLength(200).IsUnicode(false);
+                e.Property(x => x.DxDocumentos).HasMaxLength(200).IsUnicode(false);
             });
             modelBuilder.Entity<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoRevision>(e =>
             {
@@ -231,6 +235,15 @@ namespace app_ocr_ai_models.Data
                 e.Property(x => x.Url).HasMaxLength(1000);
                 e.Property(x => x.Error).HasMaxLength(400);
                 e.Property(x => x.LeidoPor).HasMaxLength(256).IsRequired();
+                e.HasIndex(x => new { x.NumeroSobre, x.AdjuntoId }).IsUnique().HasFilter("[AdjuntoId] IS NOT NULL");
+            });
+            modelBuilder.Entity<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoError>(e =>
+            {
+                e.ToTable("TipoReembolsoError"); e.HasKey(x => x.NumeroSobre);
+                e.Property(x => x.NumeroSobre).HasMaxLength(20).IsUnicode(false);
+                e.Property(x => x.Paso).HasMaxLength(12).IsUnicode(false).IsRequired();
+                e.Property(x => x.Mensaje).HasMaxLength(400).IsRequired();
+                e.Property(x => x.Usuario).HasMaxLength(256).IsRequired();
             });
             modelBuilder.Entity<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoLote>(e =>
             {

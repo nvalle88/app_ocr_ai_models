@@ -6,9 +6,11 @@ using System.Text.RegularExpressions;
 namespace app_ocr_ai_models.Services.TipoReembolso;
 
 // =============================================================================
-// Paso 4 del embudo: la IA propia de Nexus, solo para lo que las reglas y las fechas del OCR no decidieron.
-//   · Recibe los datos del sobre, lo que ya vio el motor y los trozos del OCR que hablan de la atención
-//     (epicrisis, ingreso, alta, protocolo, evolución), con tope de caracteres.
+// Paso 4: la IA propia de Nexus, solo para lo que los documentos no decidieron con reglas. Una llamada por sobre.
+//   · Recibe el número y la fecha del sobre, el producto del contrato, lo que encontraron las reglas tipo por tipo y los
+//     documentos: primero las FACTURAS COMPLETAS; del resto, los trozos que hablan de la atención (epicrisis, ingreso,
+//     alta, protocolo, evolución). Con tope de caracteres: lo que no entra se avisa (EvidenciaIa.NoEntraron).
+//   · NO recibe lo que el cliente llenó en el App (atención hospitalaria, monto, diagnóstico): eso no decide.
 //   · Responde un JSON con categoría, confianza, razón y citas literales del documento.
 //   · Solo se le ofrecen los tipos que deciden con IA (TipoReembolsoCategoria.DecideConIa), cada uno con su definición;
 //     y decide solo si llega a la confianza mínima de ESE tipo.
@@ -29,7 +31,12 @@ public sealed class EvidenciaIa
     /// <summary>Si alcanzó la confianza mínima y decidió.</summary>
     public bool Decidio { get; set; }
     public string? Error { get; set; }
+    /// <summary>Documentos que no entraron (o entraron cortados) en el tope de caracteres.</summary>
+    public List<string> NoEntraron { get; set; } = new();
 }
+
+/// <summary>Lo que se le manda a la IA y lo que no entró en el tope.</summary>
+public sealed record MensajeIa(string Texto, List<string> NoEntraron);
 
 public static class IaTipoReembolso
 {
@@ -59,9 +66,11 @@ Tipos posibles (solo estos):
 {TIPOS}
 
 Reglas:
-- Decide por lo que dicen los documentos (epicrisis, hoja de ingreso y alta, protocolo operatorio, factura del hospital
-  con días de habitación), no por el monto solo.
+- Decide por lo que dicen los documentos (factura y lo que cobra, epicrisis, hoja de ingreso y alta, protocolo operatorio).
+- Te pasamos lo que encontraron las reglas en los documentos, tipo por tipo: es una guía; si el documento dice otra cosa,
+  manda el documento.
 - Una factura de clínica sin fechas de ingreso y alta no basta para decir HOSPITALARIO.
+- Una epicrisis de otra fecha (de una internación anterior) no hace hospitalario un control ambulatorio.
 - Cada cita debe ser texto LITERAL copiado del documento, de máximo 160 caracteres. Sin citas, la confianza no pasa de 0.5.
 - No inventes datos que no están.
 
@@ -72,45 +81,79 @@ Responde SOLO con este JSON, sin texto antes ni después:
         @"epicrisis|ingreso|\balta\b|egreso|hospitaliz|internaci|protocolo|quirurg|cirug|habitaci|estancia|evoluci|pernocta|hospital del d|anestesi|emergencia",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromSeconds(2));
 
-    /// <summary>El mensaje para la IA: datos del sobre, lo que ya vio el motor y el OCR recortado a lo que sirve.</summary>
+    /// <summary>El mensaje para la IA (sin el aviso de lo que no entró).</summary>
     public static string ArmarMensaje(DatosSobreTipo s, ResultadoTipo motor, ConfiguracionTipoReembolso c, int maxCaracteres,
-                                      IReadOnlyList<ConfiguracionTipoReembolso.TipoEmbudo>? permitidos = null)
+                                      IReadOnlyList<ConfiguracionTipoReembolso.TipoEmbudo>? permitidos = null) =>
+        ArmarMensajeConAviso(s, motor, c, maxCaracteres, permitidos).Texto;
+
+    /// <summary>
+    /// El mensaje para la IA: el sobre, el producto del contrato, lo que encontraron las reglas tipo por tipo y los
+    /// documentos, con las facturas completas primero. Lo que llenó el cliente en el App no va. Lo que no entra en
+    /// <paramref name="maxCaracteres"/> queda en NoEntraron.
+    /// </summary>
+    public static MensajeIa ArmarMensajeConAviso(DatosSobreTipo s, ResultadoTipo motor, ConfiguracionTipoReembolso c, int maxCaracteres,
+                                                 IReadOnlyList<ConfiguracionTipoReembolso.TipoEmbudo>? permitidos = null)
     {
-        var es = CultureInfo.GetCultureInfo("es-EC");
         var sb = new StringBuilder();
+        var noEntraron = new List<string>();
         sb.AppendLine($"Sobre {s.NumeroSobre}" + (s.FechaSobre is DateTime f ? $", presentado el {f:yyyy-MM-dd}" : "") + ".");
-        sb.AppendLine($"Valor presentado: {s.Valor.ToString("N2", es)} USD.");
-        sb.AppendLine("Lo que marcó el cliente: " + (s.Categorias.Count == 0 ? "nada" : string.Join(", ", s.Categorias.OrderBy(x => x, StringComparer.Ordinal))) + ".");
-        sb.AppendLine("Diagnósticos: " + (s.Diagnosticos.Count == 0 ? "ninguno" : string.Join(", ", s.Diagnosticos.OrderBy(x => x, StringComparer.Ordinal))) + ".");
-        var hh = s.Diagnosticos.Where(c.DxHH.Contains).OrderBy(x => x, StringComparer.Ordinal).ToList();
-        sb.AppendLine(hh.Count > 0 ? $"Diagnóstico en la lista HH: sí ({string.Join(", ", hh)})." : "Diagnóstico en la lista HH: no.");
+        if (!string.IsNullOrEmpty(s.Producto)) sb.AppendLine($"Producto del contrato: {s.Producto}.");
         if (s.Marcas.Count > 0) sb.AppendLine("Marcas del sobre: " + string.Join(", ", s.Marcas.OrderBy(x => x, StringComparer.Ordinal)) + ".");
         if (motor.Evidencia.Fechas is { } fe && (fe.Ingresos.Count > 0 || fe.Altas.Count > 0))
             sb.AppendLine($"Fechas que encontró el lector automático — ingresos: {string.Join(", ", fe.Ingresos)}; altas: {string.Join(", ", fe.Altas)}.");
+        if (motor.Evidencia.Analisis.Count > 0)
+        {
+            static string Txt(Hallazgo h) => h.Documento == null ? h.Que : $"{h.Que} ({h.Documento})";
+            sb.AppendLine("Lo que encontraron las reglas en los documentos, tipo por tipo:");
+            foreach (var a in motor.Evidencia.Analisis.Where(a => c.Activo(a.Tipo)))
+            {
+                var partes = new List<string>();
+                var enc = a.Encontrado.Where(h => !h.DelApp).ToList();
+                var contra = a.EnContra.Where(h => !h.DelApp).ToList();
+                if (enc.Count > 0) partes.Add("encontrado: " + string.Join("; ", enc.Select(Txt)));
+                if (a.NoEncontrado.Count > 0) partes.Add("falta: " + string.Join("; ", a.NoEncontrado));
+                if (contra.Count > 0) partes.Add("en contra: " + string.Join("; ", contra.Select(Txt)));
+                sb.AppendLine($"- {c.NombreCategoria.GetValueOrDefault(a.Tipo, a.Tipo)}: {ResultadoAnalisis.Nombre(a.Resultado)}."
+                              + (partes.Count > 0 ? " " + string.Join(". ", partes) + "." : ""));
+            }
+        }
         sb.AppendLine($"Por qué no decidieron las reglas: {motor.Explicacion}");
         if (permitidos != null)
             sb.AppendLine("Responde solo con uno de estos tipos (el código) o NINGUNA:").AppendLine(ListaTipos(permitidos));
         sb.AppendLine();
-        sb.AppendLine("Texto OCR de los documentos (recortado a las partes que hablan de la atención):");
+        sb.AppendLine("Documentos. Primero las facturas, completas; del resto, las partes que hablan de la atención:");
 
         var resto = Math.Max(2000, maxCaracteres);
-        var docs = s.Documentos.Where(d => !string.IsNullOrWhiteSpace(d.Texto))
-                    .Select(d => (d.Nombre, Texto: Recortar(d.Texto), Util: RxUtil.Matches(d.Texto).Count))
-                    .OrderByDescending(d => d.Util).ThenBy(d => d.Nombre, StringComparer.Ordinal).ToList();
-        if (docs.Count == 0) sb.AppendLine("(ningún documento tiene texto)");
-        var porDoc = docs.Count == 0 ? 0 : Math.Max(1500, resto / docs.Count);
-        var puestos = 0;
-        foreach (var d in docs)
+        var facturas = motor.Evidencia.Documentos.Where(d => d.EsFactura).Select(d => d.Nombre).ToHashSet(StringComparer.Ordinal);
+        var conTexto = s.Documentos.Where(d => !string.IsNullOrWhiteSpace(d.Texto)).ToList();
+        if (conTexto.Count == 0) sb.AppendLine("(ningún documento tiene texto)");
+
+        foreach (var d in conTexto.Where(d => facturas.Contains(d.Nombre)).OrderBy(d => d.Nombre, StringComparer.Ordinal))
         {
-            if (resto <= 200) { sb.AppendLine($"[faltan {docs.Count - puestos} documento(s) que no entran]"); break; }
+            if (resto <= 200) { noEntraron.Add($"la factura «{d.Nombre}» no entró"); continue; }
+            var t = d.Texto.Trim();
+            if (t.Length > resto) { t = t[..resto] + " […]"; noEntraron.Add($"la factura «{d.Nombre}» entró cortada"); }
+            sb.AppendLine($"=== {d.Nombre} (factura) ===");
+            sb.AppendLine(t);
+            resto -= t.Length;
+        }
+
+        var otros = conTexto.Where(d => !facturas.Contains(d.Nombre))
+                            .Select(d => (d.Nombre, Texto: Recortar(d.Texto), Util: RxUtil.Matches(d.Texto).Count))
+                            .OrderByDescending(d => d.Util).ThenBy(d => d.Nombre, StringComparer.Ordinal).ToList();
+        var porDoc = otros.Count == 0 ? 0 : Math.Max(1500, resto / otros.Count);
+        foreach (var d in otros)
+        {
+            if (resto <= 200) { noEntraron.Add($"«{d.Nombre}» no entró"); continue; }
             var tope = Math.Min(porDoc, resto);
-            var t = d.Texto.Length <= tope ? d.Texto : d.Texto[..tope] + " […]";
+            var t = d.Texto;
+            if (t.Length > tope) { t = t[..tope] + " […]"; noEntraron.Add($"«{d.Nombre}» entró cortado"); }
             sb.AppendLine($"=== {d.Nombre} ===");
             sb.AppendLine(t);
             resto -= t.Length;
-            puestos++;
         }
-        return sb.ToString();
+        if (noEntraron.Count > 0) sb.AppendLine($"[Por el tope de caracteres: {string.Join("; ", noEntraron)}.]");
+        return new MensajeIa(sb.ToString(), noEntraron);
     }
 
     /// <summary>Del texto, la cabecera y los renglones que hablan de ingreso, alta o cirugía (con uno antes y dos después).</summary>

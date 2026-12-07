@@ -64,7 +64,7 @@ public static class Funcionalidades
         new Funcionalidad(Seguridad,        "Seguridad",                     "Usuarios, roles y bitácora de seguridad."),
         new Funcionalidad(TipoReembolsoVer,      "Tipo de reembolso: consultar",  "Ver la bandeja, cada sobre con lo que dijo cada regla, los tipos, las reglas con su medición y la bitácora. Sin cambiar nada."),
         new Funcionalidad(TipoReembolsoRevisar,  "Tipo de reembolso: revisar",    "Confirmar o corregir el tipo que dio Nexus. Lo que se corrige sirve para medir las reglas."),
-        new Funcionalidad(TipoReembolsoReglas,   "Tipo de reembolso: reglas",     "Mantener los tipos, montos, listas (diagnósticos, frases del OCR), reglas y su % de confianza, y recalificar un sobre."),
+        new Funcionalidad(TipoReembolsoReglas,   "Tipo de reembolso: reglas",     "Mantener los tipos, parámetros, listas (diagnósticos, frases de los documentos), reglas aprendidas como consulta, y recalificar un sobre."),
         new Funcionalidad(TipoReembolsoIa,       "Tipo de reembolso: prompt de la IA", "Probar el prompt de la IA con sobres reales y guardar versiones nuevas."),
         new Funcionalidad(TipoReembolsoCorridas, "Tipo de reembolso: corridas",   "Lanzar y detener corridas sobre la bandeja, fijar sus topes de gasto (lectura de documentos e IA) y la revisión automática."),
         new Funcionalidad(TipoReembolsoZendesk,  "Tipo de reembolso: escritura en Zendesk", "Encender o apagar que Nexus escriba el tipo en los tickets, seguir los envíos y reintentar o cancelar los fallidos."),

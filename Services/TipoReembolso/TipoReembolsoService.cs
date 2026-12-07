@@ -2,7 +2,7 @@ using System.Data;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using app_ocr_ai_models.Data;
-using app_ocr_ai_models.Services.Documents;
+using app_tramites.Models.ViewModel;
 using app_tramites.Services.Ai;
 using app_tramites.Services.Zendesk;
 using Microsoft.Data.SqlClient;
@@ -16,8 +16,12 @@ namespace app_ocr_ai_models.Services.TipoReembolso;
 //   · El sobre sale de bdd_MessageBroker.dbo.Sobre (SOLO LECTURA, NOLOCK): monto, categorías que marcó el cliente,
 //     diagnósticos, marcas, producto (InformacionCliente) y el número de ticket de Zendesk.
 //   · El ticket se LEE (GET) para saber qué tipo le puso el agente; Nexus no escribe en Zendesk.
-//   · El OCR es el del caso en Nexus (DataFile.Text) si el sobre está cargado; si no, el que leyó el propio
-//     clasificador (TipoReembolsoDocumento), que se lee UNA vez de M-Files con Document Intelligence.
+//   · Todo sobre pasa por sus documentos antes de decidir (Néstor, 6-dic-2026: no se confía solo en lo que llena el
+//     cliente en el App). El texto es el del caso en Nexus (DataFile.Text) si el sobre está cargado; si no, el que leyó
+//     el propio clasificador (TipoReembolsoDocumento): TODOS los adjuntos de su ticket en Zendesk, pasados por Document
+//     Intelligence. La corrida lee solo los que faltan; Recalificar vuelve a leerlos todos.
+//   · Lo evaluado no se vuelve a evaluar, salvo que alguien lo pida (Recalificar, Relanzar). Lo que falla queda en
+//     TipoReembolsoError con su paso y sus intentos: la corrida lo reintenta hasta 3 veces y después espera a una persona.
 //   · Lo que no deciden las reglas ni las fechas del OCR va a la IA (IaTipoReembolso), si se pidió.
 //   · ¿Ya se evaluó? Hay una evaluación vigente con la misma huella (mismos datos de entrada, misma versión de
 //     reglas y de motor): se devuelve esa y no se vuelve a evaluar. Si algo cambió, se guarda una versión nueva y la
@@ -26,14 +30,21 @@ namespace app_ocr_ai_models.Services.TipoReembolso;
 
 public sealed class OpcionesEvaluacion
 {
-    /// <summary>Si las reglas no deciden y el sobre no tiene texto, leer sus documentos (M-Files + Document Intelligence).</summary>
+    /// <summary>Leer los documentos del sobre si todavía no se leyeron (adjuntos del ticket en Zendesk + Document Intelligence).</summary>
     public bool LeerOcr { get; init; }
     /// <summary>Si tampoco deciden las fechas del OCR, preguntarle a la IA.</summary>
     public bool UsarIa { get; init; }
     /// <summary>El lote ya trae el tipo del ticket (de la vista o del CSV): no se vuelve a pedir a Zendesk.</summary>
     public bool ZendeskConocido { get; init; }
     public string? CategoriaZendesk { get; init; }
+    /// <summary>El ticket que trae la corrida (de la vista o del CSV), por si el broker todavía no lo tiene anotado.</summary>
+    public long? Ticket { get; init; }
+    /// <summary>Evaluar de nuevo aunque ya esté evaluado o espere a una persona (Recalificar, Relanzar).</summary>
     public bool Forzar { get; init; }
+    /// <summary>Recalificar: volver a pasar TODOS los adjuntos del ticket por el OCR, también los ya leídos (Néstor, 7-dic-2026).</summary>
+    public bool ReleerDocumentos { get; init; }
+    /// <summary>Una persona decide clasificar aunque algún documento no se haya podido leer (bandeja «Con error»).</summary>
+    public bool SinLosQueFallaron { get; init; }
 }
 
 /// <summary>La evaluación y lo que costó: para contar en la corrida qué hizo.</summary>
@@ -46,6 +57,11 @@ public sealed class ResultadoEvaluacion
     public bool IaLlamada { get; set; }
     public int IaTokensEntrada { get; set; }
     public int IaTokensSalida { get; set; }
+    /// <summary>Si algo falló: en qué paso (<see cref="PasosError"/>) y por qué. El sobre no cuenta como evaluado.</summary>
+    public string? ErrorPaso { get; set; }
+    public string? ErrorMensaje { get; set; }
+    /// <summary>Falló las veces que se reintenta solo: no se tocó, espera a una persona.</summary>
+    public bool EsperaPersona { get; set; }
 }
 
 public sealed class TipoReembolsoService
@@ -82,6 +98,36 @@ public sealed class TipoReembolsoService
 
     // ------------------------------------------------------------------ evaluar
 
+    /// <summary>
+    /// Qué hacer con un sobre (Néstor, 6-dic-2026: lo evaluado no se vuelve a evaluar, salvo que alguien lo pida):
+    ///   · Recalificar o Relanzar (Forzar): siempre se evalúa de nuevo.
+    ///   · Al abrir el sobre (sin leer documentos): se muestra la evaluación que haya.
+    ///   · Con un error pendiente: se reintenta hasta <see cref="PasosError.MaxIntentos"/> veces; después espera a una persona.
+    ///   · Con su evaluación terminada (pasó por sus documentos, etapa «O»): no se toca.
+    ///   · Si no: se evalúa, o se completa una que se hizo sin documentos.
+    /// </summary>
+    public static QueHacerConElSobre QueHacer(OpcionesEvaluacion op, string? etapasVigente, int? intentosError)
+    {
+        if (op.Forzar) return QueHacerConElSobre.Evaluar;
+        if (!op.LeerOcr) return etapasVigente != null ? QueHacerConElSobre.YaEvaluado : QueHacerConElSobre.Evaluar;
+        if (intentosError is int n)
+            return n >= PasosError.MaxIntentos ? QueHacerConElSobre.EsperaPersona : QueHacerConElSobre.Evaluar;
+        return etapasVigente != null && etapasVigente.Contains('O') ? QueHacerConElSobre.YaEvaluado : QueHacerConElSobre.Evaluar;
+    }
+
+    /// <summary>
+    /// Los adjuntos del ticket que hay que leer:
+    ///   · Recalificar: todos, también los ya leídos (Néstor, 7-dic-2026).
+    ///   · Relanzar: los que nunca se leyeron y todos los que fallaron, lleven los intentos que lleven.
+    ///   · La corrida: los que nunca se leyeron y los que fallaron menos de <see cref="PasosError.MaxIntentos"/> veces. Uno
+    ///     que se leyó bien no se vuelve a leer, aunque haya salido sin texto.
+    /// </summary>
+    public static List<BandejaZendesk.AdjuntoTicket> PorLeer(IReadOnlyList<BandejaZendesk.AdjuntoTicket> adjuntos,
+                                                            IReadOnlyList<DocumentoGuardado> guardados, OpcionesEvaluacion op) =>
+        op.ReleerDocumentos ? adjuntos.ToList()
+        : adjuntos.Where(a => guardados.FirstOrDefault(g => g.AdjuntoId == a.Id) is not { } g
+                              || (g.Error != null && (op.Forzar || g.Intentos < PasosError.MaxIntentos))).ToList();
+
     /// <summary>Evalúa con lo que ya hay (reglas + OCR del caso o el ya leído), sin leer OCR nuevo ni llamar a la IA.</summary>
     public async Task<TipoReembolsoEvaluacion?> EvaluarAsync(string numeroSobre, Guid? caseCode, string origen, string usuario,
                                                             bool forzar = false, CancellationToken ct = default)
@@ -89,11 +135,14 @@ public sealed class TipoReembolsoService
 
     /// <summary>
     /// El embudo completo:
-    ///   1. Reglas con los datos del sobre (pasos 0, 1, 1b, 2) y, si ya hay texto, las fechas del OCR (paso 3).
-    ///   2. Si no decide y el sobre no tiene texto: lee sus documentos UNA vez (M-Files + Document Intelligence), los
-    ///      guarda en TipoReembolsoDocumento y vuelve a correr el motor.
-    ///   3. Si sigue sin decidir: la IA (paso 4), que decide solo si llega a la confianza mínima.
-    /// ¿Ya evaluado? Vigente con la misma huella que ya pasó por las etapas que ahora se piden: no se recalcula nada.
+    ///   1. ¿Ya evaluado? Lo evaluado no se vuelve a evaluar, salvo Recalificar o Relanzar (ver <see cref="QueHacer"/>).
+    ///   2. Documentos: todos los adjuntos de su ticket en Zendesk, leídos con Document Intelligence (ver <see cref="PorLeer"/>) y
+    ///      guardado en TipoReembolsoDocumento (si el sobre está cargado como caso en Auditoría, el texto del caso). Si alguno
+    ///      no se puede leer, el sobre queda con error y no se decide sin él.
+    ///   3. Un análisis por tipo con lo que muestran los documentos (paso 3, ver <see cref="AnalisisPorTipo"/>): decide el único
+    ///      tipo confirmado. Lo que llenó el cliente en el App no decide: se compara con los documentos y se guarda.
+    ///   4. Si sigue sin decidir: la IA (paso 4), que decide solo si llega a la confianza mínima.
+    /// Lo que falla queda en TipoReembolsoError (paso, mensaje, intentos), y el sobre no cuenta como evaluado.
     /// </summary>
     public async Task<ResultadoEvaluacion> EvaluarConDetalleAsync(string numeroSobre, Guid? caseCode, string origen, string usuario,
                                                                  OpcionesEvaluacion op, CancellationToken ct = default)
@@ -103,39 +152,63 @@ public sealed class TipoReembolsoService
         if (numeroSobre.Length == 0) return res;
         if (!Origenes.Contains(origen)) throw new ArgumentException("Origen no válido.", nameof(origen));
 
-        var leido = await LeerSobreAsync(numeroSobre, ct);
-        if (leido is null) return res;
-        var (datos, ticket) = leido.Value;
+        // 1 · ¿Ya evaluado? Se decide antes de tocar el broker, Zendesk, el OCR o la IA.
         var vigente = await VigenteAsync(numeroSobre, ct);
+        var error = await _db.Set<TipoReembolsoError>().AsNoTracking().FirstOrDefaultAsync(e => e.NumeroSobre == numeroSobre, ct);
+        switch (QueHacer(op, vigente?.Etapas, error?.Intentos))
+        {
+            case QueHacerConElSobre.YaEvaluado:
+                res.Evaluacion = vigente; res.SinCambio = true;
+                return res;
+            case QueHacerConElSobre.EsperaPersona:
+                res.Evaluacion = vigente; res.EsperaPersona = true; res.ErrorPaso = error!.Paso;
+                res.ErrorMensaje = $"Falló {error.Intentos} veces; espera a que una persona lo relance. {error.Mensaje}";
+                return res;
+        }
+        // Solo las evaluaciones de verdad (corridas, Recalificar, Relanzar) anotan errores; abrir un sobre no.
+        var anotar = op.LeerOcr;
+
+        (DatosSobreTipo Datos, long? Ticket)? leido;
+        try { leido = await LeerSobreAsync(numeroSobre, ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _log.LogWarning(ex, "No se pudo leer el sobre {Sobre} del broker.", numeroSobre);
+            return await FallaAsync(res, numeroSobre, vigente?.TicketZendesk, PasosError.Sobre,
+                                    "No se pudo leer el sobre del broker: " + ex.Message, usuario, anotar, ct);
+        }
+        if (leido is null)
+            return await FallaAsync(res, numeroSobre, vigente?.TicketZendesk, PasosError.Sobre, "El sobre no está en el broker.", usuario, anotar, ct);
+        var (datos, ticket) = leido.Value;
+        ticket ??= op.Ticket;
         caseCode ??= vigente?.CaseCode;
-        datos.Documentos = await DocumentosAsync(numeroSobre, caseCode, ct);
+        var (docs, delCaso) = await DocumentosDelSobreAsync(numeroSobre, caseCode, ct);
+        datos.Documentos = docs;
+        bool HayTexto() => datos.Documentos.Any(d => !string.IsNullOrWhiteSpace(d.Texto));
+
+        // 2 · Documentos: todos los adjuntos del ticket (el caso de Auditoría ya trae su texto).
+        string? faltan = null;
+        if (op.LeerOcr && !delCaso)
+        {
+            var lectura = await LeerDocumentosAsync(numeroSobre, ticket, usuario, op, ct);
+            res.OcrLeidos = lectura.Leidos;
+            if (lectura.Paso != null)
+            {
+                if (lectura.Paso != PasosError.Documento || !op.SinLosQueFallaron)
+                    return await FallaAsync(res, numeroSobre, ticket, lectura.Paso, lectura.Mensaje!, usuario, anotar, ct);
+                faltan = lectura.Mensaje;
+            }
+            datos.Documentos = (await DocumentosDelSobreAsync(numeroSobre, caseCode, ct)).Docs;
+        }
 
         var cfg = await ConfiguracionAsync(ct);
         var huella = MotorTipoReembolso.Huella(datos, cfg.VersionReglas);
-        if (!op.Forzar && vigente != null && vigente.Huella == huella
-            && (vigente.Categoria != null || ((!op.LeerOcr || vigente.Etapas.Contains('O')) && (!op.UsarIa || vigente.Etapas.Contains('I')))))
-        {
-            res.Evaluacion = vigente; res.SinCambio = true;
-            return res;
-        }
 
-        bool HayTexto() => datos.Documentos.Any(d => !string.IsNullOrWhiteSpace(d.Texto));
-        var etapas = "R" + (HayTexto() ? "O" : "");
+        // 3 · Lo que muestran los documentos, tipo por tipo. «O» = esta evaluación pasó por los adjuntos del ticket (los traiga o no).
+        var etapas = "R" + (op.LeerOcr || delCaso ? "O" : "");
         var motor = MotorTipoReembolso.Evaluar(datos, cfg);
-
-        // 2 · OCR: solo si no decidió, no hay texto (leerlo otra vez no cambia nada) y algún tipo decide con documentos.
-        var algunoConDocumentos = cfg.Tipos.Values.Any(t => t.Documentos);
         var algunoConIa = cfg.Tipos.Values.Any(t => t.Ia);
-        if (motor.Categoria is null && op.LeerOcr && algunoConDocumentos && !HayTexto() && !datos.Documentos.Any())
-        {
-            res.OcrLeidos = await LeerDocumentosAsync(numeroSobre, usuario, ct);
-            datos.Documentos = await DocumentosAsync(numeroSobre, caseCode, ct);
-            motor = MotorTipoReembolso.Evaluar(datos, cfg);
-            huella = MotorTipoReembolso.Huella(datos, cfg.VersionReglas);
-        }
-        if (op.LeerOcr && algunoConDocumentos && !etapas.Contains('O')) etapas += "O";
 
-        // 3 · IA
+        // 4 · IA
         string? iaModelo = null; int? iaPromptVersion = null;
         if (motor.Categoria is null && op.UsarIa && algunoConIa)
         {
@@ -162,12 +235,15 @@ public sealed class TipoReembolsoService
                     motor.Explicacion = $"{ev.Razon} (IA, confianza {ev.Confianza:P0}).";
                 }
                 else if (ev.Error != null) motor.Explicacion += $" La IA no respondió: {ev.Error}";
+                if (ev.Error == null && ev.NoEntraron.Count > 0)
+                    motor.Explicacion += $" A la IA no le entraron completos {ev.NoEntraron.Count} documento(s) por el tope de caracteres.";
                 else if (ev.Categoria is { } sug && sug != IaTipoReembolso.Ninguna)
                     motor.Explicacion += $" La IA sugiere {cfg.NombreCategoria.GetValueOrDefault(sug, sug)} con {ev.Confianza:P0} de confianza: no alcanza para decidir.";
                 else motor.Explicacion += " La IA tampoco puede decidir con lo que hay.";
             }
         }
 
+        if (faltan != null) motor.Explicacion += $" Se clasificó sin los documentos que no se pudieron leer: {faltan}.";
         MotorTipoReembolso.Sugerir(motor, cfg);
         var zd = op.ZendeskConocido ? op.CategoriaZendesk : ticket is long tk ? await CategoriaZendeskAsync(tk, ct) : null;
         var nueva = new TipoReembolsoEvaluacion
@@ -184,6 +260,14 @@ public sealed class TipoReembolsoService
             IaPromptVersion = res.IaLlamada ? iaPromptVersion : null,
             Confianza = motor.Confianza, Regla = Cortar(motor.Regla, 60), Sugerencia = motor.Sugerencia,
         };
+        if (motor.Evidencia.Comparacion is { } k)
+        {
+            nueva.AtencionApp = k.AtencionApp; nueva.AtencionDocumentos = k.AtencionDocumentos;
+            nueva.ValorApp = k.ValorApp; nueva.ValorDocumentos = k.ValorDocumentos;
+            nueva.DxApp = Cortar(k.DxApp.Count == 0 ? null : string.Join(",", k.DxApp), 200);
+            nueva.DxDocumentos = Cortar(k.DxDocumentos.Count == 0 ? null : string.Join(",", k.DxDocumentos), 200);
+            nueva.DxCoincide = k.DxCoincide;
+        }
         await using var tx = await _db.Database.BeginTransactionAsync(ct);
         try
         {
@@ -197,6 +281,10 @@ public sealed class TipoReembolsoService
             // Lo que Nexus decide solo va a Zendesk solo si ZD_ESCRIBIR_NEXUS está prendido (y la escritura también).
             if (nueva.Categoria != null && nueva.Categoria != nueva.CategoriaZendesk)
                 await _envios.EncolarAsync(numeroSobre, nueva.TicketZendesk, nueva.Categoria, EnviosZendeskTipo.OrigenNexus, nueva.Id, null, usuario, ct);
+            // Si la IA falló, queda anotado para preguntarle de nuevo; si todo terminó bien, se borra el error pendiente.
+            if (motor.Evidencia.Ia?.Error is string iaError)
+                await FallaAsync(res, numeroSobre, ticket, PasosError.Ia, "La IA no respondió: " + iaError, usuario, anotar, ct);
+            else if (anotar) await BorrarErrorAsync(numeroSobre, ct);
         }
         catch (DbUpdateException ex)
         {
@@ -213,53 +301,168 @@ public sealed class TipoReembolsoService
     /// Texto del sobre: el de su caso en Auditoría si está cargado; si no, lo que ya leyó el clasificador (incluida la
     /// constancia de «sin documentos», para no volver a buscar en M-Files en cada corrida).
     /// </summary>
-    private async Task<List<(string Nombre, string Texto)>> DocumentosAsync(string numeroSobre, Guid? caseCode, CancellationToken ct)
+    private async Task<List<(string Nombre, string Texto)>> DocumentosAsync(string numeroSobre, Guid? caseCode, CancellationToken ct) =>
+        (await DocumentosDelSobreAsync(numeroSobre, caseCode, ct)).Docs;
+
+    /// <summary>
+    /// Como <see cref="DocumentosAsync"/>, diciendo si el texto es el del caso de Auditoría. Las filas viejas (leídas de
+    /// M-Files, sin número de adjunto) se usan solo mientras el sobre no tenga ninguna leída de su ticket.
+    /// </summary>
+    private async Task<(List<(string Nombre, string Texto)> Docs, bool DelCaso)> DocumentosDelSobreAsync(string numeroSobre, Guid? caseCode,
+                                                                                                         CancellationToken ct)
     {
         if (caseCode is Guid cc)
         {
             var delCaso = await _ocr.DataFile.AsNoTracking().Where(d => d.CaseCode == cc)
                                 .Select(d => new { d.Id, d.OriginalName, d.Text }).ToListAsync(ct);
-            if (delCaso.Count > 0) return delCaso.Select(d => ($"{d.Id} · {d.OriginalName}", d.Text ?? "")).ToList();
+            if (delCaso.Count > 0) return (delCaso.Select(d => ($"{d.Id} · {d.OriginalName}", d.Text ?? "")).ToList(), true);
         }
-        return (await _db.Set<TipoReembolsoDocumento>().AsNoTracking().Where(d => d.NumeroSobre == numeroSobre)
-                         .Select(d => new { d.Nombre, d.Texto }).ToListAsync(ct))
-               .Select(d => (d.Nombre, d.Texto ?? "")).ToList();
+        var filas = await _db.Set<TipoReembolsoDocumento>().AsNoTracking().Where(d => d.NumeroSobre == numeroSobre)
+                             .Select(d => new { d.Nombre, d.Texto, d.AdjuntoId }).ToListAsync(ct);
+        if (filas.Any(f => f.AdjuntoId != null)) filas = filas.Where(f => f.AdjuntoId != null).ToList();
+        return (filas.Select(d => (d.Nombre, d.Texto ?? "")).ToList(), false);
     }
 
-    /// <summary>Lee los documentos del sobre de M-Files con Document Intelligence y los guarda. Devuelve cuántos trajeron texto.</summary>
-    private async Task<int> LeerDocumentosAsync(string numeroSobre, string usuario, CancellationToken ct)
+    /// <summary>
+    /// Lee los documentos del sobre: TODOS los adjuntos de su ticket en Zendesk (de todos los comentarios) que todavía no
+    /// se leyeron o que fallaron (ver <see cref="PorLeer"/>), 4 a la vez, con Document Intelligence (una factura XML se lee
+    /// como dato), y guarda el texto en TipoReembolsoDocumento. Devuelve cuántos trajeron texto y, si algo falló, en qué
+    /// paso y por qué: sin ticket o con Zendesk caído, «adjuntos»; si algún documento del ticket sigue sin poderse leer,
+    /// «documento».
+    /// </summary>
+    private async Task<(int Leidos, string? Paso, string? Mensaje)> LeerDocumentosAsync(string numeroSobre, long? ticket, string usuario,
+                                                                                        OpcionesEvaluacion op, CancellationToken ct)
     {
-        using var scope = _scopes.CreateScope();
-        var armonix = scope.ServiceProvider.GetRequiredService<ArmonixDocumentProvider>();
-        LecturaSobreResult lectura;
-        try { lectura = await armonix.LeerDocumentosSobreAsync(numeroSobre, _scopes, null, null, 4, ct); }
+        if (ticket is not long tk) return (0, PasosError.Adjuntos, "El sobre todavía no tiene ticket en Zendesk.");
+        List<BandejaZendesk.AdjuntoTicket> adjuntos;
+        try
+        {
+            using var scope = _scopes.CreateScope();
+            adjuntos = await scope.ServiceProvider.GetRequiredService<BandejaZendesk>().AdjuntosDelTicketAsync(tk, ct);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _log.LogWarning(ex, "No se pudieron leer los documentos del sobre {Sobre} para clasificarlo.", numeroSobre);
-            return 0;
+            _log.LogWarning(ex, "No se pudieron leer los adjuntos del ticket {Ticket} del sobre {Sobre}.", tk, numeroSobre);
+            return (0, PasosError.Adjuntos, $"No se pudo traer la lista de adjuntos del ticket {tk}: {ex.Message}");
         }
-        var ahora = DateTime.UtcNow; var n = 0;
-        var nombres = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var d in lectura.Leidos)
+
+        var guardados = await _db.Set<TipoReembolsoDocumento>().Where(d => d.NumeroSobre == numeroSobre).ToListAsync(ct);
+        var porLeer = PorLeer(adjuntos, guardados.Where(g => g.AdjuntoId != null)
+                                                 .Select(g => new DocumentoGuardado(g.AdjuntoId!.Value, g.Error, g.Intentos)).ToList(), op);
+
+        // 4 a la vez; cada uno con su propio scope: el OCR lee su configuración del DbContext, que no admite dos a la vez.
+        using var cupo = new SemaphoreSlim(4);
+        var leidos = await Task.WhenAll(porLeer.Select(async a =>
         {
-            var nombre = Cortar(d.Nombre, 300)!;
-            if (!nombres.Add(nombre)) nombre = Cortar($"{d.Orden} · {d.Nombre}", 300)!;
-            _db.Add(new TipoReembolsoDocumento
+            await cupo.WaitAsync(ct);
+            try
             {
-                NumeroSobre = numeroSobre, Nombre = nombre, Url = Cortar(d.Url, 1000), Texto = d.Texto,
-                Error = Cortar(d.Error, 400), LeidoPor = usuario, FechaHora = ahora,
-            });
-            if (!string.IsNullOrWhiteSpace(d.Texto)) n++;
+                using var scope = _scopes.CreateScope();
+                var bytes = await scope.ServiceProvider.GetRequiredService<BandejaZendesk>().DescargarAdjuntoAsync(a, ct);
+                var ocr = await scope.ServiceProvider.GetRequiredService<IOcrIngestService>().ProcessFileDetailedAsync(
+                    new OcrFile { FileName = a.Nombre, Content = Convert.ToBase64String(bytes), Extension = a.Extension });
+                return (Adjunto: a, Url: (string?)ocr.Url, Texto: ocr.Text ?? "", Error: (string?)null);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _log.LogWarning(ex, "No se pudo leer el documento {Documento} del sobre {Sobre}.", a.Nombre, numeroSobre);
+                return (Adjunto: a, Url: (string?)null, Texto: "", Error: (string?)ex.Message);
+            }
+            finally { cupo.Release(); }
+        }));
+
+        var ahora = DateTime.UtcNow;
+        var nombres = new HashSet<string>(guardados.Select(g => g.Nombre), StringComparer.Ordinal);
+        foreach (var l in leidos)
+        {
+            var fila = guardados.FirstOrDefault(g => g.AdjuntoId == l.Adjunto.Id);
+            if (fila is null)
+            {
+                fila = new TipoReembolsoDocumento
+                {
+                    NumeroSobre = numeroSobre, AdjuntoId = l.Adjunto.Id, Nombre = NombreLibre(l.Adjunto.Nombre, nombres), Intentos = 0,
+                };
+                _db.Add(fila);
+                guardados.Add(fila);
+            }
+            // Al recalificar, si un documento que ya se había leído bien falla ahora, se queda con lo leído antes: es el mismo
+            // archivo, y no se deja al sobre con error por algo que ya se tenía.
+            var leidoAntes = fila.Error == null && fila.Texto != null;
+            if (l.Error != null && leidoAntes)
+            {
+                _log.LogWarning("No se pudo volver a leer «{Documento}» del sobre {Sobre}; se queda con lo leído antes. {Error}",
+                                fila.Nombre, numeroSobre, l.Error);
+                continue;
+            }
+            fila.Intentos = leidoAntes ? 1 : fila.Intentos + 1;
+            fila.Url = Cortar(l.Url, 1000) ?? fila.Url;
+            if (l.Error == null) fila.Texto = l.Texto;
+            fila.Error = Cortar(l.Error, 400);
+            fila.LeidoPor = usuario; fila.FechaHora = ahora;
         }
-        if (lectura.Leidos.Count == 0)
-            _db.Add(new TipoReembolsoDocumento
+        if (leidos.Length > 0) await GuardarDocumentosAsync(numeroSobre, ct);
+
+        // Los del ticket que siguen sin poderse leer (ahora o en intentos anteriores): sin ellos no se decide.
+        var ids = adjuntos.Select(a => a.Id).ToHashSet();
+        var fallan = guardados.Where(g => g.AdjuntoId is long id && ids.Contains(id) && g.Error != null).ToList();
+        var conTexto = leidos.Count(l => l.Error == null && !string.IsNullOrWhiteSpace(l.Texto));
+        return fallan.Count == 0 ? (conTexto, null, null)
+            : (conTexto, PasosError.Documento, "No se pudo leer " + string.Join("; ", fallan.Select(f => $"«{f.Nombre}» ({f.Error})")));
+    }
+
+    /// <summary>Un nombre que no esté usado en el sobre: «foto.jpg», «foto (2).jpg»…</summary>
+    private static string NombreLibre(string nombre, HashSet<string> usados)
+    {
+        nombre = Cortar(nombre, 280)!;
+        var n = nombre;
+        for (var k = 2; !usados.Add(n); k++) n = $"{Path.GetFileNameWithoutExtension(nombre)} ({k}){Path.GetExtension(nombre)}";
+        return n;
+    }
+
+    /// <summary>Deja el resultado con el error y, si es una evaluación de verdad, lo anota (un intento más).</summary>
+    private async Task<ResultadoEvaluacion> FallaAsync(ResultadoEvaluacion res, string numeroSobre, long? ticket, string paso, string mensaje,
+                                                       string usuario, bool anotar, CancellationToken ct)
+    {
+        res.ErrorPaso = paso;
+        res.ErrorMensaje = Cortar(mensaje, 400);
+        res.Evaluacion ??= await VigenteAsync(numeroSobre, ct);   // la que haya, para mostrarla: no cuenta como terminada
+        if (anotar) await RegistrarErrorAsync(numeroSobre, ticket, paso, res.ErrorMensaje!, usuario, ct);
+        return res;
+    }
+
+    private async Task RegistrarErrorAsync(string numeroSobre, long? ticket, string paso, string mensaje, string usuario, CancellationToken ct)
+    {
+        var ahora = DateTime.UtcNow;
+        try
+        {
+            var n = await _db.Set<TipoReembolsoError>().Where(e => e.NumeroSobre == numeroSobre).ExecuteUpdateAsync(u => u
+                .SetProperty(e => e.Paso, paso).SetProperty(e => e.Mensaje, mensaje).SetProperty(e => e.Intentos, e => e.Intentos + 1)
+                .SetProperty(e => e.Ultimo, ahora).SetProperty(e => e.Usuario, usuario).SetProperty(e => e.Ticket, e => ticket ?? e.Ticket), ct);
+            if (n == 0)
             {
-                NumeroSobre = numeroSobre, Nombre = "(sin documentos en M-Files)",
-                Error = Cortar(string.Join(" ", lectura.Advertencias), 400), LeidoPor = usuario, FechaHora = ahora,
-            });
+                _db.Add(new TipoReembolsoError
+                {
+                    NumeroSobre = numeroSobre, Ticket = ticket, Paso = paso, Mensaje = mensaje, Intentos = 1, Primero = ahora, Ultimo = ahora,
+                    Usuario = usuario,
+                });
+                await _db.SaveChangesAsync(ct);
+            }
+        }
+        catch (DbUpdateException ex)
+        {
+            _db.ChangeTracker.Clear();
+            _log.LogInformation(ex, "Otro proceso anotó al mismo tiempo el error del sobre {Sobre}.", numeroSobre);
+        }
+        _log.LogWarning("Sobre {Sobre}: falló al {Paso}: {Mensaje}", numeroSobre, PasosError.Nombre(paso), mensaje);
+    }
+
+    private Task BorrarErrorAsync(string numeroSobre, CancellationToken ct) =>
+        _db.Set<TipoReembolsoError>().Where(e => e.NumeroSobre == numeroSobre).ExecuteDeleteAsync(ct);
+
+    private async Task GuardarDocumentosAsync(string numeroSobre, CancellationToken ct)
+    {
         try { await _db.SaveChangesAsync(ct); }
         catch (DbUpdateException ex) { _db.ChangeTracker.Clear(); _log.LogInformation(ex, "Los documentos del sobre {Sobre} ya los guardó otro proceso.", numeroSobre); }
-        return n;
     }
 
     /// <summary>Lo que se le mandó a la IA y lo que contestó (para el simulador).</summary>
@@ -273,14 +476,15 @@ public sealed class TipoReembolsoService
                                                    string? prompt = null, List<ConfiguracionTipoReembolso.TipoEmbudo>? tipos = null, bool llamar = true)
     {
         var permitidos = tipos ?? cfg.Tipos.Values.Where(t => t.Ia).ToList();
-        string sistema = "", mensaje = ""; int? version = null;
+        string sistema = "", mensaje = ""; int? version = null; var noEntraron = new List<string>();
         try
         {
             var agente = await _ocr.Agent.AsNoTracking().Where(a => a.Code == IaTipoReembolso.AgenteCode && a.IsActive)
                                    .Select(a => new { a.ConfigCode, a.ModelId, a.MaxTokens, a.SystemPrompt }).FirstOrDefaultAsync(ct);
             var texto = prompt ?? agente?.SystemPrompt;
             sistema = IaTipoReembolso.Prompt(texto, permitidos);
-            mensaje = IaTipoReembolso.ArmarMensaje(datos, motor, cfg, cfg.IaMaxCaracteres, permitidos);
+            var armado = IaTipoReembolso.ArmarMensajeConAviso(datos, motor, cfg, cfg.IaMaxCaracteres, permitidos);
+            mensaje = armado.Texto; noEntraron = armado.NoEntraron;
             version = await VersionDeTextoAsync(string.IsNullOrWhiteSpace(texto) ? IaTipoReembolso.PromptPorDefecto : texto!, ct);
             if (!llamar) return new LlamadaIa(new EvidenciaIa(), null, 0, 0, sistema, mensaje, null, version);
             var opai = await _ocr.OPAIConfiguration.AsNoTracking()
@@ -299,11 +503,13 @@ public sealed class TipoReembolsoService
                 Temperature = 0,
             }, ct);
             var ev = IaTipoReembolso.Interpretar(r.Text, permitidos) ?? new EvidenciaIa { Error = "la respuesta no trae el JSON pedido" };
+            ev.NoEntraron = noEntraron;
             if (ev.Error == null)
             {
                 IaTipoReembolso.VerificarCitas(ev, datos);
-                // HH solo con diagnóstico de la lista; si no, es hospital del día.
-                if (ev.Categoria == MotorTipoReembolso.HH && !datos.Diagnosticos.Any(cfg.DxHH.Contains)) ev.Categoria = MotorTipoReembolso.HospitalDia;
+                // HH solo con un diagnóstico o procedimiento de la lista ESCRITO EN LOS DOCUMENTOS (lo que puso el cliente
+                // en el App no cuenta); si no, es hospital del día.
+                if (ev.Categoria == MotorTipoReembolso.HH && !AnalisisPorTipo.HHEscrito(motor.Evidencia, cfg)) ev.Categoria = MotorTipoReembolso.HospitalDia;
                 var tipo = permitidos.FirstOrDefault(t => t.Codigo == ev.Categoria);
                 ev.Decidio = tipo != null && ev.Confianza >= tipo.ConfianzaMinima;
             }
@@ -496,7 +702,7 @@ public sealed class TipoReembolsoService
             VersionReglas = Entero(p, "VERSION_REGLAS", 1),
             MontoAteHos = Decimal(p, "MONTO_ATE_HOS", 500m), MontoZona = Decimal(p, "MONTO_ZONA", 3000m),
             MontoAlto = Decimal(p, "MONTO_ALTO", 10000m), PrecisionMinima = Decimal(p, "PRECISION_MINIMA", 0.80m),
-            FechasMaxDias = Entero(p, "FECHAS_MAX_DIAS", 30),
+            FechasMaxDias = Entero(p, "FECHAS_MAX_DIAS", 30), DiasMismoEvento = Entero(p, "DIAS_MISMO_EVENTO", 7),
             ConfianzaMinima = Decimal(p, "IA_CONFIANZA_MINIMA", 0.75m), IaMaxCaracteres = Entero(p, "IA_MAX_CARACTERES", 30000),
             DxHH = Lista("DX_HH"), DxParto = Lista("DX_PARTO"), DxCancerPrefijos = Lista("DX_CANCER").ToList(),
             ProductosOnco = new HashSet<string>(Lista("PRODUCTO_ONCO"), StringComparer.OrdinalIgnoreCase),
@@ -518,7 +724,16 @@ public sealed class TipoReembolsoService
                         .ToList();
         foreach (var f in listas.Where(x => x.Lista == "FRASE"))
         {
-            try { c.Frases.Add((f.Etiqueta ?? f.Valor, new Regex(f.Valor, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))); }
+            try
+            {
+                var rx = new Regex(f.Valor, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+                c.Frases.Add((f.Etiqueta ?? f.Valor, rx));
+                if (f.Categoria != null)
+                {
+                    if (!c.FrasesPorTipo.TryGetValue(f.Categoria, out var l)) c.FrasesPorTipo[f.Categoria] = l = new();
+                    l.Add((f.Etiqueta ?? f.Valor, rx));
+                }
+            }
             catch (ArgumentException ex) { _log.LogWarning(ex, "Frase {Id} del clasificador con expresión no válida; se ignora.", f.Id); }
         }
         c.Reglas = reglas.Where(r => c.NombreCategoria.ContainsKey(r.Categoria))

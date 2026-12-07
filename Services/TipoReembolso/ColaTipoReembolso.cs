@@ -11,10 +11,14 @@ namespace app_ocr_ai_models.Services.TipoReembolso;
 //     procesó, cuántos decidió cada etapa (reglas, fechas del OCR, IA), cuántos quedaron para revisión, cuántos
 //     coinciden con Zendesk, errores, documentos leídos con OCR, llamadas y tokens de la IA. Ticket por ticket, en
 //     TipoReembolsoLoteItem, qué evaluación le tocó o qué error dio.
-//   · Automático: cada AUTO_INTERVALO_MINUTOS, si AUTO_ACTIVO = 1, lee la vista VISTA_BANDEJA y crea un lote. La
-//     huella hace que lo ya evaluado con los mismos datos no se recalcule: cada corrida solo trabaja lo nuevo o lo que
-//     cambió, y quien abre el sobre ya encuentra su clasificación. Si la lectura de Zendesk falla, la corrida queda
-//     registrada igual, como Fallida, con el motivo.
+//   · Automático: cada AUTO_INTERVALO_MINUTOS, si AUTO_ACTIVO = 1, lee la vista VISTA_BANDEJA y crea un lote. Lo ya
+//     evaluado no se vuelve a evaluar (no se lee el broker, ni Zendesk, ni el OCR, ni la IA): cada corrida trabaja lo
+//     nuevo, lo que quedó sin pasar por sus documentos y lo que falló (hasta 3 veces; después espera a una persona). Si
+//     la lectura de Zendesk falla, la corrida queda registrada igual, como Fallida, con el motivo.
+//   · Relanzar (bandeja «Con error»): una corrida como cualquier otra, con sus mismos topes, que evalúa de nuevo los
+//     sobres que una persona eligió aunque ya hayan agotado sus reintentos.
+//   · Freno: si fallan 5 sobres seguidos en el mismo paso, la corrida se detiene sola y dice por qué (FrenoCorrida). Lo
+//     que no alcanzó a tocar queda para la corrida siguiente.
 //   · Topes por corrida: OCR_MAX_LOTE sobres leídos con OCR e IA_MAX_LOTE llamadas a la IA. Pasado el tope, el resto
 //     se evalúa solo con reglas y queda para la próxima.
 //   · Si la aplicación se reinicia a media corrida, la corrida sigue donde quedó (los tickets ya hechos no se repiten).
@@ -23,6 +27,7 @@ namespace app_ocr_ai_models.Services.TipoReembolso;
 public sealed class ColaTipoReembolso : BackgroundService
 {
     public const string UsuarioAutomatico = "automático";
+    public const string FuenteRelanzar = "RELANZAR";
     private const int ALaVez = 4, Tanda = 20;
 
     private readonly Channel<int> _cola = Channel.CreateUnbounded<int>();
@@ -142,10 +147,14 @@ public sealed class ColaTipoReembolso : BackgroundService
 
     // ------------------------------------------------------------------ una corrida
 
+    private const string SinNumeroDeSobre = "El ticket no tiene número de sobre.";
+
     private sealed class Hecho
     {
         public long ItemId; public long? EvaluacionId; public string? Error;
         public ResultadoEvaluacion? R; public string? CategoriaZendesk;
+        /// <summary>La corrida ya estaba frenada: no se tocó, queda para la siguiente.</summary>
+        public bool Omitido;
     }
 
     private async Task CorrerAsync(int id, CancellationToken stop)
@@ -160,8 +169,10 @@ public sealed class ColaTipoReembolso : BackgroundService
         var p = await db.Set<TipoReembolsoParametro>().AsNoTracking().ToDictionaryAsync(x => x.Clave, x => x.Valor, stop);
         var maxOcr = int.TryParse(p.GetValueOrDefault("OCR_MAX_LOTE"), out var mo) ? mo : 200;
         var maxIa = int.TryParse(p.GetValueOrDefault("IA_MAX_LOTE"), out var mi) ? mi : 200;
-        var origen = lote.Fuente == "AUTOMATICO" ? "AUTOMATICO" : "LOTE";
+        var origen = lote.Fuente switch { "AUTOMATICO" => "AUTOMATICO", FuenteRelanzar => FuenteRelanzar, _ => "LOTE" };
+        var relanzar = lote.Fuente == FuenteRelanzar;
         var ocrSobres = 0;
+        var freno = new FrenoCorrida();
 
         while (true)
         {
@@ -176,25 +187,31 @@ public sealed class ColaTipoReembolso : BackgroundService
             var hechos = await Task.WhenAll(tanda.Select(async it =>
             {
                 var h = new Hecho { ItemId = it.Id, CategoriaZendesk = it.CategoriaZendesk };
-                if (string.IsNullOrEmpty(it.NumeroSobre)) { h.Error = "El ticket no tiene número de sobre."; return h; }
+                if (string.IsNullOrEmpty(it.NumeroSobre)) { h.Error = SinNumeroDeSobre; return h; }
                 await cupo.WaitAsync(stop);
                 try
                 {
+                    if (freno.Detenida) { h.Omitido = true; return h; }
                     using var s2 = _scopes.CreateScope();
                     var svc = s2.ServiceProvider.GetRequiredService<TipoReembolsoService>();
                     var r = await svc.EvaluarConDetalleAsync(it.NumeroSobre, null, origen, lote.Usuario, new OpcionesEvaluacion
                     {
                         LeerOcr = lote.LeerOcr && Volatile.Read(ref ocrSobres) < maxOcr,
                         UsarIa = lote.UsarIa && lote.IaLlamadas < maxIa,
-                        ZendeskConocido = true, CategoriaZendesk = it.CategoriaZendesk,
+                        Forzar = relanzar,
+                        ZendeskConocido = true, CategoriaZendesk = it.CategoriaZendesk, Ticket = it.Ticket,
                     }, stop);
                     if (r.OcrLeidos > 0) Interlocked.Increment(ref ocrSobres);
                     h.R = r; h.EvaluacionId = r.Evaluacion?.Id;
-                    if (r.Evaluacion is null) h.Error = "El sobre no está en el broker.";
+                    if (r.ErrorPaso != null) h.Error = Cortar($"{PasosError.Nombre(r.ErrorPaso)}: {r.ErrorMensaje}");
+                    else if (r.Evaluacion is null) h.Error = "El sobre no está en el broker.";
+                    // Los que esperan a una persona no se tocaron: no cuentan para el freno.
+                    if (!r.EsperaPersona) freno.Registrar(r.ErrorPaso, r.ErrorMensaje);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    h.Error = ex.Message.Length > 400 ? ex.Message[..400] : ex.Message;
+                    h.Error = Cortar(ex.Message);
+                    freno.Registrar("OTRO", ex.Message);
                     _log.LogWarning(ex, "[TipoReembolso] Corrida {Lote}: falló el sobre {Sobre}.", id, it.NumeroSobre);
                 }
                 finally { cupo.Release(); }
@@ -203,12 +220,14 @@ public sealed class ColaTipoReembolso : BackgroundService
 
             foreach (var h in hechos)
             {
+                if (h.Omitido) continue;
                 await db.Set<TipoReembolsoLoteItem>().Where(i => i.Id == h.ItemId).ExecuteUpdateAsync(u => u
                     .SetProperty(i => i.EvaluacionId, h.EvaluacionId).SetProperty(i => i.Error, h.Error), stop);
                 lote.Procesados++;
                 var ev = h.R?.Evaluacion;
-                if (h.Error == "El ticket no tiene número de sobre.") lote.SinSobre++;
-                else if (ev is null) lote.Errores++;
+                // Un sobre con error no cuenta como evaluado, aunque tenga una evaluación anterior o la de las reglas.
+                if (h.Error == SinNumeroDeSobre) lote.SinSobre++;
+                else if (h.Error != null || ev is null) lote.Errores++;
                 else
                 {
                     if (h.R!.SinCambio) lote.SinCambio++;
@@ -217,11 +236,25 @@ public sealed class ColaTipoReembolso : BackgroundService
                     else if (ev.Paso.StartsWith("3")) lote.PorOcr++;
                     else lote.PorReglas++;
                     if (h.CategoriaZendesk != null) { lote.ConTipoZendesk++; if (h.CategoriaZendesk == ev.Categoria) lote.Coinciden++; }
-                    lote.OcrDocumentos += h.R.OcrLeidos;
-                    if (h.R.IaLlamada) { lote.IaLlamadas++; lote.IaTokensEntrada += h.R.IaTokensEntrada; lote.IaTokensSalida += h.R.IaTokensSalida; }
+                }
+                // Lo gastado se cuenta siempre, haya salido bien o no.
+                if (h.R is { } r)
+                {
+                    lote.OcrDocumentos += r.OcrLeidos;
+                    if (r.IaLlamada) { lote.IaLlamadas++; lote.IaTokensEntrada += r.IaTokensEntrada; lote.IaTokensSalida += r.IaTokensSalida; }
                 }
                 // Contadores al día ticket por ticket: el embudo no se queda en 0 mientras la fila ya muestra el tipo.
                 await db.SaveChangesAsync(stop);
+            }
+
+            if (freno.Motivo is string motivo)
+            {
+                lote.Estado = EstadosLote.Detenido;
+                lote.Terminado = DateTime.UtcNow;
+                lote.Nota = Cortar(motivo);
+                await db.SaveChangesAsync(stop);
+                _log.LogWarning("[TipoReembolso] Corrida {Lote} detenida: {Motivo}", id, motivo);
+                return;
             }
         }
 
@@ -231,4 +264,6 @@ public sealed class ColaTipoReembolso : BackgroundService
         _log.LogInformation("[TipoReembolso] Corrida {Lote} terminada: {P}/{T} tickets, {R} reglas, {O} OCR, {I} IA, {V} revisión, {E} errores.",
             id, lote.Procesados, lote.Total, lote.PorReglas, lote.PorOcr, lote.PorIa, lote.ParaRevision, lote.Errores);
     }
+
+    private static string Cortar(string s) => s.Length > 400 ? s[..400] : s;
 }

@@ -1,0 +1,134 @@
+@model app_ocr_ai_models.Areas.Studio.Controllers.ErroresVM
+@using app_ocr_ai_models.Areas.Studio.Controllers
+@using app_ocr_ai_models.Services
+@using app_ocr_ai_models.Services.TipoReembolso
+@{
+    ViewData["Title"] = "Sobres con error · Tipo de reembolso";
+    ViewData["TrPestana"] = "errores";
+    var es = System.Globalization.CultureInfo.GetCultureInfo("es-EC");
+    var paginas = Math.Max(1, (Model.Total + Model.PorPagina - 1) / Model.PorPagina);
+    string Hora(DateTime utc) => HoraEcuador.DeUtc(utc).ToString("dd/MM/yyyy HH:mm");
+    string? Espera() => Model.Espera ? "true" : null;
+    Dictionary<string, string?> Ruta(string? paso, bool espera, int? pagina = null) =>
+        new() { ["paso"] = paso, ["espera"] = espera ? "true" : null, ["q"] = Model.Q, ["pagina"] = pagina?.ToString() };
+    var aqui = Url.Action("Errores", Ruta(Model.Paso, Model.Espera, Model.Pagina));
+    var hayFiltro = Model.Paso != null || Model.Espera || !string.IsNullOrWhiteSpace(Model.Q);
+}
+@section Styles {
+    <link rel="stylesheet" href="~/css/app/aud-historial.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/st-tipo-reembolso.css" asp-append-version="true" />
+}
+
+<div class="tr">
+    <header class="tr-cab">
+        <div>
+            <div class="tr-migas"><a asp-controller="TipoReembolso" asp-action="Index">Studio · Tipo de reembolso</a></div>
+            <h1><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> Sobres con error</h1>
+            <p>Los sobres que no se pudieron clasificar y dónde se quedaron. La corrida los vuelve a intentar sola hasta
+               @PasosError.MaxIntentos veces; después esperan a que alguien los relance. Relanzar arma una corrida como cualquier
+               otra, con sus mismos límites: como mucho @Model.MaxRelanzar.ToString("N0", es) sobres por vez.</p>
+        </div>
+        <div class="tr-acciones"><partial name="_Pestanas" /></div>
+    </header>
+
+    <div id="trAvisos" data-tr-zona>
+        @if (TempData["Error"] is string err) { <div class="tr-aviso is-error" role="alert"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> @err</div> }
+        @if (TempData["Aviso"] is string av) { <div class="tr-aviso" role="status"><i class="fa fa-check-circle" aria-hidden="true"></i> @av</div> }
+    </div>
+
+    @* La búsqueda queda fuera de la zona: Buscar, Limpiar filtros, los chips y el paginado traen solo #trErrores. *@
+    <form method="get" asp-action="Errores" class="tr-barra" role="search" data-tr-ajax data-tr-zonas="trErrores">
+        <input type="hidden" name="paso" value="@Model.Paso" />
+        <input type="hidden" name="espera" value="@Espera()" />
+        <input type="search" name="q" value="@Model.Q" placeholder="Número de sobre o de ticket…" aria-label="Buscar un sobre" autocomplete="off" />
+        <button class="tr-btn-p"><i class="fa fa-search" aria-hidden="true"></i> Buscar</button>
+        <button type="button" class="tr-btn" data-tr-limpiar>Limpiar filtros</button>
+    </form>
+
+    <div id="trErrores" data-tr-zona>
+
+        <div class="tr-filtros" id="trErrPasos" role="group" aria-label="Dónde se quedó">
+            <a class="tr-chip" asp-action="Errores" asp-all-route-data="@Ruta(null, Model.Espera)" aria-current="@(Model.Paso == null ? "true" : null)"
+               data-tr-ir="trErrores">Todos <i>@Model.Conteo.Values.Sum().ToString("N0", es)</i></a>
+            @foreach (var p in PasosError.Todos)
+            {
+                <a class="tr-chip" asp-action="Errores" asp-all-route-data="@Ruta(p, Model.Espera)" aria-current="@(Model.Paso == p ? "true" : null)"
+                   data-tr-ir="trErrores">@PasosError.Nombre(p) <i>@Model.Conteo.GetValueOrDefault(p).ToString("N0", es)</i></a>
+            }
+            <a class="tr-chip is-rev" asp-action="Errores" asp-all-route-data="@Ruta(Model.Paso, !Model.Espera)" aria-current="@(Model.Espera ? "true" : null)"
+               data-tr-ir="trErrores">Esperan a una persona <i>@Model.Esperan.ToString("N0", es)</i></a>
+            <a class="tr-btn is-chico" style="margin-left:auto" asp-action="ErroresCsv" asp-all-route-data="@Ruta(Model.Paso, Model.Espera)"><i class="fa fa-download" aria-hidden="true"></i> Descargar</a>
+        </div>
+
+        @if (Model.Total > 0)
+        {
+            <div class="tr-filtros">
+                <form method="post" asp-action="Relanzar" id="trMarcados" data-tr-ajax data-tr-zonas="trErrores">
+                    <input type="hidden" name="paso" value="@Model.Paso" /><input type="hidden" name="espera" value="@(Model.Espera ? "true" : "false")" />
+                    <input type="hidden" name="q" value="@Model.Q" /><input type="hidden" name="pagina" value="@Model.Pagina" />
+                    <button class="tr-btn is-chico"><i class="fa fa-repeat" aria-hidden="true"></i> Relanzar los marcados</button>
+                </form>
+                <form method="post" asp-action="Relanzar" data-tr-ajax data-tr-zonas="trErrores">
+                    <input type="hidden" name="todos" value="true" />
+                    <input type="hidden" name="paso" value="@Model.Paso" /><input type="hidden" name="espera" value="@(Model.Espera ? "true" : "false")" />
+                    <input type="hidden" name="q" value="@Model.Q" />
+                    <button class="tr-btn-p is-chico"><i class="fa fa-repeat" aria-hidden="true"></i>
+                        Relanzar @(Model.Total <= Model.MaxRelanzar ? (hayFiltro ? $"los {Model.Total:N0} de este filtro" : $"los {Model.Total:N0}") : $"los primeros {Model.MaxRelanzar:N0}")</button>
+                </form>
+                @if (Model.HayCorrida) { <span class="tr-suave">Hay una corrida en curso: lo que relances va detrás.</span> }
+            </div>
+        }
+
+        <div class="tr-lista">
+            @if (Model.Filas.Count == 0)
+            {
+                <div class="tr-vacio">@(hayFiltro ? "Ningún sobre con error con estos filtros." : "No hay sobres con error.")</div>
+            }
+            @foreach (var e in Model.Filas)
+            {
+                var espera = e.Intentos >= PasosError.MaxIntentos;
+                <div class="tr-fila">
+                    <input type="checkbox" class="tr-marca" name="sobres" value="@e.NumeroSobre" form="trMarcados" aria-label="Marcar @e.NumeroSobre para relanzar" />
+                    <span class="tr-ico @(espera ? "is-err" : "is-warn")"><i class="fa @(espera ? "fa-user" : "fa-clock-o")" aria-hidden="true"></i></span>
+                    <span class="tr-txt">
+                        <span class="tr-nom"><a asp-action="Sobre" asp-route-numero="@e.NumeroSobre">@e.NumeroSobre</a> · <b>@PasosError.Nombre(e.Paso)</b></span>
+                        <span class="tr-meta">
+                            @if (e.Ticket != null) { <span>Ticket <b>@e.Ticket</b></span> }
+                            <span>@e.Intentos intento@(e.Intentos == 1 ? "" : "s")</span>
+                            <span>Desde @Hora(e.Primero)</span>
+                            @if (e.Ultimo != e.Primero) { <span>Último @Hora(e.Ultimo)</span> }
+                        </span>
+                        <span class="tr-por">@e.Mensaje</span>
+                    </span>
+                    <span class="tr-est @(espera ? "mal" : "pend")">@TipoReembolsoController.QueSigue(e)</span>
+                    <span class="tr-fila-acc">
+                        @if (e.Paso == PasosError.Documento)
+                        {
+                            <form method="post" asp-action="ClasificarConLoLeido" data-tr-ajax data-tr-zonas="trErrores">
+                                <input type="hidden" name="numero" value="@e.NumeroSobre" /><input type="hidden" name="volver" value="@aqui" />
+                                <button class="tr-btn is-chico" title="Clasifica el sobre sin los documentos que no se pudieron leer">Clasificar con lo leído</button>
+                            </form>
+                        }
+                        <form method="post" asp-action="Relanzar" data-tr-ajax data-tr-zonas="trErrores">
+                            <input type="hidden" name="sobres" value="@e.NumeroSobre" />
+                            <input type="hidden" name="paso" value="@Model.Paso" /><input type="hidden" name="espera" value="@(Model.Espera ? "true" : "false")" />
+                            <input type="hidden" name="q" value="@Model.Q" /><input type="hidden" name="pagina" value="@Model.Pagina" />
+                            <button class="tr-btn-p is-chico"><i class="fa fa-repeat" aria-hidden="true"></i> Relanzar</button>
+                        </form>
+                    </span>
+                </div>
+            }
+        </div>
+
+        @if (paginas > 1)
+        {
+            <nav class="tr-pag" aria-label="Páginas">
+                @if (Model.Pagina > 1) { <a class="tr-btn is-chico" asp-action="Errores" asp-all-route-data="@Ruta(Model.Paso, Model.Espera, Model.Pagina - 1)" data-tr-ir="trErrores"><i class="fa fa-chevron-left" aria-hidden="true"></i> Anterior</a> }
+                <span>Página @Model.Pagina de @paginas</span>
+                @if (Model.Pagina < paginas) { <a class="tr-btn is-chico" asp-action="Errores" asp-all-route-data="@Ruta(Model.Paso, Model.Espera, Model.Pagina + 1)" data-tr-ir="trErrores">Siguiente <i class="fa fa-chevron-right" aria-hidden="true"></i></a> }
+            </nav>
+        }
+    </div>
+</div>
+
+@section Scripts { <script src="~/js/app/st-tipo-reembolso.js" asp-append-version="true"></script> }

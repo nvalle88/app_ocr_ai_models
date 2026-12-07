@@ -190,6 +190,31 @@ button.tr-fila { width: 100%; border: 0; border-bottom: 1px solid var(--st-bg-so
 .tr-sec { margin: 18px 0 8px; font-size: 13px; font-weight: 800; color: var(--tr-azul); }
 .tr-lista-txt { margin: 0; padding-left: 18px; line-height: 1.6; }
 .tr-cita { display: block; border-left: 3px solid var(--tr-acento); padding: 4px 0 4px 10px; margin: 6px 0; font-style: italic; quotes: "«" "»"; }
+/* El análisis por tipo del detalle del sobre: una fila por tipo; abierta si los documentos lo confirman o lo hacen probable. */
+.tr-analisis { margin: 0 0 14px; border: 1px solid var(--st-line); border-radius: 8px; overflow: hidden; }
+.tr-tipo + .tr-tipo { border-top: 1px solid var(--st-line); }
+.tr-tipo > summary { display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; list-style: none; font-size: 13px; }
+.tr-tipo > summary::-webkit-details-marker { display: none; }
+.tr-tipo > summary:focus-visible { outline: 2px solid var(--tr-acento); outline-offset: -2px; }
+.tr-tipo > summary > .fa-angle-right { width: 10px; color: var(--st-muted); transition: transform .15s; }
+.tr-tipo[open] > summary > .fa-angle-right { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .tr-tipo > summary > .fa-angle-right { transition: none; } }
+.tr-tipo-nom { font-weight: 700; color: var(--st-ink); white-space: nowrap; }
+.tr-tipo-marca { font-size: 11px; font-weight: 700; color: var(--tr-azul); }
+.tr-tipo-marca.is-apagado { color: var(--st-muted); font-weight: 600; }
+.tr-tipo-porque { flex: 1; min-width: 0; color: var(--st-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-tipo[open] .tr-tipo-porque { visibility: hidden; }
+.tr-tipo.is-elegido > summary { background: var(--tr-suave-azul); }
+.tr-tipo.is-apagado .tr-tipo-nom { color: var(--st-muted); }
+.tr-tipo-cuerpo { list-style: none; margin: 0; padding: 2px 12px 10px 30px; font-size: 12.5px; line-height: 1.5; }
+.tr-tipo-cuerpo li { display: flex; gap: 8px; padding: 2px 0; }
+.tr-tipo-cuerpo li > .fa { width: 12px; flex: 0 0 auto; margin-top: 3px; }
+.tr-tipo-cuerpo .is-si { color: var(--st-ok); }
+.tr-tipo-cuerpo .is-falta { color: var(--st-muted); }
+.tr-tipo-cuerpo .is-no { color: var(--st-err); }
+.tr-tipo-cuerpo small { display: block; color: var(--st-muted); font-size: 11.5px; }
+.tr-tabla .tr-tab { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tr-doc-que { display: block; color: var(--st-ink); font-size: 12px; margin: 1px 0 4px; }
 .tr-linea { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
 @media (max-width: 860px) {
@@ -358,3 +383,8 @@ button.tr-chip { font: inherit; font-size: 12.5px; font-weight: 600; cursor: poi
 .tr-tabla .tr-num { text-align: right; min-width: 0; font-size: 12.5px; color: var(--st-ink); white-space: nowrap; }
 .tr-tabla small { display: block; color: var(--st-muted); }
 .tr-tabla form { display: inline-flex; gap: 6px; align-items: center; }
+
+/* Sobres con error: la marca para relanzar varios y las acciones de cada fila. */
+.tr-marca { width: 16px; height: 16px; flex: none; margin: 0; accent-color: var(--tr-azul); cursor: pointer; }
+.tr-fila-acc { display: flex; flex: none; gap: 8px; align-items: center; }
+.tr-fila-acc form { display: inline; }

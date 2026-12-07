@@ -13,7 +13,10 @@ namespace app_ocr_ai_models.Services.TipoReembolso;
 //   · la vista directo por la API (GET /api/v2/views/{id}/tickets, de 100 en 100), y los nombres de los agentes con
 //     /api/v2/users/show_many;
 //   · el CSV que se exporta de esa vista (columnas «ID», «Número de Sobre», «Tipo de Reembolso»…).
-// Nexus no escribe en Zendesk.
+// Y los documentos de cada sobre: TODOS los adjuntos de su ticket, de todos los comentarios (también los que suben los
+// agentes; Néstor, 6-dic-2026), que se bajan para leerlos con OCR. Todo esto es solo lectura: aquí no se escribe en Zendesk.
+// La cuenta de Zendesk es una sola y la comparten las integraciones de producción (700 pedidos por minuto para todos):
+// además de esperar cuando Zendesk lo pide (429), se baja el ritmo si al cupo le queda menos del 40 %.
 // =============================================================================
 
 public sealed class TicketBandeja
@@ -117,21 +120,143 @@ public sealed class BandejaZendesk
         return lista;
     }
 
-    private async Task<string> GetAsync(HttpClient cli, string url, CancellationToken ct)
+    private async Task<string> GetAsync(HttpClient cli, string url, CancellationToken ct, string que = "la bandeja")
+    {
+        using var resp = await PedirAsync(cli, url, que, ct);
+        return await resp.Content.ReadAsStringAsync(ct);
+    }
+
+    // Hasta cuándo esperar antes del siguiente pedido, común a todas las corridas y pantallas de esta instancia.
+    private static readonly object _cupoLock = new();
+    private static DateTime _pausaHasta = DateTime.MinValue;
+
+    /// <summary>
+    /// Cuánto esperar antes del siguiente pedido según el cupo que informa Zendesk en cada respuesta: nada si queda el 40 %
+    /// o más; si queda menos, hasta que el cupo se renueve (como mucho un minuto). Sin datos del cupo, nada.
+    /// </summary>
+    public static TimeSpan EsperaPorCupo(int? limite, int? quedan, int? reinicioSegundos)
+    {
+        if (limite is not int l || quedan is not int q || l <= 0 || q >= l * 0.4) return TimeSpan.Zero;
+        return TimeSpan.FromSeconds(Math.Clamp(reinicioSegundos ?? 60, 1, 60));
+    }
+
+    private static int? Entero(HttpResponseMessage r, string nombre) =>
+        r.Headers.TryGetValues(nombre, out var v) && int.TryParse(v.FirstOrDefault(), out var n) ? n : null;
+
+    /// <summary>
+    /// GET con hasta 3 esperas si Zendesk pide bajar el ritmo (429), y bajando el ritmo si al cupo le queda poco. Falla con
+    /// un mensaje que dice qué se leía.
+    /// </summary>
+    private async Task<HttpResponseMessage> PedirAsync(HttpClient cli, string url, string que, CancellationToken ct)
     {
         for (var intento = 1; ; intento++)
         {
-            using var resp = await cli.GetAsync(url, ct);
+            TimeSpan antes;
+            lock (_cupoLock) antes = _pausaHasta - DateTime.UtcNow;
+            if (antes > TimeSpan.Zero) await Task.Delay(antes, ct);
+            var resp = await cli.GetAsync(url, ct);
+            var porCupo = EsperaPorCupo(Entero(resp, "ratelimit-limit") ?? Entero(resp, "X-Rate-Limit"),
+                                        Entero(resp, "ratelimit-remaining") ?? Entero(resp, "X-Rate-Limit-Remaining"),
+                                        Entero(resp, "ratelimit-reset"));
+            if (porCupo > TimeSpan.Zero)
+            {
+                lock (_cupoLock) if (DateTime.UtcNow + porCupo > _pausaHasta) _pausaHasta = DateTime.UtcNow + porCupo;
+                _log.LogInformation("Al cupo de Zendesk le queda poco: los próximos pedidos esperan {Segundos} s.", porCupo.TotalSeconds);
+            }
             if ((int)resp.StatusCode == 429 && intento <= 3)
             {
                 var espera = resp.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(30);
-                _log.LogInformation("Zendesk pidió esperar {Segundos} s al leer la bandeja.", espera.TotalSeconds);
+                resp.Dispose();
+                _log.LogInformation("Zendesk pidió esperar {Segundos} s al leer {Que}.", espera.TotalSeconds, que);
                 await Task.Delay(espera, ct);
                 continue;
             }
-            if (!resp.IsSuccessStatusCode) throw new InvalidOperationException($"Zendesk respondió {(int)resp.StatusCode} al leer la bandeja.");
-            return await resp.Content.ReadAsStringAsync(ct);
+            if (!resp.IsSuccessStatusCode)
+            {
+                var codigo = (int)resp.StatusCode;
+                resp.Dispose();
+                throw new InvalidOperationException($"Zendesk respondió {codigo} al leer {que}.");
+            }
+            return resp;
         }
+    }
+
+    // ------------------------------------------------------------------ documentos del sobre
+
+    /// <summary>Un documento del sobre: un adjunto de su ticket (de cualquier comentario).</summary>
+    public sealed record AdjuntoTicket(long Id, string Nombre, string Url, string Extension, long Tamano);
+
+    /// <summary>Todos los adjuntos del ticket, de todos los comentarios (solo lectura; de 100 en 100 comentarios).</summary>
+    public async Task<List<AdjuntoTicket>> AdjuntosDelTicketAsync(long ticket, CancellationToken ct = default)
+    {
+        var (token, raiz) = await _zendesk.ObtenerAsync(ParametrosZendesk.Reembolso, ct);
+        using var cli = _http.CreateClient();
+        cli.Timeout = TimeSpan.FromSeconds(60);
+        cli.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Bearer " + token);
+        cli.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/json");
+        var res = new List<AdjuntoTicket>();
+        string? url = $"{raiz}/api/v2/tickets/{ticket}/comments.json?per_page=100";
+        for (var paginas = 0; url != null && paginas < 20; paginas++)
+        {
+            using var doc = JsonDocument.Parse(await GetAsync(cli, url, ct, $"los adjuntos del ticket {ticket}"));
+            foreach (var a in Adjuntos(doc.RootElement))
+                if (!res.Any(x => x.Id == a.Id)) res.Add(a);
+            url = doc.RootElement.TryGetProperty("next_page", out var np) && np.ValueKind == JsonValueKind.String ? np.GetString() : null;
+        }
+        return res;
+    }
+
+    /// <summary>Baja un adjunto. Zendesk lo redirige a su almacenamiento con una dirección firmada.</summary>
+    public async Task<byte[]> DescargarAdjuntoAsync(AdjuntoTicket adjunto, CancellationToken ct = default)
+    {
+        var (token, _) = await _zendesk.ObtenerAsync(ParametrosZendesk.Reembolso, ct);
+        using var cli = _http.CreateClient();
+        cli.Timeout = TimeSpan.FromSeconds(120);
+        cli.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Bearer " + token);
+        using var resp = await PedirAsync(cli, adjunto.Url, $"el adjunto «{adjunto.Nombre}»", ct);
+        return await resp.Content.ReadAsByteArrayAsync(ct);
+    }
+
+    /// <summary>
+    /// Los adjuntos de todos los comentarios de una página de comentarios: del cliente y de los agentes. Se saltan los
+    /// vacíos, los que no traen dirección y los repetidos (el mismo adjunto citado en otro comentario).
+    /// </summary>
+    public static List<AdjuntoTicket> Adjuntos(JsonElement raiz)
+    {
+        var res = new List<AdjuntoTicket>();
+        if (!raiz.TryGetProperty("comments", out var cs) || cs.ValueKind != JsonValueKind.Array) return res;
+        foreach (var c in cs.EnumerateArray())
+        {
+            if (!c.TryGetProperty("attachments", out var ads) || ads.ValueKind != JsonValueKind.Array) continue;
+            foreach (var ad in ads.EnumerateArray())
+            {
+                var url = ad.TryGetProperty("content_url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;
+                var tamano = ad.TryGetProperty("size", out var s) && s.ValueKind == JsonValueKind.Number ? s.GetInt64() : 0;
+                if (string.IsNullOrWhiteSpace(url) || tamano <= 0) continue;
+                var nombre = (ad.TryGetProperty("file_name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null) ?? "documento";
+                var tipo = ad.TryGetProperty("content_type", out var ty) && ty.ValueKind == JsonValueKind.String ? ty.GetString() : null;
+                var id = ad.TryGetProperty("id", out var i) && i.ValueKind == JsonValueKind.Number ? i.GetInt64() : 0;
+                if (id != 0 && res.Any(x => x.Id == id)) continue;
+                res.Add(new AdjuntoTicket(id, nombre, url, Extension(nombre, tipo), tamano));
+            }
+        }
+        return res;
+    }
+
+    /// <summary>La extensión del nombre; si no trae, la del tipo de archivo. Sin ninguna, PDF (como los sobres en M-Files).</summary>
+    public static string Extension(string nombre, string? tipo)
+    {
+        var ext = Path.GetExtension(nombre);
+        if (!string.IsNullOrEmpty(ext) && ext.Length <= 6) return ext.ToLowerInvariant();
+        return (tipo ?? "").ToLowerInvariant() switch
+        {
+            "image/jpeg" or "image/jpg" => ".jpg",
+            "image/png" => ".png",
+            "image/tiff" => ".tif",
+            "image/heic" or "image/heif" => ".heic",
+            "text/xml" or "application/xml" => ".xml",
+            _ => ".pdf",
+        };
     }
 
     /// <summary>

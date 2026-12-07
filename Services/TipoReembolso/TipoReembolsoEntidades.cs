@@ -116,22 +116,92 @@ public sealed class TipoReembolsoEvaluacion
     public string? Regla { get; set; }
     /// <summary>Si va a revisión: el tipo que sugiere Nexus (el voto con más confianza).</summary>
     public string? Sugerencia { get; set; }
+
+    // Lo que dijo el cliente en el App frente a lo que muestran los documentos. Solo para estadísticas: no decide.
+    // Null en las evaluaciones de antes de 2026.12.4 y cuando los documentos no permiten saberlo.
+    /// <summary>El cliente marcó «Atención hospitalaria».</summary>
+    public bool? AtencionApp { get; set; }
+    /// <summary>Los documentos confirman hospitalario, hospital del día u HH (true) o ambulatorio (false).</summary>
+    public bool? AtencionDocumentos { get; set; }
+    public decimal? ValorApp { get; set; }
+    /// <summary>Suma de los totales de las facturas leídas, cada factura una vez.</summary>
+    public decimal? ValorDocumentos { get; set; }
+    /// <summary>Diagnósticos que puso el cliente (separados por coma).</summary>
+    public string? DxApp { get; set; }
+    /// <summary>Diagnósticos escritos en los documentos (separados por coma).</summary>
+    public string? DxDocumentos { get; set; }
+    public bool? DxCoincide { get; set; }
 }
 
 /// <summary>
-/// Texto OCR de un documento del sobre que leyó el clasificador (sobres que no están cargados como caso).
-/// Se lee UNA vez: la siguiente evaluación usa este texto y no vuelve a M-Files ni a Document Intelligence.
+/// Texto OCR de un documento del sobre que leyó el clasificador (sobres que no están cargados como caso): un adjunto de
+/// su ticket en Zendesk. En las corridas cada adjunto se lee una vez; si falla, se reintenta hasta
+/// <see cref="PasosError.MaxIntentos"/> veces. Al recalificar se vuelven a leer todos (Néstor, 7-dic-2026).
 /// </summary>
 public sealed class TipoReembolsoDocumento
 {
     public long Id { get; set; }
     public string NumeroSobre { get; set; } = null!;
     public string Nombre { get; set; } = null!;
+    /// <summary>Número del adjunto en Zendesk (null en las filas viejas, leídas de M-Files).</summary>
+    public long? AdjuntoId { get; set; }
     public string? Url { get; set; }
     public string? Texto { get; set; }
     public string? Error { get; set; }
+    /// <summary>Veces que se intentó leer.</summary>
+    public int Intentos { get; set; } = 1;
     public string LeidoPor { get; set; } = null!;
     public DateTime FechaHora { get; set; }
+}
+
+/// <summary>Un adjunto ya guardado, para decidir si hay que volver a leerlo.</summary>
+public sealed record DocumentoGuardado(long AdjuntoId, string? Error, int Intentos);
+
+/// <summary>
+/// Un sobre que no se pudo evaluar: en qué paso falló, con qué mensaje, cuántas veces y cuándo. Mientras exista, el sobre
+/// no cuenta como evaluado: la corrida siguiente lo reintenta hasta <see cref="PasosError.MaxIntentos"/> veces y después
+/// espera a una persona (bandeja «Con error»). Se borra cuando una evaluación con sus documentos termina bien.
+/// </summary>
+public sealed class TipoReembolsoError
+{
+    public string NumeroSobre { get; set; } = null!;
+    public long? Ticket { get; set; }
+    /// <summary><see cref="PasosError"/>.</summary>
+    public string Paso { get; set; } = null!;
+    public string Mensaje { get; set; } = null!;
+    public int Intentos { get; set; }
+    public DateTime Primero { get; set; }
+    public DateTime Ultimo { get; set; }
+    public string Usuario { get; set; } = null!;
+}
+
+/// <summary>Los pasos en que puede quedarse un sobre.</summary>
+public static class PasosError
+{
+    public const string Sobre = "SOBRE", Adjuntos = "ADJUNTOS", Documento = "DOCUMENTO", Ia = "IA";
+    /// <summary>Intentos automáticos; después el sobre espera a una persona.</summary>
+    public const int MaxIntentos = 3;
+    public static readonly string[] Todos = { Sobre, Adjuntos, Documento, Ia };
+
+    public static string Nombre(string? paso) => paso switch
+    {
+        Sobre => "Leer el sobre",
+        Adjuntos => "Traer los adjuntos de Zendesk",
+        Documento => "Leer un documento",
+        Ia => "Preguntar a la IA",
+        _ => paso ?? "",
+    };
+}
+
+/// <summary>Qué hacer con un sobre que llega a una evaluación.</summary>
+public enum QueHacerConElSobre
+{
+    /// <summary>Evaluarlo (o completarlo, o reintentarlo).</summary>
+    Evaluar,
+    /// <summary>Ya tiene su evaluación: no se toca.</summary>
+    YaEvaluado,
+    /// <summary>Falló las veces que se reintenta solo: lo relanza una persona.</summary>
+    EsperaPersona,
 }
 
 /// <summary>Una corrida sobre una bandeja de Zendesk (la vista leída o un CSV exportado de ella).</summary>

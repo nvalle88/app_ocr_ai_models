@@ -16,14 +16,16 @@ namespace app_ocr_ai_models.Areas.Studio.Controllers;
 //     estado, tipo, cómo se decidió, fechas y agente; paginado en la base; descarga. Sin entrar a corridas.
 //   · Corridas (administrador): las corridas con lo que hizo cada una, los topes y la revisión automática.
 //   · Lote (administrador): los tickets de una corrida; filtros y paginado en la base; descarga.
-//   · Leer documentos y preguntar a la IA ya no se elige por corrida: lo decide cada tipo (Tipos de reembolso).
+//   · Todo sobre pasa por sus documentos (todos los adjuntos de su ticket). Preguntar a la IA lo decide cada tipo.
 //   · Sobre: la evaluación vigente, su evidencia, el historial, «Recalificar» y la revisión de una persona.
+//   · Errores (administrador): los sobres que no se pudieron clasificar y en qué paso se quedaron; Relanzar
+//     (TipoReembolsoController.Errores.cs).
 // Ver: cualquiera con Auditoría de Casos o Calidad. Lanzar, detener, recalificar y la revisión automática: TIPO_REEMBOLSO_ADMIN.
 // =============================================================================
 
 [Area("Studio")]
 [Authorize]
-public sealed class TipoReembolsoController : Controller
+public sealed partial class TipoReembolsoController : Controller
 {
     private const int PorPagina = 50;
     /// <summary>La bandeja trae 10 sobres por página: solo la página y los conteos viajan de la base.</summary>
@@ -369,17 +371,33 @@ public sealed class TipoReembolsoController : Controller
         if (await _svc.VigenteAsync(numero, ct) is null)
             await _svc.EvaluarAsync(numero, null, "AL_ABRIR", Usuario, false, ct);
         var (ev, rev) = await _svc.HistorialAsync(numero, ct);
+        var cfg = await _svc.ConfiguracionAsync(ct);
         var vm = new TipoReembolsoSobreVM
         {
             NumeroSobre = numero, Evaluaciones = ev, Revisiones = rev, PuedeRecalificar = PuedeReglas, PuedeVerEnvios = PuedeZendesk,
             PuedeRevisar = PuedeRevisar,
             Volver = volver != null && Url.IsLocalUrl(volver) ? volver : null,
-            Categorias = (await _svc.ConfiguracionAsync(ct)).NombreCategoria,
-            Documentos = await _db.Set<TipoReembolsoDocumento>().AsNoTracking().Where(d => d.NumeroSobre == numero)
-                                  .Select(d => new DocumentoLeidoVM(d.Nombre, d.Texto == null ? 0 : d.Texto.Length, d.Error, d.FechaHora)).ToListAsync(ct),
+            Categorias = cfg.NombreCategoria,
+            Activos = cfg.NombreCategoria.Keys.Where(cfg.Activo).ToHashSet(StringComparer.Ordinal),
+            Documentos = await DocumentosLeidosAsync(numero, ct),
+            Error = await _db.Set<TipoReembolsoError>().AsNoTracking().FirstOrDefaultAsync(e => e.NumeroSobre == numero, ct),
+            PuedeRelanzar = PuedeCorridas,
             Envio = await _db.Set<TipoReembolsoEnvio>().AsNoTracking().Where(e => e.NumeroSobre == numero).OrderByDescending(e => e.Id).FirstOrDefaultAsync(ct),
         };
         return parcial ? PartialView("_SobreDetalle", vm) : View(vm);
+    }
+
+    /// <summary>
+    /// Los documentos del sobre con lo que salió de cada uno. Las filas viejas, sin número de adjunto (leídas antes de que se
+    /// leyeran todos los adjuntos del ticket), salen solo mientras el sobre no tenga ninguna nueva.
+    /// </summary>
+    private async Task<List<DocumentoLeidoVM>> DocumentosLeidosAsync(string numero, CancellationToken ct)
+    {
+        var filas = await _db.Set<TipoReembolsoDocumento>().AsNoTracking().Where(d => d.NumeroSobre == numero).OrderBy(d => d.Id)
+                             .Select(d => new { d.AdjuntoId, Vm = new DocumentoLeidoVM(d.Nombre, d.Texto == null ? 0 : d.Texto.Length, d.Error, d.FechaHora, d.Intentos) })
+                             .ToListAsync(ct);
+        if (filas.Any(f => f.AdjuntoId != null)) filas = filas.Where(f => f.AdjuntoId != null).ToList();
+        return filas.Select(f => f.Vm).ToList();
     }
 
     /// <summary>Tras recalificar o revisar: a la corrida de donde vino (con el cajón del sobre abierto) o a la página del sobre.</summary>
@@ -393,7 +411,7 @@ public sealed class TipoReembolsoController : Controller
     {
         if (!PuedeReglas) return Forbid();
         var r = await _svc.EvaluarConDetalleAsync(numero, null, "RECALIFICAR", Usuario,
-                                                  new OpcionesEvaluacion { Forzar = true, LeerOcr = true, UsarIa = true }, ct);
+                                                  new OpcionesEvaluacion { Forzar = true, ReleerDocumentos = true, LeerOcr = true, UsarIa = true }, ct);
         TempData[r.Evaluacion is null ? "Error" : "Aviso"] = r.Evaluacion is null ? "El sobre no está en el broker."
             : "Recalificado" + (r.OcrLeidos > 0 ? $", con {r.OcrLeidos} documento(s) leídos" : "") + (r.IaLlamada ? ", con la IA" : "") + ".";
         return VolverA(numero, volver);
@@ -562,7 +580,7 @@ public sealed class EmbudoVM
     public Dictionary<string, string?> Ruta { get; set; } = new();
 }
 
-public sealed record DocumentoLeidoVM(string Nombre, int Caracteres, string? Error, DateTime FechaHora);
+public sealed record DocumentoLeidoVM(string Nombre, int Caracteres, string? Error, DateTime FechaHora, int Intentos = 1);
 
 public sealed class TipoReembolsoSobreVM
 {
@@ -576,6 +594,11 @@ public sealed class TipoReembolsoSobreVM
     /// <summary>A dónde volver tras recalificar o revisar (la corrida, cuando se abrió en el cajón).</summary>
     public string? Volver { get; set; }
     public Dictionary<string, string> Categorias { get; set; } = new();
+    /// <summary>Los tipos prendidos: solo esos deciden.</summary>
+    public HashSet<string> Activos { get; set; } = new();
     /// <summary>El último envío del tipo a Zendesk de este sobre (si hubo).</summary>
     public TipoReembolsoEnvio? Envio { get; set; }
+    /// <summary>Si la última evaluación falló: en qué paso, por qué y cuántas veces.</summary>
+    public TipoReembolsoError? Error { get; set; }
+    public bool PuedeRelanzar { get; set; }
 }

@@ -12,13 +12,13 @@
     var ruta = new Dictionary<string, string?> { ["cat"] = Model.Cat, ["coincide"] = Model.Coincide, ["paso"] = Model.Paso, ["q"] = Model.Q };
     Dictionary<string, string?> Con(string k, string? v) => new(ruta) { [k] = v, ["pagina"] = null };
     var hayFiltro = Model.Cat != null || Model.Coincide != null || Model.Paso != null || !string.IsNullOrWhiteSpace(Model.Q);
-    var origen = l.Fuente == "AUTOMATICO" ? "Revisión automática" : l.Fuente == "CSV" ? $"CSV {l.Referencia}" : $"Bandeja de Zendesk, vista {l.Referencia}";
+    var origen = l.Fuente switch { "AUTOMATICO" => "Revisión automática", "CSV" => $"CSV {l.Referencia}", "RELANZAR" => $"Relanzados con error: {l.Referencia}", _ => $"Bandeja de Zendesk, vista {l.Referencia}" };
     var (estadoTxt, estadoCls) = l.Estado switch
     {
         "EnCola" => ("En cola", "curso"), "Corriendo" => ("Corriendo", "curso"), "Terminado" => ("Terminada", "ok"),
         "Detenido" => ("Detenida", ""), "Fallido" => ("Falló", "mal"), "Interrumpido" => ("Interrumpida", ""), _ => (l.Estado, "")
     };
-    string PasoTxt(string? p) => p == null ? "" : p[0] switch { '0' => "Onco", '1' => "Monto o parto", '2' => "Reglas", '3' => "Fechas del documento", '4' => "IA", '5' => "Revisión", _ => p };
+    string PasoTxt(string? p) => p == null ? "" : p[0] switch { '0' => "Onco", '1' => "Monto o parto", '2' => "Reglas", '3' => "Documentos", '4' => "IA", '5' => "Revisión", _ => p };
     var total = Model.ConteoTipo.Values.Sum();
 }
 @section Styles {

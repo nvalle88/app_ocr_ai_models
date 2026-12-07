@@ -1,0 +1,535 @@
+using System.Globalization;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+
+namespace app_ocr_ai_models.Services.TipoReembolso;
+
+// =============================================================================
+// El tipo de reembolso se decide con lo que muestran los DOCUMENTOS del sobre. Lo que el cliente llenó en el App
+// (atención hospitalaria, monto, diagnóstico) no decide: se compara y se guarda (Néstor, 6-dic-2026).
+//   1. LecturaDocumentos: qué es cada documento (factura, epicrisis, protocolo, evolución, receta, examen) y qué dice
+//      (de la factura: fecha de emisión, total, RUC, número, y si cobra internación o quirófano; diagnósticos escritos;
+//      parto o cesárea; cáncer y tratamiento oncológico). Reglas sobre el texto, sin IA.
+//   2. AnalisisPorTipo: un análisis por tipo, independiente, con lo encontrado, lo que falta y lo que va en contra, y
+//      un resultado: Confirmado, Probable o Descartado. Los criterios salen de la definición de cada tipo, no de
+//      porcentajes de sobres pasados.
+//   3. Elegir: un solo confirmado gana; HH gana sobre Hospital del día; Onco gana sobre los hospitalarios (pendiente de
+//      decisión de Néstor). Si puede ser Mixto, si no hay ninguno confirmado o si hay dos, el motor no decide: va a la IA
+//      y, si tampoco, a revisión.
+// =============================================================================
+
+/// <summary>Qué es un documento del sobre. Un PDF puede traer varios (factura y epicrisis juntas).</summary>
+public static class ClaseDocumento
+{
+    public const string Factura = "FACTURA", Epicrisis = "EPICRISIS", Protocolo = "PROTOCOLO", Evolucion = "EVOLUCION",
+                        Receta = "RECETA", Examen = "EXAMEN";
+
+    public static string Nombre(string clase) => clase switch
+    {
+        Factura => "Factura", Epicrisis => "Epicrisis", Protocolo => "Protocolo operatorio", Evolucion => "Notas de evolución",
+        Receta => "Receta", Examen => "Examen", _ => clase,
+    };
+}
+
+/// <summary>Lo que se leyó de un documento.</summary>
+public sealed class LecturaDocumento
+{
+    public string Nombre { get; set; } = "";
+    public List<string> Clases { get; set; } = new();
+    public DateTime? FechaFactura { get; set; }
+    public decimal? TotalFactura { get; set; }
+    public string? Ruc { get; set; }
+    public string? NumeroFactura { get; set; }
+    /// <summary>La cabecera de la factura es de un hospital, clínica o maternidad.</summary>
+    public bool EmisorHospital { get; set; }
+    /// <summary>Lo que cobra la factura por internación: habitación, día cama, estancia…</summary>
+    public List<string> CobraInternacion { get; set; } = new();
+    /// <summary>Lo que cobra la factura por quirófano: derecho de sala, anestesia, sedación, recuperación…</summary>
+    public List<string> CobraQuirofano { get; set; } = new();
+    /// <summary>Diagnósticos CIE-10 escritos en el documento, a 3 caracteres.</summary>
+    public List<string> Diagnosticos { get; set; } = new();
+    public bool Parto { get; set; }
+    public List<string> Cancer { get; set; } = new();
+    public List<string> TratamientoOnco { get; set; } = new();
+
+    [JsonIgnore] public bool EsFactura => Clases.Contains(ClaseDocumento.Factura);
+    /// <summary>Factura sin cobro de internación ni de quirófano.</summary>
+    [JsonIgnore] public bool EsAmbulatoria => EsFactura && CobraInternacion.Count == 0 && CobraQuirofano.Count == 0;
+}
+
+public static class LecturaDocumentos
+{
+    private static readonly TimeSpan Tope = TimeSpan.FromSeconds(2);
+    private const RegexOptions Op = RegexOptions.CultureInvariant | RegexOptions.Compiled;
+    private static Regex R(string p) => new(p, Op, Tope);
+
+    // Todo sobre el texto normalizado (minúsculas, sin tildes).
+    private static readonly (string Clase, Regex Rx)[] Clases =
+    {
+        (ClaseDocumento.Factura, R(@"\bfactura\b[\s\S]*?(?:clave\s+de\s+acceso|autorizacion|subtotal|valor\s+total|importe\s+total|total\s+a\s+pagar)|(?:clave\s+de\s+acceso|subtotal)[\s\S]*?\bfactura\b|nota\s+de\s+venta|(?:detalle|desglose)\s+de\s+(?:la\s+)?(?:cuenta|factura|cargos|consumos?|gastos)|estado\s+de\s+cuenta|planilla\s+de\s+(?:cargos|consumos?|hospitalizacion)|liquidacion\s+de\s+(?:cuenta|gastos)")),
+        (ClaseDocumento.Epicrisis, R(@"epicrisis|resumen\s+de\s+(?:alta|egreso)|informe\s+de\s+alta|hoja\s+de\s+alta|egreso\s+hospitalario")),
+        (ClaseDocumento.Protocolo, R(@"protocolo\s+(?:operatorio|quirurgico|de\s+(?:cirugia|operacion))|nota\s+(?:post)?operatoria|informe\s+quirurgico|hoja\s+quirurgica|record\s+(?:operatorio|anestesico)|registro\s+anestesico")),
+        (ClaseDocumento.Evolucion, R(@"(?:nota|hoja)s?\s+de\s+evolucion|evolucion\s+medica|kardex|notas?\s+de\s+enfermeria")),
+        (ClaseDocumento.Receta, R(@"\breceta\b|prescripcion\s+medica")),
+        (ClaseDocumento.Examen, R(@"resultados?\s+de\s+laboratorio|laboratorio\s+clinico|hemograma|informe\s+(?:radiologico|ecografico|de\s+imagen)|ecografia|tomografia|resonancia\s+magnetica|rayos\s+x|histopatolog|anatomopatolog")),
+    };
+
+    /// <summary>Conceptos que, cobrados en una factura, son internación.</summary>
+    public static readonly (string Nombre, Regex Rx)[] Internacion =
+    {
+        ("habitación", R(@"habitacion|\bcuarto\b|\bsuite\b")),
+        ("día cama", R(@"dias?\s*cama")),
+        ("estancia", R(@"estancia|estadia")),
+        ("hospitalización", R(@"hospitalizacion|internacion")),
+        ("pensión", R(@"\bpension\b")),
+        ("cuidados intensivos", R(@"cuidados\s+intensivos|terapia\s+intensiva|\bucin?\b|\butim?\b")),
+    };
+
+    /// <summary>Conceptos que, cobrados en una factura, son quirófano.</summary>
+    public static readonly (string Nombre, Regex Rx)[] Quirofano =
+    {
+        ("quirófano", R(@"quirofano|sala\s+de\s+operaciones|centro\s+quirurgico")),
+        ("derecho de sala", R(@"derechos?\s+de\s+sala|uso\s+de\s+sala|sala\s+de\s+(?:cirugia|procedimientos)")),
+        ("anestesia", R(@"anestesi")),
+        ("sedación", R(@"sedacion")),
+        ("recuperación", R(@"recuperacion")),
+    };
+
+    private static readonly Regex RxMontoEnLinea = R(@"(?<![\d.,])\d{1,3}(?:[.,]\d{3})*[.,]\d{2}(?!\d)|(?<![\d.,])\d+[.,]\d{2}(?!\d)");
+    private static readonly Regex RxTotal = R(@"(?:valor\s+total|importe\s+total|total\s+a\s+pagar|total\s+factura|total\s+general|\btotal\b)[^\d\n]{0,15}(?:\n[^\d\n]{0,6}){0,2}(?<v>\d{1,3}(?:[.,]\d{3})+[.,]\d{2}|\d+[.,]\d{2})(?!\d)");
+    private static readonly Regex RxEmision = R(@"fecha\s*(?:y\s*hora\s*)?(?:de\s*)?(?:la\s*)?(?:emision|factura)\s*[:.\-]?\s*[^\d\n]{0,20}?" + MotorTipoReembolso.PatronFecha);
+    private static readonly Regex RxNumero = R(@"(?<!\d)(\d{3})\s*-\s*(\d{3})\s*-\s*(\d{9})(?!\d)");
+    private static readonly Regex RxRuc = R(@"(?<!\d)(\d{10}001)(?!\d)");
+    private static readonly Regex RxHospital = R(@"\bhospital\b|\bclinica\b|maternidad|centro\s+quirurgico|sanatorio");
+    private static readonly Regex RxLineaDx = R(@"diagnostic|\bcie\b|cie\s*-?\s*10|\bdx\b|impresion\s+diagnostica");
+    private static readonly Regex RxCodigo = R(@"(?<![a-z0-9])([a-z]\d{2})(?:\.\d{1,2}|\d)?(?![a-z0-9\-])");
+    private static readonly Regex RxCodigoConPunto = R(@"(?<![a-z0-9])([a-z]\d{2})\.\d{1,2}(?![a-z0-9])");
+    private static readonly Regex RxParto = R(@"(?<!antecedentes?[\w \t:,]{0,40})(?<!numero\s(?:de\s)?)cesarea(?!s|\s+(?:anterior|previa))|parto\s+(?:normal|eutocico|distocico|vaginal|cefalovaginal|espontaneo|por\s+cesarea|a\s+termino)|atencion\s+del\s+parto|nacido\s+vivo|alumbramiento|histerorrafia|episiorrafia");
+    private static readonly Regex RxCancer = R(@"(?<!familiares?[\w \t:,]{0,40})(?:cancer|carcinoma|neoplasia\s+maligna|tumor\s+maligno|linfoma|leucemia|melanoma|sarcoma|mieloma|metastasi)(?![\w \t.,]{0,6}tuberculosis)");
+    private static readonly Regex RxTratamientoOnco = R(@"quimioterap|radioterap|inmunoterap|braquiterap|hormonoterap|tratamiento\s+oncologic|terapia\s+oncologica|antineoplasic");
+
+    /// <summary>Lee un documento. <paramref name="referencia"/> es la fecha del sobre: las fechas fuera de los 18 meses
+    /// anteriores no se toman (son de otra cosa o están mal leídas).</summary>
+    public static LecturaDocumento Leer(string nombre, string? textoOriginal, ConfiguracionTipoReembolso c, DateTime referencia)
+    {
+        var t = MotorTipoReembolso.Normalizar(textoOriginal);
+        var d = new LecturaDocumento { Nombre = nombre };
+        if (t.Length == 0) return d;
+        foreach (var (clase, rx) in Clases)
+            if (Hay(rx, t)) d.Clases.Add(clase);
+
+        if (d.EsFactura)
+        {
+            var cabecera = t.Length > 1500 ? t[..1500] : t;
+            d.EmisorHospital = Hay(RxHospital, cabecera);
+            d.Ruc = Primero(RxRuc, t.Length > 4000 ? t[..4000] : t);
+            var n = Coincidencia(RxNumero, t);
+            if (n != null) d.NumeroFactura = $"{n.Groups[1].Value}-{n.Groups[2].Value}-{n.Groups[3].Value}";
+            d.FechaFactura = MotorTipoReembolso.LeerFechas(RxEmision, t, referencia.Date.AddMonths(-18), referencia.Date.AddDays(1)).Cast<DateTime?>().FirstOrDefault();
+            d.TotalFactura = Todas(RxTotal, t).Select(m => Monto(m.Groups["v"].Value)).Where(x => x != null).Max();
+            var lineas = Lineas(t);
+            d.CobraInternacion = Cobros(lineas, Internacion);
+            d.CobraQuirofano = Cobros(lineas, Quirofano);
+        }
+
+        d.Diagnosticos = Diagnosticos(t);
+        d.Parto = Hay(RxParto, t) || d.Diagnosticos.Any(c.DxParto.Contains);
+        d.Cancer = Todas(RxCancer, t).Select(m => m.Value).Distinct().ToList();
+        d.Cancer.AddRange(d.Diagnosticos.Where(x => c.DxCancerPrefijos.Any(p => x.StartsWith(p, StringComparison.Ordinal))));
+        d.TratamientoOnco = Todas(RxTratamientoOnco, t).Select(m => m.Value).Distinct().ToList();
+        return d;
+    }
+
+    /// <summary>«1.234,56», «1,234.56», «430,00» → número. Sin dos decimales no es un monto.</summary>
+    public static decimal? Monto(string? s)
+    {
+        if (string.IsNullOrWhiteSpace(s)) return null;
+        s = s.Replace(" ", "");
+        var k = s.LastIndexOfAny(new[] { '.', ',' });
+        if (k < 0 || s.Length - k - 1 != 2) return null;
+        var entero = s[..k].Replace(".", "").Replace(",", "");
+        return decimal.TryParse(entero + "." + s[(k + 1)..], NumberStyles.Number, CultureInfo.InvariantCulture, out var v) ? v : null;
+    }
+
+    /// <summary>Un concepto se cobra si está en un renglón con un monto, o con un monto en los dos renglones siguientes
+    /// (el OCR suele partir las filas de la tabla).</summary>
+    private static List<string> Cobros(string[] lineas, (string Nombre, Regex Rx)[] conceptos)
+    {
+        var o = new List<string>();
+        for (var i = 0; i < lineas.Length; i++)
+            foreach (var (nombre, rx) in conceptos)
+            {
+                if (o.Contains(nombre) || !Hay(rx, lineas[i])) continue;
+                for (var k = i; k <= Math.Min(lineas.Length - 1, i + 2); k++)
+                    if (Hay(RxMontoEnLinea, lineas[k])) { o.Add(nombre); break; }
+            }
+        return o;
+    }
+
+    /// <summary>Códigos CIE-10 en los renglones que hablan de diagnóstico (y el siguiente), y los escritos con punto
+    /// (K80.2) en cualquier parte.</summary>
+    private static List<string> Diagnosticos(string t)
+    {
+        var o = new List<string>();
+        void Poner(string x) { var u = x.ToUpperInvariant(); if (!o.Contains(u)) o.Add(u); }
+        var lineas = Lineas(t);
+        for (var i = 0; i < lineas.Length; i++)
+            if (Hay(RxLineaDx, lineas[i]))
+                for (var k = i; k <= Math.Min(lineas.Length - 1, i + 1); k++)
+                    foreach (var m in Todas(RxCodigo, lineas[k])) Poner(m.Groups[1].Value);
+        foreach (var m in Todas(RxCodigoConPunto, t)) Poner(m.Groups[1].Value);
+        return o;
+    }
+
+    private static string[] Lineas(string t) => t.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    private static bool Hay(Regex rx, string t)
+    {
+        try { return rx.IsMatch(t); } catch (RegexMatchTimeoutException) { return false; }
+    }
+
+    private static string? Primero(Regex rx, string t) => Coincidencia(rx, t)?.Groups[1].Value;
+
+    private static Match? Coincidencia(Regex rx, string t)
+    {
+        try { var m = rx.Match(t); return m.Success ? m : null; } catch (RegexMatchTimeoutException) { return null; }
+    }
+
+    private static List<Match> Todas(Regex rx, string t)
+    {
+        try { return rx.Matches(t).ToList(); } catch (RegexMatchTimeoutException) { return new(); }
+    }
+}
+
+/// <summary>Lo que se encontró y en qué documento (null = de los datos del contrato o de varios documentos).
+/// <paramref name="DelApp"/>: habla de lo que llenó el cliente en el App; no se le pasa a la IA.</summary>
+public sealed record Hallazgo(string Que, string? Documento, bool DelApp = false);
+
+public static class ResultadoAnalisis
+{
+    public const string Confirmado = "CONFIRMADO", Probable = "PROBABLE", Descartado = "DESCARTADO";
+
+    public static string Nombre(string r) => r switch
+    {
+        Confirmado => "Confirmado", Probable => "Probable", Descartado => "Descartado", _ => r,
+    };
+}
+
+/// <summary>El análisis de un tipo.</summary>
+public sealed class AnalisisTipo
+{
+    public string Tipo { get; set; } = "";
+    public string Resultado { get; set; } = ResultadoAnalisis.Descartado;
+    public List<Hallazgo> Encontrado { get; set; } = new();
+    /// <summary>Lo que pide el tipo y no está en los documentos.</summary>
+    public List<string> NoEncontrado { get; set; } = new();
+    public List<Hallazgo> EnContra { get; set; } = new();
+    /// <summary>Frases de la lista del tipo que aparecen en los documentos. Informan; no cambian el resultado.</summary>
+    public List<Hallazgo> Frases { get; set; } = new();
+}
+
+/// <summary>Lo que dijo el cliente en el App frente a lo que muestran los documentos. Solo para estadísticas.</summary>
+public sealed class ComparacionApp
+{
+    public bool AtencionApp { get; set; }
+    /// <summary>true = los documentos confirman atención hospitalaria u hospital del día; false = confirman ambulatorio;
+    /// null = no lo confirman.</summary>
+    public bool? AtencionDocumentos { get; set; }
+    public bool? AtencionCoincide { get; set; }
+    public decimal ValorApp { get; set; }
+    /// <summary>Suma de los totales de las facturas (cada factura una vez); null si ninguna trae total.</summary>
+    public decimal? ValorDocumentos { get; set; }
+    public bool? ValorCoincide { get; set; }
+    public List<string> DxApp { get; set; } = new();
+    public List<string> DxDocumentos { get; set; } = new();
+    public bool? DxCoincide { get; set; }
+}
+
+public static class AnalisisPorTipo
+{
+    /// <summary>Lo que se necesita del sobre para analizar cada tipo, ya leído.</summary>
+    public sealed class Lectura
+    {
+        public List<LecturaDocumento> Documentos { get; init; } = new();
+        public FechasOcr Fechas { get; init; } = new();
+        public DateTime? Ingreso { get; init; }
+        public DateTime? Alta { get; init; }
+        /// <summary>Frases de la lista de cada tipo halladas (tipo → (etiqueta, documento)).</summary>
+        public Dictionary<string, List<Hallazgo>> Frases { get; init; } = new(StringComparer.Ordinal);
+    }
+
+    public static Lectura Leer(IReadOnlyList<(string Nombre, string Texto)> documentos, ConfiguracionTipoReembolso c, DateTime referencia)
+    {
+        var conTexto = documentos.Where(d => !string.IsNullOrWhiteSpace(d.Texto)).ToList();
+        var normal = conTexto.Select(d => (d.Nombre, Texto: MotorTipoReembolso.Normalizar(d.Texto))).ToList();
+        var f = MotorTipoReembolso.Fechas(normal, referencia, c.FechasMaxDias);
+        static DateTime? Dia(List<string> x) =>
+            x.Count > 0 && DateTime.TryParseExact(x[0], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
+        var frases = new Dictionary<string, List<Hallazgo>>(StringComparer.Ordinal);
+        foreach (var (tipo, lista) in c.FrasesPorTipo)
+            foreach (var (etiqueta, rx) in lista)
+                foreach (var (nombre, t) in normal)
+                {
+                    bool hay;
+                    try { hay = rx.IsMatch(t); } catch (RegexMatchTimeoutException) { hay = false; }
+                    if (!hay) continue;
+                    if (!frases.TryGetValue(tipo, out var l)) frases[tipo] = l = new();
+                    if (!l.Any(h => h.Que == etiqueta)) l.Add(new Hallazgo(etiqueta, nombre));
+                }
+        return new Lectura
+        {
+            Documentos = conTexto.Select(d => LecturaDocumentos.Leer(d.Nombre, d.Texto, c, referencia)).ToList(),
+            Fechas = f, Ingreso = Dia(f.Ingresos), Alta = Dia(f.Altas), Frases = frases,
+        };
+    }
+
+    private static string D(DateTime f) => f.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+    private static string Lista(IEnumerable<string> x) => string.Join(", ", x);
+
+    /// <summary>Un análisis por tipo (los seis, activos o no: el que está apagado no se elige).</summary>
+    public static List<AnalisisTipo> Analizar(Lectura l, DatosSobreTipo s, ConfiguracionTipoReembolso c)
+    {
+        var docs = l.Documentos;
+        var facturas = docs.Where(d => d.EsFactura).ToList();
+        var conInternacion = facturas.Where(d => d.CobraInternacion.Count > 0).ToList();
+        var conQuirofano = facturas.Where(d => d.CobraQuirofano.Count > 0).ToList();
+        var deHospital = facturas.Where(d => d.EmisorHospital || d.CobraInternacion.Count > 0 || d.CobraQuirofano.Count > 0).ToList();
+        var parto = docs.Where(d => d.Parto).ToList();
+        var f = l.Fechas;
+        var fechasDoc = f.Documentos.Count > 0 ? string.Join(", ", f.Documentos) : null;
+
+        // El evento: de la fecha de ingreso a la de alta; sin ellas, las fechas de las facturas de hospital.
+        DateTime? desde = l.Ingreso, hasta = l.Alta;
+        if (desde == null || hasta == null)
+        {
+            var fh = deHospital.Where(d => d.FechaFactura != null).Select(d => d.FechaFactura!.Value).ToList();
+            if (fh.Count > 0) { desde = fh.Min(); hasta = fh.Max(); }
+        }
+        var x = c.DiasMismoEvento;
+        bool DelEvento(LecturaDocumento d) => d.FechaFactura is DateTime ff && desde != null && hasta != null
+                                              && ff >= desde.Value.AddDays(-x) && ff <= hasta.Value.AddDays(x);
+        bool FueraDelEvento(LecturaDocumento d) => d.FechaFactura is DateTime && desde != null && hasta != null && !DelEvento(d);
+
+        // Noches: ingreso y alta en días distintos, notas en días seguidos o días de estancia escritos.
+        var noches = new List<Hallazgo>();
+        if ((f.IngresoAlta ?? 0) >= 1)
+            noches.Add(new($"Ingreso el {D(l.Ingreso!.Value)} y alta el {D(l.Alta!.Value)}: {f.IngresoAlta} noche{(f.IngresoAlta == 1 ? "" : "s")}", fechasDoc));
+        if ((f.EventosSeguidos ?? 0) >= 1) noches.Add(new($"Notas clínicas en {f.EventosSeguidos + 1} días seguidos", null));
+        if ((f.DiasEscritos ?? 0) >= 1) noches.Add(new($"{f.DiasEscritos} día{(f.DiasEscritos == 1 ? "" : "s")} de estancia escritos", null));
+        var noche = noches.Count > 0;
+        var mismoDia = f.IngresoAlta == 0 && !noche;
+
+        // Las fechas de internación son de otro evento: hay facturas fechadas, ninguna cobra internación y todas caen
+        // fuera de las fechas de ingreso y alta (una epicrisis vieja adjunta a un control).
+        var fechadas = facturas.Where(d => d.FechaFactura != null).ToList();
+        var otroEvento = noche && l.Ingreso != null && l.Alta != null && conInternacion.Count == 0 && fechadas.Count > 0
+                         && fechadas.All(FueraDelEvento);
+        var nocheDelEvento = noche && !otroEvento;
+
+        Hallazgo Cobra(LecturaDocumento d, IEnumerable<string> que, string tipo) =>
+            new($"La factura{(d.FechaFactura is DateTime ff ? " del " + D(ff) : "")} cobra {tipo}: {Lista(que)}", d.Nombre);
+
+        var res = new List<AnalisisTipo>();
+        AnalisisTipo Nuevo(string tipo)
+        {
+            var a = new AnalisisTipo { Tipo = tipo, Frases = l.Frases.GetValueOrDefault(tipo) ?? new() };
+            res.Add(a);
+            return a;
+        }
+
+        // ---- Hospitalario: al menos una noche y una factura que cobra internación; o parto/cesárea con factura de hospital.
+        var h = Nuevo(MotorTipoReembolso.Hospitalario);
+        h.Encontrado.AddRange(noches);
+        foreach (var d in conInternacion) h.Encontrado.Add(Cobra(d, d.CobraInternacion, "internación"));
+        foreach (var d in parto) h.Encontrado.Add(new("Parto o cesárea escrito en el documento", d.Nombre));
+        if (parto.Count > 0) foreach (var d in deHospital.Where(d => d.CobraInternacion.Count == 0))
+            h.Encontrado.Add(new("Factura de hospital o clínica", d.Nombre));
+        if (!noche) h.NoEncontrado.Add("Ingreso y alta en días distintos, notas en días seguidos o días de estancia");
+        if (conInternacion.Count == 0) h.NoEncontrado.Add("Una factura que cobre internación (habitación, día cama, estancia)");
+        if (otroEvento)
+        {
+            var ff = fechadas.Min(d => d.FechaFactura!.Value);
+            var dias = Math.Abs((ff - (ff > l.Alta!.Value ? l.Alta.Value : l.Ingreso!.Value)).Days);
+            h.EnContra.Add(new($"Las fechas de internación son de otro evento: la factura del {D(ff)} está a {dias} días de esa internación y no cobra internación", fechasDoc));
+        }
+        if (mismoDia) h.EnContra.Add(new("Ingreso y alta el mismo día: no pasó la noche", fechasDoc));
+        h.Resultado = (nocheDelEvento && conInternacion.Count > 0) || (parto.Count > 0 && deHospital.Count > 0) ? ResultadoAnalisis.Confirmado
+                    : h.EnContra.Count > 0 ? ResultadoAnalisis.Descartado
+                    : noche || conInternacion.Count > 0 || parto.Count > 0 ? ResultadoAnalisis.Probable
+                    : ResultadoAnalisis.Descartado;
+
+        // ---- Hospital del día: ingreso y alta el mismo día y una factura que cobra quirófano. Se descarta si hay una noche.
+        var hd = Nuevo(MotorTipoReembolso.HospitalDia);
+        if (mismoDia) hd.Encontrado.Add(new($"Ingreso y alta el mismo día ({D(l.Ingreso!.Value)})", fechasDoc));
+        foreach (var d in conQuirofano) hd.Encontrado.Add(Cobra(d, d.CobraQuirofano, "quirófano"));
+        if (!mismoDia) hd.NoEncontrado.Add("Ingreso y alta el mismo día");
+        if (conQuirofano.Count == 0) hd.NoEncontrado.Add("Una factura que cobre quirófano, anestesia, sedación o recuperación");
+        if (nocheDelEvento) hd.EnContra.Add(new("Pasó al menos una noche: " + Lista(noches.Select(n => n.Que.ToLowerInvariant())), noches[0].Documento));
+        hd.Resultado = hd.EnContra.Count > 0 ? ResultadoAnalisis.Descartado
+                     : mismoDia && conQuirofano.Count > 0 ? ResultadoAnalisis.Confirmado
+                     : mismoDia || conQuirofano.Count > 0 ? ResultadoAnalisis.Probable
+                     : ResultadoAnalisis.Descartado;
+
+        // ---- HH: hospital del día y un diagnóstico o procedimiento de la lista HH escrito en los documentos.
+        var hh = Nuevo(MotorTipoReembolso.HH);
+        var dxHH = docs.SelectMany(d => d.Diagnosticos.Where(c.DxHH.Contains).Select(x => new Hallazgo($"Diagnóstico {x} de la lista HH", d.Nombre))).ToList();
+        var procHH = hh.Frases.Select(p => new Hallazgo(PrefijoProcedimientoHH + p.Que, p.Documento)).ToList();
+        hh.Frases = new();
+        var hayHH = dxHH.Count > 0 || procHH.Count > 0;
+        if (hd.Resultado != ResultadoAnalisis.Descartado) hh.Encontrado.Add(new($"Hospital del día {ResultadoAnalisis.Nombre(hd.Resultado).ToLowerInvariant()}", null));
+        hh.Encontrado.AddRange(dxHH); hh.Encontrado.AddRange(procHH);
+        if (hd.Resultado != ResultadoAnalisis.Confirmado) hh.NoEncontrado.Add("Hospital del día confirmado");
+        if (!hayHH) hh.NoEncontrado.Add("Diagnóstico o procedimiento de la lista HH escrito en los documentos");
+        if (hd.Resultado == ResultadoAnalisis.Descartado) hh.EnContra.Add(new("No es hospital del día", null));
+        var appHH = s.Diagnosticos.Where(c.DxHH.Contains).OrderBy(z => z, StringComparer.Ordinal).ToList();
+        if (!hayHH && appHH.Count > 0)
+            hh.EnContra.Add(new($"El diagnóstico HH ({Lista(appHH)}) lo puso el cliente en el App; no está en los documentos", null, DelApp: true));
+        hh.Resultado = hh.EnContra.Count > 0 || !hayHH ? ResultadoAnalisis.Descartado
+                     : hd.Resultado == ResultadoAnalisis.Confirmado ? ResultadoAnalisis.Confirmado
+                     : ResultadoAnalisis.Probable;
+
+        // ---- Ambulatorio: todas las facturas son ambulatorias. Una epicrisis vieja adjunta no lo descarta.
+        var am = Nuevo(MotorTipoReembolso.Ambulatorio);
+        foreach (var d in facturas.Where(d => d.EsAmbulatoria))
+            am.Encontrado.Add(new($"Factura{(d.FechaFactura is DateTime ff ? " del " + D(ff) : "")} sin internación ni quirófano", d.Nombre));
+        if (facturas.Count == 0) am.NoEncontrado.Add("Una factura en los documentos");
+        foreach (var d in conInternacion) am.EnContra.Add(Cobra(d, d.CobraInternacion, "internación"));
+        foreach (var d in conQuirofano) am.EnContra.Add(Cobra(d, d.CobraQuirofano, "quirófano"));
+        if (parto.Count > 0 && deHospital.Count > 0) am.EnContra.Add(new("Parto o cesárea con factura de hospital o clínica", parto[0].Nombre));
+        var descartaAm = am.EnContra.Count > 0;
+        var enLasFechas = nocheDelEvento && facturas.Any(DelEvento);
+        if (!descartaAm && enLasFechas)
+            am.EnContra.Add(new($"Hay una internación en las mismas fechas de la factura ({Lista(noches.Select(n => n.Que.ToLowerInvariant()))})", fechasDoc));
+        am.Resultado = descartaAm || facturas.Count == 0 ? ResultadoAnalisis.Descartado
+                     : enLasFechas ? ResultadoAnalisis.Probable
+                     : ResultadoAnalisis.Confirmado;
+
+        // ---- Mixto: un evento hospitalario o de hospital del día y facturas ambulatorias fuera de sus fechas.
+        // Nunca lo confirman las reglas: va a la IA o a una persona.
+        var mx = Nuevo(MotorTipoReembolso.Mixto);
+        var evento = new[] { h, hd, hh }.Where(a => a.Resultado != ResultadoAnalisis.Descartado).ToList();
+        var fuera = facturas.Where(d => d.EsAmbulatoria && FueraDelEvento(d)).ToList();
+        foreach (var a in evento)
+            mx.Encontrado.Add(new($"{c.NombreCategoria.GetValueOrDefault(a.Tipo, a.Tipo)} {ResultadoAnalisis.Nombre(a.Resultado).ToLowerInvariant()}", null));
+        foreach (var d in fuera)
+            mx.Encontrado.Add(new($"Factura ambulatoria del {D(d.FechaFactura!.Value)}, fuera de las fechas del evento ({D(desde!.Value)} a {D(hasta!.Value)}, ±{x} días)", d.Nombre));
+        if (evento.Count == 0) mx.NoEncontrado.Add("Una atención hospitalaria o de hospital del día");
+        if (fuera.Count == 0) mx.NoEncontrado.Add("Facturas ambulatorias fuera de las fechas del evento");
+        mx.Resultado = evento.Count > 0 && fuera.Count > 0 ? ResultadoAnalisis.Probable : ResultadoAnalisis.Descartado;
+
+        // ---- Onco: producto oncológico, cáncer escrito en el documento y tratamiento oncológico.
+        var on = Nuevo(MotorTipoReembolso.Onco);
+        var productoOnco = !string.IsNullOrEmpty(s.Producto) && c.ProductosOnco.Contains(s.Producto);
+        var cancer = docs.Where(d => d.Cancer.Count > 0).ToList();
+        var trat = docs.Where(d => d.TratamientoOnco.Count > 0).ToList();
+        if (productoOnco) on.Encontrado.Add(new($"Producto del contrato: {s.Producto}", null));
+        foreach (var d in cancer) on.Encontrado.Add(new("Cáncer escrito: " + Lista(d.Cancer), d.Nombre));
+        foreach (var d in trat) on.Encontrado.Add(new("Tratamiento: " + Lista(d.TratamientoOnco), d.Nombre));
+        if (cancer.Count == 0) on.NoEncontrado.Add("Diagnóstico de cáncer escrito en los documentos");
+        if (trat.Count == 0) on.NoEncontrado.Add("Tratamiento oncológico (quimioterapia, radioterapia, inmunoterapia)");
+        if (!productoOnco) on.EnContra.Add(new($"El producto del contrato{(string.IsNullOrEmpty(s.Producto) ? "" : $" ({s.Producto})")} no es oncológico", null));
+        on.Resultado = productoOnco && cancer.Count > 0 && trat.Count > 0 ? ResultadoAnalisis.Confirmado : ResultadoAnalisis.Descartado;
+
+        return res;
+    }
+
+    /// <summary>
+    /// Cada factura una vez. La misma llega varias veces: la factura del SRI y su desglose, el PDF y la foto, o en dos
+    /// comentarios del ticket. Se juntan las que tienen el mismo número (si las dos traen RUC, también el mismo RUC); la que
+    /// no trae número legible, si su total es el de una ya contada, es su copia o su desglose. Del grupo, el total mayor.
+    /// </summary>
+    public static List<(string? Ruc, string? Numero, decimal? Total)> FacturasUnaVez(IEnumerable<LecturaDocumento> docs)
+    {
+        var grupos = new List<(string? Ruc, string? Numero, decimal? Total)>();
+        foreach (var d in docs.Where(d => d.EsFactura).OrderBy(d => d.NumeroFactura == null))
+        {
+            var i = d.NumeroFactura == null ? -1
+                  : grupos.FindIndex(g => g.Numero == d.NumeroFactura && (g.Ruc == null || d.Ruc == null || g.Ruc == d.Ruc));
+            if (i < 0 && d.NumeroFactura == null && d.TotalFactura != null) i = grupos.FindIndex(g => g.Total == d.TotalFactura);
+            if (i < 0 && d.NumeroFactura == null && d.TotalFactura == null) continue;   // sin número ni total: nada que sumar
+            if (i < 0) { grupos.Add((d.Ruc, d.NumeroFactura, d.TotalFactura)); continue; }
+            var g0 = grupos[i];
+            grupos[i] = (g0.Ruc ?? d.Ruc, g0.Numero ?? d.NumeroFactura,
+                         g0.Total is decimal a && d.TotalFactura is decimal b ? Math.Max(a, b) : g0.Total ?? d.TotalFactura);
+        }
+        return grupos;
+    }
+
+    public const string PrefijoProcedimientoHH = "Procedimiento de la lista HH: ";
+
+    /// <summary>Hay un diagnóstico o un procedimiento de la lista HH escrito en los documentos (lo que pide HH).</summary>
+    public static bool HHEscrito(EvidenciaTipo ev, ConfiguracionTipoReembolso c) =>
+        ev.Documentos.Any(d => d.Diagnosticos.Any(c.DxHH.Contains))
+        || ev.Analisis.Any(a => a.Tipo == MotorTipoReembolso.HH && a.Encontrado.Any(h => h.Que.StartsWith(PrefijoProcedimientoHH, StringComparison.Ordinal)));
+
+    /// <summary>El tipo que deciden los documentos, o null y por qué no.</summary>
+    public static (string? Tipo, string Motivo) Elegir(IReadOnlyList<AnalisisTipo> analisis, ConfiguracionTipoReembolso c)
+    {
+        string N(string t) => c.NombreCategoria.GetValueOrDefault(t, t);
+        var activos = analisis.Where(a => c.Activo(a.Tipo)).ToList();
+        var conf = activos.Where(a => a.Resultado == ResultadoAnalisis.Confirmado).Select(a => a.Tipo).ToList();
+        var nota = "";
+        if (conf.Contains(MotorTipoReembolso.HH)) conf.Remove(MotorTipoReembolso.HospitalDia);
+        if (conf.Contains(MotorTipoReembolso.Onco) && conf.Count > 1)
+        {
+            // Onco con internación: hoy gana Onco (pendiente de decisión de Néstor).
+            nota = $" Los documentos también confirman {Lista(conf.Where(t => t != MotorTipoReembolso.Onco).Select(N))}; gana Onco.";
+            conf = new() { MotorTipoReembolso.Onco };
+        }
+        if (activos.FirstOrDefault(a => a.Tipo == MotorTipoReembolso.Mixto && a.Resultado == ResultadoAnalisis.Probable) is { } mx)
+            return (null, "Puede ser Mixto: " + Resumen(mx.Encontrado) + ". Eso no lo decide el motor.");
+        if (conf.Count == 1)
+        {
+            var a = activos.First(z => z.Tipo == conf[0]);
+            return (conf[0], $"{N(conf[0])}: " + Resumen(a.Encontrado) + "." + nota);
+        }
+        if (conf.Count > 1) return (null, $"Los documentos confirman más de un tipo ({string.Join(" y ", conf.Select(N))}).");
+        var prob = activos.Where(a => a.Resultado == ResultadoAnalisis.Probable).Select(a => N(a.Tipo)).ToList();
+        return (null, "Los documentos no confirman ningún tipo" + (prob.Count > 0 ? $"; pueden ser: {Lista(prob)}." : "."));
+    }
+
+    /// <summary>El mejor candidato si nadie decide: el confirmado (cuando hay más de uno, el primero) o el probable.</summary>
+    public static string? Candidato(IReadOnlyList<AnalisisTipo> analisis, ConfiguracionTipoReembolso c)
+    {
+        var posibles = analisis.Where(a => c.Activo(a.Tipo) && a.Resultado != ResultadoAnalisis.Descartado)
+                               .OrderBy(a => a.Resultado == ResultadoAnalisis.Confirmado ? 0 : 1).ToList();
+        // Si puede ser Mixto, el sobre va a revisión por eso: la sugerencia es Mixto, como dice el motivo.
+        if (posibles.Any(a => a.Tipo == MotorTipoReembolso.Mixto)) return MotorTipoReembolso.Mixto;
+        // HH es un hospital del día con diagnóstico o procedimiento de su lista: si los dos son posibles, se sugiere HH
+        // (como al decidir, HH quita a Hospital del día), salvo que Hospital del día esté confirmado y HH no.
+        var hd = posibles.FirstOrDefault(a => a.Tipo == MotorTipoReembolso.HospitalDia);
+        var hh = posibles.FirstOrDefault(a => a.Tipo == MotorTipoReembolso.HH);
+        if (hd != null && hh != null && !(hd.Resultado == ResultadoAnalisis.Confirmado && hh.Resultado != ResultadoAnalisis.Confirmado))
+            posibles.Remove(hd);
+        return posibles.Select(a => a.Tipo).FirstOrDefault();
+    }
+
+    public static ComparacionApp Comparar(DatosSobreTipo s, Lectura l, IReadOnlyList<AnalisisTipo> analisis)
+    {
+        bool Conf(string t) => analisis.Any(a => a.Tipo == t && a.Resultado == ResultadoAnalisis.Confirmado);
+        var k = new ComparacionApp
+        {
+            AtencionApp = s.Categorias.Contains("ATE_HOS"), ValorApp = s.Valor,
+            DxApp = s.Diagnosticos.OrderBy(x => x, StringComparer.Ordinal).ToList(),
+            DxDocumentos = l.Documentos.SelectMany(d => d.Diagnosticos).Distinct().OrderBy(x => x, StringComparer.Ordinal).ToList(),
+        };
+        k.AtencionDocumentos = Conf(MotorTipoReembolso.Hospitalario) || Conf(MotorTipoReembolso.HospitalDia) || Conf(MotorTipoReembolso.HH) ? true
+                             : Conf(MotorTipoReembolso.Ambulatorio) ? false : null;
+        k.AtencionCoincide = k.AtencionDocumentos is bool ad ? ad == k.AtencionApp : null;
+        var totales = FacturasUnaVez(l.Documentos).Select(f => f.Total).OfType<decimal>().ToList();
+        k.ValorDocumentos = totales.Count > 0 ? totales.Sum() : null;
+        k.ValorCoincide = k.ValorDocumentos is decimal vd ? Math.Abs(vd - k.ValorApp) <= 1m : null;
+        k.DxCoincide = k.DxApp.Count == 0 || k.DxDocumentos.Count == 0 ? null : k.DxApp.Intersect(k.DxDocumentos).Any();
+        return k;
+    }
+
+    /// <summary>Lo encontrado, para la explicación: cada cosa una vez y, si son muchas, las tres primeras y cuántas más.
+    /// El detalle completo, con el documento de cada una, está en el análisis del tipo.</summary>
+    private static string Resumen(IEnumerable<Hallazgo> hs)
+    {
+        var x = hs.Select(h => Minuscula(h.Que)).Distinct().ToList();
+        return x.Count <= 3 ? Lista(x) : Lista(x.Take(3)) + $" y {x.Count - 3} más";
+    }
+
+    private static string Minuscula(string s) => s.Length == 0 ? s : char.ToLowerInvariant(s[0]) + s[1..];
+}

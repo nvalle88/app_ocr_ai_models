@@ -18,11 +18,10 @@
         "EnCola" => ("En cola", "curso"), "Corriendo" => ("Corriendo", "curso"), "Terminado" => ("Terminada", "ok"),
         "Detenido" => ("Detenida", ""), "Interrumpido" => ("Interrumpida", ""), "Fallido" => ("Falló", "mal"), _ => (e, "")
     };
-    string Origen(TipoReembolsoLote l) => l.Fuente == "AUTOMATICO" ? "Revisión automática" : l.Fuente == "CSV" ? "CSV subido" : "Vista de Zendesk";
+    string Origen(TipoReembolsoLote l) => l.Fuente switch { "AUTOMATICO" => "Revisión automática", "CSV" => "CSV subido", "RELANZAR" => "Relanzados con error", _ => "Vista de Zendesk" };
     var ultimaAuto = Model.Lotes.FirstOrDefault(l => l.Fuente == "AUTOMATICO");
     var hayCorriendo = Model.Lotes.Any(l => l.Estado is "EnCola" or "Corriendo");
     var inv = System.Globalization.CultureInfo.InvariantCulture;
-    var conDocs = Model.Tipos.Where(t => t.DecideConDocumentos).Select(t => t.Nombre).ToList();
     var conIa = Model.Tipos.Where(t => t.DecideConIa).Select(t => t.Nombre).ToList();
     string Lista(List<string> l) => l.Count == 0 ? "ninguno" : string.Join(", ", l);
 }
@@ -36,7 +35,7 @@
         <div>
             <div class="tr-migas"><a asp-action="Index">Studio · Tipo de reembolso</a></div>
             <h1><i class="fa fa-cogs" aria-hidden="true"></i> Corridas</h1>
-            <p>Cómo van las corridas sobre la bandeja de Zendesk. Hasta dónde llega cada sobre (documentos, IA) lo decide su tipo; aquí van los topes por corrida. Nexus solo lee Zendesk.</p>
+            <p>Cómo van las corridas sobre la bandeja de Zendesk. Cada sobre pasa por sus documentos (todos los adjuntos de su ticket) y se evalúa una vez; lo que falla se reintenta solo hasta 3 veces y después queda en «Con error»; qué decide con ellos y con la IA lo dice su tipo. Aquí van los topes por corrida.</p>
         </div>
         <div class="tr-acciones">
             <partial name="_Pestanas" />
@@ -54,7 +53,7 @@
 
     <section class="tr-card" id="trTopes" data-tr-zona>
         <h2><i class="fa fa-tachometer" aria-hidden="true"></i> Hasta dónde llega una corrida</h2>
-        <p>Leen documentos: <b>@Lista(conDocs)</b>. Preguntan a la IA: <b>@Lista(conIa)</b>. Se cambia en cada tipo, en <a asp-controller="TipoReembolsoReglas" asp-action="Index">Tipos de reembolso</a>.</p>
+        <p>Todos los sobres pasan por sus documentos, y el tipo lo deciden los documentos. Si no alcanzan, preguntan a la IA: <b>@Lista(conIa)</b>. Se cambia en cada tipo, en <a asp-controller="TipoReembolsoReglas" asp-action="Index">Tipos de reembolso</a>.</p>
         @foreach (var (clave, valor) in Model.Topes)
         {
             var ui = TipoReembolsoReglasController.Parametros[clave];
@@ -100,7 +99,7 @@
         {
             var e = Estado(l.Estado);
             <a class="tr-fila" asp-action="Lote" asp-route-id="@l.Id">
-                <span class="tr-ico @(l.Estado == "Fallido" ? "is-err" : "")"><i class="fa @(l.Fuente == "AUTOMATICO" ? "fa-clock-o" : l.Fuente == "CSV" ? "fa-file-text-o" : "fa-inbox")" aria-hidden="true"></i></span>
+                <span class="tr-ico @(l.Estado == "Fallido" ? "is-err" : "")"><i class="fa @(l.Fuente switch { "AUTOMATICO" => "fa-clock-o", "CSV" => "fa-file-text-o", "RELANZAR" => "fa-repeat", _ => "fa-inbox" })" aria-hidden="true"></i></span>
                 <span class="tr-txt">
                     <span class="tr-nom">Corrida @l.Id · @Origen(l)</span>
                     <span class="tr-meta">
@@ -146,7 +145,7 @@
                     <label>Los primeros <input type="number" name="cuantos" min="1" max="10000" value="20" class="tr-input is-num" aria-label="Cuántos tickets" /> tickets</label>
                     <p class="tr-ayuda" style="margin-left:0">Vacío = toda la bandeja (unos 3.600 tickets: tarda).</p>
                 </fieldset>
-                <p class="tr-ayuda" style="margin:0">Hasta dónde llega: lo que diga cada tipo. Hoy leen documentos @Lista(conDocs); preguntan a la IA @Lista(conIa).</p>
+                <p class="tr-ayuda" style="margin:0">Cada sobre pasa por sus documentos, y deciden los documentos. Si no alcanzan, preguntan a la IA: @Lista(conIa).</p>
                 <div class="tr-fin">
                     <button class="tr-btn-p"><i class="fa fa-play" aria-hidden="true"></i> Clasificar</button>
                     <button type="button" class="tr-btn" data-tr-cerrar>Cancelar</button>

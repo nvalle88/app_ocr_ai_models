@@ -7,27 +7,17 @@ using System.Text.RegularExpressions;
 namespace app_ocr_ai_models.Services.TipoReembolso;
 
 // =============================================================================
-// Motor del embudo de TIPO DE REEMBOLSO. Puro: no lee bases ni llama a nadie, así se prueba con datos fijos.
-// Es el mismo embudo medido en _scratch/tipos-reembolso/embudo6.py (aprende en sep-oct, prueba en 1-15 nov 2026):
-//   0  Onco            producto Onco (OncoCare) + diagnóstico de cáncer
-//   1  Ambulatorio     fuera de la zona hospitalaria: el cliente NO marcó «Atención hospitalaria» y el monto ≤ MONTO_ZONA.
-//                      Si la marcó, nunca se da por Ambulatorio aquí, sea cual sea el monto: sigue a las señales, la IA o revisión
-//                      (rescate: con diagnóstico de parto es Hospitalario)
-//   1b Monto alto      más de MONTO_ALTO → Hospitalario
-//   2  Señales         reglas de la tabla (datos del sobre + texto OCR); decide si todas las que se cumplen votan lo mismo
-//   3  Fechas del OCR  ingreso y alta en días distintos, eventos clínicos en días seguidos o días de estancia → Hospitalario;
-//                      ingreso y alta el mismo día → HH (diagnóstico de la lista HH) o Hospital del día
-//   5  Revisión        lo demás no lo decide el motor (la IA, paso 4, se agrega después)
-// Cada tipo dice hasta dónde llega (TipoReembolsoCategoria): una regla o una frase que lee el documento vota por un tipo
-// solo si ese tipo decide con documentos; una regla aprendida, solo si acertó lo que pide su tipo; y las listas por tipo
-// (diagnósticos, productos, frases que deciden solas) votan como una regla más. Sin tipos cargados (pruebas), todo vale.
-// CONFIANZA. Cada regla deja su voto (tipo y % de confianza) aunque otra haya decidido antes: así cada una se mide por
-// separado —también la del OCR— y se compara con las demás y con la IA. El % de una regla fija lo ponemos nosotros después
-// de medirla (parámetro CONF_<regla>; sin valor = «sin medir», decide como siempre); el de una regla aprendida es su acierto.
-// Una regla decide solo si su % llega a la confianza mínima de su tipo (la misma para reglas, documentos e IA). Si ninguna
-// llega, el sobre va a revisión con la mejor como sugerencia y su %.
-// Las señales se escriben igual que en Python («dx Z38», «texto «epicrisis»», «monto < 500») para que las reglas medidas
-// allá sirvan tal cual aquí, y para que el mantenedor las lea como frases.
+// Motor del TIPO DE REEMBOLSO. Puro: no lee bases ni llama a nadie, así se prueba con datos fijos.
+// Decide con lo que muestran los DOCUMENTOS del sobre (AnalisisPorTipo): qué es cada documento, qué cobra cada factura,
+// las fechas de ingreso y alta, los diagnósticos escritos. Un análisis por tipo; un solo confirmado gana.
+// Lo que el cliente llenó en el App (atención hospitalaria, monto, diagnóstico) NO decide (Néstor, 6-dic-2026): se
+// compara con los documentos y se guarda para estadísticas. Tampoco deciden las reglas aprendidas de sobres pasados ni
+// los porcentajes medidos en ellos: se anotan en la evidencia y nada más.
+//   3  Documentos   el análisis por tipo confirma uno solo
+//   4  IA           si los documentos no alcanzan (lo agrega TipoReembolsoService)
+//   5  Revisión     si la IA tampoco decide, con la sugerencia a la vista
+// Las señales se siguen escribiendo igual que en Python («dx Z38», «texto «epicrisis»») para mostrarlas y para que las
+// reglas guardadas se lean como frases.
 // =============================================================================
 
 /// <summary>Lo que se sabe del sobre al evaluarlo.</summary>
@@ -55,6 +45,9 @@ public sealed class ConfiguracionTipoReembolso
     public decimal MontoAlto { get; set; } = 10000m;
     public decimal PrecisionMinima { get; set; } = 0.80m;
     public int FechasMaxDias { get; set; } = 30;
+    /// <summary>Días antes del ingreso y después del alta en que una factura todavía es del mismo evento (DIAS_MISMO_EVENTO).
+    /// 7 es propuesta, a validar con Néstor.</summary>
+    public int DiasMismoEvento { get; set; } = 7;
     /// <summary>Confianza mínima por defecto para decidir (reglas, documentos e IA), si el tipo no tiene la suya.</summary>
     public decimal ConfianzaMinima { get; set; } = 0.75m;
     /// <summary>% de confianza de cada regla fija (ReglaFija), puesto por nosotros después de medirla. Sin clave = sin medir.</summary>
@@ -67,6 +60,8 @@ public sealed class ConfiguracionTipoReembolso
     public HashSet<string> ProductosOnco { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Etiqueta → expresión sobre el texto normalizado (minúsculas, sin tildes).</summary>
     public List<(string Etiqueta, Regex Rx)> Frases { get; set; } = new();
+    /// <summary>Las frases de la lista de cada tipo (FRASE con categoría): las del HH son sus procedimientos.</summary>
+    public Dictionary<string, List<(string Etiqueta, Regex Rx)>> FrasesPorTipo { get; set; } = new(StringComparer.Ordinal);
     public List<ReglaSenal> Reglas { get; set; } = new();
     public Dictionary<string, string> NombreCategoria { get; set; } = new(StringComparer.Ordinal);
     /// <summary>Hasta dónde llega cada tipo activo. Vacío = todo permitido con los umbrales generales (pruebas).</summary>
@@ -118,6 +113,8 @@ public static class ReglaFija
     /// <summary>Los diagnósticos, productos y frases de la lista de un tipo (votan como una sola regla).</summary>
     public static string Lista(string tipo) => "LISTA_" + tipo;
     public static string Aprendida(int id) => "REGLA_" + id;
+    /// <summary>Lo que muestran los documentos (el análisis del tipo salió confirmado).</summary>
+    public static string Documentos(string tipo) => "DOC_" + tipo;
 
     /// <summary>(clave, tipo por el que vota, nombre, de dónde sale).</summary>
     public static readonly IReadOnlyList<(string Clave, string Tipo, string Nombre, string Fuente)> Fijas = new[]
@@ -144,6 +141,8 @@ public static class ReglaFija
             return "Diagnóstico, producto o frase de la lista de " + (tipos?.GetValueOrDefault(t) ?? t);
         }
         if (regla.StartsWith("REGLA_", StringComparison.Ordinal)) return "Regla aprendida n.º " + regla[6..];
+        if (regla.StartsWith("DOC_", StringComparison.Ordinal))
+            return "Lo que muestran los documentos (" + (tipos?.GetValueOrDefault(regla[4..]) ?? regla[4..]) + ")";
         return regla;
     }
 }
@@ -163,6 +162,12 @@ public sealed class EvidenciaTipo
     public List<VotoRegla> Votos { get; set; } = new();
     /// <summary>Lo que dijo la IA (paso 4), si se le preguntó.</summary>
     public EvidenciaIa? Ia { get; set; }
+    /// <summary>Lo que se leyó de cada documento: qué es y, si es factura, qué cobra.</summary>
+    public List<LecturaDocumento> Documentos { get; set; } = new();
+    /// <summary>Un análisis por tipo: encontrado, no encontrado, en contra y resultado.</summary>
+    public List<AnalisisTipo> Analisis { get; set; } = new();
+    /// <summary>Lo que dijo el cliente en el App frente a lo que muestran los documentos.</summary>
+    public ComparacionApp? Comparacion { get; set; }
 
     public sealed record ReglaCumplida(int Id, string Senal, string Categoria, decimal? Precision);
 }
@@ -184,7 +189,7 @@ public sealed class FechasOcr
 
 public static class MotorTipoReembolso
 {
-    public const string VersionMotor = "2026.12.3";
+    public const string VersionMotor = "2026.12.4";
 
     public const string Ambulatorio = "AMBULATORIO", Hospitalario = "HOSPITALARIO", HospitalDia = "HOSPITAL_DIA",
                         HH = "HH", Mixto = "MIXTO", Onco = "ONCO";
@@ -204,128 +209,53 @@ public static class MotorTipoReembolso
         ev.Diagnosticos = s.Diagnosticos.OrderBy(x => x, StringComparer.Ordinal).ToList();
         ev.Producto = s.Producto; ev.DocumentosConTexto = textos.Count;
 
-        var dxCancer = s.Diagnosticos.Where(d => c.DxCancerPrefijos.Any(p => d.StartsWith(p, StringComparison.Ordinal))).ToList();
-
-        var votos = ev.Votos;
-
-        // 0 · Onco
-        if (!string.IsNullOrEmpty(s.Producto) && c.ProductosOnco.Contains(s.Producto) && dxCancer.Count > 0)
-            Votar(c, votos, ReglaFija.Onco, Onco, "0 Onco", $"Producto {s.Producto} y diagnóstico de cáncer ({string.Join(", ", dxCancer)}).");
-
-        // 1 · Ambulatorio fuera de la zona hospitalaria (con rescate de parto). Si marcó «Atención hospitalaria», no aplica.
-        var ateHos = s.Categorias.Contains("ATE_HOS");
-        var enZona = ateHos || s.Valor > c.MontoZona;
-        if (!enZona && c.Activo(Ambulatorio))
-        {
-            var parto = s.Diagnosticos.Where(c.DxParto.Contains).ToList();
-            if (parto.Count > 0 && c.Activo(Hospitalario))
-                Votar(c, votos, ReglaFija.Parto, Hospitalario, "1 parto", $"Diagnóstico de parto ({string.Join(", ", parto)}), aunque el monto es bajo o no marcó «Atención hospitalaria».");
-            else
-                Votar(c, votos, ReglaFija.AmbMonto, Ambulatorio, "1 Ambulatorio", $"No marcó «Atención hospitalaria» y el monto ({Monto(s.Valor)}) no pasa de {Monto(c.MontoZona)}.");
-        }
-
-        // 1b · Monto alto
-        if (s.Valor > c.MontoAlto)
-            Votar(c, votos, ReglaFija.MontoAlto, Hospitalario, "1b monto alto", $"El monto ({Monto(s.Valor)}) pasa de {Monto(c.MontoAlto)}.");
-
-        // 2 · Señales
+        // Señales y reglas guardadas: se anotan para verlas, no deciden.
         var senales = Senales(s, textos, c);
         ev.Senales = senales.OrderBy(x => x, StringComparer.Ordinal).ToList();
         foreach (var regla in c.Reglas)
-        {
-            if (c.Tipo(regla.Categoria) is not { } tipo) continue;                              // tipo apagado
-            if (regla.PrecisionMinima is decimal pm && pm < tipo.PrecisionMinima) continue;    // medida por debajo de lo que pide su tipo
-            if (!tipo.Documentos && regla.Partes.Any(EsDelDocumento)) continue;                // su tipo no decide con documentos
-            if (regla.Partes.All(senales.Contains))
+            if (c.Activo(regla.Categoria) && regla.Partes.All(senales.Contains))
                 ev.Reglas.Add(new EvidenciaTipo.ReglaCumplida(regla.Id, regla.Senal, regla.Categoria, regla.Precision));
-        }
-        // Listas por tipo: un diagnóstico, un producto o una frase que dice el tipo por sí solo.
-        foreach (var v in c.Votos)
-        {
-            if (c.Tipo(v.Categoria) is not { } tipo) continue;
-            string? cumple = v.Lista switch
-            {
-                "DX" => s.Diagnosticos.FirstOrDefault(d => d.StartsWith(v.Valor, StringComparison.Ordinal)) is string d
-                        ? (v.Valor.Length >= 3 ? "dx " + d : "dx empieza con " + v.Valor) : null,
-                "PRODUCTO" => string.Equals(s.Producto, v.Valor, StringComparison.OrdinalIgnoreCase) ? "producto " + s.Producto : null,
-                "FRASE" => tipo.Documentos && senales.Contains("texto «" + v.Etiqueta + "»") ? "texto «" + v.Etiqueta + "»" : null,
-                _ => null,
-            };
-            if (cumple != null && !ev.Reglas.Any(x => x.Senal == cumple && x.Categoria == v.Categoria))
-                ev.Reglas.Add(new EvidenciaTipo.ReglaCumplida(-v.Id, cumple, v.Categoria, null));
-        }
-        var tiposSenal = ev.Reglas.Select(x => x.Categoria).Distinct().ToList();
-        if (tiposSenal.Count == 1)
-        {
-            var mejor = ev.Reglas.OrderByDescending(x => x.Precision ?? 0).First();
-            var otras = ev.Reglas.Count - 1;
-            // El % de las señales es el acierto de la mejor regla aprendida; si solo votan listas, el % de la lista del tipo.
-            var medida = ev.Reglas.Max(x => x.Precision);
-            Votar(c, votos, medida != null ? ReglaFija.Aprendida(mejor.Id) : ReglaFija.Lista(tiposSenal[0]), tiposSenal[0], "2 señales",
-                $"«{mejor.Senal}»" + (mejor.Precision is decimal p ? $" acertó {p:P0} de las veces" : "") +
-                (otras > 0 ? $"; y {otras} señal{(otras == 1 ? "" : "es")} más dice{(otras == 1 ? "" : "n")} lo mismo." : "."),
-                medida);
-        }
 
-        // 3 · Fechas del OCR: se miran siempre que haya texto, para medir esta regla aunque otra haya decidido; deciden
-        // solo los tipos que deciden con documentos.
-        var f = Fechas(textos, s.FechaSobre ?? DateTime.Today, c.FechasMaxDias);
-        ev.Fechas = f;
-        var conflicto = Conflicto(tiposSenal, c);
-        if ((f.IngresoAlta ?? 0) >= 1)
-            Votar(c, votos, ReglaFija.OcrIngresoAlta, Hospitalario, "3 fechas OCR", $"Pasó al menos una noche: ingreso y alta con {f.IngresoAlta} día(s) de diferencia." + conflicto, documentos: true);
-        else if ((f.EventosSeguidos ?? 0) >= 1)
-            Votar(c, votos, ReglaFija.OcrNotas, Hospitalario, "3 fechas OCR", $"Pasó al menos una noche: notas clínicas en {f.EventosSeguidos + 1} días seguidos." + conflicto, documentos: true);
-        else if ((f.DiasEscritos ?? 0) >= 1)
-            Votar(c, votos, ReglaFija.OcrDias, Hospitalario, "3 fechas OCR", $"Pasó al menos una noche: {f.DiasEscritos} día(s) de estancia escritos." + conflicto, documentos: true);
-        if (f.IngresoAlta == 0)
-        {
-            var hh = s.Diagnosticos.Where(c.DxHH.Contains).ToList();
-            if (hh.Count > 0)
-                Votar(c, votos, ReglaFija.OcrMismoDiaHH, HH, "3 fechas OCR", $"Ingreso y alta el mismo día, con diagnóstico de la lista HH ({string.Join(", ", hh)})." + conflicto, documentos: true);
-            else
-                Votar(c, votos, ReglaFija.OcrMismoDia, HospitalDia, "3 fechas OCR", "Ingreso y alta el mismo día." + conflicto, documentos: true);
-        }
+        // 3 · Documentos: leer cada uno y un análisis por tipo.
+        var lectura = AnalisisPorTipo.Leer(s.Documentos, c, s.FechaSobre ?? DateTime.Today);
+        ev.Fechas = lectura.Fechas;
+        ev.Documentos = lectura.Documentos;
+        ev.Analisis = AnalisisPorTipo.Analizar(lectura, s, c);
+        ev.Comparacion = AnalisisPorTipo.Comparar(s, lectura, ev.Analisis);
+        if (textos.Count == 0)
+            return Fin(r, null, "5 revisión", "El sobre no tiene texto de documentos. Lo que llenó el cliente en el App no basta para decidir.");
 
-        // La primera regla del embudo que llega a la confianza de su tipo, decide.
-        if (votos.FirstOrDefault(v => v.Decide) is { } gana)
+        var (tipo, motivo) = AnalisisPorTipo.Elegir(ev.Analisis, c);
+        if (tipo != null)
         {
-            Fin(r, gana.Tipo, gana.Paso, gana.Explicacion);
-            r.Confianza = gana.Confianza; r.Regla = gana.Regla;
+            Fin(r, tipo, "3 documentos", motivo);
+            r.Regla = ReglaFija.Documentos(tipo);
             return r;
         }
 
-        // 5 · Revisión
-        var motivo = tiposSenal.Count > 1 ? "Las señales se contradicen" + Conflicto(tiposSenal, c)
-                   : textos.Count == 0 ? "El sobre no tiene texto OCR y los datos del sobre no alcanzan."
-                   : "Ni los datos del sobre ni el texto OCR alcanzan para decidir.";
+        // 5 · Revisión (antes pasa por la IA, en TipoReembolsoService).
         Fin(r, null, "5 revisión", motivo);
         Sugerir(r, c);
-        if (r.Sugerencia != null && votos.FirstOrDefault(v => v.Regla == r.Regla) is { NoDecide: not null } sug)
-            r.Explicacion += $" Sugiere {c.NombreCategoria.GetValueOrDefault(sug.Tipo, sug.Tipo)} ({Minuscula(ReglaFija.Nombre(sug.Regla, c.NombreCategoria))}), pero {sug.NoDecide}.";
         return r;
     }
 
     private static string Minuscula(string s) => s.Length == 0 ? s : char.ToLowerInvariant(s[0]) + s[1..];
 
-    /// <summary>Anota el voto de una regla y si puede decidir: su tipo activo, que decida con documentos si la regla los lee,
-    /// y que su % llegue a la confianza mínima del tipo. Sin % (sin medir) decide como siempre.</summary>
-    private static void Votar(ConfiguracionTipoReembolso c, List<VotoRegla> votos, string regla, string tipo, string paso, string explicacion,
-                              decimal? confianza = null, bool documentos = false)
-    {
-        var t = c.Tipo(tipo);
-        var conf = confianza ?? (c.ConfianzaRegla.TryGetValue(regla, out var x) ? x : null);
-        var noDecide = t is null ? "el tipo está apagado"
-                     : documentos && !t.Documentos ? "su tipo no decide con documentos"
-                     : conf is decimal k && k < t.ConfianzaMinima ? $"tiene {k:P0} y el mínimo del tipo es {t.ConfianzaMinima:P0}"
-                     : null;
-        votos.Add(new VotoRegla(regla, tipo, conf, noDecide is null, noDecide, paso, explicacion));
-    }
-
-    /// <summary>Si el sobre va a revisión: la sugerencia es el voto con más confianza (los sin medir, al final).</summary>
+    /// <summary>
+    /// Si el sobre va a revisión, el tipo que se sugiere: el de la IA si dijo uno; si no, el que dejan los documentos
+    /// (confirmado o probable). En evaluaciones de antes del análisis por tipo, el voto con más confianza.
+    /// </summary>
     public static void Sugerir(ResultadoTipo r, ConfiguracionTipoReembolso c)
     {
         if (r.Categoria != null) { r.Sugerencia = null; return; }
+        var ia = r.Evidencia.Votos.LastOrDefault(v => v.Regla == ReglaFija.Ia && v.Tipo != IaTipoReembolso.Ninguna && c.Activo(v.Tipo));
+        if (ia != null) { r.Sugerencia = ia.Tipo; r.Confianza = ia.Confianza; r.Regla = ia.Regla; return; }
+        if (r.Evidencia.Analisis.Count > 0)
+        {
+            var t = AnalisisPorTipo.Candidato(r.Evidencia.Analisis, c);
+            r.Sugerencia = t; r.Confianza = null; r.Regla = t == null ? null : ReglaFija.Documentos(t);
+            return;
+        }
         var mejor = r.Evidencia.Votos.Where(v => v.Tipo != IaTipoReembolso.Ninguna)
                                      .OrderByDescending(v => v.Confianza ?? -1m).FirstOrDefault();
         r.Sugerencia = mejor?.Tipo; r.Confianza = mejor?.Confianza; r.Regla = mejor?.Regla;
@@ -334,16 +264,11 @@ public static class MotorTipoReembolso
     /// <summary>Una parte de regla que sale del texto de los documentos (no de los datos del sobre).</summary>
     public static bool EsDelDocumento(string parte) => parte.StartsWith("texto «", StringComparison.Ordinal) || parte.StartsWith("RUC ", StringComparison.Ordinal);
 
-    private static string Conflicto(List<string> votos, ConfiguracionTipoReembolso c) =>
-        votos.Count > 1 ? " (" + string.Join(" vs ", votos.Select(v => c.NombreCategoria.GetValueOrDefault(v, v))) + ")" : "";
-
     private static ResultadoTipo Fin(ResultadoTipo r, string? categoria, string paso, string explicacion)
     {
         r.Categoria = categoria; r.Paso = paso; r.Explicacion = explicacion;
         return r;
     }
-
-    private static string Monto(decimal v) => v.ToString("N2", CultureInfo.GetCultureInfo("es-EC"));
 
     // ------------------------------------------------------------------ señales (mismo texto que senales.py / embudo6.py)
 
@@ -391,6 +316,8 @@ public static class MotorTipoReembolso
 
     // ------------------------------------------------------------------ fechas del OCR (fechas_ocr.py)
 
+    /// <summary>Una fecha dd/mm/aaaa (o con - y .) o aaaa-mm-dd.</summary>
+    public const string PatronFecha = F;
     private const string F = @"(?:(?<d>\d{1,2})\s*[/\-.]\s*(?<m>\d{1,2})\s*[/\-.]\s*(?<y>\d{2,4})|(?<Y>\d{4})-(?<M>\d{2})-(?<D>\d{2}))";
     private const string Ing = @"(?:fecha\s*(?:y\s*hora\s*)?(?:de\s*)?(?:ingreso|admision|internacion|hospitalizacion)|f\.?\s*(?:fecha\s*)?ing(?:reso)?\.?|fec\.?\s*(?:adm|ing)\w*|ingreso\s*(?:fec\w*)?|admision|hospitaliza(?:do|da|cion)\s*desde)";
     private const string Alt = @"(?:fecha\s*(?:y\s*hora\s*)?(?:de\s*)?(?:alta|egreso|salida)|f\.?\s*(?:alta|egreso)\.?|fec\.?\s*(?:alt|egr)\w*|egreso\s*(?:fec\w*)?|alta\s*(?:clinica|medica|hospitalaria)?)";
@@ -439,6 +366,9 @@ public static class MotorTipoReembolso
         else if (eventos.Count == 1) f.EventosSeguidos = 0;
         return f;
     }
+
+    /// <summary>Las fechas que captura <paramref name="rx"/> (grupos de PatronFecha) dentro de la ventana, en orden.</summary>
+    public static List<DateTime> LeerFechas(Regex rx, string t, DateTime desde, DateTime hasta) => Leer(rx, t, desde, hasta).ToList();
 
     private static IEnumerable<DateTime> Leer(Regex rx, string t, DateTime desde, DateTime hasta)
     {

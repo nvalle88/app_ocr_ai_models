@@ -1,0 +1,433 @@
+using System.Text.RegularExpressions;
+using app_ocr_ai_models.Services.TipoReembolso;
+using Xunit;
+
+namespace app_ocr_ai_models.Tests;
+
+// =============================================================================
+// El tipo se decide con lo que muestran los documentos, no con lo que llenó el cliente en el App (Néstor, 6-dic-2026).
+// Primero se lee cada documento (qué es; de la factura: fecha, total, RUC y si cobra internación o quirófano; los
+// diagnósticos escritos). Después, un análisis por tipo, cada uno con lo encontrado, lo que falta y lo que va en contra:
+// Confirmado, Probable o Descartado. Un solo confirmado gana; HH gana sobre Hospital del día; si puede ser Mixto, o
+// no hay ninguno confirmado, o hay dos, no decide el motor: va a la IA y, si tampoco, a revisión.
+// =============================================================================
+public class TipoReembolsoAnalisisPorTipoTests
+{
+    private static readonly string[] Codigos = { "AMBULATORIO", "HOSPITALARIO", "HOSPITAL_DIA", "HH", "MIXTO", "ONCO" };
+
+    private static ConfiguracionTipoReembolso Cfg(string? apagado = null)
+    {
+        var c = new ConfiguracionTipoReembolso
+        {
+            DxHH = new() { "H25", "H26", "J34" }, DxParto = new() { "O82", "Z37" }, DxCancerPrefijos = new() { "C", "D0" },
+            ProductosOnco = new(StringComparer.OrdinalIgnoreCase) { "ONC" },
+            NombreCategoria = new() { ["AMBULATORIO"] = "Ambulatorio", ["HOSPITALARIO"] = "Hospitalario", ["HOSPITAL_DIA"] = "Hospital del día", ["HH"] = "HH", ["MIXTO"] = "Mixto", ["ONCO"] = "Onco" },
+            DiasMismoEvento = 7,
+        };
+        foreach (var k in Codigos.Where(k => k != apagado))
+            c.Tipos[k] = new ConfiguracionTipoReembolso.TipoEmbudo(k, c.NombreCategoria[k], false, k != "ONCO", 0.75m, 0.8m, null);
+        c.FrasesPorTipo["HH"] = new() { ("facoemulsificación", new Regex("facoemulsif|catarata")) };
+        c.FrasesPorTipo["HOSPITALARIO"] = new() { ("epicrisis", new Regex("epicrisis")) };
+        return c;
+    }
+
+    private static DatosSobreTipo Sobre(params string[] textos) => SobreApp(200, new[] { "CON_MED" }, null, null, textos);
+
+    private static DatosSobreTipo SobreApp(decimal valor, string[]? cats, string[]? dx, string? producto, params string[] textos) => new()
+    {
+        NumeroSobre = "NA-1", FechaSobre = new DateTime(2026, 12, 5), Valor = valor,
+        Categorias = new(cats ?? Array.Empty<string>()), Diagnosticos = new(dx ?? Array.Empty<string>()), Producto = producto,
+        Documentos = textos.Select((t, i) => ($"doc{i + 1}.pdf", t)).ToList(),
+    };
+
+    private static AnalisisTipo Analisis(ResultadoTipo r, string tipo) => Assert.Single(r.Evidencia.Analisis, a => a.Tipo == tipo);
+
+    // ------------------------------------------------------------------ documentos de ejemplo (como los deja el OCR)
+
+    private const string FacturaInternacion =
+        "HOSPITAL METROPOLITANO\nR.U.C.: 1790011674001\nFACTURA No. 001-002-000123456\n" +
+        "CLAVE DE ACCESO 0511202601179001167400120010020001234561234567813\nFecha Emisión: 05/11/2026\n" +
+        "DESCRIPCION CANT P.UNIT TOTAL\nHABITACION INDIVIDUAL 2 150.00 300.00\nMEDICINAS 1 420.50 420.50\n" +
+        "SUBTOTAL 720.50\nIVA 0% 0.00\nVALOR TOTAL 720.50";
+
+    private const string EpicrisisNoche =
+        "EPICRISIS\nPaciente: XXXX\nFecha de ingreso: 03/11/2026\nFecha de alta: 05/11/2026\n" +
+        "Diagnóstico: K80.2 Colelitiasis\nDías de hospitalización: 2";
+
+    private const string FacturaQuirofano =
+        "CLINICA DEL VALLE\nRUC 1791234567001\nFACTURA 001-001-000000077\nCLAVE DE ACCESO 0411202601\n" +
+        "Fecha de emisión: 04/11/2026\nDERECHO DE SALA DE OPERACIONES 1 250.00 250.00\nANESTESIA 1 180,00 180,00\nVALOR TOTAL 430,00";
+
+    private const string ProtocoloMismoDiaHernia =
+        "PROTOCOLO OPERATORIO\nFecha de ingreso: 04/11/2026\nFecha de alta: 04/11/2026\nDiagnóstico: K40.9 Hernia inguinal\nHernioplastia";
+
+    private const string ProtocoloMismoDiaCatarata =
+        "PROTOCOLO OPERATORIO\nFecha de ingreso: 04/11/2026\nFecha de alta: 04/11/2026\nDiagnóstico: H25.1 Catarata senil\n" +
+        "Procedimiento: facoemulsificación con lente intraocular";
+
+    private const string FacturaConsulta =
+        "CENTRO MEDICO NORTE\nRUC 1799999999001\nFACTURA 001-001-000000123\nCLAVE DE ACCESO 999\nFecha Emisión: 08/11/2026\n" +
+        "CONSULTA MEDICA ESPECIALIDAD 1 40.00 40.00\nVALOR TOTAL 40.00";
+
+    // ------------------------------------------------------------------ paso 4: leer cada documento
+
+    [Fact]
+    public void De_la_factura_lee_fecha_total_ruc_numero_y_lo_que_cobra()
+    {
+        var d = LecturaDocumentos.Leer("f.pdf", FacturaInternacion, Cfg(), new DateTime(2026, 12, 5));
+        Assert.Contains(ClaseDocumento.Factura, d.Clases);
+        Assert.Equal(new DateTime(2026, 11, 5), d.FechaFactura);
+        Assert.Equal(720.50m, d.TotalFactura);
+        Assert.Equal("1790011674001", d.Ruc);
+        Assert.Equal("001-002-000123456", d.NumeroFactura);
+        Assert.True(d.EmisorHospital);
+        Assert.Contains("habitación", d.CobraInternacion);
+        Assert.Empty(d.CobraQuirofano);
+    }
+
+    [Fact]
+    public void La_factura_de_quirofano_cobra_sala_y_anestesia()
+    {
+        var d = LecturaDocumentos.Leer("f.pdf", FacturaQuirofano, Cfg(), new DateTime(2026, 12, 5));
+        Assert.Equal(430m, d.TotalFactura);
+        Assert.Contains("derecho de sala", d.CobraQuirofano);
+        Assert.Contains("anestesia", d.CobraQuirofano);
+        Assert.Empty(d.CobraInternacion);
+    }
+
+    [Theory]
+    [InlineData("1.234,56", 1234.56)]
+    [InlineData("1,234.56", 1234.56)]
+    [InlineData("430,00", 430.00)]
+    [InlineData("12500.5", null)]
+    public void Montos_con_coma_o_con_punto(string texto, double? esperado) =>
+        Assert.Equal(esperado is double e ? (decimal)e : null, LecturaDocumentos.Monto(texto));
+
+    [Theory]
+    [InlineData(EpicrisisNoche, ClaseDocumento.Epicrisis)]
+    [InlineData(ProtocoloMismoDiaHernia, ClaseDocumento.Protocolo)]
+    [InlineData("HOJA DE EVOLUCION\n04/11/2026 paciente estable", ClaseDocumento.Evolucion)]
+    [InlineData("RECETA MEDICA\nParacetamol 500 mg", ClaseDocumento.Receta)]
+    [InlineData("RESULTADOS DE LABORATORIO\nHemograma", ClaseDocumento.Examen)]
+    public void Reconoce_que_documento_es(string texto, string clase) =>
+        Assert.Contains(clase, LecturaDocumentos.Leer("d.pdf", texto, Cfg(), new DateTime(2026, 12, 5)).Clases);
+
+    [Fact]
+    public void Un_documento_sin_marcas_no_tiene_clase()
+    {
+        Assert.Empty(LecturaDocumentos.Leer("d.pdf", "Cédula de identidad 1712345678", Cfg(), new DateTime(2026, 12, 5)).Clases);
+    }
+
+    [Fact]
+    public void Lee_los_diagnosticos_escritos_y_no_confunde_una_direccion()
+    {
+        var d = LecturaDocumentos.Leer("e.pdf", EpicrisisNoche + "\nDirección: Av. Amazonas N34-120", Cfg(), new DateTime(2026, 12, 5));
+        Assert.Equal(new[] { "K80" }, d.Diagnosticos);
+    }
+
+    [Fact]
+    public void En_la_epicrisis_la_palabra_hospitalizacion_no_es_un_cobro()
+    {
+        var d = LecturaDocumentos.Leer("e.pdf", EpicrisisNoche, Cfg(), new DateTime(2026, 12, 5));
+        Assert.Empty(d.CobraInternacion);
+        Assert.DoesNotContain(ClaseDocumento.Factura, d.Clases);
+    }
+
+    // ------------------------------------------------------------------ paso 5: un análisis por tipo y la elección
+
+    [Fact]
+    public void Noche_y_factura_que_cobra_internacion_es_hospitalario()
+    {
+        var r = MotorTipoReembolso.Evaluar(Sobre(EpicrisisNoche, FacturaInternacion), Cfg());
+        Assert.Equal(("HOSPITALARIO", "3 documentos"), (r.Categoria, r.Paso));
+        Assert.Equal(ResultadoAnalisis.Confirmado, Analisis(r, "HOSPITALARIO").Resultado);
+        Assert.Equal(ResultadoAnalisis.Descartado, Analisis(r, "AMBULATORIO").Resultado);
+        Assert.Contains(Analisis(r, "HOSPITALARIO").Encontrado, h => h.Documento == "doc2.pdf" && h.Que.Contains("habitación"));
+        Assert.Equal(ReglaFija.Documentos("HOSPITALARIO"), r.Regla);
+    }
+
+    [Fact]
+    public void Lo_que_marco_el_cliente_en_el_App_no_decide()
+    {
+        // Sin documentos, ni el monto bajo sin «Atención hospitalaria» ni el monto alto deciden.
+        Assert.Null(MotorTipoReembolso.Evaluar(SobreApp(200, new[] { "CON_MED" }, null, null), Cfg()).Categoria);
+        Assert.Null(MotorTipoReembolso.Evaluar(SobreApp(15000, new[] { "ATE_HOS" }, null, null), Cfg()).Categoria);
+        Assert.Null(MotorTipoReembolso.Evaluar(SobreApp(200, null, new[] { "Z37" }, null), Cfg()).Categoria);
+        // Y con documentos de internación, aunque el cliente no marcó nada y el monto es bajo, es hospitalario.
+        Assert.Equal("HOSPITALARIO", MotorTipoReembolso.Evaluar(SobreApp(90, null, null, null, EpicrisisNoche, FacturaInternacion), Cfg()).Categoria);
+    }
+
+    [Fact]
+    public void Sin_texto_queda_para_revision_y_lo_dice()
+    {
+        var r = MotorTipoReembolso.Evaluar(SobreApp(1500, new[] { "ATE_HOS" }, null, null), Cfg());
+        Assert.Equal(("5 revisión", (string?)null), (r.Paso, r.Categoria));
+        Assert.Contains("no tiene texto", r.Explicacion);
+    }
+
+    [Fact]
+    public void Mismo_dia_y_factura_de_quirofano_es_hospital_del_dia()
+    {
+        var r = MotorTipoReembolso.Evaluar(Sobre(ProtocoloMismoDiaHernia, FacturaQuirofano), Cfg());
+        Assert.Equal("HOSPITAL_DIA", r.Categoria);
+        Assert.Equal(ResultadoAnalisis.Descartado, Analisis(r, "HOSPITALARIO").Resultado);
+        Assert.Equal(ResultadoAnalisis.Descartado, Analisis(r, "AMBULATORIO").Resultado);
+    }
+
+    [Fact]
+    public void Con_diagnostico_HH_escrito_gana_HH_sobre_hospital_del_dia()
+    {
+        var r = MotorTipoReembolso.Evaluar(Sobre(ProtocoloMismoDiaCatarata, FacturaQuirofano), Cfg());
+        Assert.Equal("HH", r.Categoria);
+        Assert.Equal(ResultadoAnalisis.Confirmado, Analisis(r, "HOSPITAL_DIA").Resultado);
+    }
+
+    [Fact]
+    public void Un_procedimiento_de_la_lista_HH_escrito_sin_codigo_tambien_cuenta()
+    {
+        var protocolo = ProtocoloMismoDiaHernia.Replace("K40.9 Hernia inguinal\nHernioplastia", "catarata ojo derecho\nFacoemulsificación");
+        Assert.Equal("HH", MotorTipoReembolso.Evaluar(Sobre(protocolo, FacturaQuirofano), Cfg()).Categoria);
+    }
+
+    [Fact]
+    public void El_diagnostico_HH_que_solo_puso_el_cliente_no_hace_HH()
+    {
+        var r = MotorTipoReembolso.Evaluar(SobreApp(900, new[] { "ATE_HOS" }, new[] { "H25" }, null, ProtocoloMismoDiaHernia, FacturaQuirofano), Cfg());
+        Assert.Equal("HOSPITAL_DIA", r.Categoria);
+        var hh = Analisis(r, "HH");
+        Assert.Equal(ResultadoAnalisis.Descartado, hh.Resultado);
+        Assert.Contains(hh.EnContra, h => h.Que.Contains("cliente"));
+    }
+
+    [Fact]
+    public void Con_HH_apagado_queda_hospital_del_dia()
+    {
+        Assert.Equal("HOSPITAL_DIA", MotorTipoReembolso.Evaluar(Sobre(ProtocoloMismoDiaCatarata, FacturaQuirofano), Cfg(apagado: "HH")).Categoria);
+    }
+
+    [Fact]
+    public void Facturas_sin_internacion_ni_quirofano_es_ambulatorio()
+    {
+        var r = MotorTipoReembolso.Evaluar(Sobre(FacturaConsulta), Cfg());
+        Assert.Equal("AMBULATORIO", r.Categoria);
+        Assert.Equal(ResultadoAnalisis.Confirmado, Analisis(r, "AMBULATORIO").Resultado);
+    }
+
+    [Fact]
+    public void Una_epicrisis_vieja_adjunta_no_descarta_ambulatorio()
+    {
+        var vieja = EpicrisisNoche.Replace("03/11/2026", "01/06/2026").Replace("05/11/2026", "04/06/2026");
+        var r = MotorTipoReembolso.Evaluar(Sobre(vieja, FacturaConsulta), Cfg());
+        Assert.Equal("AMBULATORIO", r.Categoria);
+        var h = Analisis(r, "HOSPITALARIO");
+        Assert.Equal(ResultadoAnalisis.Descartado, h.Resultado);
+        Assert.Contains(h.EnContra, x => x.Que.Contains("otro evento"));
+    }
+
+    [Fact]
+    public void Una_internacion_en_las_mismas_fechas_que_la_factura_no_deja_decidir()
+    {
+        var consultaDelAlta = FacturaConsulta.Replace("08/11/2026", "05/11/2026");
+        var r = MotorTipoReembolso.Evaluar(Sobre(EpicrisisNoche, consultaDelAlta), Cfg());
+        Assert.Null(r.Categoria);
+        Assert.Equal(ResultadoAnalisis.Probable, Analisis(r, "AMBULATORIO").Resultado);
+        Assert.Equal(ResultadoAnalisis.Probable, Analisis(r, "HOSPITALARIO").Resultado);
+    }
+
+    [Fact]
+    public void Parto_o_cesarea_con_factura_de_clinica_es_hospitalario_aunque_falten_las_fechas()
+    {
+        const string epicrisis = "EPICRISIS\nSe realiza cesárea segmentaria sin complicaciones. Recién nacido vivo.";
+        const string factura = "CLINICA MATERNIDAD SANTA ANA\nFACTURA 001-001-000004444\nCLAVE DE ACCESO 1\nFecha Emisión: 06/11/2026\nSERVICIOS 1 900.00 900.00\nVALOR TOTAL 900.00";
+        var r = MotorTipoReembolso.Evaluar(Sobre(epicrisis, factura), Cfg());
+        Assert.Equal("HOSPITALARIO", r.Categoria);
+    }
+
+    [Fact]
+    public void Facturas_ambulatorias_fuera_de_las_fechas_del_evento_pueden_ser_mixto_y_no_decide_el_motor()
+    {
+        var consultaDespues = FacturaConsulta.Replace("08/11/2026", "30/11/2026");
+        var r = MotorTipoReembolso.Evaluar(Sobre(EpicrisisNoche, FacturaInternacion, consultaDespues), Cfg());
+        Assert.Null(r.Categoria);
+        Assert.Equal(ResultadoAnalisis.Probable, Analisis(r, "MIXTO").Resultado);
+        Assert.Equal(ResultadoAnalisis.Confirmado, Analisis(r, "HOSPITALARIO").Resultado);
+        Assert.Contains("Mixto", r.Explicacion);
+        Assert.Equal("MIXTO", r.Sugerencia);   // va a revisión por Mixto: eso sugiere
+    }
+
+    [Fact]
+    public void Onco_necesita_producto_oncologico_cancer_escrito_y_tratamiento()
+    {
+        const string informe = "INFORME MEDICO\nDiagnóstico: C50.9 Carcinoma de mama\nSe administra quimioterapia ciclo 3";
+        Assert.Equal("ONCO", MotorTipoReembolso.Evaluar(SobreApp(800, null, null, "ONC", informe), Cfg()).Categoria);
+        // Sin tratamiento escrito no es Onco.
+        var sinTratamiento = MotorTipoReembolso.Evaluar(SobreApp(800, null, null, "ONC", "INFORME MEDICO\nDiagnóstico: C50.9 Carcinoma de mama"), Cfg());
+        Assert.NotEqual("ONCO", sinTratamiento.Categoria);
+        Assert.Equal(ResultadoAnalisis.Descartado, Analisis(sinTratamiento, "ONCO").Resultado);
+        // El cáncer que puso el cliente en el App no cuenta.
+        Assert.NotEqual("ONCO", MotorTipoReembolso.Evaluar(SobreApp(800, null, new[] { "C50" }, "ONC", "Se administra quimioterapia ciclo 3"), Cfg()).Categoria);
+        // Sin producto oncológico, no es Onco.
+        Assert.NotEqual("ONCO", MotorTipoReembolso.Evaluar(SobreApp(800, null, null, "IND", informe), Cfg()).Categoria);
+    }
+
+    [Fact]
+    public void Una_regla_aprendida_de_sobres_pasados_se_anota_pero_no_decide()
+    {
+        var c = Cfg();
+        c.Reglas.Add(new ConfiguracionTipoReembolso.ReglaSenal(7, "dx J34", new[] { "dx J34" }, "HH", 0.95m, 0.97m));
+        var r = MotorTipoReembolso.Evaluar(SobreApp(900, null, new[] { "J34" }, null), c);
+        Assert.Null(r.Categoria);
+        Assert.Contains(r.Evidencia.Reglas, x => x.Id == 7);
+    }
+
+    [Fact]
+    public void Si_va_a_revision_sugiere_el_probable()
+    {
+        var r = MotorTipoReembolso.Evaluar(Sobre(ProtocoloMismoDiaHernia), Cfg());
+        Assert.Null(r.Categoria);
+        Assert.Equal("HOSPITAL_DIA", r.Sugerencia);
+    }
+
+    // ------------------------------------------------------------------ paso 6: lo que se le manda a la IA
+
+    [Fact]
+    public void A_la_IA_van_la_tabla_por_tipo_y_las_facturas_completas_primero()
+    {
+        var epicrisisLarga = EpicrisisNoche + "\n" + string.Join("\n", Enumerable.Range(0, 400).Select(i => $"control de signos vitales {i}"));
+        var s = Sobre(epicrisisLarga, FacturaConsulta.Replace("08/11/2026", "05/11/2026"));
+        var c = Cfg();
+        var m = IaTipoReembolso.ArmarMensajeConAviso(s, MotorTipoReembolso.Evaluar(s, c), c, 30000);
+        Assert.Contains("Hospitalario: Probable", m.Texto);
+        Assert.Contains("Ambulatorio: Probable", m.Texto);
+        Assert.Contains("CONSULTA MEDICA ESPECIALIDAD 1 40.00 40.00", m.Texto);
+        Assert.True(m.Texto.IndexOf("=== doc2.pdf", StringComparison.Ordinal) < m.Texto.IndexOf("=== doc1.pdf", StringComparison.Ordinal));
+        Assert.Empty(m.NoEntraron);
+    }
+
+    [Fact]
+    public void Lo_que_lleno_el_cliente_en_el_App_no_va_a_la_IA()
+    {
+        var s = SobreApp(4321.09m, new[] { "ATE_HOS" }, new[] { "K35" }, null, EpicrisisNoche);
+        var m = IaTipoReembolso.ArmarMensajeConAviso(s, MotorTipoReembolso.Evaluar(s, Cfg()), Cfg(), 30000);
+        Assert.DoesNotContain("4.321", m.Texto);
+        Assert.DoesNotContain("ATE_HOS", m.Texto);
+        Assert.DoesNotContain("K35", m.Texto);
+    }
+
+    [Fact]
+    public void Si_algo_no_entra_en_el_tope_lo_avisa()
+    {
+        var facturaLarga = FacturaInternacion + "\n" + string.Join("\n", Enumerable.Range(0, 2000).Select(i => $"MEDICAMENTO {i} 1 1.00 1.00"));
+        var s = Sobre(EpicrisisNoche, facturaLarga);
+        var m = IaTipoReembolso.ArmarMensajeConAviso(s, MotorTipoReembolso.Evaluar(s, Cfg()), Cfg(), 3000);
+        Assert.Contains(m.NoEntraron, x => x.Contains("doc2.pdf"));
+        Assert.Contains(m.NoEntraron, x => x.Contains("doc1.pdf"));
+    }
+
+    [Fact]
+    public void La_IA_puede_decir_HH_solo_si_los_documentos_traen_el_diagnostico_o_el_procedimiento()
+    {
+        var c = Cfg();
+        Assert.True(AnalisisPorTipo.HHEscrito(MotorTipoReembolso.Evaluar(Sobre(ProtocoloMismoDiaCatarata), c).Evidencia, c));
+        Assert.False(AnalisisPorTipo.HHEscrito(MotorTipoReembolso.Evaluar(SobreApp(900, null, new[] { "H25" }, null, ProtocoloMismoDiaHernia), c).Evidencia, c));
+    }
+
+    // ------------------------------------------------------------------ paso 7: lo del App contra lo del documento
+
+    [Fact]
+    public void Compara_lo_que_dijo_el_cliente_con_lo_que_dicen_los_documentos()
+    {
+        var r = MotorTipoReembolso.Evaluar(SobreApp(720.50m, new[] { "CON_MED" }, new[] { "K80" }, null, EpicrisisNoche, FacturaInternacion, FacturaInternacion), Cfg());
+        var k = r.Evidencia.Comparacion!;
+        Assert.Equal((false, true, false), (k.AtencionApp, k.AtencionDocumentos, k.AtencionCoincide));
+        // La misma factura adjunta dos veces se cuenta una vez.
+        Assert.Equal((720.50m, 720.50m, true), (k.ValorApp, k.ValorDocumentos, k.ValorCoincide));
+        Assert.Equal(true, k.DxCoincide);
+    }
+
+    // ------------------------------------------------------------------ lo que enseñó un sobre real (septoplastia, 7-dic-2026)
+    // Textos anonimizados del sobre: la factura del SRI, su desglose subido dos veces (uno sin el número legible) y el
+    // formulario de antecedentes con «número de cesáreas».
+
+    private const string FacturaSri =
+        "CENTRO QUIRURGICO EJEMPLO\nR.U.C: 1790000000001 FACTURA No. 001-001-000000219 NUMERO AUTORIZACION 2608202601\n" +
+        "Fecha Emisión: 26/08/2026\nCODIGO CANT DESCRIPCION PRECIO UNITARIO DESCUENTO PRECIO TOTAL OTO001 1 INTERVENCION DE SEPTOPLASTIA\n" +
+        "SUBTOTAL 0%\n$\n3,500.00\nIVA\n$\n0.00\nVALOR TOTAL\n$\n3,500.00\nRUC PROVEEDOR";
+
+    private const string DesgloseConNumero =
+        "DESGLOSE DE LA CUENTA\nNúmero de factura: 001-001-000000219 Fecha de la factura: 2026-08-26 Diagnóstico: desvío de tabique J34.2\n" +
+        "CANT. DETALLE VALOR\nQUIROFANO 1 900,00\nANESTESIA 1 600,00\nRECUPERACION 1 200,00\nSUBTOTAL\n3.500,00\nIVA\n0,00\n" +
+        "HONORARIOS PROFESIONALES MEDICO ANESTESIOLOGO TOTAL\n3500,00";
+
+    private const string DesgloseSinNumero =
+        "DESGLOSE DE LA CUENTA\nNúmero de factura: Fecha de la factura: Diagnóstico: desvío de tabique J34.2\n" +
+        "CANT. DETALLE VALOR\nQUIROFANO 1 900,00\nANESTESIA 1 600,00\nRECUPERACION 1 200,00\nSUBTOTAL\n3.500,00\nIVA\n0,00\n" +
+        "HONORARIOS PROFESIONALES MEDICO ANESTESIOLOGO TOTAL\n3500,00";
+
+    private const string AntecedentesGineco =
+        "ANTECEDENTES GINECO OBSTETRICOS\nNUMERO GESTAS NUMERO PARTOS NUMERO ABORTOS NUMERO CESAREAS NUMERO HIJOS VIVOS\n" +
+        "FECHA ULTIMA MENSTRUACION FECHA ULTIMO PARTO\nANTECEDENTES PATOLOGICOS FAMILIARES: CANCER\n" +
+        "1. CARDIOPATIA 2. HIPERTENSION 3. ENF. C. VASCULAR 4. METABOLICO 5. CANCER 6. TUBERCULOSIS 7. ENF. MENTAL";
+
+    [Fact]
+    public void Lee_el_total_de_la_factura_del_SRI_con_coma_de_miles_y_signo_de_dolar()
+    {
+        var d = LecturaDocumentos.Leer("f.pdf", FacturaSri, Cfg(), new DateTime(2026, 12, 5));
+        Assert.Equal((3500m, "001-001-000000219", new DateTime(2026, 8, 26)), (d.TotalFactura, d.NumeroFactura, d.FechaFactura));
+    }
+
+    [Fact]
+    public void Lee_la_fecha_escrita_como_fecha_de_la_factura()
+    {
+        var d = LecturaDocumentos.Leer("d.pdf", DesgloseConNumero, Cfg(), new DateTime(2026, 12, 5));
+        Assert.Equal(new DateTime(2026, 8, 26), d.FechaFactura);
+    }
+
+    [Theory]
+    [InlineData(AntecedentesGineco, false)]
+    [InlineData("Antecedentes quirúrgicos: cesárea anterior hace 5 años", false)]
+    [InlineData("Cesáreas previas: 2", false)]
+    [InlineData("PROTOCOLO OPERATORIO\nProcedimiento: cesárea segmentaria", true)]
+    [InlineData("EPICRISIS\nParto normal, recién nacido vivo", true)]
+    [InlineData("Se realiza cesárea de emergencia", true)]
+    public void El_parto_es_el_del_evento_no_el_de_los_antecedentes(string texto, bool parto)
+    {
+        Assert.Equal(parto, LecturaDocumentos.Leer("x.pdf", texto, Cfg(), new DateTime(2026, 12, 5)).Parto);
+    }
+
+    [Fact]
+    public void Los_antecedentes_gineco_obstetricos_no_hacen_hospitalario_a_una_septoplastia()
+    {
+        var r = MotorTipoReembolso.Evaluar(SobreApp(3500m, new[] { "ATE_HOS" }, new[] { "J34" }, null,
+                                                    FacturaSri, DesgloseConNumero, DesgloseSinNumero, AntecedentesGineco), Cfg());
+        Assert.NotEqual(ResultadoAnalisis.Confirmado, Analisis(r, "HOSPITALARIO").Resultado);
+        Assert.Null(r.Categoria);   // sin fechas de ingreso y alta no se confirma hospital del día: va a la IA o a revisión
+        // Hospital del día y HH son posibles y la septoplastia está en la lista HH: sugiere HH.
+        Assert.Equal("HH", r.Sugerencia);
+    }
+
+    [Fact]
+    public void El_cancer_de_los_antecedentes_familiares_no_es_el_del_paciente()
+    {
+        Assert.Empty(LecturaDocumentos.Leer("x.pdf", AntecedentesGineco, Cfg(), new DateTime(2026, 12, 5)).Cancer);
+        Assert.NotEmpty(LecturaDocumentos.Leer("x.pdf", "Diagnóstico: cáncer de mama, en quimioterapia", Cfg(), new DateTime(2026, 12, 5)).Cancer);
+    }
+
+    [Fact]
+    public void La_factura_su_desglose_y_la_copia_sin_numero_cuentan_una_vez()
+    {
+        Assert.All(new[] { DesgloseConNumero, DesgloseSinNumero },
+                   t => Assert.Contains(ClaseDocumento.Factura, LecturaDocumentos.Leer("d.pdf", t, Cfg(), new DateTime(2026, 12, 5)).Clases));
+        var r = MotorTipoReembolso.Evaluar(SobreApp(3500m, new[] { "ATE_HOS" }, new[] { "J34" }, null,
+                                                    FacturaSri, DesgloseConNumero, DesgloseSinNumero), Cfg());
+        Assert.Equal((3500m, true), (r.Evidencia.Comparacion!.ValorDocumentos, r.Evidencia.Comparacion.ValorCoincide));
+    }
+
+    [Fact]
+    public void Dos_facturas_distintas_con_el_mismo_total_se_suman()
+    {
+        var otra = FacturaConsulta.Replace("000000123", "000000124");
+        var r = MotorTipoReembolso.Evaluar(SobreApp(80m, null, null, null, FacturaConsulta, otra), Cfg());
+        Assert.Equal(80m, r.Evidencia.Comparacion!.ValorDocumentos);
+    }
+}

@@ -35,7 +35,7 @@
         <div>
             <div class="tr-migas"><a asp-controller="TipoReembolso" asp-action="Index">Studio · Tipo de reembolso</a></div>
             <h1><i class="fa fa-sliders" aria-hidden="true"></i> Tipos de reembolso</h1>
-            <p>Cada tipo con todo lo que lo decide: qué es, hasta dónde llega Nexus (datos del sobre, documentos, IA), sus montos, diagnósticos, frases y reglas. Un cambio vale desde la próxima corrida.</p>
+            <p>Cada tipo con lo que lo decide: qué es, qué tienen que mostrar los documentos, si la IA lo puede decir, sus listas y sus frases. Un cambio vale desde la próxima corrida.</p>
         </div>
         <div class="tr-acciones">
             @if (Model.PuedeEditar) { <button type="button" class="tr-btn-p" data-tr-abrir="trNuevo"><i class="fa fa-plus" aria-hidden="true"></i> Nuevo tipo</button> }
@@ -55,7 +55,6 @@
             <a class="tr-chip @(c.Activa ? "" : "is-apagado")" asp-action="Index" asp-route-tipo="@c.Codigo" aria-current="@Cur(Model.Tipo == c.Codigo)"
                title="@(c.Activa ? "" : "Apagado: Nexus no lo asigna")">
                 @c.Nombre
-                @if (c.DecideConDocumentos) { <i class="fa fa-file-text-o" title="Decide con documentos" aria-label="con documentos"></i> }
                 @if (c.DecideConIa) { <i class="fa fa-magic" title="Decide con IA" aria-label="con IA"></i> }
                 <i title="Reglas prendidas">@Model.ReglasActivas.GetValueOrDefault(c.Codigo)</i>
             </a>
@@ -96,18 +95,12 @@
                     <input type="hidden" name="codigo" value="@t.Codigo" />
                     <ol class="tr-etapas">
                         <li class="is-siempre">
-                            <span class="tr-etapa-ico"><i class="fa fa-database" aria-hidden="true"></i></span>
-                            <span><b>Datos del sobre</b><small>Producto, monto, diagnósticos y lo que marcó el cliente. Siempre.</small></span>
-                        </li>
-                        <li>
                             <span class="tr-etapa-ico"><i class="fa fa-file-text-o" aria-hidden="true"></i></span>
-                            <span><b>Documentos</b><small>Fechas de ingreso y alta, frases y RUC del documento. Leerlos sube los archivos del sobre al blob.</small>
-                                <label class="tr-check"><input type="checkbox" name="decideConDocumentos" value="true" checked="@t.DecideConDocumentos" disabled="@(!Model.PuedeEditar)" /><input type="hidden" name="decideConDocumentos" value="false" /> Decide con documentos</label>
-                            </span>
+                            <span><b>Documentos</b><small>Siempre. Se leen todos los adjuntos del ticket y deciden con lo de «Cómo llega Nexus». Lo que llenó el cliente en el App no decide.</small></span>
                         </li>
                         <li>
                             <span class="tr-etapa-ico"><i class="fa fa-magic" aria-hidden="true"></i></span>
-                            <span><b>IA</b><small>Si lo anterior no alcanza, la IA lee el documento y dice el tipo citándolo.</small>
+                            <span><b>IA</b><small>Si los documentos no alcanzan, la IA los lee (las facturas completas primero) y dice el tipo citándolos.</small>
                                 <label class="tr-check"><input type="checkbox" name="decideConIa" value="true" checked="@t.DecideConIa" disabled="@(!Model.PuedeEditar)" /><input type="hidden" name="decideConIa" value="false" /> Decide con IA</label>
                             </span>
                         </li>
@@ -115,15 +108,11 @@
                     <label class="tr-col">Cómo se le explica a la IA
                         <textarea name="definicionIa" class="tr-input" rows="3" maxlength="1000" placeholder="@(t.Descripcion ?? "Qué tiene que ver en el documento para decir este tipo")" disabled="@(!Model.PuedeEditar)">@t.DefinicionIa</textarea></label>
                     <div class="tr-fin">
-                        <label>Nexus dice «@nombre» solo con al menos
-                            <input name="iaConfianza" value="@P(t.IaConfianzaMinima)" class="tr-input is-num is-corto" inputmode="decimal" aria-label="Confianza mínima para decidir" disabled="@(!Model.PuedeEditar)" /> % de confianza</label>
-                    </div>
-                    <p class="tr-nota">Vale igual para las reglas, los documentos y la IA. Si la regla o la IA no llega a este %, el sobre va a «Para revisión» con su sugerencia y su %.</p>
-                    <div class="tr-fin">
-                        <label>Una regla aprendida decide si acertó al menos
-                            <input name="precisionMinima" value="@P(t.PrecisionMinima)" class="tr-input is-num is-corto" inputmode="decimal" aria-label="Acierto mínimo de las reglas" disabled="@(!Model.PuedeEditar)" /> %</label>
+                        <label>La IA dice «@nombre» solo con al menos
+                            <input name="iaConfianza" value="@P(t.IaConfianzaMinima)" class="tr-input is-num is-corto" inputmode="decimal" aria-label="Confianza mínima de la IA" disabled="@(!Model.PuedeEditar)" /> % de confianza</label>
                         @if (Model.PuedeEditar) { <button class="tr-btn is-chico">Guardar</button> }
                     </div>
+                    <p class="tr-nota">Si la IA no llega a este %, el sobre va a «Para revisión» con su sugerencia y su %.</p>
                 </form>
             </section>
         </div>
@@ -133,94 +122,48 @@
             <ol class="tr-pasos">
                 @switch (t.Codigo)
                 {
-                    case MotorTipoReembolso.Onco:
-                        <li>El sobre es de un <b>producto oncológico</b> y tiene un <b>diagnóstico de cáncer</b> (sus dos listas). Es lo primero que se mira.</li>
+                    case MotorTipoReembolso.Hospitalario:
+                        <li>Los documentos muestran <b>al menos una noche</b> (ingreso y alta en días distintos, hasta <b>@V("FECHAS_MAX_DIAS") días</b>; notas en días seguidos, o días de estancia escritos) <b>y una factura que cobra internación</b> (habitación, día cama, estancia, cuidados intensivos).</li>
+                        <li>O un <b>parto o cesárea</b> escrito en los documentos, con una factura de hospital o clínica, aunque falten las fechas.</li>
+                        <li>No es Hospitalario si el ingreso y el alta son el mismo día, ni si esa internación es de otra atención: ninguna factura cobra internación y todas están a más de <b>@V("DIAS_MISMO_EVENTO") días</b> de ella.</li>
+                        break;
+                    case MotorTipoReembolso.HospitalDia:
+                        <li>Los documentos muestran <b>ingreso y alta el mismo día</b> <b>y una factura que cobra quirófano</b> (derecho de sala, anestesia, sedación o recuperación).</li>
+                        <li>No es Hospital del día si pasó una noche.</li>
+                        break;
+                    case MotorTipoReembolso.HH:
+                        <li><b>Hospital del día</b> confirmado <b>y</b> un diagnóstico o un procedimiento de la lista HH <b>escrito en los documentos</b> (sus listas, abajo). HH gana sobre Hospital del día.</li>
+                        <li>El diagnóstico HH que puso el cliente en el App no cuenta.</li>
                         break;
                     case MotorTipoReembolso.Ambulatorio:
-                        <li>El cliente no marcó «Atención hospitalaria» y el sobre no pasa de <b>@Usd("MONTO_ZONA")</b>. Si la marcó, nunca es Ambulatorio por el monto. Con diagnóstico de parto, en cambio, es Hospitalario.</li>
+                        <li><b>Todas las facturas</b> sin internación ni quirófano.</li>
+                        <li>Una epicrisis de otra atención adjunta no lo impide. Una internación en las mismas fechas de las facturas (± <b>@V("DIAS_MISMO_EVENTO") días</b>), sí: entonces no lo deciden los documentos.</li>
                         break;
-                    case MotorTipoReembolso.Hospitalario:
-                        <li>Un <b>diagnóstico de parto</b>, aunque el monto sea bajo, o un sobre de más de <b>@Usd("MONTO_ALTO")</b>.</li>
+                    case MotorTipoReembolso.Mixto:
+                        <li>Hospitalario u Hospital del día <b>y</b> facturas ambulatorias a más de <b>@V("DIAS_MISMO_EVENTO") días</b> de esa atención.</li>
+                        <li>Las reglas nunca lo confirman solas: si los documentos lo hacen pensar, el sobre va a la IA o a una persona.</li>
+                        break;
+                    case MotorTipoReembolso.Onco:
+                        <li>Un <b>producto oncológico</b> en el contrato, <b>un cáncer escrito</b> en los documentos <b>y un tratamiento</b> (quimioterapia, radioterapia, inmunoterapia).</li>
+                        <li>Si los documentos también confirman una atención hospitalaria, hoy gana Onco.</li>
+                        break;
+                    default:
+                        <li>Nexus no tiene criterios de documentos para este tipo: lo pone la IA, si la prendes, o una persona al revisar.</li>
                         break;
                 }
-                @if (cuantasListas > 0 || Model.ReglasActivas.GetValueOrDefault(t.Codigo) > 0)
-                {
-                    <li>Un diagnóstico, producto@(t.DecideConDocumentos ? ", frase" : "") o regla de abajo dice «@nombre» y nada lo contradice.
-                        @if (!t.DecideConDocumentos) { <text>Las reglas que leen el documento no cuentan: este tipo no decide con documentos.</text> }</li>
-                }
-                @if (t.DecideConDocumentos)
-                {
-                    @switch (t.Codigo)
-                    {
-                        case MotorTipoReembolso.Hospitalario:
-                            <li>En el documento, el paciente pasó al menos una noche: ingreso y alta en días distintos (hasta <b>@V("FECHAS_MAX_DIAS") días</b>), notas en días seguidos o días de estancia escritos.</li>
-                            break;
-                        case MotorTipoReembolso.HospitalDia:
-                            <li>En el documento, <b>ingreso y alta el mismo día</b>, sin un diagnóstico de la lista HH.</li>
-                            break;
-                        case MotorTipoReembolso.HH:
-                            <li>En el documento, <b>ingreso y alta el mismo día</b> con un diagnóstico de la lista HH.</li>
-                            break;
-                    }
-                }
+                <li>Un solo tipo confirmado por los documentos gana. Si no hay ninguno, si hay dos o si puede ser Mixto, el sobre va a la IA@(t.DecideConIa ? "" : " (este tipo no la usa)") y, si tampoco decide, <b>para revisión</b>.</li>
                 @if (t.DecideConIa)
                 {
-                    <li>La IA lo dice con <b>@P(t.IaConfianzaMinima) %</b> de confianza o más, citando el documento.@if (t.Codigo == MotorTipoReembolso.HH) { <text> Solo si el diagnóstico está en la lista HH.</text> }</li>
+                    <li>La IA lo dice con <b>@P(t.IaConfianzaMinima) %</b> de confianza o más, citando el documento.@if (t.Codigo == MotorTipoReembolso.HH) { <text> Solo si el diagnóstico o el procedimiento HH está escrito en los documentos.</text> }</li>
                 }
-                <li>Cada regla decide solo si su confianza llega a <b>@P(t.IaConfianzaMinima) %</b>. Si nada llega, el sobre queda <b>para revisión</b> con la sugerencia de más confianza.</li>
             </ol>
-            @if (cuantasListas == 0 && Model.ReglasActivas.GetValueOrDefault(t.Codigo) == 0 && !t.DecideConIa && !Model.Parametros.Any())
-            {
-                <p class="tr-nota is-warn"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> Hoy Nexus no puede decir «@nombre» solo: agrégale diagnósticos, frases o reglas, o préndele la IA.</p>
-            }
+            <p class="tr-nota">Lo que llenó el cliente en el App (atención hospitalaria, monto, diagnóstico) no decide: se compara con los documentos y se guarda.</p>
         </section>
-
-        @if (Model.Confianzas.Count > 0)
-        {
-            <section class="tr-card">
-                <h2><i class="fa fa-percent" aria-hidden="true"></i> Confianza de cada regla</h2>
-                <p class="tr-nota">El % de cada regla lo ponemos nosotros después de medirla. Vacío = todavía sin medir: la regla decide como hasta hoy.
-                    «Medido» cuenta los sobres que revisó una persona en los que la regla dijo «@nombre», y en cuántos la persona dijo lo mismo.</p>
-                <table class="tr-tabla">
-                    <thead><tr><th>Regla</th><th>De dónde sale</th><th class="tr-num">Confianza</th><th class="tr-num">Medido</th></tr></thead>
-                    <tbody>
-                        @foreach (var r in Model.Confianzas)
-                        {
-                            <tr>
-                                <td>@r.Nombre
-                                    @if (r.ModificadoPor != null && r.Modificado != null) { <small>Último cambio: @r.ModificadoPor, @HoraEcuador.DeUtc(r.Modificado.Value).ToString("dd/MM/yyyy").</small> }</td>
-                                <td>@r.Fuente</td>
-                                <td class="tr-num">
-                                    @if (!r.Editable)
-                                    {
-                                        <span>La suya en cada sobre</span>
-                                    }
-                                    else if (Model.PuedeEditar)
-                                    {
-                                        <form method="post" asp-action="Parametro" data-tr-ajax>
-                                            <input type="hidden" name="clave" value="@(ReglaFija.Prefijo + r.Clave)" /><input type="hidden" name="tipo" value="@Model.Tipo" />
-                                            <input name="valor" value="@P(r.Valor)" class="tr-input is-num is-corto" inputmode="decimal" placeholder="sin medir" aria-label="Confianza de @r.Nombre" />
-                                            <span class="tr-unidad">%</span>
-                                            <button class="tr-btn is-chico">Guardar</button>
-                                        </form>
-                                    }
-                                    else
-                                    {
-                                        <span>@(r.Valor is decimal rv ? P(rv) + " %" : "sin medir")</span>
-                                    }
-                                </td>
-                                <td class="tr-num">@(r.Medidos == 0 ? "sin revisiones" : $"{r.Aciertos} de {r.Medidos} ({((decimal)r.Aciertos / r.Medidos).ToString("P0", es)})")</td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-            </section>
-        }
 
         @if (Model.Parametros.Count > 0)
         {
             <section class="tr-card">
-                <h2><i class="fa fa-usd" aria-hidden="true"></i> Montos</h2>
+                <h2><i class="fa fa-sliders" aria-hidden="true"></i> Parámetros</h2>
                 @foreach (var (clave, p) in Model.Parametros)
                 {
                     var ui = TipoReembolsoReglasController.Parametros[clave];
@@ -255,25 +198,16 @@
             var fija = !TipoReembolsoReglasController.ListasPorTipo.Contains(lista);
             <section class="tr-card">
                 <h2><i class="fa @(esFrase ? "fa-quote-left" : lista.Contains("PRODUCTO") ? "fa-cube" : "fa-stethoscope")" aria-hidden="true"></i> @ui.Nombre <small>@items.Count(i => i.Activa) prendidos@(fija ? " · paso fijo del motor" : "")</small></h2>
-                <p>@ui.Ayuda@if (esFrase && !t.DecideConDocumentos) { <b> Este tipo no decide con documentos: hoy ninguna frase vota.</b> }@if (items.Any(i => !i.Activa)) { <text> Los de borde punteado están apagados: <i class="fa fa-undo" aria-hidden="true"></i> los prende.</text> }</p>
+                <p>@ui.Ayuda@if (items.Any(i => !i.Activa)) { <text> Los de borde punteado están apagados: <i class="fa fa-undo" aria-hidden="true"></i> los prende.</text> }</p>
                 <ul class="tr-fichas">
                     @foreach (var it in items)
                     {
                         var ver = esFrase ? (it.Etiqueta ?? it.Valor) : it.Valor;
                         var det = esFrase ? SenalesLegibles.FraseLegible(it.Valor) : it.Etiqueta;
-                        <li class="tr-ficha-v @(it.Activa ? "" : "is-apagada") @(esFrase && it.Decide ? "is-decide" : "")" title="@(esFrase ? "Busca: " + det + (it.Decide ? " · decide sola" : " · solo en reglas") : det)">
-                            @if (esFrase && it.Decide) { <i class="fa fa-bolt" aria-label="decide sola"></i> }
+                        <li class="tr-ficha-v @(it.Activa ? "" : "is-apagada")" title="@(esFrase ? "Busca: " + det : det)">
                             <b>@ver</b>@if (!esFrase && !string.IsNullOrEmpty(det) && det != ver) { <span>@det</span> }
                             @if (Model.PuedeEditar)
                             {
-                                @if (esFrase && it.Activa)
-                                {
-                                    <form method="post" asp-action="ListaDecide" data-tr-ajax>
-                                        <input type="hidden" name="id" value="@it.Id" /><input type="hidden" name="tipo" value="@Model.Tipo" />
-                                        <input type="hidden" name="decide" value="@(it.Decide ? "false" : "true")" />
-                                        <button title="@(it.Decide ? "Que solo sirva en reglas" : "Que decida sola")" aria-label="@(it.Decide ? "Que solo sirva en reglas" : "Que decida sola"): @ver"><i class="fa @(it.Decide ? "fa-chain" : "fa-bolt")" aria-hidden="true"></i></button>
-                                    </form>
-                                }
                                 <form method="post" asp-action="ListaActivar" data-tr-ajax>
                                     <input type="hidden" name="id" value="@it.Id" /><input type="hidden" name="tipo" value="@Model.Tipo" />
                                     <input type="hidden" name="activa" value="@(it.Activa ? "false" : "true")" />
@@ -290,12 +224,11 @@
                         <input type="hidden" name="lista" value="@lista" /><input type="hidden" name="tipo" value="@Model.Tipo" />
                         <input name="valor" class="tr-input" placeholder="@ui.Ejemplo" aria-label="@ui.Ejemplo" required />
                         @if (!esFrase) { <input name="etiqueta" class="tr-input" placeholder="Descripción (opcional)" aria-label="Descripción" /> }
-                        else { <label class="tr-check"><input type="checkbox" name="decide" value="true" /><input type="hidden" name="decide" value="false" /> Decide sola</label> }
                         <button class="tr-btn is-chico"><i class="fa fa-plus" aria-hidden="true"></i> Agregar</button>
                     </form>
                     @if (esFrase && Model.FrasesSinTipo.Any(f => f.Activa))
                     {
-                        <p class="tr-nota">Frases que todavía no son de ningún tipo (solo sirven para reglas). Un clic las trae a «@nombre»:</p>
+                        <p class="tr-nota">Frases que todavía no son de ningún tipo. Un clic las trae a «@nombre»:</p>
                         <div class="tr-linea">
                             @foreach (var f in Model.FrasesSinTipo.Where(f => f.Activa))
                             {
@@ -315,36 +248,7 @@
         <section class="tr-card">
             <div id="trReglasCab" data-tr-zona>
             <h2><i class="fa fa-list-ol" aria-hidden="true"></i> Reglas que dicen «@nombre» <small>@Model.ReglasActivas.GetValueOrDefault(Model.Tipo) prendidas</small></h2>
-            <p>Cada regla junta una o dos condiciones. Las aprendidas salen de sobres ya revisados y dicen cuánto acertaron; las agregadas a mano deciden siempre.</p>
-
-            @if (Model.PuedeEditar)
-            {
-                <form method="post" asp-action="ReglaAgregar" class="tr-armar" aria-label="Agregar regla" data-tr-ajax>
-                    <input type="hidden" name="tipo" value="@Model.Tipo" />
-                    @for (var i = 1; i <= 2; i++)
-                    {
-                        if (i == 2) { <span class="tr-y">y</span> }
-                        <select name="tipo@(i)" data-tr-cond="@i" aria-label="Condición @i" class="tr-input">
-                            @if (i == 2) { <option value="">sin segunda condición</option> }
-                            @foreach (var (cod, nom) in SenalesLegibles.TiposCondicion) { <option value="@cod">@nom</option> }
-                        </select>
-                        <span data-tr-valores="@i">
-                            <input name="valor@(i)" data-para="dx" class="tr-input" placeholder="J34" aria-label="Diagnóstico" size="8" />
-                            <input name="valor@(i)" data-para="dxgrupo" class="tr-input" placeholder="O" maxlength="1" aria-label="Grupo" size="3" hidden disabled />
-                            <select name="valor@(i)" data-para="monto<" class="tr-input" aria-label="Monto" hidden disabled>@foreach (var k in SenalesLegibles.Cortes) { <option value="@k">US$ @k.ToString("N0", es)</option> }</select>
-                            <select name="valor@(i)" data-para="monto>=" class="tr-input" aria-label="Monto" hidden disabled>@foreach (var k in SenalesLegibles.Cortes) { <option value="@k">US$ @k.ToString("N0", es)</option> }</select>
-                            <select name="valor@(i)" data-para="cliente" class="tr-input" aria-label="Qué marcó" hidden disabled>@foreach (var c in SenalesLegibles.CategoriasCliente) { <option value="@c.Key">@c.Value</option> }</select>
-                            <select name="valor@(i)" data-para="texto" class="tr-input" aria-label="Frase" hidden disabled>@foreach (var f in Model.Frases) { <option value="@f">@f</option> }</select>
-                            <input name="valor@(i)" data-para="producto" class="tr-input" placeholder="ONC" aria-label="Producto" size="8" hidden disabled />
-                            <input name="valor@(i)" data-para="ruc" class="tr-input" placeholder="1791889789001" inputmode="numeric" aria-label="RUC" hidden disabled />
-                        </span>
-                    }
-                    <div class="tr-fin">
-                        <input name="nota" class="tr-input" maxlength="400" placeholder="Por qué (opcional): de dónde sale esta regla" aria-label="Nota" />
-                        <button class="tr-btn-p is-chico"><i class="fa fa-plus" aria-hidden="true"></i> Agregar regla</button>
-                    </div>
-                </form>
-            }
+            <p class="tr-nota is-warn"><i class="fa fa-info-circle" aria-hidden="true"></i> Desde el 7-dic-2026 estas reglas <b>no deciden</b>: decide lo que muestran los documentos («Cómo llega Nexus»). Las aprendidas salían de sobres pasados y casi todas usan lo que llenó el cliente en el App. Se anotan en el detalle de cada sobre y quedan aquí como consulta.</p>
 
             </div>
 
@@ -372,8 +276,6 @@
                 }
                 @foreach (var r in Model.Reglas)
                 {
-                    var bajo = r.PrecisionMinima is decimal pm && t.PrecisionMinima is decimal tm && pm < tm;
-                    var leeDoc = !t.DecideConDocumentos && r.Senal.Split(" & ").Any(MotorTipoReembolso.EsDelDocumento);
                     <div class="tr-fila @(r.Activa ? "" : "is-apagada")">
                         <span class="tr-ico @(r.Origen == "MANUAL" ? "" : "is-ok")"><i class="fa @(r.Origen == "MANUAL" ? "fa-hand-pointer-o" : "fa-line-chart")" aria-hidden="true"></i></span>
                         <span class="tr-txt">
@@ -381,8 +283,6 @@
                             <span class="tr-meta">
                                 <span>@(r.Origen == "MANUAL" ? "Agregada a mano" : "Aprendida")@(r.Muestra != null ? $" de {r.Muestra.Value.ToString("N0", es)} sobres" : "")</span>
                                 @if (r.ModificadoPor != null) { <span><i class="fa fa-user" aria-hidden="true"></i>@r.ModificadoPor</span> }
-                                @if (bajo) { <span class="is-warn">no decide: su acierto seguro (@r.PrecisionMinima!.Value.ToString("P0", es)) no llega al mínimo del tipo</span> }
-                                @if (leeDoc) { <span class="is-warn">no decide: lee el documento y este tipo no decide con documentos</span> }
                                 @if (r.Nota != null) { <span>@r.Nota</span> }
                             </span>
                         </span>
@@ -424,7 +324,7 @@
     <div class="hp" id="trNuevo" hidden aria-labelledby="trNuevoT" role="dialog">
         <div class="hp-cab">
             <div class="hp-cab-ico"><i class="fa fa-plus" aria-hidden="true"></i></div>
-            <div class="hp-cab-txt"><h3 id="trNuevoT">Nuevo tipo de reembolso</h3><small>Nace activo, sin documentos ni IA</small></div>
+            <div class="hp-cab-txt"><h3 id="trNuevoT">Nuevo tipo de reembolso</h3><small>Nace activo y sin IA</small></div>
             <button type="button" class="hp-btn-ico" data-tr-cerrar aria-label="Cerrar"><i class="fa fa-times" aria-hidden="true"></i></button>
         </div>
         <div class="hp-cuerpo tr">
@@ -433,7 +333,7 @@
                 <label class="tr-col">Valor en Zendesk <input name="valorZendesk" class="tr-input" maxlength="60" placeholder="Por ejemplo: maternidad" />
                     <small class="tr-ayuda" style="margin:0">Como aparece en el campo «Tipo de Reembolso» del ticket. Si lo dejas vacío, sale del nombre.</small></label>
                 <label class="tr-col">Qué es <textarea name="descripcion" class="tr-input" rows="3" maxlength="400" placeholder="Para quien revisa y para la IA: qué tiene que tener el sobre para ser de este tipo."></textarea></label>
-                <p class="tr-ayuda" style="margin:0">Después, en su página: hasta dónde llega (documentos, IA), sus diagnósticos, frases y reglas.</p>
+                <p class="tr-ayuda" style="margin:0">Nexus no tiene criterios de documentos para un tipo nuevo: lo pone la IA (si la prendes en su página) o una persona al revisar.</p>
                 <div class="tr-fin"><button class="tr-btn-p"><i class="fa fa-plus" aria-hidden="true"></i> Crear tipo</button><button type="button" class="tr-btn" data-tr-cerrar>Cancelar</button></div>
             </form>
         </div>
