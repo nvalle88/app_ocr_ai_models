@@ -115,13 +115,12 @@
                     <span class="tr-mini-txt">@l.PorReglas sobre · @l.PorOcr documento · @l.PorIa IA · @l.ParaRevision revisión</span>
                 </span>
                 <span class="tr-num"><b>@l.Procesados.ToString("N0", es) / @l.Total.ToString("N0", es)</b>tickets</span>
-                <span class="tr-num"><b>@(l.ConTipoZendesk == 0 ? "—" : (l.Coinciden * 100.0 / l.ConTipoZendesk).ToString("0") + " %")</b>como Zendesk</span>
                 <span class="tr-est @e.Cls">@e.Txt</span>
                 <i class="fa fa-chevron-right tr-flecha" aria-hidden="true"></i>
             </a>
         }
     </div>
-    @if (Model.Lotes.Count > 0) { <p class="tr-conteo" style="margin-top:8px">Las últimas 40 corridas. «Como Zendesk»: de los tickets que ya tienen tipo en Zendesk, cuántos dio igual Nexus.</p> }
+    @if (Model.Lotes.Count > 0) { <p class="tr-conteo" style="margin-top:8px">Las últimas 40 corridas.</p> }
 </div>
 
 @if (Model.EsAdmin)

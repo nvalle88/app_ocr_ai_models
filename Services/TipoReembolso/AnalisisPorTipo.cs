@@ -66,7 +66,7 @@ public static class LecturaDocumentos
     // Todo sobre el texto normalizado (minúsculas, sin tildes).
     private static readonly (string Clase, Regex Rx)[] Clases =
     {
-        (ClaseDocumento.Factura, R(@"\bfactura\b[\s\S]*?(?:clave\s+de\s+acceso|autorizacion|subtotal|valor\s+total|importe\s+total|total\s+a\s+pagar)|(?:clave\s+de\s+acceso|subtotal)[\s\S]*?\bfactura\b|nota\s+de\s+venta|(?:detalle|desglose)\s+de\s+(?:la\s+)?(?:cuenta|factura|cargos|consumos?|gastos)|estado\s+de\s+cuenta|planilla\s+de\s+(?:cargos|consumos?|hospitalizacion)|liquidacion\s+de\s+(?:cuenta|gastos)")),
+        (ClaseDocumento.Factura, R(@"\bfactura\b[\s\S]*?(?:clave\s+de\s+acceso|autorizacion|subtotal|valor\s+total|importe\s+total|total\s+a\s+pagar)|(?:clave\s+de\s+acceso|subtotal)[\s\S]*?\bfactura\b|nota\s+de\s+venta|(?:detalle|desglose)\s+de\s+(?:la\s+)?(?:cuenta|factura|cargos|consumos?|gastos)|estado\s+de\s+cuenta|planilla\s+de\s+(?:cargos|consumos?|hospitalizacion)|liquidacion\s+de\s+(?:cuenta|gastos)|\bsub\s*total\b[\s\S]{0,200}?\biva\b[\s\S]{0,200}?\btotal\b")),
         (ClaseDocumento.Epicrisis, R(@"epicrisis|resumen\s+de\s+(?:alta|egreso)|informe\s+de\s+alta|hoja\s+de\s+alta|egreso\s+hospitalario")),
         (ClaseDocumento.Protocolo, R(@"protocolo\s+(?:operatorio|quirurgico|de\s+(?:cirugia|operacion))|nota\s+(?:post)?operatoria|informe\s+quirurgico|hoja\s+quirurgica|record\s+(?:operatorio|anestesico)|registro\s+anestesico")),
         (ClaseDocumento.Evolucion, R(@"(?:nota|hoja)s?\s+de\s+evolucion|evolucion\s+medica|kardex|notas?\s+de\s+enfermeria")),
@@ -400,8 +400,8 @@ public static class AnalisisPorTipo
         var enLasFechas = nocheDelEvento && facturas.Any(DelEvento);
         if (!descartaAm && enLasFechas)
             am.EnContra.Add(new($"Hay una internación en las mismas fechas de la factura ({Lista(noches.Select(n => n.Que.ToLowerInvariant()))})", fechasDoc));
-        am.Resultado = descartaAm || facturas.Count == 0 ? ResultadoAnalisis.Descartado
-                     : enLasFechas ? ResultadoAnalisis.Probable
+        am.Resultado = descartaAm ? ResultadoAnalisis.Descartado
+                     : facturas.Count == 0 || enLasFechas ? ResultadoAnalisis.Probable
                      : ResultadoAnalisis.Confirmado;
 
         // ---- Mixto: un evento hospitalario o de hospital del día y facturas ambulatorias fuera de sus fechas.

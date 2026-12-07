@@ -237,6 +237,7 @@ public sealed class TipoReembolsoService
                 else if (ev.Error != null) motor.Explicacion += $" La IA no respondió: {ev.Error}";
                 if (ev.Error == null && ev.NoEntraron.Count > 0)
                     motor.Explicacion += $" A la IA no le entraron completos {ev.NoEntraron.Count} documento(s) por el tope de caracteres.";
+                else if (ev.Decidio || ev.Error != null) { }
                 else if (ev.Categoria is { } sug && sug != IaTipoReembolso.Ninguna)
                     motor.Explicacion += $" La IA sugiere {cfg.NombreCategoria.GetValueOrDefault(sug, sug)} con {ev.Confianza:P0} de confianza: no alcanza para decidir.";
                 else motor.Explicacion += " La IA tampoco puede decidir con lo que hay.";

@@ -882,6 +882,21 @@
             ],
             "novedades": [
                 {
+                    "id": "tipo-reembolso-corridas-solo-nexus-2026-12-07",
+                    "fecha": "2026-12-07",
+                    "titulo": "Las corridas muestran solo el tipo de Nexus",
+                    "resumen": "La lista de una corrida, su descarga y la lista de corridas ya no muestran el tipo que tenía Zendesk: el tipo lo pone Nexus. Además, que falte la factura ya no descarta Ambulatorio (queda probable), y un detalle de cargos con subtotal, IVA y total cuenta como factura.",
+                    "pantalla": "/Studio/TipoReembolso/Corridas",
+                    "ir": "/Studio/TipoReembolso/Corridas",
+                    "pasos": [
+                        {
+                            "el": "#trCorridas",
+                            "titulo": "Corridas",
+                            "texto": "Cada corrida dice cuántos sobres decidieron los documentos, cuántos la IA y cuántos quedaron para revisión."
+                        }
+                    ]
+                },
+                {
                     "id": "tipo-reembolso-documentos-deciden-2026-12-07",
                     "fecha": "2026-12-07",
                     "titulo": "El tipo lo deciden los documentos",

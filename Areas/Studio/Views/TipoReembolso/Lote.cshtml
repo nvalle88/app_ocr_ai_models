@@ -76,9 +76,6 @@
         {
             <a class="tr-chip is-rev" asp-action="Lote" data-tr-ir="trAcciones trAvance trLoteLista" asp-route-id="@l.Id" asp-all-route-data="@Con("cat", "REVISION")" aria-current="@(Model.Cat == "REVISION" ? "true" : null)">Para revisión (@nr.ToString("N0", es))</a>
         }
-        <span style="flex:1"></span>
-        <a class="tr-chip" asp-action="Lote" data-tr-ir="trAcciones trAvance trLoteLista" asp-route-id="@l.Id" asp-all-route-data="@Con("coincide", Model.Coincide == "no" ? null : "no")" aria-current="@(Model.Coincide == "no" ? "true" : null)">Distinto a Zendesk</a>
-        <a class="tr-chip" asp-action="Lote" data-tr-ir="trAcciones trAvance trLoteLista" asp-route-id="@l.Id" asp-all-route-data="@Con("coincide", Model.Coincide == "vacio" ? null : "vacio")" aria-current="@(Model.Coincide == "vacio" ? "true" : null)">Sin tipo en Zendesk</a>
     </div>
 
     <div class="tr-lista">
@@ -88,7 +85,6 @@
         }
         @foreach (var f in Model.Filas)
         {
-            var distinto = f.CategoriaZendesk != null && f.EvaluacionId != null && f.CategoriaZendesk != f.Categoria;
             var (ico, icoCls) = f.Error != null ? ("fa-exclamation", "is-err") : f.EvaluacionId == null ? ("fa-hourglass-o", "") : f.Categoria == null ? ("fa-user-md", "is-warn") : ("fa-user", "");
             var abre = f.NumeroSobre != null;
             <a class="tr-fila" href="@(abre ? Url.Action("Sobre", new { numero = f.NumeroSobre }) : null)" data-tr-sobre="@(abre ? f.NumeroSobre : null)" aria-disabled="@(abre ? null : "true")">
@@ -106,13 +102,11 @@
                 <span class="tr-num"><b>@(f.Valor is decimal v ? "US$ " + v.ToString("N2", es) : "—")</b>valor</span>
                 <span class="tr-lado" style="flex-direction:column;align-items:flex-end">
                     <span class="tr-linea">
-                        <span class="tr-est borde" title="Tipo en Zendesk">Zendesk: @(f.CategoriaZendesk == null ? "vacío" : N(f.CategoriaZendesk))</span>
                         @if (f.Error != null) { <span class="tr-est mal">No se leyó</span> }
                         else if (f.EvaluacionId == null) { <span class="tr-est">Por procesar</span> }
                         else if (f.Categoria == null) { <span class="tr-est pend">Para revisión</span> }
                         else { <span class="tr-est curso" style="--x:0" title="Tipo según Nexus">@N(f.Categoria)</span> }
                     </span>
-                    @if (distinto) { <span class="tr-difiere">distinto a Zendesk</span> }
                 </span>
                 <i class="fa fa-chevron-right tr-flecha" aria-hidden="true"></i>
             </a>

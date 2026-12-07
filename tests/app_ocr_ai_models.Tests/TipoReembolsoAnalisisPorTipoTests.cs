@@ -430,4 +430,37 @@ public class TipoReembolsoAnalisisPorTipoTests
         var r = MotorTipoReembolso.Evaluar(SobreApp(80m, null, null, null, FacturaConsulta, otra), Cfg());
         Assert.Equal(80m, r.Evidencia.Comparacion!.ValorDocumentos);
     }
+
+    // Emergencia sin hospitalización (caso real de producción, 7-dic-2026): el detalle de cargos del hospital no dice
+    // «factura», pero trae SUBTOTAL, IVA y TOTAL; el formulario de emergencia trae fecha de ingreso y salida el mismo día.
+    private const string CargosEmergencia =
+        "EMERGENCIA\nFECHA DE INGRESO 3/12/2026 FECHA DE SALIDA 3/12/2026\nCONDICION AL SALIR: VIVO AUTORIZACION:\n" +
+        "03/12/2026 EMERGENCIA\n10001 1 VISITA EN EMERGENCIA PARA EVALUACION Y MANEJO 1\n" +
+        "03/12/2026 EMERGENCIA\n10002 1 CUBICULO DE EMERGENCIA\nTOTALES: 85.40\nSUBTOTAL:\nIVA:\nTOTAL:";
+
+    [Fact]
+    public void Un_detalle_de_cargos_sin_la_palabra_factura_es_factura()
+    {
+        var r = MotorTipoReembolso.Evaluar(Sobre(CargosEmergencia), Cfg());
+        Assert.Equal(ResultadoAnalisis.Confirmado, Analisis(r, "AMBULATORIO").Resultado);   // cobra emergencia: ni internación ni quirófano
+        Assert.Equal("AMBULATORIO", r.Categoria);                                          // el mismo día solo hace probable a Hospital del día
+        Assert.Equal(ResultadoAnalisis.Probable, Analisis(r, "HOSPITAL_DIA").Resultado);
+    }
+
+    [Fact]
+    public void Que_falte_la_factura_no_descarta_ambulatorio()
+    {
+        var r = MotorTipoReembolso.Evaluar(Sobre("CERTIFICADO MEDICO\nACUDE A CONSULTA EXTERNA EL 03/12/2026"), Cfg());
+        var am = Analisis(r, "AMBULATORIO");
+        Assert.Equal(ResultadoAnalisis.Probable, am.Resultado);   // se descarta solo con algo en contra
+        Assert.Contains("Una factura en los documentos", am.NoEncontrado);
+        Assert.Empty(am.EnContra);
+    }
+
+    [Fact]
+    public void Un_ticket_sin_validez_tributaria_no_es_factura()
+    {
+        var r = MotorTipoReembolso.Evaluar(Sobre("(NO POSEE VALIDEZ TRIBUTARIA)\nTICKET NO.:\nTOTAL\nEMERGENCIA SIN IVA\nTOTAL 40.00"), Cfg());
+        Assert.Contains("Una factura en los documentos", Analisis(r, "AMBULATORIO").NoEncontrado);
+    }
 }

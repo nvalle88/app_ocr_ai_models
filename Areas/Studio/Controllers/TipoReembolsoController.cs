@@ -315,14 +315,13 @@ public sealed partial class TipoReembolsoController : Controller
         var filas = await Filtrar(Filas(id), cat, coincide, paso, q).OrderBy(f => f.Ticket).ToListAsync(ct);
         var sb = new StringBuilder();
         static string C(string? v) => v is null ? "" : v.Contains(';') || v.Contains('"') || v.Contains('\n') ? "\"" + v.Replace("\"", "\"\"") + "\"" : v;
-        sb.AppendLine("Ticket;Sobre;Estado del ticket;Agente;Beneficiario;Valor;Tipo en Zendesk;Tipo según Nexus;Coinciden;Paso;Etapas;Confianza IA;Explicación;Evaluado (hora Ecuador);Error");
+        sb.AppendLine("Ticket;Sobre;Estado del ticket;Agente;Beneficiario;Valor;Tipo según Nexus;Paso;Etapas;Confianza IA;Explicación;Evaluado (hora Ecuador);Error");
         var es = CultureInfo.GetCultureInfo("es-EC");
         foreach (var f in filas)
             sb.AppendLine(string.Join(';', new[]
             {
                 f.Ticket.ToString(CultureInfo.InvariantCulture), C(f.NumeroSobre), C(f.EstadoTicket), C(f.Agente), C(f.Beneficiario),
-                f.Valor?.ToString("0.00", es) ?? "", N(f.CategoriaZendesk), f.EvaluacionId == null ? "" : f.Categoria == null ? "Para revisión" : N(f.Categoria),
-                f.CategoriaZendesk == null || f.EvaluacionId == null ? "" : f.CategoriaZendesk == f.Categoria ? "Sí" : "No",
+                f.Valor?.ToString("0.00", es) ?? "", f.EvaluacionId == null ? "" : f.Categoria == null ? "Para revisión" : N(f.Categoria),
                 C(f.PasoEval), C(f.Etapas), f.IaConfianza?.ToString("P0", es) ?? "", C(f.Explicacion),
                 f.FechaHora == null ? "" : HoraEcuador.DeUtc(f.FechaHora.Value).ToString("yyyy-MM-dd HH:mm"), C(f.Error),
             }));
