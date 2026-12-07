@@ -1,0 +1,27 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "nombre": {
+      "value": "logic-app-nexus-despertador"
+    },
+    "urlServicio": {
+      "value": "https://web-nexus-aud.azurewebsites.net"
+    },
+    "keyVault": {
+      "value": "key-vault-op"
+    },
+    "secretoClave": {
+      "value": "nexus-clave-despertador"
+    },
+    "intervaloMinutos": {
+      "value": 5
+    },
+    "etiquetas": {
+      "value": {
+        "ambiente": "Produccion",
+        "sistema": "web-nexus-aud"
+      }
+    }
+  }
+}

@@ -44,6 +44,9 @@
     <Content Remove="tests/**" />
     <None Remove="tests/**" />
     <EmbeddedResource Remove="tests/**" />
+    <!-- Plantillas de Azure (Logic App del despertador): no van en el sitio publicado. -->
+    <Content Remove="Infra/**" />
+    <None Remove="Infra/**" />
   </ItemGroup>
 
 </Project>
