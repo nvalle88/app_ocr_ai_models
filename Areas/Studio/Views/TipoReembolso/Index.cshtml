@@ -1,30 +1,12 @@
 @model app_ocr_ai_models.Areas.Studio.Controllers.BandejaVM
-@using app_ocr_ai_models.Services
 @using app_ocr_ai_models.Areas.Studio.Controllers
 @{
     ViewData["Title"] = "Tipo de reembolso";
     ViewData["TrPestana"] = "bandeja";
-    var es = System.Globalization.CultureInfo.GetCultureInfo("es-EC");
     var f = Model.F;
-    string N(string? c) => c == null ? "" : Model.Categorias.GetValueOrDefault(c, c);
-    string Hora(DateTime? utc) => utc == null ? "" : HoraEcuador.DeUtc(utc.Value).ToString("dd/MM/yyyy HH:mm");
-    string Dura(FilaBandeja x)
+    var comos = new (string, string)[]
     {
-        if (x.Termino is not DateTime t) return "";
-        var m = (t - x.Inicio).TotalMinutes;
-        return m < 1 ? "menos de 1 min" : m < 60 ? $"{m:0} min" : m < 48 * 60 ? $"{m / 60:0.#} h" : $"{m / 1440:0} días";
-    }
-    var paginas = Math.Max(1, (Model.Total + Model.PorPagina - 1) / Model.PorPagina);
-    string? Cur(bool si) => si ? "true" : null;
-    Dictionary<string, string?> Con(string clave, string? valor) { var r = f.Ruta(); r[clave] = valor; return r; }
-    var estados = new (string? Clave, string Texto, string Cls)[]
-    {
-        (null, "Todos", ""), ("revision", "Para revisión", "is-rev"), ("nexus", "Decididos por Nexus", ""),
-        ("confirmados", "Confirmados", ""), ("corregidos", "Corregidos", ""),
-    };
-    (string Cls, string Ico) EstadoUi(string e) => e switch
-    {
-        "revision" => ("pend", "fa-hourglass-half"), "nexus" => ("", "fa-cog"), "confirmados" => ("ok", "fa-check"), _ => ("mal", "fa-pencil"),
+        ("datos", "Con los datos del sobre"), ("documentos", "Con los documentos"), ("ia", "Con la IA"), ("persona", "Lo revisó una persona"),
     };
 }
 @section Styles {
@@ -47,97 +29,25 @@
         @if (TempData["Aviso"] is string av) { <div class="tr-aviso" role="status"><i class="fa fa-check-circle" aria-hidden="true"></i> @av</div> }
     </div>
 
-    <div id="trBandeja" data-tr-zona>
-        <form method="get" asp-action="Index" class="tr-filtrar" role="search" data-tr-ajax>
-            @if (f.Estado != null) { <input type="hidden" name="estado" value="@f.Estado" /> }
-            <div class="tr-barra" style="margin:0">
-                <input type="search" name="q" value="@f.Q" placeholder="Sobre (NA-3083596), ticket o beneficiario…" aria-label="Buscar sobre, ticket o beneficiario" autocomplete="off" />
-                <button class="tr-btn-p"><i class="fa fa-search" aria-hidden="true"></i> Buscar</button>
-                @if (f.Hay) { <a class="tr-btn" asp-action="Index" data-tr-ir="trBandeja">Limpiar</a> }
-            </div>
-            <div class="tr-filtros-grid">
-                <label>Tipo
-                    <select name="tipo" class="tr-sel">
-                        <option value="">Todos</option>
-                        @foreach (var c in Model.Categorias) { <option value="@c.Key" selected="@(f.Tipo == c.Key)">@c.Value</option> }
-                    </select></label>
-                <label>Cómo se decidió
-                    <select name="como" class="tr-sel">
-                        <option value="">De cualquier forma</option>
-                        <option value="datos" selected="@(f.Como == "datos")">Con los datos del sobre</option>
-                        <option value="documentos" selected="@(f.Como == "documentos")">Con los documentos</option>
-                        <option value="ia" selected="@(f.Como == "ia")">Con la IA</option>
-                        <option value="persona" selected="@(f.Como == "persona")">Lo revisó una persona</option>
-                    </select></label>
-                <label>Agente
-                    <input name="agente" value="@f.Agente" class="tr-sel" list="trAgentes" placeholder="Cualquiera" autocomplete="off" />
-                    <datalist id="trAgentes">@foreach (var a in Model.Agentes) { <option value="@a"></option> }</datalist></label>
-                <label>Evaluado desde <input type="date" name="desde" value="@f.Desde?.ToString("yyyy-MM-dd")" class="tr-sel" /></label>
-                <label>hasta <input type="date" name="hasta" value="@f.Hasta?.ToString("yyyy-MM-dd")" class="tr-sel" /></label>
-            </div>
-        </form>
-
-        <div class="tr-filtros" role="group" aria-label="Estado">
-            @foreach (var (clave, texto, cls) in estados)
-            {
-                <a class="tr-chip @cls" asp-action="Index" asp-all-route-data="@Con("estado", clave)" aria-current="@Cur(f.Estado == clave)" data-tr-ir="trBandeja">
-                    @texto <i>@Model.Conteo.GetValueOrDefault(clave ?? "").ToString("N0", es)</i></a>
-            }
-            <span class="tr-conteo" style="margin-left:auto">@Model.Total.ToString("N0", es) sobre@(Model.Total == 1 ? "" : "s")</span>
-            <a class="tr-btn is-chico" asp-action="BandejaCsv" asp-all-route-data="@f.Ruta()"><i class="fa fa-download" aria-hidden="true"></i> Descargar</a>
+    @* La barra de filtros se pinta una vez: Buscar, Limpiar filtros, los chips de estado y el paginado traen solo
+       la lista (#trLista). Los filtros se aplican con Buscar (o Enter), no al marcar. *@
+    <form method="get" asp-action="Index" id="trFiltros" class="tr-filtrar" role="search" data-tr-ajax data-tr-zonas="trLista">
+        <input type="hidden" name="estado" value="@f.Estado" />
+        <div class="tr-barra" style="margin:0">
+            <input type="search" name="q" value="@f.Q" placeholder="Sobre (NA-3083596), ticket o beneficiario…" aria-label="Buscar sobre, ticket o beneficiario" autocomplete="off" />
+            <button class="tr-btn-p"><i class="fa fa-search" aria-hidden="true"></i> Buscar</button>
+            <button type="button" class="tr-btn" data-tr-limpiar>Limpiar filtros</button>
         </div>
-
-        <div class="tr-lista">
-            @if (Model.Filas.Count == 0)
-            {
-                <div class="tr-vacio">@(f.Hay ? "Ningún sobre con estos filtros." : "Todavía no hay sobres clasificados.")
-                    @if (f.Hay) { <a class="tr-btn is-chico" asp-action="Index" data-tr-ir="trBandeja">Quitar los filtros</a> }</div>
-            }
-            @foreach (var x in Model.Filas)
-            {
-                var ui = EstadoUi(x.Estado);
-                <a class="tr-fila" asp-action="Sobre" asp-route-numero="@x.NumeroSobre" data-tr-sobre="@x.NumeroSobre">
-                    <span class="tr-ico @(x.Estado == "revision" ? "is-warn" : x.Estado == "corregidos" ? "is-err" : "is-ok")"><i class="fa @ui.Ico" aria-hidden="true"></i></span>
-                    <span class="tr-txt">
-                        <span class="tr-nom">@x.NumeroSobre@if (x.Beneficiario != null) { <text> · @x.Beneficiario</text> }</span>
-                        <span class="tr-meta">
-                            @if (x.Ticket != null) { <span>Ticket <b>@x.Ticket</b></span> }
-                            @if (x.Agente != null) { <span><i class="fa fa-user" aria-hidden="true"></i>@x.Agente</span> }
-                            @if (x.Valor != null) { <span>US$ @x.Valor.Value.ToString("N2", es)</span> }
-                            <span>Inició <b>@Hora(x.Inicio)</b></span>
-                            @if (x.Termino != null) { <span>Terminó <b>@Hora(x.Termino)</b> (@Dura(x))</span> } else { <span>Sin terminar</span> }
-                        </span>
-                        @if (!string.IsNullOrWhiteSpace(x.Porque)) { <span class="tr-por">@x.Porque</span> }
-                    </span>
-                    <span class="tr-num" style="min-width:150px">
-                        @if (x.TipoFinal == null && x.Sugerencia != null)
-                        {
-                            <b>Sugiere @N(x.Sugerencia)</b>
-                            <span style="display:block">@(x.Confianza is decimal sc ? $"{sc.ToString("P0", es)} de confianza" : "regla sin medir")</span>
-                        }
-                        else
-                        {
-                            <b>@(x.TipoFinal == null ? "Sin sugerencia" : N(x.TipoFinal))</b>
-                            @(x.Como != "" ? x.Como + (x.RevisionId == null && x.Confianza is decimal dc ? $" ({dc.ToString("P0", es)})" : "") : "")
-                        }
-                        @if (x.RevisionId != null) { <span style="display:block">@(x.RevisoNombre ?? x.RevisoUsuario)</span> }
-                        @if (x.Estado == "corregidos") { <span style="display:block">Nexus dijo: @(x.RevMotor == null ? "sin sugerencia" : N(x.RevMotor))@(x.Confianza is decimal nc ? $" ({nc.ToString("P0", es)})" : "")</span> }
-                    </span>
-                    <span class="tr-est @ui.Cls">@x.EstadoTexto</span>
-                    <i class="fa fa-chevron-right tr-flecha" aria-hidden="true"></i>
-                </a>
-            }
+        <div class="tr-filtros-grid">
+            <partial name="_FiltroMultiple" model="@(new FiltroMultipleVM("tipo", "Tipo", "Todos los tipos", Model.Categorias.Select(c => (c.Key, c.Value)), f.Tipos))" />
+            <partial name="_FiltroMultiple" model="@(new FiltroMultipleVM("como", "Cómo se decidió", "De cualquier forma", comos, f.Comos))" />
+            <partial name="_FiltroMultiple" model="@(new FiltroMultipleVM("agente", "Agente", "Cualquiera", Model.Agentes.Select(a => (a, a)), f.Agentes))" />
+            <label>Evaluado desde <input type="date" name="desde" value="@f.Desde?.ToString("yyyy-MM-dd")" class="tr-sel" /></label>
+            <label>hasta <input type="date" name="hasta" value="@f.Hasta?.ToString("yyyy-MM-dd")" class="tr-sel" /></label>
         </div>
+    </form>
 
-        @if (paginas > 1)
-        {
-            <nav class="tr-pag" aria-label="Páginas">
-                @if (Model.Pagina > 1) { <a class="tr-btn is-chico" asp-action="Index" asp-all-route-data="@f.Ruta(Model.Pagina - 1)" data-tr-ir="trBandeja"><i class="fa fa-chevron-left" aria-hidden="true"></i> Anterior</a> }
-                <span>Página @Model.Pagina de @paginas</span>
-                @if (Model.Pagina < paginas) { <a class="tr-btn is-chico" asp-action="Index" asp-all-route-data="@f.Ruta(Model.Pagina + 1)" data-tr-ir="trBandeja">Siguiente <i class="fa fa-chevron-right" aria-hidden="true"></i></a> }
-            </nav>
-        }
-    </div>
+    <partial name="_BandejaLista" />
 </div>
 
 <div class="hp" id="trSobre" data-url="@Url.Action("Sobre")" hidden aria-labelledby="trSobreT" role="dialog">

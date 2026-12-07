@@ -8,26 +8,40 @@
     // propia navegación: por Resolución sales a un lado, por abrir caso a otro,
     // y aprenderse la aplicación se convierte en aprenderse cada pantalla.
     //
-    // Aquí van sólo los cuatro sitios que existen de verdad. La aplicación
-    // arrastra la plantilla SmartAdmin completa —blog, galería, comercio, foro,
-    // plantillas de correo, iconos, gráficas y formularios de demo, más de
-    // cincuenta pantallas— que no se enlazan a propósito.
+    // Es el ÚNICO menú de Nexus (6-dic-2026: había dos, este y la barra de pastillas del Studio, y cada módulo nuevo
+    // tenía que decidir en cuál ir). Todo módulo nuevo va AQUÍ, con la funcionalidad que lo abre: cada uno ve solo lo
+    // que su rol permite. Los módulos viejos de Nexus (bandeja de sobres, portal y consulta del afiliado) van en «Más».
+    // La aplicación arrastra la plantilla SmartAdmin completa —blog, galería, comercio, foro, más de cincuenta
+    // pantallas de demo— que no se enlazan a propósito.
 
     var ctrl = (ViewContext.RouteData.Values["controller"] ?? "").ToString();
     var area = (ViewContext.RouteData.Values["area"] ?? "").ToString();
+    bool Es(params string[] cs) => cs.Any(c => string.Equals(ctrl, c, StringComparison.OrdinalIgnoreCase));
 
-    // Qué sección está activa, para que siempre se sepa dónde se está.
-    // Nexus queda sin marcar a proposito: es la lista de casos, no la bandeja.
-    // Marcar "Sobres" mientras estas en otro sitio es peor que no marcar nada,
-    // porque la barra deja de ser fiable para orientarse.
+    // Qué sección está activa, para que siempre se sepa dónde se está. Lo que no es de ninguna queda sin marcar:
+    // marcar una sección equivocada es peor que no marcar nada.
     string seccion =
-        ctrl == "Mantenedores" ? "config"
-        : ctrl == "Cliente"    ? "portal"
-        : area == "Studio"     ? "trabajo"
-        : ctrl == "Home"       ? "inicio"
+        Es("Home")                                       ? "inicio"
+        : Es("AuditoriaCasos")                           ? "casos"
+        : Es("Anexos")                                   ? "anexos"
+        : ctrl.StartsWith("TipoReembolso", StringComparison.OrdinalIgnoreCase) ? "tipo"
+        : Es("Calidad")                                  ? "calidad"
+        : Es("Cliente")                                  ? "portal"
+        : Es("ChatCliente")                              ? "chat"
+        : area == "Studio" && Es("Sobres", "Analizar", "Auditoria", "Clasificacion", "Expediente", "Resolucion", "Chat") ? "sobres"
+        : Es("Seguridad", "Usuarios")                    ? "seguridad"
+        : Es("Mantenedores", "ConfiguracionAi", "Agente", "Prompt", "Proceso", "AsignacionPrompt", "AccessAgentPolicy",
+             "AgentProcess", "OcrHeader", "OcrPlatform", "OcrSetting", "OcrTest", "AzureBlobConf", "Diagnostico") ? "config"
         : "";
 
     string Activa(string s) => seccion == s ? " nx-nav-link--activa" : "";
+
+    var veSobres = Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.Sobres);
+    var vePortal = Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.PortalAfiliado);
+    var veChat   = Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.ConsultaAfiliado);
+    var enMas    = seccion is "sobres" or "portal" or "chat";
+    var masNombre = seccion == "sobres" ? "Sobres" : seccion == "portal" ? "Portal del afiliado" : seccion == "chat" ? "Consulta del afiliado" : "Más";
+    var masIcono  = seccion == "sobres" ? "fa-inbox" : seccion == "portal" ? "fa-user" : seccion == "chat" ? "fa-comments" : "fa-th-large";
 
     // Con el ingreso de Salud, cada uno ve lo que su rol permite y quién está dentro.
     var quien = User.FindFirst(app_ocr_ai_models.Services.Seguridad.SeguridadNexus.ClaimNombre)?.Value ?? User.Identity?.Name;
@@ -39,7 +53,7 @@
     .nx-nav { display: flex; align-items: center; gap: 2px; margin-left: 26px; }
     .nx-nav-link {
         display: inline-flex; align-items: center; gap: 7px;
-        padding: 8px 14px; border-radius: 7px;
+        padding: 8px 11px; border-radius: 7px;
         font-size: 13.5px; font-weight: 600; color: #4a5568;
         text-decoration: none; white-space: nowrap;
         border-bottom: 2px solid transparent;
@@ -47,9 +61,39 @@
     .nx-nav-link:hover { background: #eaf0fb; color: #002F87; text-decoration: none; }
     .nx-nav-link--activa { color: #002F87; background: #eaf0fb; }
     .nx-nav-link i { font-size: 13px; opacity: .85; }
-    .nx-quien { font-size: 12.5px; font-weight: 600; color: #4a5568; white-space: nowrap; }
+    /* «Más»: desplegable sin JS (details/summary), con el mismo aspecto de los enlaces de la barra. */
+    .nx-mas { position: relative; }
+    .nx-mas > summary { list-style: none; cursor: pointer; user-select: none; }
+    .nx-mas > summary::-webkit-details-marker { display: none; }
+    .nx-mas-caret { font-size: 11px !important; transition: transform .15s; }
+    .nx-mas[open] .nx-mas-caret { transform: rotate(180deg); }
+    .nx-mas-menu {
+        position: absolute; z-index: 1000; top: calc(100% + 6px); left: 0; min-width: 220px;
+        background: #fff; border: 1px solid #dde3ec; border-radius: 10px;
+        box-shadow: 0 14px 34px -12px rgba(0,26,77,.35); padding: 6px;
+    }
+    .nx-mas-op {
+        display: flex; align-items: center; gap: 9px; border-radius: 7px;
+        padding: 8px 11px; font-size: 13px; font-weight: 600; color: #4a5568; text-decoration: none;
+    }
+    .nx-mas-op i { width: 15px; text-align: center; color: #002F87; }
+    .nx-mas-op:hover, .nx-mas-op.is-activa { background: #eaf0fb; color: #002F87; text-decoration: none; }
+    .nx-quien { font-size: 12.5px; font-weight: 600; color: #4a5568; white-space: nowrap;
+                max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
     .nx-quien i { color: #002F87; margin-right: 3px; }
 
+    /* Que el menú quepa en la pantalla de un portátil: primero las herramientas del administrador y la ayuda se quedan
+       con su icono (el nombre sale al pasar el ratón); más angosto, también los módulos secundarios. */
+    @@media (max-width: 1680px) {
+        .nx-nav-link.nx-icono-1 > span, .nx-novedades-texto { display: none; }
+        .nx-quien { max-width: 150px; }
+    }
+    @@media (max-width: 1440px) {
+        .nx-nav-link.nx-icono-2 > span { display: none; }
+    }
+    @@media (max-width: 1180px) {
+        .nx-nav-link.nx-icono-3 > span { display: none; }
+    }
     @@media (max-width: 720px) {
         .nx-nav { margin-left: 10px; gap: 0; }
         .nx-nav-link { padding: 8px 9px; }
@@ -68,30 +112,59 @@
     </div>
 
     <nav class="nx-nav">
-        <a class="nx-nav-link@(Activa("inicio"))" href="/" title="Inicio">
-            <i class="fa fa-home"></i> <span>Inicio</span>
-        </a>
-        @if (Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.Sobres))
+        @* Inicio es la portada de la Auditoría de Casos: solo para quien audita (los demás entran a su módulo). *@
+        @if (!Menu.Encendido || app_ocr_ai_models.Services.Seguridad.PermisosNexus.VeInicio(User))
         {
-            <a class="nx-nav-link@(Activa("trabajo"))" href="/Studio/Sobres" title="Sobres de reembolso">
-                <i class="fa fa-inbox"></i> <span>Sobres</span>
+            <a class="nx-nav-link@(Activa("inicio"))" href="/" title="Inicio">
+                <i class="fa fa-home"></i> <span>Inicio</span>
             </a>
         }
-        @if (Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.PortalAfiliado))
+        @if (Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.AuditoriaCasos))
         {
-            <a class="nx-nav-link@(Activa("portal"))" href="/Studio/Cliente" title="Portal del afiliado">
-                <i class="fa fa-user"></i> <span>Portal del afiliado</span>
+            <a class="nx-nav-link nx-icono-3@(Activa("casos"))" href="/Studio/AuditoriaCasos" title="Auditoría de Casos">
+                <i class="fa fa-stethoscope"></i> <span>Auditoría de Casos</span>
             </a>
+        }
+        @if (Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.BibliotecaVer, app_ocr_ai_models.Services.Seguridad.Funcionalidades.BibliotecaAdmin))
+        {
+            <a class="nx-nav-link nx-icono-2@(Activa("anexos"))" href="/Studio/Anexos" title="Biblioteca de anexos">
+                <i class="fa fa-book"></i> <span>Biblioteca de anexos</span>
+            </a>
+        }
+        @if (Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.TipoReembolsoTodos))
+        {
+            <a class="nx-nav-link nx-icono-3@(Activa("tipo"))" href="/Studio/TipoReembolso" title="Tipo de reembolso">
+                <i class="fa fa-tags"></i> <span>Tipo de reembolso</span>
+            </a>
+        }
+        @if (Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.Calidad))
+        {
+            <a class="nx-nav-link nx-icono-2@(Activa("calidad"))" href="/Studio/Calidad" title="Calidad de los dictámenes">
+                <i class="fa fa-line-chart"></i> <span>Calidad</span>
+            </a>
+        }
+        @if (veSobres || vePortal || veChat)
+        {
+            <details class="nx-mas">
+                <summary class="nx-nav-link nx-icono-2@(enMas ? " nx-nav-link--activa" : "")" title="Otros módulos de Nexus">
+                    <i class="fa @masIcono"></i> <span>@masNombre</span> <i class="fa fa-angle-down nx-mas-caret"></i>
+                </summary>
+                <div class="nx-mas-menu">
+                    @if (veSobres) { <a class="nx-mas-op@(seccion == "sobres" ? " is-activa" : "")" href="/Studio/Sobres"><i class="fa fa-inbox"></i> Sobres</a> }
+                    @if (vePortal) { <a class="nx-mas-op@(seccion == "portal" ? " is-activa" : "")" href="/Studio/Cliente"><i class="fa fa-user"></i> Portal del afiliado</a> }
+                    @if (veChat)   { <a class="nx-mas-op@(seccion == "chat" ? " is-activa" : "")" href="/Studio/ChatCliente"><i class="fa fa-comments"></i> Consulta del afiliado</a> }
+                </div>
+            </details>
         }
         @if (Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.Configuracion))
         {
-            <a class="nx-nav-link@(Activa("config"))" href="/Mantenedores/Config" title="Configuración del sistema">
+            <a class="nx-nav-link nx-icono-1@(Activa("config"))" href="/Mantenedores/Config" title="Configuración del sistema">
                 <i class="fa fa-cogs"></i> <span>Configuración</span>
             </a>
         }
         @if (Menu.Encendido && Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.Seguridad))
         {
-            <a class="nx-nav-link@(ctrl == "Seguridad" ? " nx-nav-link--activa" : "")" href="/Studio/Seguridad/Usuarios" title="Usuarios, roles y bitácora">
+            <a class="nx-nav-link nx-icono-1@(Activa("seguridad"))" href="/Studio/Seguridad/Usuarios" title="Usuarios, roles y bitácora">
                 <i class="fa fa-shield"></i> <span>Seguridad</span>
             </a>
         }
@@ -121,3 +194,9 @@
         </div>
     </div>
 </header>
+<script>
+    // «Más» se cierra al hacer clic fuera (details no lo hace solo).
+    document.addEventListener('click', function (e) {
+        document.querySelectorAll('details.nx-mas[open]').forEach(function (d) { if (!d.contains(e.target)) d.removeAttribute('open'); });
+    });
+</script>

@@ -57,7 +57,7 @@ else
                     { EstadoEnvio.Escrito => "Escrito", EstadoEnvio.Fallido => "Falló", EstadoEnvio.Pendiente => "Pendiente", EstadoEnvio.Omitido => "No se escribió", _ => "Cancelado" })</span>
                 @N(env.Categoria)@(env.Escrito is DateTime w ? ", " + Hora(w) : "")
                 @if (env.Estado != EstadoEnvio.Escrito && !string.IsNullOrWhiteSpace(env.Motivo)) { <small style="display:block">@env.Motivo</small> }
-                @if (Model.EsAdmin) { <a asp-controller="TipoReembolsoEnvios" asp-action="Index" asp-route-q="@Model.NumeroSobre" style="display:block">Ver los intentos</a> }
+                @if (Model.PuedeVerEnvios) { <a asp-controller="TipoReembolsoEnvios" asp-action="Index" asp-route-q="@Model.NumeroSobre" style="display:block">Ver los intentos</a> }
             </dd>
         }
         @if (ev != null)
@@ -70,7 +70,7 @@ else
         <dt>Evaluado</dt><dd>@Hora(v.FechaHora) · @(v.Origen == "AUTOMATICO" ? "revisión automática" : v.EvaluadoPor)</dd>
     </dl>
 
-    @if (Model.EsAdmin || Model.PuedeRevisar)
+    @if (Model.PuedeRevisar)
     {
         <h5 class="tr-sec">@(ultimaRev != null ? "¿Sigue siendo correcto?" : "¿Es correcto?")</h5>
         @if (ultimaRev != null) { <p class="tr-suave" style="margin:0 0 6px">Si no es así, corrígelo: queda la revisión más reciente.</p> }
@@ -146,7 +146,7 @@ else
         </ul>
     }
 
-    @if (Model.EsAdmin)
+    @if (Model.PuedeRecalificar)
     {
         <h5 class="tr-sec">Volver a clasificar</h5>
         <form method="post" asp-controller="TipoReembolso" asp-action="Recalificar" class="tr-linea" data-tr-ajax>

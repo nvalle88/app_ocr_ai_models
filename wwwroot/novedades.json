@@ -1,5 +1,5 @@
 {
-  "_nota": "Novedades de Nexus. Cada una: en qué pantalla está (ruta sin parámetros), y los pasos del recorrido: el elemento real a resaltar (selector CSS), qué decir y, si es de práctica, qué tiene que hacer la persona para seguir (click, submit o change sobre 'en'). Un paso cuyo elemento no aparece se salta: así respeta los roles sin decir nada. 'ir': adónde llevar al pulsar «Muéstrame» (null = se muestra la próxima vez que se entre a esa pantalla, con 'irTexto' explicándolo). La novedad viaja en el mismo commit que el cambio.",
+  "_nota": "Novedades de Nexus. Cada una: en qué pantalla está (ruta sin parámetros), y los pasos del recorrido: el elemento real a resaltar (selector CSS), qué decir y, si es de práctica, qué tiene que hacer la persona para seguir (click, submit o change sobre 'en'). Un paso cuyo elemento no aparece se salta: así respeta los roles sin decir nada. 'modulo' (opcional, la dirección de un módulo del menú): la novedad sale solo a quien tiene ese módulo en el menú. 'ir': adónde llevar al pulsar «Muéstrame» (null = se muestra la próxima vez que se entre a esa pantalla, con 'irTexto' explicándolo). La novedad viaja en el mismo commit que el cambio.",
   "primerosPasos": {
     "_nota": "Para quien entra por primera vez: una bienvenida y un capítulo por pantalla, que se ofrece cuando la persona llega a esa pantalla trabajando (el del caso, al abrir su primer caso). Quien elige «Empezar» no ve como nuevas las novedades de hoy: ya forman parte de lo que aprende.",
     "bienvenida": {
@@ -225,6 +225,32 @@
     ]
   },
   "novedades": [
+    {
+      "id": "tipo-reembolso-modulo-2026-12-06",
+      "fecha": "2026-12-06",
+      "titulo": "Tipo de reembolso: Nexus clasifica el sobre y tú lo confirmas",
+      "resumen": "Nuevo módulo en el menú de arriba. Nexus dice de qué tipo es cada sobre (ambulatorio, hospitalario, hospital del día…), cuándo empezó, cuándo terminó y por qué. Los filtros son de selección múltiple y se aplican con «Buscar»: solo cambia la lista. Cada persona ve lo que su rol le permite.",
+      "modulo": "/Studio/TipoReembolso",
+      "pantalla": "/Studio/TipoReembolso",
+      "ir": "/Studio/TipoReembolso",
+      "pasos": [
+        {
+          "el": "#trFiltros .tr-filtros-grid",
+          "titulo": "Filtros de selección múltiple",
+          "texto": "Marca uno o varios tipos, formas de decidir o agentes y pulsa «Buscar». «Limpiar filtros» los quita todos."
+        },
+        {
+          "el": "#trLista .tr-filtros",
+          "titulo": "Por estado",
+          "texto": "Para revisión, decididos por Nexus, confirmados o corregidos, con cuántos hay de cada uno con tus filtros."
+        },
+        {
+          "el": "#trLista .tr-fila",
+          "titulo": "Abre un sobre",
+          "texto": "Ves el tipo, qué lo decidió y con cuánta confianza. Si tu rol revisa, lo confirmas o lo corriges ahí mismo."
+        }
+      ]
+    },
     {
       "id": "caso-previos-lo-que-dice-zendesk-2026-11-30",
       "fecha": "2026-11-30",

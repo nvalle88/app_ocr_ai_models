@@ -38,7 +38,7 @@
             <p>Cada tipo con todo lo que lo decide: qué es, hasta dónde llega Nexus (datos del sobre, documentos, IA), sus montos, diagnósticos, frases y reglas. Un cambio vale desde la próxima corrida.</p>
         </div>
         <div class="tr-acciones">
-            @if (Model.EsAdmin) { <button type="button" class="tr-btn-p" data-tr-abrir="trNuevo"><i class="fa fa-plus" aria-hidden="true"></i> Nuevo tipo</button> }
+            @if (Model.PuedeEditar) { <button type="button" class="tr-btn-p" data-tr-abrir="trNuevo"><i class="fa fa-plus" aria-hidden="true"></i> Nuevo tipo</button> }
             <partial name="~/Areas/Studio/Views/TipoReembolso/_Pestanas.cshtml" />
         </div>
     </header>
@@ -46,7 +46,7 @@
     <div id="trAvisos" data-tr-zona>
         @if (TempData["Error"] is string err) { <div class="tr-aviso is-error" role="alert"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> @err</div> }
         @if (TempData["Aviso"] is string av) { <div class="tr-aviso" role="status"><i class="fa fa-check-circle" aria-hidden="true"></i> @av</div> }
-        @if (!Model.EsAdmin) { <div class="tr-aviso" style="color:var(--st-muted)"><i class="fa fa-lock" aria-hidden="true"></i> Solo lectura: cambiar los tipos necesita el permiso «Tipo de reembolso: reglas».</div> }
+        @if (!Model.PuedeEditar) { <div class="tr-aviso" style="color:var(--st-muted)"><i class="fa fa-lock" aria-hidden="true"></i> Solo lectura: cambiar los tipos necesita el permiso «Tipo de reembolso: reglas».</div> }
     </div>
 
     <nav class="tr-tipos" id="trTipos" data-tr-zona data-tr-nav aria-label="Tipos de reembolso">
@@ -75,15 +75,15 @@
                 <form method="post" asp-action="TipoDatos" class="tr-form" data-tr-ajax>
                     <input type="hidden" name="codigo" value="@t.Codigo" />
                     <div class="tr-campos">
-                        <label>Nombre <input name="nombre" value="@t.Nombre" class="tr-input" maxlength="60" required disabled="@(!Model.EsAdmin)" /></label>
-                        <label>Valor en Zendesk <input name="valorZendesk" value="@t.ValorZendesk" class="tr-input" maxlength="60" required disabled="@(!Model.EsAdmin)" />
+                        <label>Nombre <input name="nombre" value="@t.Nombre" class="tr-input" maxlength="60" required disabled="@(!Model.PuedeEditar)" /></label>
+                        <label>Valor en Zendesk <input name="valorZendesk" value="@t.ValorZendesk" class="tr-input" maxlength="60" required disabled="@(!Model.PuedeEditar)" />
                             <small>Lo que va en el campo «Tipo de Reembolso» del ticket. Nexus solo lo compara: no escribe en Zendesk.</small></label>
                     </div>
                     <label class="tr-col">Qué es, para quien revisa
-                        <textarea name="descripcion" class="tr-input" rows="2" maxlength="400" disabled="@(!Model.EsAdmin)">@t.Descripcion</textarea></label>
+                        <textarea name="descripcion" class="tr-input" rows="2" maxlength="400" disabled="@(!Model.PuedeEditar)">@t.Descripcion</textarea></label>
                     <div class="tr-fin">
-                        <label class="tr-check"><input type="checkbox" name="activa" value="true" checked="@t.Activa" disabled="@(!Model.EsAdmin)" /><input type="hidden" name="activa" value="false" /> Activo: Nexus lo puede asignar</label>
-                        @if (Model.EsAdmin) { <button class="tr-btn is-chico">Guardar</button> }
+                        <label class="tr-check"><input type="checkbox" name="activa" value="true" checked="@t.Activa" disabled="@(!Model.PuedeEditar)" /><input type="hidden" name="activa" value="false" /> Activo: Nexus lo puede asignar</label>
+                        @if (Model.PuedeEditar) { <button class="tr-btn is-chico">Guardar</button> }
                     </div>
                     @if (t.ModificadoPor != null && t.Modificado != null) { <p class="tr-nota">Último cambio: @t.ModificadoPor, @HoraEcuador.DeUtc(t.Modificado.Value).ToString("dd/MM/yyyy HH:mm").</p> }
                 </form>
@@ -101,27 +101,27 @@
                         <li>
                             <span class="tr-etapa-ico"><i class="fa fa-file-text-o" aria-hidden="true"></i></span>
                             <span><b>Documentos</b><small>Fechas de ingreso y alta, frases y RUC del documento. Leerlos sube los archivos del sobre al blob.</small>
-                                <label class="tr-check"><input type="checkbox" name="decideConDocumentos" value="true" checked="@t.DecideConDocumentos" disabled="@(!Model.EsAdmin)" /><input type="hidden" name="decideConDocumentos" value="false" /> Decide con documentos</label>
+                                <label class="tr-check"><input type="checkbox" name="decideConDocumentos" value="true" checked="@t.DecideConDocumentos" disabled="@(!Model.PuedeEditar)" /><input type="hidden" name="decideConDocumentos" value="false" /> Decide con documentos</label>
                             </span>
                         </li>
                         <li>
                             <span class="tr-etapa-ico"><i class="fa fa-magic" aria-hidden="true"></i></span>
                             <span><b>IA</b><small>Si lo anterior no alcanza, la IA lee el documento y dice el tipo citándolo.</small>
-                                <label class="tr-check"><input type="checkbox" name="decideConIa" value="true" checked="@t.DecideConIa" disabled="@(!Model.EsAdmin)" /><input type="hidden" name="decideConIa" value="false" /> Decide con IA</label>
+                                <label class="tr-check"><input type="checkbox" name="decideConIa" value="true" checked="@t.DecideConIa" disabled="@(!Model.PuedeEditar)" /><input type="hidden" name="decideConIa" value="false" /> Decide con IA</label>
                             </span>
                         </li>
                     </ol>
                     <label class="tr-col">Cómo se le explica a la IA
-                        <textarea name="definicionIa" class="tr-input" rows="3" maxlength="1000" placeholder="@(t.Descripcion ?? "Qué tiene que ver en el documento para decir este tipo")" disabled="@(!Model.EsAdmin)">@t.DefinicionIa</textarea></label>
+                        <textarea name="definicionIa" class="tr-input" rows="3" maxlength="1000" placeholder="@(t.Descripcion ?? "Qué tiene que ver en el documento para decir este tipo")" disabled="@(!Model.PuedeEditar)">@t.DefinicionIa</textarea></label>
                     <div class="tr-fin">
                         <label>Nexus dice «@nombre» solo con al menos
-                            <input name="iaConfianza" value="@P(t.IaConfianzaMinima)" class="tr-input is-num is-corto" inputmode="decimal" aria-label="Confianza mínima para decidir" disabled="@(!Model.EsAdmin)" /> % de confianza</label>
+                            <input name="iaConfianza" value="@P(t.IaConfianzaMinima)" class="tr-input is-num is-corto" inputmode="decimal" aria-label="Confianza mínima para decidir" disabled="@(!Model.PuedeEditar)" /> % de confianza</label>
                     </div>
                     <p class="tr-nota">Vale igual para las reglas, los documentos y la IA. Si la regla o la IA no llega a este %, el sobre va a «Para revisión» con su sugerencia y su %.</p>
                     <div class="tr-fin">
                         <label>Una regla aprendida decide si acertó al menos
-                            <input name="precisionMinima" value="@P(t.PrecisionMinima)" class="tr-input is-num is-corto" inputmode="decimal" aria-label="Acierto mínimo de las reglas" disabled="@(!Model.EsAdmin)" /> %</label>
-                        @if (Model.EsAdmin) { <button class="tr-btn is-chico">Guardar</button> }
+                            <input name="precisionMinima" value="@P(t.PrecisionMinima)" class="tr-input is-num is-corto" inputmode="decimal" aria-label="Acierto mínimo de las reglas" disabled="@(!Model.PuedeEditar)" /> %</label>
+                        @if (Model.PuedeEditar) { <button class="tr-btn is-chico">Guardar</button> }
                     </div>
                 </form>
             </section>
@@ -194,7 +194,7 @@
                                     {
                                         <span>La suya en cada sobre</span>
                                     }
-                                    else if (Model.EsAdmin)
+                                    else if (Model.PuedeEditar)
                                     {
                                         <form method="post" asp-action="Parametro" data-tr-ajax>
                                             <input type="hidden" name="clave" value="@(ReglaFija.Prefijo + r.Clave)" /><input type="hidden" name="tipo" value="@Model.Tipo" />
@@ -228,7 +228,7 @@
                             <strong>@ui.Nombre</strong>
                             <small>@ui.Ayuda@if (p?.ModificadoPor != null && p.Modificado != null) { <text> Último cambio: @p.ModificadoPor, @HoraEcuador.DeUtc(p.Modificado.Value).ToString("dd/MM/yyyy").</text> }</small>
                         </div>
-                        @if (Model.EsAdmin)
+                        @if (Model.PuedeEditar)
                         {
                             <form method="post" asp-action="Parametro" data-tr-ajax>
                                 <input type="hidden" name="clave" value="@clave" /><input type="hidden" name="tipo" value="@Model.Tipo" />
@@ -263,7 +263,7 @@
                         <li class="tr-ficha-v @(it.Activa ? "" : "is-apagada") @(esFrase && it.Decide ? "is-decide" : "")" title="@(esFrase ? "Busca: " + det + (it.Decide ? " · decide sola" : " · solo en reglas") : det)">
                             @if (esFrase && it.Decide) { <i class="fa fa-bolt" aria-label="decide sola"></i> }
                             <b>@ver</b>@if (!esFrase && !string.IsNullOrEmpty(det) && det != ver) { <span>@det</span> }
-                            @if (Model.EsAdmin)
+                            @if (Model.PuedeEditar)
                             {
                                 @if (esFrase && it.Activa)
                                 {
@@ -283,7 +283,7 @@
                     }
                     @if (items.Count == 0) { <li class="tr-conteo">Todavía no tiene.</li> }
                 </ul>
-                @if (Model.EsAdmin)
+                @if (Model.PuedeEditar)
                 {
                     <form method="post" asp-action="ListaAgregar" class="tr-agregar" data-tr-ajax>
                         <input type="hidden" name="lista" value="@lista" /><input type="hidden" name="tipo" value="@Model.Tipo" />
@@ -311,11 +311,12 @@
             </section>
         }
 
-        <section class="tr-card" id="trReglas" data-tr-zona>
+        <section class="tr-card">
+            <div id="trReglasCab" data-tr-zona>
             <h2><i class="fa fa-list-ol" aria-hidden="true"></i> Reglas que dicen «@nombre» <small>@Model.ReglasActivas.GetValueOrDefault(Model.Tipo) prendidas</small></h2>
             <p>Cada regla junta una o dos condiciones. Las aprendidas salen de sobres ya revisados y dicen cuánto acertaron; las agregadas a mano deciden siempre.</p>
 
-            @if (Model.EsAdmin)
+            @if (Model.PuedeEditar)
             {
                 <form method="post" asp-action="ReglaAgregar" class="tr-armar" aria-label="Agregar regla" data-tr-ajax>
                     <input type="hidden" name="tipo" value="@Model.Tipo" />
@@ -344,15 +345,19 @@
                 </form>
             }
 
+            </div>
+
+            @* La búsqueda queda fuera de la zona: Buscar, Limpiar filtros, los chips y el paginado traen solo #trReglas. *@
             <form method="get" class="tr-barra" role="search" data-tr-ajax data-tr-zonas="trReglas">
-                <input type="hidden" name="tipo" value="@Model.Tipo" />
-                @if (Model.Estado != null) { <input type="hidden" name="estado" value="@Model.Estado" /> }
+                <input type="hidden" name="tipo" value="@Model.Tipo" data-tr-fijo />
+                <input type="hidden" name="estado" value="@Model.Estado" />
                 <input type="search" name="q" value="@Model.Q" placeholder="Diagnóstico, frase, monto o RUC…" aria-label="Buscar regla" autocomplete="off" />
                 <button class="tr-btn-p"><i class="fa fa-search" aria-hidden="true"></i> Buscar</button>
-                @if (hayFiltro) { <a class="tr-btn" asp-action="Index" asp-route-tipo="@Model.Tipo" data-tr-ir="trReglas">Limpiar</a> }
-                <span class="tr-conteo">@Model.Total.ToString("N0", es) regla@(Model.Total == 1 ? "" : "s")</span>
+                <button type="button" class="tr-btn" data-tr-limpiar>Limpiar filtros</button>
             </form>
+            <div id="trReglas" data-tr-zona>
             <div class="tr-filtros">
+                <span class="tr-conteo" role="status">@Model.Total.ToString("N0", es) regla@(Model.Total == 1 ? "" : "s")</span>
                 <a class="tr-chip" asp-action="Index" asp-route-tipo="@Model.Tipo" asp-route-q="@Model.Q" aria-current="@Cur(Model.Estado == null)" data-tr-ir="trReglas">Todas</a>
                 <a class="tr-chip" asp-action="Index" asp-route-tipo="@Model.Tipo" asp-route-q="@Model.Q" asp-route-estado="activas" aria-current="@Cur(Model.Estado == "activas")" data-tr-ir="trReglas">Prendidas</a>
                 <a class="tr-chip" asp-action="Index" asp-route-tipo="@Model.Tipo" asp-route-q="@Model.Q" asp-route-estado="apagadas" aria-current="@Cur(Model.Estado == "apagadas")" data-tr-ir="trReglas">Apagadas</a>
@@ -385,9 +390,9 @@
                             <span class="tr-acierto" style="--p:@((p * 100).ToString("0", inv))%"><b>@p.ToString("P0", es)</b></span>
                         }
                         else { <span class="tr-num">sin medir</span> }
-                        @if (Model.EsAdmin)
+                        @if (Model.PuedeEditar)
                         {
-                            <form method="post" asp-action="ReglaActivar" data-tr-ajax data-tr-zonas="trAvisos trTipos trReglas">
+                            <form method="post" asp-action="ReglaActivar" data-tr-ajax data-tr-zonas="trAvisos trTipos trReglasCab trReglas">
                                 <input type="hidden" name="id" value="@r.Id" /><input type="hidden" name="tipo" value="@Model.Tipo" />
                                 <input type="hidden" name="q" value="@Model.Q" /><input type="hidden" name="estado" value="@Model.Estado" /><input type="hidden" name="pagina" value="@Model.Pagina" />
                                 <input type="hidden" name="activa" value="@(r.Activa ? "false" : "true")" />
@@ -407,12 +412,13 @@
                     @if (Model.Pagina < paginas) { <a class="tr-btn is-chico" asp-action="Index" asp-route-tipo="@Model.Tipo" asp-route-q="@Model.Q" asp-route-estado="@Model.Estado" asp-route-pagina="@(Model.Pagina + 1)" data-tr-ir="trReglas">Siguiente <i class="fa fa-chevron-right" aria-hidden="true"></i></a> }
                 </nav>
             }
+            </div>
         </section>
     }
     </div>
 </div>
 
-@if (Model.EsAdmin)
+@if (Model.PuedeEditar)
 {
     <div class="hp" id="trNuevo" hidden aria-labelledby="trNuevoT" role="dialog">
         <div class="hp-cab">

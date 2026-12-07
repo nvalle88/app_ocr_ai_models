@@ -28,6 +28,8 @@
     html body .nx-nav-link span { display: none; }
     html body .nx-quien { display: none !important; }
     html body #header > .pull-right { margin-left: 0 !important; flex: 0 0 auto; gap: 0 !important; }
+    /* «Más» del menú: el menú se desliza de lado y lo recortaría; se abre fijo, a lo ancho, bajo la barra. */
+    html body .nx-mas-menu { position: fixed; top: 52px; left: 8px; right: 8px; min-width: 0; }
 
     /* ── Barra de Studio (Auditoría de Casos · Biblioteca · Más módulos) ── */
     /* Se parte en dos líneas en vez de desplazarse: un marco con desplazamiento

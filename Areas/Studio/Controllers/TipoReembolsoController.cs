@@ -26,6 +26,8 @@ namespace app_ocr_ai_models.Areas.Studio.Controllers;
 public sealed class TipoReembolsoController : Controller
 {
     private const int PorPagina = 50;
+    /// <summary>La bandeja trae 10 sobres por página: solo la página y los conteos viajan de la base.</summary>
+    private const int PorPaginaBandeja = 10;
     private readonly ApplicationDbContext _db;
     private readonly TipoReembolsoService _svc;
     private readonly BandejaZendesk _bandeja;
@@ -37,30 +39,54 @@ public sealed class TipoReembolsoController : Controller
     }
 
     private string Usuario => User.Identity?.Name ?? "anónimo";
-    private bool EsAdmin => PermisosNexus.Tiene(User, Funcionalidades.TipoReembolsoAdmin);
-    /// <summary>Confirmar o corregir el tipo: permiso propio del módulo, no el de Auditoría de Casos.</summary>
-    private bool PuedeRevisar => EsAdmin || PermisosNexus.Tiene(User, Funcionalidades.TipoReembolsoRevisar);
+    // Un permiso por tarea (Funcionalidades.TipoReembolso*); el Administrador los tiene todos.
+    private bool PuedeRevisar  => PermisosNexus.Tiene(User, Funcionalidades.TipoReembolsoRevisar);
+    private bool PuedeCorridas => PermisosNexus.Tiene(User, Funcionalidades.TipoReembolsoCorridas);
+    private bool PuedeReglas   => PermisosNexus.Tiene(User, Funcionalidades.TipoReembolsoReglas);
+    private bool PuedeZendesk  => PermisosNexus.Tiene(User, Funcionalidades.TipoReembolsoZendesk);
 
-    // GET /Studio/TipoReembolso?q=&estado=&tipo=&como=&zendesk=&desde=&hasta=&agente=&pagina=
+    // GET /Studio/TipoReembolso?q=&estado=&tipo=A&tipo=B&como=&agente=&desde=&hasta=&pagina=
+    // Tipo, cómo y agente son de selección múltiple. Buscar, Limpiar, los chips y el paginado piden solo la lista
+    // (cabecera X-Tr-Zonas: trLista): dos consultas —los conteos juntos y la página— y la barra de filtros no se rearma.
     public async Task<IActionResult> Index([FromQuery] FiltroBandeja f, int pagina = 1, CancellationToken ct = default)
     {
         var cfg = await _svc.ConfiguracionAsync(ct);
-        var baseQ = FiltrarBandeja(Bandeja(), f, conEstado: false);
-        var total = await FiltrarBandeja(Bandeja(), f, conEstado: true).CountAsync(ct);
-        pagina = Math.Clamp(pagina, 1, Math.Max(1, (total + PorPagina - 1) / PorPagina));
+        var conteo = await ContarBandeja(FiltrarBandeja(Bandeja(), f, conEstado: false), ct);
+        var total = conteo.TryGetValue(f.Estado ?? "", out var n) ? n : conteo[""];
+        pagina = Math.Clamp(pagina, 1, Math.Max(1, (total + PorPaginaBandeja - 1) / PorPaginaBandeja));
         var vm = new BandejaVM
         {
-            F = f, Pagina = pagina, Total = total, PorPagina = PorPagina, EsAdmin = EsAdmin, Categorias = cfg.NombreCategoria,
-            PuedeRevisar = PuedeRevisar,
+            F = f, Pagina = pagina, Total = total, PorPagina = PorPaginaBandeja, EsAdmin = PuedeCorridas, Categorias = cfg.NombreCategoria,
+            PuedeRevisar = PuedeRevisar, Conteo = conteo,
             Filas = await FiltrarBandeja(Bandeja(), f, conEstado: true).OrderByDescending(x => x.Evaluado).ThenBy(x => x.NumeroSobre)
-                          .Skip((pagina - 1) * PorPagina).Take(PorPagina).ToListAsync(ct),
-            Agentes = await _db.Set<TipoReembolsoLoteItem>().AsNoTracking().Where(i => i.Agente != null).Select(i => i.Agente!).Distinct().OrderBy(a => a).Take(300).ToListAsync(ct),
+                          .Skip((pagina - 1) * PorPaginaBandeja).Take(PorPaginaBandeja).ToListAsync(ct),
         };
-        // Los chips de estado cuentan con los demás filtros puestos.
-        foreach (var e in new[] { "revision", "nexus", "confirmados", "corregidos" })
-            vm.Conteo[e] = await FiltrarEstado(baseQ, e).CountAsync(ct);
-        vm.Conteo[""] = await baseQ.CountAsync(ct);
+        if (Request.Headers["X-Tr-Zonas"] == "trLista") return PartialView("_BandejaLista", vm);
+
+        // Solo al abrir la pantalla: las opciones de los filtros.
+        vm.Agentes = await _db.Set<TipoReembolsoLoteItem>().AsNoTracking().Where(i => i.Agente != null).Select(i => i.Agente!)
+                              .Distinct().OrderBy(a => a).Take(300).ToListAsync(ct);
+        foreach (var a in f.Agentes) if (!vm.Agentes.Contains(a)) vm.Agentes.Add(a);
         return View(vm);
+    }
+
+    /// <summary>Los cinco conteos de los chips de estado, con los demás filtros puestos, en UNA consulta (COUNT con CASE).</summary>
+    private static async Task<Dictionary<string, int>> ContarBandeja(IQueryable<FilaBandeja> q, CancellationToken ct)
+    {
+        var c = await q.GroupBy(x => 1).Select(g => new
+        {
+            Todos = g.Count(),
+            Revision = g.Count(x => x.RevisionId == null && x.Categoria == null),
+            Nexus = g.Count(x => x.RevisionId == null && x.Categoria != null),
+            Confirmados = g.Count(x => x.RevisionId != null && x.RevMotor != null && x.RevMotor == x.RevCategoria),
+            Corregidos = g.Count(x => x.RevisionId != null && (x.RevMotor == null || x.RevMotor != x.RevCategoria)),
+        }).FirstOrDefaultAsync(ct);
+        // Sin filas no hay grupo: todo en cero.
+        return new()
+        {
+            [""] = c?.Todos ?? 0, ["revision"] = c?.Revision ?? 0, ["nexus"] = c?.Nexus ?? 0,
+            ["confirmados"] = c?.Confirmados ?? 0, ["corregidos"] = c?.Corregidos ?? 0,
+        };
     }
 
     // GET /Studio/TipoReembolso/BandejaCsv — la bandeja con los mismos filtros, CSV con «;» para el Excel en español.
@@ -89,11 +115,16 @@ public sealed class TipoReembolsoController : Controller
     }
 
     /// <summary>Un sobre por fila: su evaluación vigente, su último ticket y su última revisión.</summary>
+    /// <remarks>El último ticket y la última revisión van con un OUTER APPLY cada uno (Take(1) + DefaultIfEmpty), no con un
+    /// FirstOrDefault por columna: así son columnas de verdad, la consulta es una sola por tabla y los conteos pueden ir en
+    /// un solo COUNT(CASE …) (SQL Server no agrega sobre subconsultas).</remarks>
     private IQueryable<FilaBandeja> Bandeja() =>
         from e in _db.Set<TipoReembolsoEvaluacion>().AsNoTracking()
         where e.Vigente
-        let it = _db.Set<TipoReembolsoLoteItem>().Where(i => i.NumeroSobre == e.NumeroSobre).OrderByDescending(i => i.Id).FirstOrDefault()
-        let rv = _db.Set<TipoReembolsoRevision>().Where(r => r.NumeroSobre == e.NumeroSobre).OrderByDescending(r => r.Id).FirstOrDefault()
+        from it in _db.Set<TipoReembolsoLoteItem>().AsNoTracking().Where(i => i.NumeroSobre == e.NumeroSobre)
+                      .OrderByDescending(i => i.Id).Take(1).DefaultIfEmpty()
+        from rv in _db.Set<TipoReembolsoRevision>().AsNoTracking().Where(r => r.NumeroSobre == e.NumeroSobre)
+                      .OrderByDescending(r => r.Id).Take(1).DefaultIfEmpty()
         select new FilaBandeja
         {
             NumeroSobre = e.NumeroSobre, Categoria = e.Categoria, Paso = e.Paso, Explicacion = e.Explicacion, Evaluado = e.FechaHora,
@@ -116,13 +147,17 @@ public sealed class TipoReembolsoController : Controller
     private static IQueryable<FilaBandeja> FiltrarBandeja(IQueryable<FilaBandeja> q, FiltroBandeja f, bool conEstado)
     {
         if (conEstado) q = FiltrarEstado(q, f.Estado);
-        if (!string.IsNullOrEmpty(f.Tipo)) q = q.Where(x => (x.RevisionId != null ? x.RevCategoria : x.Categoria) == f.Tipo);
-        switch (f.Como)
+        // Selección múltiple: el sobre pasa si cumple cualquiera de lo marcado en cada filtro.
+        var tipos = f.Tipos;
+        if (tipos.Count > 0) q = q.Where(x => tipos.Contains(x.RevisionId != null ? x.RevCategoria! : x.Categoria!));
+        var como = f.Comos;
+        if (como.Count > 0)
         {
-            case "datos": q = q.Where(x => x.RevisionId == null && x.Categoria != null && (x.Paso.StartsWith("0") || x.Paso.StartsWith("1") || x.Paso.StartsWith("2"))); break;
-            case "documentos": q = q.Where(x => x.RevisionId == null && x.Categoria != null && x.Paso.StartsWith("3")); break;
-            case "ia": q = q.Where(x => x.RevisionId == null && x.Categoria != null && x.Paso.StartsWith("4")); break;
-            case "persona": q = q.Where(x => x.RevisionId != null); break;
+            bool datos = como.Contains("datos"), docs = como.Contains("documentos"), ia = como.Contains("ia"), persona = como.Contains("persona");
+            q = q.Where(x => (persona && x.RevisionId != null)
+                          || (x.RevisionId == null && x.Categoria != null
+                              && ((datos && (x.Paso.StartsWith("0") || x.Paso.StartsWith("1") || x.Paso.StartsWith("2")))
+                                  || (docs && x.Paso.StartsWith("3")) || (ia && x.Paso.StartsWith("4")))));
         }
         switch (f.Zendesk)
         {
@@ -134,7 +169,8 @@ public sealed class TipoReembolsoController : Controller
         // Fechas en hora de Ecuador, sobre la última evaluación.
         if (f.Desde is DateTime d) { var u = HoraEcuador.AUtc(d.Date); q = q.Where(x => x.Evaluado >= u); }
         if (f.Hasta is DateTime h) { var u = HoraEcuador.AUtc(h.Date.AddDays(1)); q = q.Where(x => x.Evaluado < u); }
-        if (!string.IsNullOrWhiteSpace(f.Agente)) { var a = f.Agente.Trim(); q = q.Where(x => x.Agente != null && x.Agente.Contains(a)); }
+        var agentes = f.Agentes;
+        if (agentes.Count > 0) q = q.Where(x => x.Agente != null && agentes.Contains(x.Agente));
         if (!string.IsNullOrWhiteSpace(f.Q))
         {
             var t = f.Q.Trim();
@@ -147,12 +183,12 @@ public sealed class TipoReembolsoController : Controller
     // GET /Studio/TipoReembolso/Corridas — solo el administrador: cómo van las corridas.
     public async Task<IActionResult> Corridas(CancellationToken ct)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeCorridas) return Forbid();
         var p = await _db.Set<TipoReembolsoParametro>().AsNoTracking().ToDictionaryAsync(x => x.Clave, x => x.Valor, ct);
         var vm = new TipoReembolsoIndexVM
         {
             Lotes = await _db.Set<TipoReembolsoLote>().AsNoTracking().OrderByDescending(l => l.Id).Take(40).ToListAsync(ct),
-            EsAdmin = EsAdmin,
+            EsAdmin = PuedeCorridas,
             Vista = p.GetValueOrDefault("VISTA_BANDEJA") ?? BandejaZendesk.VistaPorDefecto,
             AutoActivo = p.GetValueOrDefault("AUTO_ACTIVO") == "1",
             AutoMinutos = int.TryParse(p.GetValueOrDefault("AUTO_INTERVALO_MINUTOS"), out var m) ? m : 60,
@@ -167,7 +203,7 @@ public sealed class TipoReembolsoController : Controller
     [HttpPost, ValidateAntiForgeryToken, RequestSizeLimit(20_000_000)]
     public async Task<IActionResult> Lanzar(string fuente, IFormFile? csv, int? cuantos, CancellationToken ct)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeCorridas) return Forbid();
         // Vacío = toda la bandeja; si no, solo los primeros N (para probar sin recorrer miles de sobres).
         if (cuantos is int c0) cuantos = Math.Clamp(c0, 1, 10000);
         List<TicketBandeja> tickets; string referencia;
@@ -204,7 +240,7 @@ public sealed class TipoReembolsoController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> Detener(int id, CancellationToken ct)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeCorridas) return Forbid();
         await _db.Set<TipoReembolsoLote>().Where(l => l.Id == id && (l.Estado == EstadosLote.EnCola || l.Estado == EstadosLote.Corriendo))
                  .ExecuteUpdateAsync(u => u.SetProperty(l => l.Estado, EstadosLote.Detenido).SetProperty(l => l.Terminado, DateTime.UtcNow)
                                            .SetProperty(l => l.Nota, "Detenida por " + Usuario), ct);
@@ -215,7 +251,7 @@ public sealed class TipoReembolsoController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> Automatico(bool activo, int minutos, CancellationToken ct)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeCorridas) return Forbid();
         minutos = Math.Clamp(minutos, 5, 24 * 60);
         await GuardarParametroAsync("AUTO_ACTIVO", activo ? "1" : "0", ct);
         await GuardarParametroAsync("AUTO_INTERVALO_MINUTOS", minutos.ToString(CultureInfo.InvariantCulture), ct);
@@ -238,7 +274,7 @@ public sealed class TipoReembolsoController : Controller
     // GET /Studio/TipoReembolso/Lote/5?cat=&coincide=&paso=&q=&pagina=
     public async Task<IActionResult> Lote(int id, string? cat, string? coincide, string? paso, string? q, int pagina = 1, CancellationToken ct = default)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeCorridas) return Forbid();
         var lote = await _db.Set<TipoReembolsoLote>().AsNoTracking().FirstOrDefaultAsync(l => l.Id == id, ct);
         if (lote is null) return NotFound();
         var consulta = Filtrar(Filas(id), cat, coincide, paso, q);
@@ -253,7 +289,7 @@ public sealed class TipoReembolsoController : Controller
             ConteoTipo = conteo,
             Lote = lote, Cat = cat, Coincide = coincide, Paso = paso, Q = q, Pagina = pagina, Total = total, PorPagina = PorPagina,
             Filas = await consulta.OrderBy(f => f.Ticket).Skip((pagina - 1) * PorPagina).Take(PorPagina).ToListAsync(ct),
-            Categorias = (await _svc.ConfiguracionAsync(ct)).NombreCategoria, EsAdmin = EsAdmin,
+            Categorias = (await _svc.ConfiguracionAsync(ct)).NombreCategoria, EsAdmin = PuedeCorridas,
         };
         return View(vm);
     }
@@ -261,7 +297,7 @@ public sealed class TipoReembolsoController : Controller
     // GET /Studio/TipoReembolso/Estado/5 — para la barra de avance mientras corre.
     public async Task<IActionResult> Estado(int id, CancellationToken ct)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeCorridas) return Forbid();
         var l = await _db.Set<TipoReembolsoLote>().AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
         return l is null ? NotFound() : Json(new { l.Estado, l.Total, l.Procesados, l.PorReglas, l.PorOcr, l.PorIa, l.ParaRevision, l.Errores });
     }
@@ -269,7 +305,7 @@ public sealed class TipoReembolsoController : Controller
     // GET /Studio/TipoReembolso/Descargar/5 — los mismos filtros de la pantalla; CSV con «;» para el Excel en español.
     public async Task<IActionResult> Descargar(int id, string? cat, string? coincide, string? paso, string? q, CancellationToken ct)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeCorridas) return Forbid();
         var lote = await _db.Set<TipoReembolsoLote>().AsNoTracking().FirstOrDefaultAsync(l => l.Id == id, ct);
         if (lote is null) return NotFound();
         var nombres = (await _svc.ConfiguracionAsync(ct)).NombreCategoria;
@@ -335,7 +371,7 @@ public sealed class TipoReembolsoController : Controller
         var (ev, rev) = await _svc.HistorialAsync(numero, ct);
         var vm = new TipoReembolsoSobreVM
         {
-            NumeroSobre = numero, Evaluaciones = ev, Revisiones = rev, EsAdmin = EsAdmin,
+            NumeroSobre = numero, Evaluaciones = ev, Revisiones = rev, PuedeRecalificar = PuedeReglas, PuedeVerEnvios = PuedeZendesk,
             PuedeRevisar = PuedeRevisar,
             Volver = volver != null && Url.IsLocalUrl(volver) ? volver : null,
             Categorias = (await _svc.ConfiguracionAsync(ct)).NombreCategoria,
@@ -355,7 +391,7 @@ public sealed class TipoReembolsoController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> Recalificar(string numero, string? volver, CancellationToken ct)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeReglas) return Forbid();
         var r = await _svc.EvaluarConDetalleAsync(numero, null, "RECALIFICAR", Usuario,
                                                   new OpcionesEvaluacion { Forzar = true, LeerOcr = true, UsarIa = true }, ct);
         TempData[r.Evaluacion is null ? "Error" : "Aviso"] = r.Evaluacion is null ? "El sobre no está en el broker."
@@ -413,20 +449,37 @@ public sealed class FiltroBandeja
 {
     public string? Q { get; set; }
     public string? Estado { get; set; }
-    public string? Tipo { get; set; }
-    public string? Como { get; set; }
+    /// <summary>Selección múltiple: ?tipo=A&amp;tipo=B. Lo mismo cómo y agente.</summary>
+    public List<string> Tipo { get; set; } = new();
+    public List<string> Como { get; set; } = new();
+    public List<string> Agente { get; set; } = new();
     public string? Zendesk { get; set; }
     public DateTime? Desde { get; set; }
     public DateTime? Hasta { get; set; }
-    public string? Agente { get; set; }
-    public bool Hay => !string.IsNullOrWhiteSpace(Q) || Estado != null || Tipo != null || Como != null || Zendesk != null
-                       || Desde != null || Hasta != null || !string.IsNullOrWhiteSpace(Agente);
-    public Dictionary<string, string?> Ruta(int? pagina = null) => new()
+
+    private static List<string> Puestos(List<string>? v) =>
+        (v ?? new()).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct(StringComparer.Ordinal).ToList();
+    public List<string> Tipos => Puestos(Tipo);
+    public List<string> Comos => Puestos(Como);
+    public List<string> Agentes => Puestos(Agente);
+
+    public bool Hay => !string.IsNullOrWhiteSpace(Q) || Estado != null || Tipos.Count > 0 || Comos.Count > 0 || Zendesk != null
+                       || Desde != null || Hasta != null || Agentes.Count > 0;
+
+    /// <summary>La consulta de estos filtros (solo los puestos), con otra página u otro estado: «?q=…&amp;tipo=A&amp;tipo=B».</summary>
+    public string Qs(int pagina = 1) => Qs(Estado, pagina);
+    public string Qs(string? estado, int pagina = 1)
     {
-        ["q"] = Q, ["estado"] = Estado, ["tipo"] = Tipo, ["como"] = Como, ["zendesk"] = Zendesk,
-        ["desde"] = Desde?.ToString("yyyy-MM-dd"), ["hasta"] = Hasta?.ToString("yyyy-MM-dd"), ["agente"] = Agente,
-        ["pagina"] = pagina > 1 ? pagina.Value.ToString(CultureInfo.InvariantCulture) : null,
-    };
+        var p = new List<KeyValuePair<string, string>>();
+        void Pon(string k, string? v) { if (!string.IsNullOrWhiteSpace(v)) p.Add(new(k, v.Trim())); }
+        Pon("q", Q); Pon("estado", estado);
+        foreach (var v in Tipos) Pon("tipo", v);
+        foreach (var v in Comos) Pon("como", v);
+        foreach (var v in Agentes) Pon("agente", v);
+        Pon("zendesk", Zendesk); Pon("desde", Desde?.ToString("yyyy-MM-dd")); Pon("hasta", Hasta?.ToString("yyyy-MM-dd"));
+        if (pagina > 1) Pon("pagina", pagina.ToString(CultureInfo.InvariantCulture));
+        return new Microsoft.AspNetCore.Http.Extensions.QueryBuilder(p).ToString();
+    }
 }
 
 public sealed class FilaBandeja
@@ -478,6 +531,11 @@ public sealed class BandejaVM
     public Dictionary<string, string> Categorias { get; set; } = new();
 }
 
+/// <summary>Un filtro de selección múltiple (Views/Shared/_FiltroMultiple): nombre del campo en la URL, título, texto sin
+/// selección, opciones (valor, texto) y lo marcado.</summary>
+public sealed record FiltroMultipleVM(string Nombre, string Titulo, string Vacio,
+                                      IEnumerable<(string Valor, string Texto)> Opciones, IReadOnlyCollection<string> Puestos);
+
 public sealed class TipoReembolsoLoteVM
 {
     public TipoReembolsoLote Lote { get; set; } = null!;
@@ -512,7 +570,8 @@ public sealed class TipoReembolsoSobreVM
     public List<TipoReembolsoEvaluacion> Evaluaciones { get; set; } = new();
     public List<TipoReembolsoRevision> Revisiones { get; set; } = new();
     public List<DocumentoLeidoVM> Documentos { get; set; } = new();
-    public bool EsAdmin { get; set; }
+    public bool PuedeRecalificar { get; set; }
+    public bool PuedeVerEnvios { get; set; }
     public bool PuedeRevisar { get; set; }
     /// <summary>A dónde volver tras recalificar o revisar (la corrida, cuando se abrió en el cajón).</summary>
     public string? Volver { get; set; }

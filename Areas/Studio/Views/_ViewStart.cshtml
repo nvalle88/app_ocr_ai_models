@@ -1,3 +1,7 @@
 @{
-    Layout = "~/Areas/Studio/Views/Shared/_Layout.cshtml";
+    // Lo que se pide por fetch para cambiar una zona (st-tipo-reembolso.js manda X-Requested-With: fetch) llega sin el
+    // marco de la página: el menú, la cabecera y los scripts ya están en pantalla; solo viaja el cuerpo de la vista.
+    Layout = Context.Request.Headers["X-Requested-With"] == "fetch"
+        ? "~/Areas/Studio/Views/Shared/_Zonas.cshtml"
+        : "~/Areas/Studio/Views/Shared/_Layout.cshtml";
 }

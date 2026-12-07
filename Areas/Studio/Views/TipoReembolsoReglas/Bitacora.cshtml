@@ -52,13 +52,15 @@
         <div class="tr-acciones"><partial name="~/Areas/Studio/Views/TipoReembolso/_Pestanas.cshtml" /></div>
     </header>
 
-    <form method="get" class="tr-barra" role="search">
+    @* Buscar, Limpiar filtros y el paginado traen solo la lista (#trBitacora). *@
+    <form method="get" class="tr-barra" role="search" data-tr-ajax data-tr-zonas="trBitacora">
         <input type="search" name="q" value="@Model.Q" placeholder="Usuario, diagnóstico o frase…" aria-label="Buscar en la bitácora" autocomplete="off" />
         <button class="tr-btn-p"><i class="fa fa-search" aria-hidden="true"></i> Buscar</button>
-        @if (!string.IsNullOrWhiteSpace(Model.Q)) { <a class="tr-btn" asp-action="Bitacora">Limpiar</a> }
-        <span class="tr-conteo">@Model.Total.ToString("N0", es) cambio@(Model.Total == 1 ? "" : "s")</span>
+        <button type="button" class="tr-btn" data-tr-limpiar>Limpiar filtros</button>
     </form>
 
+    <div id="trBitacora" data-tr-zona>
+    <div class="tr-filtros"><span class="tr-conteo" role="status">@Model.Total.ToString("N0", es) cambio@(Model.Total == 1 ? "" : "s")</span></div>
     <div class="tr-lista">
         @if (Model.Cambios.Count == 0)
         {
@@ -86,9 +88,12 @@
     @if (paginas > 1)
     {
         <nav class="tr-pag" aria-label="Páginas">
-            @if (Model.Pagina > 1) { <a class="tr-btn is-chico" asp-action="Bitacora" asp-route-q="@Model.Q" asp-route-pagina="@(Model.Pagina - 1)"><i class="fa fa-chevron-left" aria-hidden="true"></i> Anterior</a> }
+            @if (Model.Pagina > 1) { <a class="tr-btn is-chico" asp-action="Bitacora" asp-route-q="@Model.Q" asp-route-pagina="@(Model.Pagina - 1)" data-tr-ir="trBitacora"><i class="fa fa-chevron-left" aria-hidden="true"></i> Anterior</a> }
             <span>Página @Model.Pagina de @paginas</span>
-            @if (Model.Pagina < paginas) { <a class="tr-btn is-chico" asp-action="Bitacora" asp-route-q="@Model.Q" asp-route-pagina="@(Model.Pagina + 1)">Siguiente <i class="fa fa-chevron-right" aria-hidden="true"></i></a> }
+            @if (Model.Pagina < paginas) { <a class="tr-btn is-chico" asp-action="Bitacora" asp-route-q="@Model.Q" asp-route-pagina="@(Model.Pagina + 1)" data-tr-ir="trBitacora">Siguiente <i class="fa fa-chevron-right" aria-hidden="true"></i></a> }
         </nav>
     }
+    </div>
 </div>
+
+@section Scripts { <script src="~/js/app/st-tipo-reembolso.js" asp-append-version="true"></script> }

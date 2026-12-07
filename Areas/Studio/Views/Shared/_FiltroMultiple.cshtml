@@ -1,0 +1,39 @@
+@model app_ocr_ai_models.Areas.Studio.Controllers.FiltroMultipleVM
+@* Filtro de selección múltiple: casillas en un desplegable, con buscador si la lista es larga, «Quitar selección» y
+   «Listo». Las casillas son campos del formulario (name=Nombre), así que viajan solas al buscar: ?tipo=A&tipo=B.
+   No filtra al marcar: se aplica con Buscar. El comportamiento está en st-tipo-reembolso.js ([data-tr-multi]). *@
+@{
+    var ops = Model.Opciones.ToList();
+    var marcadas = ops.Where(o => Model.Puestos.Contains(o.Valor)).Select(o => o.Texto).ToList();
+    var resumen = marcadas.Count == 0 ? Model.Vacio
+                : marcadas.Count <= 2 ? string.Join(", ", marcadas)
+                : $"{marcadas[0]} y {marcadas.Count - 1} más";
+    var id = "trM-" + Model.Nombre;
+}
+<div class="tr-campo">
+    <span class="tr-campo-t" id="@id">@Model.Titulo</span>
+    <details class="tr-multi" data-tr-multi data-vacio="@Model.Vacio">
+        <summary class="tr-sel" aria-labelledby="@id @id-r">
+            <span class="tr-multi-txt @(marcadas.Count == 0 ? "is-vacio" : "")" id="@id-r">@resumen</span>
+            <b class="tr-multi-n" hidden="@(marcadas.Count == 0)">@marcadas.Count</b>
+            <i class="fa fa-angle-down tr-multi-flecha" aria-hidden="true"></i>
+        </summary>
+        <div class="tr-multi-menu">
+            @if (ops.Count > 8)
+            {
+                <div class="tr-multi-bus"><i class="fa fa-search" aria-hidden="true"></i><input type="search" placeholder="Buscar en la lista" aria-label="Buscar en @Model.Titulo.ToLowerInvariant()" autocomplete="off" /></div>
+            }
+            <div class="tr-multi-ops" role="group" aria-labelledby="@id">
+                @foreach (var o in ops)
+                {
+                    <label><input type="checkbox" name="@Model.Nombre" value="@o.Valor" checked="@Model.Puestos.Contains(o.Valor)" /> <span>@o.Texto</span></label>
+                }
+                <div class="tr-multi-nada" hidden>Sin coincidencias</div>
+            </div>
+            <div class="tr-multi-acc">
+                <button type="button" class="tr-btn is-chico" data-tr-multi-quitar>Quitar selección</button>
+                <button type="button" class="tr-btn-p is-chico" data-tr-multi-listo>Listo</button>
+            </div>
+        </div>
+    </details>
+</div>

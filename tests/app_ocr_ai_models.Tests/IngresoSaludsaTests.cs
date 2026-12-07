@@ -86,8 +86,12 @@ public class IngresoSaludsaTests
     [InlineData("", "Nexus", "DownloadCaseDocument", Funcionalidades.AuditoriaCasos)]
     [InlineData("", "Nexus", "GetNotes", Funcionalidades.CasosHistorico)]
     [InlineData("", "Mantenedores", "Config", Funcionalidades.Configuracion)]
-    [InlineData("Studio", "TipoReembolso", "Index", Funcionalidades.TipoReembolsoRevisar)]
-    [InlineData("Studio", "TipoReembolsoReglas", "Index", Funcionalidades.TipoReembolsoAdmin)]
+    [InlineData("Studio", "TipoReembolso", "Index", Funcionalidades.TipoReembolsoVer)]
+    [InlineData("Studio", "TipoReembolso", "Revisar", Funcionalidades.TipoReembolsoRevisar)]
+    [InlineData("Studio", "TipoReembolso", "Lanzar", Funcionalidades.TipoReembolsoCorridas)]
+    [InlineData("Studio", "TipoReembolsoReglas", "ReglaAgregar", Funcionalidades.TipoReembolsoReglas)]
+    [InlineData("Studio", "TipoReembolsoReglas", "PromptGuardar", Funcionalidades.TipoReembolsoIa)]
+    [InlineData("Studio", "TipoReembolsoEnvios", "Config", Funcionalidades.TipoReembolsoZendesk)]
     public void Cada_pantalla_pide_su_funcionalidad(string area, string controlador, string accion, string debeIncluir)
     {
         Assert.Contains(debeIncluir, Funcionalidades.Requeridas(area, controlador, accion)!);
@@ -110,6 +114,41 @@ public class IngresoSaludsaTests
         Assert.False(Puede("", "Commerce", "Index"));           // la plantilla de demo: cerrada
         Assert.False(Puede("Studio", "TipoReembolso", "Index"));        // clasificar el tipo es de otro rol
         Assert.False(Puede("Studio", "TipoReembolsoEnvios", "Index"));  // escribir en Zendesk: solo el Administrador
+    }
+
+    [Theory]
+    // rol, revisar, reglas, prompt, corridas, Zendesk
+    [InlineData(Funcionalidades.RolClasificador,       true,  false, false, false, false)]
+    [InlineData(Funcionalidades.RolSupervisorTipo,     true,  false, false, true,  false)]
+    [InlineData(Funcionalidades.RolAnalistaTipo,       false, true,  true,  true,  false)]
+    [InlineData(Funcionalidades.RolResponsableZendesk, false, false, false, false, true)]
+    [InlineData(Funcionalidades.RolConsultaTipo,       false, false, false, false, false)]
+    public void Cada_rol_del_tipo_de_reembolso_hace_solo_su_tarea(string rol, bool revisa, bool reglas, bool prompt, bool corridas, bool zendesk)
+    {
+        var fs = Funcionalidades.RolesIniciales[rol];
+        bool Puede(string c, string a) => Funcionalidades.Requeridas("Studio", c, a) is { } f && f.Any(fs.Contains);
+        Assert.True(Puede("TipoReembolso", "Index"));                 // todos ven la bandeja
+        Assert.True(Puede("TipoReembolsoReglas", "Index"));           // y los tipos con su medición
+        Assert.Equal(revisa,   Puede("TipoReembolso", "Revisar"));
+        Assert.Equal(reglas,   Puede("TipoReembolsoReglas", "ReglaAgregar"));
+        Assert.Equal(prompt,   Puede("TipoReembolsoReglas", "PromptGuardar"));
+        Assert.Equal(corridas, Puede("TipoReembolso", "Lanzar"));
+        Assert.Equal(zendesk,  Puede("TipoReembolsoEnvios", "Config"));
+        Assert.False(Puede("AuditoriaCasos", "Index"));               // no son roles de auditoría
+    }
+
+    [Fact]
+    public void Inicio_es_solo_de_quien_audita_y_los_demas_entran_a_su_modulo()
+    {
+        ClaimsPrincipal Con(params string[] fs) => new(new ClaimsIdentity(
+            fs.Select(f => new Claim(Funcionalidades.TipoClaim, f)), "t"));
+        var clasificador = Con(Funcionalidades.RolesIniciales[Funcionalidades.RolClasificador]);
+        Assert.False(PermisosNexus.VeInicio(clasificador));
+        Assert.Equal("/Studio/TipoReembolso", PermisosNexus.PrimerModulo(clasificador));
+        Assert.True(PermisosNexus.VeInicio(Con(Funcionalidades.RolesIniciales[AccesoCasos.RolAuditor])));
+        Assert.Null(PermisosNexus.PrimerModulo(Con()));
+        var admin = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Role, AccesoCasos.RolAdministrador) }, "t"));
+        Assert.True(PermisosNexus.VeInicio(admin));
     }
 
     [Fact]

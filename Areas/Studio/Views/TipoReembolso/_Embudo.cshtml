@@ -34,7 +34,7 @@ else
             {
                 var ruta = new Dictionary<string, string?>(Model.Ruta) { ["paso"] = Model.PasoActual == t.Paso ? null : t.Paso, ["pagina"] = null };
                 <li>
-                    <a asp-action="Lote" asp-route-id="@l.Id" asp-all-route-data="@ruta" aria-current="@(Model.PasoActual == t.Paso ? "true" : null)">
+                    <a asp-action="Lote" asp-route-id="@l.Id" asp-all-route-data="@ruta" data-tr-ir="trAcciones trAvance trLoteLista" aria-current="@(Model.PasoActual == t.Paso ? "true" : null)">
                         <i style="--c:@t.Color" aria-hidden="true"></i>
                         <span><b>@t.N.ToString("N0")</b><span>@t.Nombre</span>@if (t.Detalle != null) { <small>@t.Detalle</small> }</span>
                     </a>

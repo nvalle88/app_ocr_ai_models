@@ -78,13 +78,15 @@
         </form>
     </section>
 
+    @* La búsqueda queda fuera de la zona: Buscar, Limpiar filtros, los chips y el paginado traen solo #trEnvios. *@
+    <form method="get" asp-action="Index" class="tr-barra" role="search" data-tr-ajax data-tr-zonas="trEnvios">
+        <input type="hidden" name="estado" value="@Model.Estado" />
+        <input type="search" name="q" value="@Model.Q" placeholder="Número de sobre o de ticket…" aria-label="Buscar un envío" autocomplete="off" />
+        <button class="tr-btn-p"><i class="fa fa-search" aria-hidden="true"></i> Buscar</button>
+        <button type="button" class="tr-btn" data-tr-limpiar>Limpiar filtros</button>
+    </form>
+
     <div id="trEnvios" data-tr-zona>
-        <form method="get" asp-action="Index" class="tr-barra" role="search" data-tr-ajax data-tr-zonas="trEnvios">
-            <input type="hidden" name="estado" value="@Model.Estado" />
-            <input type="search" name="q" value="@Model.Q" placeholder="Número de sobre o de ticket…" aria-label="Buscar un envío" autocomplete="off" />
-            <button class="tr-btn-p"><i class="fa fa-search" aria-hidden="true"></i> Buscar</button>
-            @if (!string.IsNullOrWhiteSpace(Model.Q)) { <a class="tr-btn" asp-action="Index" asp-route-estado="@Model.Estado" data-tr-ir="trEnvios">Limpiar</a> }
-        </form>
 
         <div class="tr-filtros" role="group" aria-label="Estado del envío">
             @foreach (var (clave, texto) in filtros)

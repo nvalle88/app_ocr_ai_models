@@ -3,8 +3,10 @@
 //   · [data-tr-sobre="NA-…"] trae el detalle del sobre (Sobre?parcial=true) al cajón #trSobre. Ctrl/Cmd+clic abre la página.
 //     El enlace #sobre=NA-… reabre el cajón (así vuelve tras recalificar o revisar).
 //   · #trAvance con data-corriendo="1" consulta el avance cada 5 s y recarga al terminar.
-//   · form[data-tr-ajax] y a[data-tr-ir] cambian solo las zonas [data-tr-zona], sin recargar (ver abajo).
-//   · [data-tr-recargar="10"] recarga la página cada N segundos mientras haya una corrida en curso (lista de corridas).
+//   · form[data-tr-ajax] y a[data-tr-ir] cambian solo las zonas [data-tr-zona], sin recargar (ver abajo). Las listas
+//     tienen la barra de filtros FUERA de su zona: buscar, limpiar, un chip o el paginado no rearman los filtros.
+//   · [data-tr-limpiar] vacía los filtros de su formulario y busca. details[data-tr-multi]: filtro de selección múltiple.
+//   · [data-tr-recargar="10"] refresca solo esa zona cada N segundos mientras haya una corrida en curso.
 //   · Prompt de la IA: #trTexto avisa si hay cambios sin guardar frente a la versión vigente, muestra qué cambia,
 //     avisa si falta {TIPOS} y pregunta antes de salir; las versiones muestran su cambio frente a la anterior.
 (function () {
@@ -231,11 +233,20 @@
         return Array.prototype.map.call(document.querySelectorAll('[data-tr-zona][id]'), function (z) { return z.id; });
     }
 
-    function traer(url, opciones, ids, historia) {
-        ids.forEach(function (id) { var z = document.getElementById(id); if (z) z.classList.add('is-cargando'); });
+    // La última búsqueda en curso: si se pide otra antes de que llegue, la anterior se cancela (no pisa a la nueva).
+    var vigente = null;
+    function traer(url, opciones, ids, historia, silencioso) {
         opciones = opciones || {};
+        if (!opciones.method && !silencioso && window.AbortController) {
+            if (vigente) vigente.abort();
+            vigente = new AbortController(); opciones.signal = vigente.signal;
+        }
+        // Mientras llega: lo de la zona se atenúa y corre una barra fina arriba (los refrescos de fondo no se notan).
+        if (!silencioso) ids.forEach(function (id) { var z = document.getElementById(id); if (z) z.classList.add('is-cargando'); });
         opciones.credentials = 'same-origin'; opciones.cache = 'no-store';
-        opciones.headers = { 'X-Requested-With': 'fetch' };
+        // X-Requested-With: el servidor devuelve la vista sin el marco (_Zonas). X-Tr-Zonas: la pantalla que sabe hacerlo
+        // (la bandeja) devuelve solo esas zonas y hace solo sus consultas.
+        opciones.headers = { 'X-Requested-With': 'fetch', 'X-Tr-Zonas': ids.join(' ') };
         return fetch(url, opciones).then(function (r) {
             if (!r.ok) throw new Error(r.status);
             return r.text().then(function (html) { return { html: html, url: r.url }; });
@@ -247,16 +258,115 @@
             ids.forEach(function (id) {
                 var nuevo = doc.getElementById(id), viejo = document.getElementById(id);
                 if (nuevo && viejo) { viejo.replaceWith(nuevo); iniciar(nuevo); }
+                else if (viejo) viejo.classList.remove('is-cargando');
             });
-            // Si cambió el tipo, también cambian las zonas que no se pidieron: se traen todas.
             if (historia === 'push') history.pushState(null, '', x.url); else history.replaceState(null, '', x.url + location.hash);
-            document.title = doc.title || document.title;
-            toast(document.getElementById('trAvisos'));
-        }).catch(function () {
+            if (doc.title) document.title = doc.title;
+            sincronizar(x.url);
+            if (ids.indexOf('trAvisos') >= 0) toast(document.getElementById('trAvisos'));
+        }).catch(function (err) {
             ids.forEach(function (id) { var z = document.getElementById(id); if (z) z.classList.remove('is-cargando'); });
-            location.href = url;
+            if (err && err.name === 'AbortError') return;      // la reemplazó otra búsqueda
+            if (!silencioso) location.href = url;
         });
     }
+
+    // Los filtros quedan fuera de las zonas: tras cada cambio se ponen como dice la URL (un chip, el paginado, Atrás).
+    // Un campo data-tr-fijo (la corrida, el tipo) conserva su valor si la URL no lo trae.
+    function sincronizar(url) {
+        var p = new URL(url, location.href).searchParams;
+        document.querySelectorAll('form[data-tr-ajax]').forEach(function (f) {
+            if ((f.getAttribute('method') || 'get').toLowerCase() !== 'get') return;
+            f.querySelectorAll('input[name], select[name]').forEach(function (i) {
+                var v = p.getAll(i.name);
+                if (i.type === 'checkbox' || i.type === 'radio') i.checked = v.indexOf(i.value) >= 0;
+                else if (i.type !== 'submit' && i.type !== 'button' && !(i.hasAttribute('data-tr-fijo') && !v.length)) i.value = v.length ? v[0] : '';
+            });
+            f.querySelectorAll('details[data-tr-multi]').forEach(pintarMulti);
+        });
+    }
+
+    // Limpiar filtros: vacía los campos del formulario (menos los data-tr-fijo) y busca.
+    function limpiar(f) {
+        if (!f) return;
+        f.querySelectorAll('input, select').forEach(function (i) {
+            if (i.hasAttribute('data-tr-fijo') || i.type === 'submit' || i.type === 'button') return;
+            if (i.type === 'checkbox' || i.type === 'radio') i.checked = false;
+            else if (i.tagName === 'SELECT') i.selectedIndex = 0;
+            else i.value = '';
+        });
+        f.querySelectorAll('details[data-tr-multi]').forEach(function (d) { buscarEnMulti(d, ''); pintarMulti(d); d.removeAttribute('open'); });
+        if (f.requestSubmit) f.requestSubmit(); else f.submit();
+    }
+
+    // ── Filtro de selección múltiple (Views/Shared/_FiltroMultiple) ────────────────────────────────────────────
+    // Marcar no busca: se aplica con Buscar. El campo dice «Quito, Guayaquil» o «Quito y 3 más» y cuántos hay.
+    function sinTildes(s) { return (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
+    function pintarMulti(d) {
+        var textos = [];
+        d.querySelectorAll('.tr-multi-ops input[type=checkbox]').forEach(function (c) { if (c.checked) textos.push(c.parentNode.textContent.trim()); });
+        var txt = d.querySelector('.tr-multi-txt'), n = d.querySelector('.tr-multi-n');
+        if (!txt || !n) return;
+        txt.textContent = !textos.length ? d.getAttribute('data-vacio') : textos.length <= 2 ? textos.join(', ') : textos[0] + ' y ' + (textos.length - 1) + ' más';
+        txt.classList.toggle('is-vacio', !textos.length);
+        n.textContent = textos.length; n.hidden = !textos.length;
+    }
+    function buscarEnMulti(d, q) {
+        q = sinTildes(q).trim();
+        var vis = 0, b = d.querySelector('.tr-multi-bus input');
+        if (b && b.value !== q && !q) b.value = '';
+        d.querySelectorAll('.tr-multi-ops label').forEach(function (l) { var si = !q || sinTildes(l.textContent).indexOf(q) >= 0; l.hidden = !si; if (si) vis++; });
+        var nada = d.querySelector('.tr-multi-nada'); if (nada) nada.hidden = vis > 0;
+    }
+    function cerrarMultis(salvo) {
+        document.querySelectorAll('details[data-tr-multi][open]').forEach(function (d) { if (d !== salvo) d.removeAttribute('open'); });
+    }
+    document.addEventListener('change', function (e) {
+        var d = e.target.closest && e.target.closest('details[data-tr-multi]');
+        if (d && e.target.type === 'checkbox') pintarMulti(d);
+    });
+    document.addEventListener('input', function (e) {
+        var b = e.target.closest && e.target.closest('.tr-multi-bus');
+        if (b) buscarEnMulti(b.closest('details'), e.target.value);
+    });
+    document.addEventListener('keydown', function (e) {
+        if (!e.target.closest) return;
+        // Enter dentro del desplegable no busca: en una casilla la marca, en el buscador no hace nada.
+        if (e.key === 'Enter' && e.target.closest('.tr-multi-menu') && (e.target.type === 'checkbox' || e.target.type === 'search')) {
+            e.preventDefault();
+            if (e.target.type === 'checkbox') e.target.click();
+        }
+        if (e.key === 'Escape') {
+            var d = e.target.closest('details[data-tr-multi][open]') || document.querySelector('details[data-tr-multi][open]');
+            if (d) { d.removeAttribute('open'); var s = d.querySelector('summary'); if (s) s.focus(); e.stopPropagation(); }
+        }
+    }, true);
+    document.addEventListener('toggle', function (e) {
+        var d = e.target;
+        if (!d.matches || !d.matches('details[data-tr-multi]')) return;
+        if (d.open) {
+            cerrarMultis(d);
+            var m = d.querySelector('.tr-multi-menu');
+            m.classList.remove('is-izq');
+            if (m.getBoundingClientRect().right > document.documentElement.clientWidth - 8) m.classList.add('is-izq');   // el de la orilla abre hacia la izquierda
+            var b = d.querySelector('.tr-multi-bus input'); if (b) b.focus();
+        } else buscarEnMulti(d, '');
+    }, true);
+    document.addEventListener('click', function (e) {
+        if (!e.target.closest) return;
+        var q = e.target.closest('[data-tr-multi-quitar]');
+        if (q) {
+            var d = q.closest('details');
+            d.querySelectorAll('.tr-multi-ops input[type=checkbox]').forEach(function (c) { c.checked = false; });
+            pintarMulti(d);
+            return;
+        }
+        var l = e.target.closest('[data-tr-multi-listo]');
+        if (l) { var dl = l.closest('details'); dl.removeAttribute('open'); dl.querySelector('summary').focus(); return; }
+        if (!e.target.closest('details[data-tr-multi]')) cerrarMultis(null);
+        var lim = e.target.closest('[data-tr-limpiar]');
+        if (lim) { e.preventDefault(); limpiar(lim.form || lim.closest('form') || document.querySelector('form[data-tr-ajax][method=get]')); }
+    });
 
     document.addEventListener('submit', function (e) {
         var f = e.target;
@@ -264,15 +374,24 @@
         e.preventDefault();
         // Un botón con formaction / data-tr-zonas manda a otra acción y cambia otras zonas.
         var sub = e.submitter;
-        var ids = zonasDe((sub && sub.getAttribute('data-tr-zonas')) || f.getAttribute('data-tr-zonas'));
-        if (ids.indexOf('trAvisos') < 0 && document.getElementById('trAvisos')) ids.push('trAvisos');
-        var datos = new FormData(f);
-        if (e.submitter && e.submitter.name) datos.append(e.submitter.name, e.submitter.value);
         var get = (f.getAttribute('method') || 'get').toLowerCase() === 'get';
+        var ids = zonasDe((sub && sub.getAttribute('data-tr-zonas')) || f.getAttribute('data-tr-zonas'));
+        // Un aviso solo sale de un cambio (POST); buscar no lo pide.
+        if (!get && ids.indexOf('trAvisos') < 0 && document.getElementById('trAvisos')) ids.push('trAvisos');
+        var datos = new FormData(f);
+        // Un chip de estado es un botón del formulario: su valor reemplaza al del campo oculto, no se suma.
+        if (sub && sub.name) datos.set(sub.name, sub.value);
         var url = (sub && sub.getAttribute('formaction')) || f.getAttribute('action') || location.pathname;
         if (sub && sub.getAttribute('formaction')) enviandoPrompt = true;
         var p;
-        if (get) p = traer(url + (url.indexOf('?') < 0 ? '?' : '&') + new URLSearchParams(datos).toString(), null, ids, 'push');
+        if (get) {
+            // En la URL van solo los filtros puestos.
+            var qs = new URLSearchParams();
+            datos.forEach(function (v, k) { if (typeof v === 'string' && v.trim() !== '') qs.append(k, v.trim()); });
+            var s = qs.toString();
+            cerrarMultis(null);
+            p = traer(url + (s ? (url.indexOf('?') < 0 ? '?' : '&') + s : ''), null, ids, 'push');
+        }
         else {
             f.querySelectorAll('button').forEach(function (b) { b.disabled = true; });
             p = traer(url, { method: 'POST', body: datos }, ids, 'replace');
@@ -284,14 +403,6 @@
         p.then(function () { f.querySelectorAll('button').forEach(function (b) { b.disabled = false; }); enviandoPrompt = false; });
     });
 
-    // Filtros: cambiar una lista o una fecha ya filtra (no hay que buscar el botón).
-    document.addEventListener('change', function (e) {
-        var c = e.target;
-        if (!c.closest || !c.matches('.tr-filtrar select, .tr-filtrar input[type=date]')) return;
-        var f = c.closest('form');
-        if (f.requestSubmit) f.requestSubmit(); else f.submit();
-    });
-
     document.addEventListener('click', function (e) {
         if (!e.target.closest || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0 || !window.fetch) return;
         var a = e.target.closest('a[data-tr-ir], [data-tr-nav] a[href]');
@@ -301,7 +412,9 @@
     });
 
     if (document.querySelector('[data-tr-zona]')) {
-        window.addEventListener('popstate', function () { traer(location.href, null, zonasDe(''), 'replace'); });
+        window.addEventListener('popstate', function () {
+            traer(location.href, null, zonasDe('').filter(function (id) { return id !== 'trAvisos'; }), 'replace');
+        });
     }
 
     // Reabrir el sobre tras volver de recalificar o revisar.
@@ -320,6 +433,17 @@
         }, 5000);
     }
 
-    var rec = document.querySelector('[data-tr-recargar]');
-    if (rec) setTimeout(function () { if (!document.querySelector('.hp.is-abierto')) location.reload(); }, (parseInt(rec.getAttribute('data-tr-recargar'), 10) || 10) * 1000);
+    // Corrida en curso: cada N segundos se refresca solo su zona, sin atenuarla; al terminar, la zona nueva trae
+    // data-tr-recargar vacío (Razor no quita un data-* nulo: lo pinta vacío) y se deja de pedir.
+    var rec = document.querySelector('[data-tr-recargar][id]:not([data-tr-recargar=""])');
+    if (rec) {
+        var cada = (parseInt(rec.getAttribute('data-tr-recargar'), 10) || 10) * 1000;
+        var refrescar = function () {
+            var z = document.querySelector('[data-tr-recargar][id]:not([data-tr-recargar=""])');
+            if (!z) return;
+            if (document.querySelector('.hp.is-abierto')) { setTimeout(refrescar, cada); return; }
+            traer(location.href, null, [z.id], 'replace', true).then(function () { setTimeout(refrescar, cada); });
+        };
+        setTimeout(refrescar, cada);
+    }
 })();

@@ -1,0 +1,7 @@
+@* Marco mínimo para las zonas que se piden por fetch (ver _ViewStart): el cuerpo de la vista, nada más. Sin <title>:
+   la pestaña sigue diciendo lo que dice el layout. Los estilos y scripts de la vista ya se cargaron con la página. *@
+@RenderBody()
+@{
+    if (IsSectionDefined("Styles")) { IgnoreSection("Styles"); }
+    if (IsSectionDefined("Scripts")) { IgnoreSection("Scripts"); }
+}

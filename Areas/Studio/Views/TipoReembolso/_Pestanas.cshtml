@@ -1,32 +1,32 @@
 @* Botones de la cabecera para moverse entre Bandeja, Corridas, Tipos de reembolso y Bitácora (como «Volver / Calidad» del Historial).
    ViewData["TrPestana"] = bandeja | corridas | reglas | prompt | envios | bitacora: el de la página actual no se muestra.
-   Quien revisa ve solo la Bandeja; Corridas, Tipos y Bitácora son del administrador. *@
+   Cada botón sale solo con su permiso: Corridas, Prompt y Envíos a Zendesk; Tipos y Bitácora, con cualquiera del módulo. *@
 @using app_ocr_ai_models.Services.Seguridad
 @{
     var act = ViewData["TrPestana"] as string ?? "bandeja";
-    var admin = PermisosNexus.Tiene(User, Funcionalidades.TipoReembolsoAdmin);
+    bool P(string f) => PermisosNexus.Tiene(User, f);
 }
 @if (act != "bandeja")
 {
     <a class="tr-btn" asp-controller="TipoReembolso" asp-action="Index"><i class="fa fa-inbox" aria-hidden="true"></i> Bandeja</a>
 }
-@if (admin && act != "corridas")
+@if (P(Funcionalidades.TipoReembolsoCorridas) && act != "corridas")
 {
     <a class="tr-btn" asp-controller="TipoReembolso" asp-action="Corridas"><i class="fa fa-cogs" aria-hidden="true"></i> Corridas</a>
 }
-@if (admin && act != "reglas")
+@if (act != "reglas")
 {
     <a class="tr-btn" asp-controller="TipoReembolsoReglas" asp-action="Index"><i class="fa fa-sliders" aria-hidden="true"></i> Tipos de reembolso</a>
 }
-@if (admin && act != "prompt")
+@if (P(Funcionalidades.TipoReembolsoIa) && act != "prompt")
 {
     <a class="tr-btn" asp-controller="TipoReembolsoReglas" asp-action="Prompt"><i class="fa fa-magic" aria-hidden="true"></i> Prompt de la IA</a>
 }
-@if (admin && act != "envios")
+@if (P(Funcionalidades.TipoReembolsoZendesk) && act != "envios")
 {
     <a class="tr-btn" asp-controller="TipoReembolsoEnvios" asp-action="Index"><i class="fa fa-paper-plane" aria-hidden="true"></i> Envíos a Zendesk</a>
 }
-@if (admin && act != "bitacora")
+@if (act != "bitacora")
 {
     <a class="tr-btn" asp-controller="TipoReembolsoReglas" asp-action="Bitacora"><i class="fa fa-history" aria-hidden="true"></i> Bitácora</a>
 }

@@ -28,7 +28,8 @@ public sealed class TipoReembolsoEnviosController : Controller
     }
 
     private string Usuario => User.Identity?.Name ?? "anónimo";
-    private bool EsAdmin => PermisosNexus.Tiene(User, Funcionalidades.TipoReembolsoAdmin);
+    /// <summary>Escribir el tipo en Zendesk es su propio permiso: lo decide quien responde por los tickets, no el administrador técnico.</summary>
+    private bool PuedeZendesk => PermisosNexus.Tiene(User, Funcionalidades.TipoReembolsoZendesk);
 
     public static readonly IReadOnlyDictionary<string, string> Nombres = new Dictionary<string, string>
     {
@@ -43,7 +44,7 @@ public sealed class TipoReembolsoEnviosController : Controller
     // GET /Studio/TipoReembolsoEnvios?estado=Fallido&q=NA-123&pagina=2
     public async Task<IActionResult> Index(string? estado, string? q, int pagina = 1, CancellationToken ct = default)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeZendesk) return Forbid();
         if (estado != null && !EstadoEnvio.Todos.Contains(estado)) estado = null;
         var baseQ = _db.Set<TipoReembolsoEnvio>().AsNoTracking();
         var buscar = (q ?? "").Trim().ToUpperInvariant();
@@ -76,7 +77,7 @@ public sealed class TipoReembolsoEnviosController : Controller
     public async Task<IActionResult> Config(bool escribir, bool revisados, bool nexus, int maxIntentos, int porMinuto, bool respetarPersonas,
                                             string? estado, string? q, CancellationToken ct)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeZendesk) return Forbid();
         if (maxIntentos is < 1 or > 20 || porMinuto is < 1 or > 300)
         {
             TempData["Error"] = "Los intentos van de 1 a 20 y los envíos por minuto de 1 a 300.";
@@ -107,7 +108,7 @@ public sealed class TipoReembolsoEnviosController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> Reintentar(long id, string? estado, string? q, int pagina = 1, CancellationToken ct = default)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeZendesk) return Forbid();
         if (await _envios.ReintentarAsync(id, Usuario, ct)) TempData["Aviso"] = "Vuelve a la cola: se manda en la próxima vuelta (menos de un minuto si la escritura está prendida).";
         else TempData["Error"] = "Ese envío no se puede reintentar (ya se escribió, se canceló, no tiene ticket o el sobre ya tiene otro envío abierto).";
         return RedirectToAction(nameof(Index), new { estado, q, pagina });
@@ -116,7 +117,7 @@ public sealed class TipoReembolsoEnviosController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> ReintentarFallidos(string? estado, string? q, CancellationToken ct)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeZendesk) return Forbid();
         var n = await _envios.ReintentarFallidosAsync(Usuario, ct);
         TempData["Aviso"] = n == 0 ? "No había envíos fallidos para reintentar." : $"{n:N0} envío{(n == 1 ? "" : "s")} de vuelta en la cola.";
         return RedirectToAction(nameof(Index), new { estado, q });
@@ -125,7 +126,7 @@ public sealed class TipoReembolsoEnviosController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> Cancelar(long id, string? estado, string? q, int pagina = 1, CancellationToken ct = default)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeZendesk) return Forbid();
         if (await _envios.CancelarAsync(id, Usuario, ct)) TempData["Aviso"] = "Cancelado: ese tipo no se escribe en Zendesk.";
         else TempData["Error"] = "Solo se cancela un envío pendiente o fallido.";
         return RedirectToAction(nameof(Index), new { estado, q, pagina });

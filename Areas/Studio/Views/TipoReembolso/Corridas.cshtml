@@ -88,7 +88,7 @@
         }
     </section>
 
-    <div class="tr-lista" data-tr-recargar="@(hayCorriendo ? "10" : null)">
+    <div class="tr-lista" id="trCorridas" data-tr-zona data-tr-recargar="@(hayCorriendo ? "10" : null)">
         @if (Model.Lotes.Count == 0)
         {
             <div class="tr-vacio">

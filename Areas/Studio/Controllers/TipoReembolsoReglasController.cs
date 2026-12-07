@@ -32,7 +32,9 @@ public sealed class TipoReembolsoReglasController : Controller
     public TipoReembolsoReglasController(ApplicationDbContext db, TipoReembolsoService svc) { _db = db; _svc = svc; }
 
     private string Usuario => User.Identity?.Name ?? "anónimo";
-    private bool EsAdmin => PermisosNexus.Tiene(User, Funcionalidades.TipoReembolsoAdmin);
+    private bool PuedeReglas   => PermisosNexus.Tiene(User, Funcionalidades.TipoReembolsoReglas);
+    private bool PuedeIa       => PermisosNexus.Tiene(User, Funcionalidades.TipoReembolsoIa);
+    private bool PuedeCorridas => PermisosNexus.Tiene(User, Funcionalidades.TipoReembolsoCorridas);
     private static readonly CultureInfo Es = CultureInfo.GetCultureInfo("es-EC");
 
     /// <summary>Pasos fijos del motor que pertenecen a un tipo: sus montos y sus listas de siempre.</summary>
@@ -77,7 +79,7 @@ public sealed class TipoReembolsoReglasController : Controller
     {
         var cats = await _db.Set<TipoReembolsoCategoria>().AsNoTracking().OrderBy(c => c.Orden).ToListAsync(ct);
         var actual = cats.FirstOrDefault(c => c.Codigo == tipo) ?? cats.FirstOrDefault(c => c.Activa) ?? cats.FirstOrDefault();
-        if (actual is null) return View(new ReglasTipoVM { EsAdmin = EsAdmin });
+        if (actual is null) return View(new ReglasTipoVM { PuedeEditar = PuedeReglas });
         tipo = actual.Codigo;
 
         var conteo = await _db.Set<TipoReembolsoRegla>().AsNoTracking().GroupBy(r => r.Categoria)
@@ -105,7 +107,7 @@ public sealed class TipoReembolsoReglasController : Controller
         var vm = new ReglasTipoVM
         {
             Tipo = tipo, Actual = actual, Tipos = cats, Q = q, Estado = estado, Pagina = pagina, Total = total, PorPagina = PorPagina,
-            EsAdmin = EsAdmin, ReglasActivas = conteo,
+            PuedeEditar = PuedeReglas, ReglasActivas = conteo,
             Parametros = (fijos.Parametros ?? Array.Empty<string>()).Select(k => (k, valores.GetValueOrDefault(k))).ToList(),
             Reglas = await reglas.OrderByDescending(r => r.Activa).ThenByDescending(r => r.Precision ?? 2m)
                                  .ThenBy(r => r.Senal).Skip((pagina - 1) * PorPagina).Take(PorPagina).ToListAsync(ct),
@@ -165,7 +167,7 @@ public sealed class TipoReembolsoReglasController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> TipoCrear(string nombre, string? valorZendesk, string? descripcion, CancellationToken ct)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeReglas) return Forbid();
         nombre = (nombre ?? "").Trim();
         if (nombre.Length < 2 || nombre.Length > 60) { TempData["Error"] = "El nombre va entre 2 y 60 letras."; return Volver(null); }
         var cats = await _db.Set<TipoReembolsoCategoria>().ToListAsync(ct);
@@ -196,7 +198,7 @@ public sealed class TipoReembolsoReglasController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> TipoDatos(string codigo, string nombre, string valorZendesk, string? descripcion, bool activa, CancellationToken ct)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeReglas) return Forbid();
         var t = await _db.Set<TipoReembolsoCategoria>().FirstOrDefaultAsync(c => c.Codigo == codigo, ct);
         if (t is null) return NotFound();
         nombre = (nombre ?? "").Trim(); valorZendesk = (valorZendesk ?? "").Trim();
@@ -226,7 +228,7 @@ public sealed class TipoReembolsoReglasController : Controller
     public async Task<IActionResult> TipoEmbudo(string codigo, bool decideConDocumentos, bool decideConIa, string? iaConfianza, string? precisionMinima,
                                                 string? definicionIa, CancellationToken ct)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeReglas) return Forbid();
         var t = await _db.Set<TipoReembolsoCategoria>().FirstOrDefaultAsync(c => c.Codigo == codigo, ct);
         if (t is null) return NotFound();
         var conf = Porcentaje(iaConfianza); var prec = Porcentaje(precisionMinima);
@@ -258,7 +260,7 @@ public sealed class TipoReembolsoReglasController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> Parametro(string clave, string valor, string? tipo, string? volver, CancellationToken ct)
     {
-        if (!EsAdmin) return Forbid();
+        if (Topes.Contains(clave) ? !PuedeCorridas : !PuedeReglas) return Forbid();
         IActionResult Ir() => volver != null && Url.IsLocalUrl(volver) ? Redirect(volver) : Volver(tipo);
         if (clave.StartsWith(ReglaFija.Prefijo, StringComparison.Ordinal)) return await ConfianzaReglaAsync(clave, valor, Ir, ct);
         if (!Parametros.TryGetValue(clave, out var ui)) return BadRequest();
@@ -310,7 +312,7 @@ public sealed class TipoReembolsoReglasController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> ListaAgregar(string lista, string valor, string? etiqueta, string tipo, bool decide, CancellationToken ct)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeReglas) return Forbid();
         if (!Listas.TryGetValue(lista, out var ui)) return BadRequest();
         var cats = await _db.Set<TipoReembolsoCategoria>().AsNoTracking().ToDictionaryAsync(c => c.Codigo, c => c.Nombre, ct);
         if (!cats.ContainsKey(tipo)) return BadRequest();
@@ -365,7 +367,7 @@ public sealed class TipoReembolsoReglasController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> ListaDecide(int id, bool decide, string tipo, CancellationToken ct)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeReglas) return Forbid();
         var it = await _db.Set<TipoReembolsoLista>().FirstOrDefaultAsync(x => x.Id == id && x.Lista == "FRASE", ct);
         if (it is null || it.Decide == decide) return Volver(tipo);
         Bitacora("TipoReembolsoLista", $"{it.Lista} {it.Valor}", it.Decide ? "decide sola" : "solo en reglas", decide ? "decide sola" : "solo en reglas");
@@ -379,7 +381,7 @@ public sealed class TipoReembolsoReglasController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> ListaActivar(int id, bool activa, string tipo, CancellationToken ct)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeReglas) return Forbid();
         var it = await _db.Set<TipoReembolsoLista>().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (it is null || it.Activa == activa) return Volver(tipo);
         Bitacora("TipoReembolsoLista", $"{it.Lista} {it.Valor}", it.Activa ? "activo" : "apagado", activa ? "activo" : "apagado");
@@ -393,7 +395,7 @@ public sealed class TipoReembolsoReglasController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> ReglaAgregar(string tipo, string tipo1, string? valor1, string? tipo2, string? valor2, string? nota, CancellationToken ct)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeReglas) return Forbid();
         var cats = await _db.Set<TipoReembolsoCategoria>().AsNoTracking().ToDictionaryAsync(c => c.Codigo, c => c.Nombre, ct);
         if (!cats.ContainsKey(tipo)) return BadRequest();
         var (s1, e1) = SenalesLegibles.Armar(tipo1, valor1);
@@ -428,7 +430,7 @@ public sealed class TipoReembolsoReglasController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> ReglaActivar(int id, bool activa, string tipo, string? q, string? estado, int pagina, CancellationToken ct)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeReglas) return Forbid();
         var r = await _db.Set<TipoReembolsoRegla>().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (r is null || r.Activa == activa) return Volver(tipo, q, estado, pagina);
         Bitacora("TipoReembolsoRegla", r.Senal, r.Activa ? "activa" : "apagada", activa ? "activa" : "apagada");
@@ -444,7 +446,7 @@ public sealed class TipoReembolsoReglasController : Controller
     [HttpGet]
     public async Task<IActionResult> Prompt(CancellationToken ct)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeIa) return Forbid();
         return View(await PromptVmAsync(null, null, null, null, ct));
     }
 
@@ -452,7 +454,7 @@ public sealed class TipoReembolsoReglasController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> Prompt(string texto, string? numero, string[]? tipos, bool llamar, CancellationToken ct)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeIa) return Forbid();
         texto = (texto ?? "").Replace("\r\n", "\n");
         var elegidos = (tipos ?? Array.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)).ToHashSet(StringComparer.Ordinal);
         if (string.IsNullOrWhiteSpace(numero))
@@ -471,7 +473,7 @@ public sealed class TipoReembolsoReglasController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> PromptGuardar(string texto, string? nota, CancellationToken ct)
     {
-        if (!EsAdmin) return Forbid();
+        if (!PuedeIa) return Forbid();
         try
         {
             var v = await _svc.GuardarPromptAsync(texto, nota, Usuario, ct);
@@ -561,7 +563,7 @@ public sealed class ReglasTipoVM
     public int Pagina { get; set; }
     public int Total { get; set; }
     public int PorPagina { get; set; }
-    public bool EsAdmin { get; set; }
+    public bool PuedeEditar { get; set; }
     public Dictionary<string, int> ReglasActivas { get; set; } = new();
     public List<(string Clave, TipoReembolsoParametro? Valor)> Parametros { get; set; } = new();
     public List<(string Lista, List<TipoReembolsoLista> Items)> Listas { get; set; } = new();

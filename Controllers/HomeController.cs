@@ -21,10 +21,12 @@ namespace app_ocr_ai_models.Controllers
         private readonly OCRDbContext _db;
 
         private readonly app_ocr_ai_models.Services.Seguridad.AccesoCasos? _acceso;
+        private readonly app_ocr_ai_models.Services.Seguridad.MenuNexus? _menu;
 
-        public HomeController(OCRDbContext db, app_ocr_ai_models.Services.Seguridad.AccesoCasos? acceso = null)
+        public HomeController(OCRDbContext db, app_ocr_ai_models.Services.Seguridad.AccesoCasos? acceso = null,
+                              app_ocr_ai_models.Services.Seguridad.MenuNexus? menu = null)
         {
-            _db = db; _acceso = acceso;
+            _db = db; _acceso = acceso; _menu = menu;
         }
 
         /// <summary>
@@ -38,6 +40,14 @@ namespace app_ocr_ai_models.Controllers
         [Authorize]
         public async Task<IActionResult> Index()
         {
+            // La portada es de quien audita: trae contadores y casos de la Auditoría. Quien no audita (p. ej. quien solo
+            // clasifica el tipo de reembolso) entra directo a su primer módulo, sin ver nada de Auditoría.
+            if (_menu?.Encendido == true && !app_ocr_ai_models.Services.Seguridad.PermisosNexus.VeInicio(User))
+            {
+                var destino = app_ocr_ai_models.Services.Seguridad.PermisosNexus.PrimerModulo(User);
+                return destino != null ? LocalRedirect(destino) : RedirectToAction("AccessDenied", "Account");
+            }
+
             // Lo que le importa al auditor
             ViewBag.CasosAuditoria = await _db.ProcessCase.CountAsync(c => c.DefinitionCode == "AUDITORIA_MEDICINA");
             ViewBag.Dictamenes     = await _db.Note.Where(n => n.Title == "AuditoriaCasos")

@@ -552,7 +552,11 @@
     fetch(boton.getAttribute('data-catalogo'), { credentials: 'same-origin', cache: 'no-cache' })
         .then(function (r) { return r.ok ? r.json() : {}; })
         .then(function (c) {
-            novedades = (c && c.novedades) || [];
+            // La novedad de un módulo («modulo»: su dirección) sale solo a quien lo tiene en el menú de arriba, que ya
+            // respeta los roles: a un auditor no se le anuncia lo que no puede abrir.
+            novedades = ((c && c.novedades) || []).filter(function (n) {
+                return !n.modulo || !!document.querySelector('.nx-nav a[href="' + n.modulo + '"]');
+            });
             var pp = c && c.primerosPasos;
             capitulos = (pp && pp.capitulos) || [];
             bienvenida = pp && pp.bienvenida;
