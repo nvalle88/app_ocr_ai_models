@@ -258,8 +258,92 @@ public sealed class TipoReembolsoLoteItem
     public decimal? ValorZendesk { get; set; }
     /// <summary>Lo que dice el campo «Tipo de Reembolso» del ticket, como código (null = vacío).</summary>
     public string? CategoriaZendesk { get; set; }
+    /// <summary>Cuándo se creó el ticket en Zendesk (UTC; null en las corridas de antes y en las de CSV).</summary>
+    public DateTime? TicketCreado { get; set; }
     public long? EvaluacionId { get; set; }
     public string? Error { get; set; }
+}
+
+/// <summary>
+/// Bitácora: un paso de un sobre o de una corrida, con su hora de inicio y de fin (script TipoReembolso08). Deja ver
+/// cuándo llegó el ticket, cuánto tardó cada documento, qué dio cada tipo y qué se le mandó a la IA y qué contestó.
+/// </summary>
+public sealed class TipoReembolsoPaso
+{
+    public long Id { get; set; }
+    /// <summary>Null en los pasos de la corrida (la lectura de la bandeja).</summary>
+    public string? NumeroSobre { get; set; }
+    public int? LoteId { get; set; }
+    public long? EvaluacionId { get; set; }
+    /// <summary>Ver <see cref="PasosBitacora"/>.</summary>
+    public string Paso { get; set; } = null!;
+    public string? Detalle { get; set; }
+    public string? Resultado { get; set; }
+    public DateTime Inicio { get; set; }
+    /// <summary>Null = no terminó (se cortó en ese paso).</summary>
+    public DateTime? Fin { get; set; }
+    /// <summary>Lo que se le mandó a la IA (instrucciones y mensaje).</summary>
+    public string? Enviado { get; set; }
+    /// <summary>Lo que contestó la IA, completo.</summary>
+    public string? Respuesta { get; set; }
+    public string? Usuario { get; set; }
+}
+
+public static class PasosBitacora
+{
+    public const string Ticket = "TICKET", Sobre = "SOBRE", Adjuntos = "ADJUNTOS", Documento = "DOCUMENTO", Tipo = "TIPO", Ia = "IA",
+                        Decision = "DECISION", Zendesk = "ZENDESK", Bandeja = "BANDEJA";
+
+    public static string Nombre(string paso) => paso switch
+    {
+        Ticket => "Llegó a Zendesk", Sobre => "Datos del sobre", Adjuntos => "Adjuntos del ticket", Documento => "Lectura del documento",
+        Tipo => "Análisis del tipo", Ia => "Pregunta a la IA", Decision => "Decisión", Zendesk => "Tipo en Zendesk",
+        Bandeja => "Lectura de la bandeja", _ => paso,
+    };
+}
+
+/// <summary>
+/// Junta los pasos de una evaluación mientras corre y los guarda al final, todos juntos. Admite pasos en paralelo (los
+/// documentos se leen 4 a la vez).
+/// </summary>
+public sealed class Bitacora
+{
+    private readonly System.Collections.Concurrent.ConcurrentQueue<TipoReembolsoPaso> _pasos = new();
+    public string? NumeroSobre { get; init; }
+    public int? LoteId { get; init; }
+    public string? Usuario { get; init; }
+    /// <summary>La evaluación que quedó; se pone en todos los pasos al guardar.</summary>
+    public long? EvaluacionId { get; set; }
+
+    public IReadOnlyList<TipoReembolsoPaso> Pasos => _pasos.ToArray();
+
+    /// <summary>Empieza un paso ahora. Se cierra con <see cref="Cerrar"/>; si nunca se cierra, queda sin hora de fin.</summary>
+    public TipoReembolsoPaso Abrir(string paso, string? detalle = null)
+    {
+        var p = new TipoReembolsoPaso
+        {
+            NumeroSobre = NumeroSobre, LoteId = LoteId, Usuario = Usuario, Paso = paso, Detalle = Cortar(detalle, 300), Inicio = DateTime.UtcNow,
+        };
+        _pasos.Enqueue(p);
+        return p;
+    }
+
+    public static void Cerrar(TipoReembolsoPaso p, string? resultado, DateTime? fin = null)
+    {
+        p.Fin = fin ?? DateTime.UtcNow;
+        p.Resultado = Cortar(resultado, 400);
+    }
+
+    /// <summary>Un paso que ya pasó, con sus horas.</summary>
+    public TipoReembolsoPaso Anotar(string paso, DateTime inicio, DateTime? fin, string? detalle, string? resultado)
+    {
+        var p = Abrir(paso, detalle);
+        p.Inicio = inicio;
+        Cerrar(p, resultado, fin);
+        return p;
+    }
+
+    public static string? Cortar(string? s, int max) => s is null || s.Length <= max ? s : s[..max];
 }
 
 public static class EstadosLote

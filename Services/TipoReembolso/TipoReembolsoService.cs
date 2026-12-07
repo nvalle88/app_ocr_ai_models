@@ -45,6 +45,10 @@ public sealed class OpcionesEvaluacion
     public bool ReleerDocumentos { get; init; }
     /// <summary>Una persona decide clasificar aunque algún documento no se haya podido leer (bandeja «Con error»).</summary>
     public bool SinLosQueFallaron { get; init; }
+    /// <summary>La corrida que evalúa el sobre (para la bitácora).</summary>
+    public int? LoteId { get; init; }
+    /// <summary>Cuándo se creó el ticket en Zendesk (lo trae la bandeja), en UTC.</summary>
+    public DateTime? TicketCreado { get; init; }
 }
 
 /// <summary>La evaluación y lo que costó: para contar en la corrida qué hizo.</summary>
@@ -165,20 +169,38 @@ public sealed class TipoReembolsoService
                 res.ErrorMensaje = $"Falló {error.Intentos} veces; espera a que una persona lo relance. {error.Mensaje}";
                 return res;
         }
+        // Desde aquí cada paso queda en la bitácora con su hora de inicio y de fin. Se guarda al final, salga bien o no.
+        var b = new Bitacora { NumeroSobre = numeroSobre, LoteId = op.LoteId, Usuario = usuario };
+        try { return await EvaluarConBitacoraAsync(res, numeroSobre, caseCode, origen, usuario, op, vigente, b, ct); }
+        finally { await GuardarPasosAsync(_scopes, b.Pasos, _log, ct, b.EvaluacionId); }
+    }
+
+    private async Task<ResultadoEvaluacion> EvaluarConBitacoraAsync(ResultadoEvaluacion res, string numeroSobre, Guid? caseCode, string origen,
+                                                                    string usuario, OpcionesEvaluacion op, TipoReembolsoEvaluacion? vigente,
+                                                                    Bitacora b, CancellationToken ct)
+    {
         // Solo las evaluaciones de verdad (corridas, Recalificar, Relanzar) anotan errores; abrir un sobre no.
         var anotar = op.LeerOcr;
+        if (op.TicketCreado is DateTime creado)
+            b.Anotar(PasosBitacora.Ticket, creado, creado, op.Ticket is long t0 ? $"Ticket {t0}" : null, "Se creó el ticket en Zendesk");
 
+        var pSobre = b.Abrir(PasosBitacora.Sobre, "Message Broker");
         (DatosSobreTipo Datos, long? Ticket)? leido;
         try { leido = await LeerSobreAsync(numeroSobre, ct); }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _log.LogWarning(ex, "No se pudo leer el sobre {Sobre} del broker.", numeroSobre);
+            Bitacora.Cerrar(pSobre, "No se pudo leer: " + ex.Message);
             return await FallaAsync(res, numeroSobre, vigente?.TicketZendesk, PasosError.Sobre,
                                     "No se pudo leer el sobre del broker: " + ex.Message, usuario, anotar, ct);
         }
         if (leido is null)
+        {
+            Bitacora.Cerrar(pSobre, "El sobre no está en el broker.");
             return await FallaAsync(res, numeroSobre, vigente?.TicketZendesk, PasosError.Sobre, "El sobre no está en el broker.", usuario, anotar, ct);
+        }
         var (datos, ticket) = leido.Value;
+        Bitacora.Cerrar(pSobre, ticket is long tkb ? $"Leído; ticket {tkb}" : "Leído; el broker todavía no tiene su ticket");
         ticket ??= op.Ticket;
         caseCode ??= vigente?.CaseCode;
         var (docs, delCaso) = await DocumentosDelSobreAsync(numeroSobre, caseCode, ct);
@@ -187,9 +209,14 @@ public sealed class TipoReembolsoService
 
         // 2 · Documentos: todos los adjuntos del ticket (el caso de Auditoría ya trae su texto).
         string? faltan = null;
+        if (delCaso)
+        {
+            var ahora = DateTime.UtcNow;
+            b.Anotar(PasosBitacora.Documento, ahora, ahora, "Caso de Auditoría", $"{docs.Count} documento(s) con el texto ya leído del caso");
+        }
         if (op.LeerOcr && !delCaso)
         {
-            var lectura = await LeerDocumentosAsync(numeroSobre, ticket, usuario, op, ct);
+            var lectura = await LeerDocumentosAsync(numeroSobre, ticket, usuario, op, b, ct);
             res.OcrLeidos = lectura.Leidos;
             if (lectura.Paso != null)
             {
@@ -205,19 +232,33 @@ public sealed class TipoReembolsoService
 
         // 3 · Lo que muestran los documentos, tipo por tipo. «O» = esta evaluación pasó por los adjuntos del ticket (los traiga o no).
         var etapas = "R" + (op.LeerOcr || delCaso ? "O" : "");
+        var inicioTipos = DateTime.UtcNow;
         var motor = MotorTipoReembolso.Evaluar(datos, cfg);
+        AnotarTipos(b, motor, cfg, inicioTipos, DateTime.UtcNow);
         var algunoConIa = cfg.Tipos.Values.Any(t => t.Ia);
 
         // 4 · IA
         string? iaModelo = null; int? iaPromptVersion = null;
+        if (motor.Categoria is null && !(op.UsarIa && algunoConIa))
+        {
+            var ahora = DateTime.UtcNow;
+            b.Anotar(PasosBitacora.Ia, ahora, ahora, null, !op.UsarIa ? "No se le preguntó: la IA está apagada en esta evaluación"
+                                                                     : "No se le preguntó: ningún tipo decide con IA");
+        }
         if (motor.Categoria is null && op.UsarIa && algunoConIa)
         {
             etapas += "I";
             if (!HayTexto())
+            {
                 motor.Explicacion += " No se le preguntó a la IA: no hay texto que leer.";
+                var ahora = DateTime.UtcNow;
+                b.Anotar(PasosBitacora.Ia, ahora, ahora, null, "No se le preguntó: no hay texto que leer");
+            }
             else
             {
+                var pIa = b.Abrir(PasosBitacora.Ia);
                 var ll = await PreguntarIaAsync(datos, motor, cfg, ct);
+                AnotarIa(pIa, ll, cfg);
                 var (ev, modelo, tin, tout) = (ll.Ev, ll.Modelo, ll.TokIn, ll.TokOut);
                 res.IaLlamada = modelo != null; res.IaTokensEntrada = tin; res.IaTokensSalida = tout; iaModelo = modelo;
                 iaPromptVersion = ll.PromptVersion;
@@ -269,6 +310,7 @@ public sealed class TipoReembolsoService
             nueva.DxDocumentos = Cortar(k.DxDocumentos.Count == 0 ? null : string.Join(",", k.DxDocumentos), 200);
             nueva.DxCoincide = k.DxCoincide;
         }
+        var pDecision = b.Abrir(PasosBitacora.Decision, motor.Paso);
         await using var tx = await _db.Database.BeginTransactionAsync(ct);
         try
         {
@@ -279,9 +321,22 @@ public sealed class TipoReembolsoService
             await _db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
             res.Evaluacion = nueva;
+            b.EvaluacionId = nueva.Id;
+            Bitacora.Cerrar(pDecision, nueva.Categoria is { } decidido ? cfg.NombreCategoria.GetValueOrDefault(decidido, decidido) : "Para revisión: lo decide una persona");
             // Lo que Nexus decide solo va a Zendesk solo si ZD_ESCRIBIR_NEXUS está prendido (y la escritura también).
-            if (nueva.Categoria != null && nueva.Categoria != nueva.CategoriaZendesk)
-                await _envios.EncolarAsync(numeroSobre, nueva.TicketZendesk, nueva.Categoria, EnviosZendeskTipo.OrigenNexus, nueva.Id, null, usuario, ct);
+            if (nueva.Categoria != null && nueva.Categoria == nueva.CategoriaZendesk)
+            {
+                var ahora = DateTime.UtcNow;
+                b.Anotar(PasosBitacora.Zendesk, ahora, ahora, $"Ticket {nueva.TicketZendesk}", "Zendesk ya tiene ese tipo: no se manda nada");
+            }
+            else if (nueva.Categoria != null)
+            {
+                var pZd = b.Abrir(PasosBitacora.Zendesk, nueva.TicketZendesk is long tz ? $"Ticket {tz}" : "Sin ticket");
+                var envio = await _envios.EncolarAsync(numeroSobre, nueva.TicketZendesk, nueva.Categoria, EnviosZendeskTipo.OrigenNexus, nueva.Id, null, usuario, ct);
+                Bitacora.Cerrar(pZd, envio is null ? await PorQueNoVaAZendeskAsync(ct)
+                    : envio.Estado == EstadoEnvio.Omitido ? "No se manda: " + envio.Motivo
+                    : "Anotado para escribir en Zendesk; el envío y cada intento quedan en «Envíos a Zendesk»");
+            }
             // Si la IA falló, queda anotado para preguntarle de nuevo; si todo terminó bien, se borra el error pendiente.
             if (motor.Evidencia.Ia?.Error is string iaError)
                 await FallaAsync(res, numeroSobre, ticket, PasosError.Ia, "La IA no respondió: " + iaError, usuario, anotar, ct);
@@ -294,8 +349,79 @@ public sealed class TipoReembolsoService
             _db.ChangeTracker.Clear();
             _log.LogInformation(ex, "Evaluación concurrente del sobre {Sobre}; se usa la que ya quedó vigente.", numeroSobre);
             res.Evaluacion = await VigenteAsync(numeroSobre, ct);
+            Bitacora.Cerrar(pDecision, "Otro proceso evaluó el sobre al mismo tiempo: quedó su evaluación");
         }
         return res;
+    }
+
+    // ------------------------------------------------------------------ bitácora
+
+    /// <summary>
+    /// Un paso por tipo, con su resultado y lo principal que lo explica. Los seis tipos se analizan juntos en un solo
+    /// cálculo (HH necesita a Hospital del día): por eso todos llevan la misma hora de inicio y de fin.
+    /// </summary>
+    public static void AnotarTipos(Bitacora b, ResultadoTipo motor, ConfiguracionTipoReembolso cfg, DateTime inicio, DateTime fin)
+    {
+        foreach (var a in motor.Evidencia.Analisis)
+            b.Anotar(PasosBitacora.Tipo, inicio, fin,
+                     cfg.NombreCategoria.GetValueOrDefault(a.Tipo, a.Tipo) + (cfg.Activo(a.Tipo) ? "" : " (apagado: no se elige)"), ResumenAnalisis(a));
+        if (motor.Evidencia.Analisis.Count == 0) b.Anotar(PasosBitacora.Tipo, inicio, fin, "Todos los tipos", motor.Explicacion);
+    }
+
+    /// <summary>«Confirmado: Ingreso y alta el mismo día; …», «Probable: falta Una factura…», «Descartado: Hay una noche».</summary>
+    public static string ResumenAnalisis(AnalisisTipo a)
+    {
+        var porque = a.Resultado switch
+        {
+            ResultadoAnalisis.Confirmado => string.Join("; ", a.Encontrado.Select(h => h.Que)),
+            ResultadoAnalisis.Probable => a.NoEncontrado.Count > 0 ? "falta " + string.Join("; ", a.NoEncontrado) : string.Join("; ", a.Encontrado.Select(h => h.Que)),
+            _ => a.EnContra.Count > 0 ? string.Join("; ", a.EnContra.Select(h => h.Que)) : a.NoEncontrado.Count > 0 ? "falta " + string.Join("; ", a.NoEncontrado) : "",
+        };
+        return ResultadoAnalisis.Nombre(a.Resultado) + (porque.Length > 0 ? ": " + porque : "");
+    }
+
+    /// <summary>Lo que se le mandó a la IA, lo que contestó completo, el modelo, el prompt y los tokens.</summary>
+    public static void AnotarIa(TipoReembolsoPaso p, LlamadaIa ll, ConfiguracionTipoReembolso cfg)
+    {
+        var es = System.Globalization.CultureInfo.GetCultureInfo("es-EC");
+        p.Detalle = Bitacora.Cortar(string.Join(", ", new[]
+        {
+            ll.Modelo, ll.PromptVersion is int v ? $"prompt v{v}" : null,
+            ll.TokIn > 0 ? $"{ll.TokIn.ToString("N0", es)} tokens de entrada y {ll.TokOut.ToString("N0", es)} de salida" : null,
+        }.Where(x => x != null)), 300);
+        p.Enviado = string.IsNullOrEmpty(ll.Mensaje) ? null : ll.Sistema + "\n\n----- mensaje -----\n\n" + ll.Mensaje;
+        p.Respuesta = ll.Respuesta;
+        var ev = ll.Ev;
+        string N(string? c) => c == null ? "ningún tipo" : c == IaTipoReembolso.Ninguna ? "ningún tipo" : cfg.NombreCategoria.GetValueOrDefault(c, c);
+        Bitacora.Cerrar(p, ev.Error != null ? "No respondió: " + ev.Error
+            : $"Dice {N(ev.Categoria)} con {ev.Confianza.ToString("P0", es)}: " + (ev.Decidio ? "decide" : "no alcanza para decidir"));
+    }
+
+    private async Task<string> PorQueNoVaAZendeskAsync(CancellationToken ct)
+    {
+        var c = await _envios.ConfigAsync(ct);
+        return !c.Escribir ? "No se manda: la escritura en Zendesk está apagada"
+             : !c.Nexus ? "No se manda: está apagado escribir en Zendesk lo que decide Nexus"
+             : "No se manda: el tipo no tiene su valor de Zendesk configurado";
+    }
+
+    /// <summary>Guarda los pasos en su propio scope. Nunca lanza: si la bitácora falla, la evaluación sigue igual.</summary>
+    public static async Task GuardarPasosAsync(IServiceScopeFactory scopes, IReadOnlyCollection<TipoReembolsoPaso> pasos, ILogger log,
+                                               CancellationToken ct, long? evaluacionId = null)
+    {
+        if (pasos.Count == 0) return;
+        try
+        {
+            foreach (var p in pasos) p.EvaluacionId ??= evaluacionId;
+            using var scope = scopes.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            db.AddRange(pasos);
+            await db.SaveChangesAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "No se pudo guardar la bitácora ({N} pasos) de {Sobre}.", pasos.Count, pasos.First().NumeroSobre ?? $"la corrida {pasos.First().LoteId}");
+        }
     }
 
     /// <summary>
@@ -332,9 +458,15 @@ public sealed class TipoReembolsoService
     /// «documento».
     /// </summary>
     private async Task<(int Leidos, string? Paso, string? Mensaje)> LeerDocumentosAsync(string numeroSobre, long? ticket, string usuario,
-                                                                                        OpcionesEvaluacion op, CancellationToken ct)
+                                                                                        OpcionesEvaluacion op, Bitacora b, CancellationToken ct)
     {
-        if (ticket is not long tk) return (0, PasosError.Adjuntos, "El sobre todavía no tiene ticket en Zendesk.");
+        if (ticket is not long tk)
+        {
+            var ahora0 = DateTime.UtcNow;
+            b.Anotar(PasosBitacora.Adjuntos, ahora0, ahora0, null, "El sobre todavía no tiene ticket en Zendesk");
+            return (0, PasosError.Adjuntos, "El sobre todavía no tiene ticket en Zendesk.");
+        }
+        var pAdj = b.Abrir(PasosBitacora.Adjuntos, $"Ticket {tk}");
         List<BandejaZendesk.AdjuntoTicket> adjuntos;
         try
         {
@@ -344,29 +476,37 @@ public sealed class TipoReembolsoService
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _log.LogWarning(ex, "No se pudieron leer los adjuntos del ticket {Ticket} del sobre {Sobre}.", tk, numeroSobre);
+            Bitacora.Cerrar(pAdj, "No se pudo traer la lista: " + ex.Message);
             return (0, PasosError.Adjuntos, $"No se pudo traer la lista de adjuntos del ticket {tk}: {ex.Message}");
         }
+        var finAdj = DateTime.UtcNow;
 
         var guardados = await _db.Set<TipoReembolsoDocumento>().Where(d => d.NumeroSobre == numeroSobre).ToListAsync(ct);
         var porLeer = PorLeer(adjuntos, guardados.Where(g => g.AdjuntoId != null)
                                                  .Select(g => new DocumentoGuardado(g.AdjuntoId!.Value, g.Error, g.Intentos)).ToList(), op);
+        Bitacora.Cerrar(pAdj, $"{adjuntos.Count} adjunto(s): {porLeer.Count} por leer, {adjuntos.Count - porLeer.Count} ya leído(s) antes", finAdj);
 
         // 4 a la vez; cada uno con su propio scope: el OCR lee su configuración del DbContext, que no admite dos a la vez.
+        var es = System.Globalization.CultureInfo.GetCultureInfo("es-EC");
         using var cupo = new SemaphoreSlim(4);
         var leidos = await Task.WhenAll(porLeer.Select(async a =>
         {
             await cupo.WaitAsync(ct);
+            var pDoc = b.Abrir(PasosBitacora.Documento, a.Nombre);
             try
             {
                 using var scope = _scopes.CreateScope();
                 var bytes = await scope.ServiceProvider.GetRequiredService<BandejaZendesk>().DescargarAdjuntoAsync(a, ct);
                 var ocr = await scope.ServiceProvider.GetRequiredService<IOcrIngestService>().ProcessFileDetailedAsync(
                     new OcrFile { FileName = a.Nombre, Content = Convert.ToBase64String(bytes), Extension = a.Extension });
-                return (Adjunto: a, Url: (string?)ocr.Url, Texto: ocr.Text ?? "", Error: (string?)null);
+                var texto = ocr.Text ?? "";
+                Bitacora.Cerrar(pDoc, string.IsNullOrWhiteSpace(texto) ? "Leído, sin texto" : $"Leído: {texto.Length.ToString("N0", es)} caracteres");
+                return (Adjunto: a, Url: (string?)ocr.Url, Texto: texto, Error: (string?)null);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _log.LogWarning(ex, "No se pudo leer el documento {Documento} del sobre {Sobre}.", a.Nombre, numeroSobre);
+                Bitacora.Cerrar(pDoc, "No se pudo leer: " + ex.Message);
                 return (Adjunto: a, Url: (string?)null, Texto: "", Error: (string?)ex.Message);
             }
             finally { cupo.Release(); }

@@ -34,10 +34,12 @@ public sealed partial class TipoReembolsoController : Controller
     private readonly TipoReembolsoService _svc;
     private readonly BandejaZendesk _bandeja;
     private readonly ColaTipoReembolso _cola;
+    private readonly ILogger<TipoReembolsoController> _log;
 
-    public TipoReembolsoController(ApplicationDbContext db, TipoReembolsoService svc, BandejaZendesk bandeja, ColaTipoReembolso cola)
+    public TipoReembolsoController(ApplicationDbContext db, TipoReembolsoService svc, BandejaZendesk bandeja, ColaTipoReembolso cola,
+                                   ILogger<TipoReembolsoController> log)
     {
-        _db = db; _svc = svc; _bandeja = bandeja; _cola = cola;
+        _db = db; _svc = svc; _bandeja = bandeja; _cola = cola; _log = log;
     }
 
     private string Usuario => User.Identity?.Name ?? "anónimo";
@@ -131,7 +133,9 @@ public sealed partial class TipoReembolsoController : Controller
         {
             NumeroSobre = e.NumeroSobre, Categoria = e.Categoria, Paso = e.Paso, Explicacion = e.Explicacion, Evaluado = e.FechaHora,
             CategoriaZendesk = e.CategoriaZendesk, IaConfianza = e.IaConfianza, Confianza = e.Confianza, Sugerencia = e.Sugerencia, Regla = e.Regla,
-            Inicio = _db.Set<TipoReembolsoEvaluacion>().Where(x => x.NumeroSobre == e.NumeroSobre).Min(x => x.FechaHora),
+            // Cuándo empezó Nexus con el sobre: su primer «Datos del sobre» de la bitácora; los de antes de la bitácora, su primera evaluación.
+            Inicio = _db.Set<TipoReembolsoPaso>().Where(p => p.NumeroSobre == e.NumeroSobre && p.Paso == PasosBitacora.Sobre).Min(p => (DateTime?)p.Inicio)
+                     ?? _db.Set<TipoReembolsoEvaluacion>().Where(x => x.NumeroSobre == e.NumeroSobre).Min(x => x.FechaHora),
             Ticket = it != null ? it.Ticket : e.TicketZendesk, Beneficiario = it!.Beneficiario, Agente = it.Agente, EstadoTicket = it.EstadoTicket, Valor = it.ValorZendesk,
             RevisionId = rv != null ? rv.Id : null, RevCategoria = rv!.Categoria, RevMotor = rv.CategoriaMotor, RevMotivo = rv.Motivo,
             RevisoUsuario = rv.Usuario, RevisoNombre = rv.Nombre, Revisado = rv != null ? rv.FechaHora : null,
@@ -381,8 +385,34 @@ public sealed partial class TipoReembolsoController : Controller
             Error = await _db.Set<TipoReembolsoError>().AsNoTracking().FirstOrDefaultAsync(e => e.NumeroSobre == numero, ct),
             PuedeRelanzar = PuedeCorridas,
             Envio = await _db.Set<TipoReembolsoEnvio>().AsNoTracking().Where(e => e.NumeroSobre == numero).OrderByDescending(e => e.Id).FirstOrDefaultAsync(ct),
+            Pasos = await PasosAsync(numero, ct),
         };
         return parcial ? PartialView("_SobreDetalle", vm) : View(vm);
+    }
+
+    /// <summary>La bitácora del sobre, sin lo que se le mandó a la IA (es largo: se abre aparte con <see cref="PasoEnviado"/>).</summary>
+    private async Task<List<PasoVM>> PasosAsync(string numero, CancellationToken ct)
+    {
+        try
+        {
+            return await _db.Set<TipoReembolsoPaso>().AsNoTracking().Where(p => p.NumeroSobre == numero)
+                            .OrderBy(p => p.Inicio).ThenBy(p => p.Id).Take(500)
+                            .Select(p => new PasoVM(p.Id, p.Paso, p.Detalle, p.Resultado, p.Inicio, p.Fin, p.LoteId, p.Usuario, p.Respuesta, p.Enviado != null))
+                            .ToListAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Sin la tabla (script TipoReembolso08 todavía no corrido) el sobre se ve igual, sin su bitácora.
+            _log.LogWarning(ex, "No se pudo leer la bitácora del sobre {Sobre}.", numero);
+            return new();
+        }
+    }
+
+    // GET /Studio/TipoReembolso/PasoEnviado/123 — lo que se le mandó a la IA en ese paso, tal cual.
+    public async Task<IActionResult> PasoEnviado(long id, CancellationToken ct)
+    {
+        var texto = await _db.Set<TipoReembolsoPaso>().AsNoTracking().Where(p => p.Id == id).Select(p => p.Enviado).FirstOrDefaultAsync(ct);
+        return texto is null ? NotFound() : Content(texto, "text/plain; charset=utf-8");
     }
 
     /// <summary>
@@ -599,4 +629,61 @@ public sealed class TipoReembolsoSobreVM
     /// <summary>Si la última evaluación falló: en qué paso, por qué y cuántas veces.</summary>
     public TipoReembolsoError? Error { get; set; }
     public bool PuedeRelanzar { get; set; }
+    /// <summary>La bitácora: cada paso con su hora de inicio y de fin.</summary>
+    public List<PasoVM> Pasos { get; set; } = new();
+}
+
+public sealed record PasoVM(long Id, string Paso, string? Detalle, string? Resultado, DateTime Inicio, DateTime? Fin, int? LoteId, string? Usuario,
+                            string? Respuesta, bool TieneEnviado)
+{
+    public string Nombre => PasosBitacora.Nombre(Paso);
+}
+
+/// <summary>Una vuelta de evaluación del sobre: de «Datos del sobre» a su decisión.</summary>
+public sealed class VueltaVM
+{
+    public int? LoteId { get; set; }
+    public string? Usuario { get; set; }
+    public DateTime Inicio { get; set; }
+    public DateTime? Fin { get; set; }
+    public List<PasoVM> Pasos { get; } = new();
+}
+
+public static class BitacoraVista
+{
+    /// <summary>
+    /// Cuándo llegó el ticket a Zendesk (la primera vez que se anotó) y las vueltas de evaluación, en orden: cada una
+    /// empieza en «Datos del sobre».
+    /// </summary>
+    public static (PasoVM? Ticket, List<VueltaVM> Vueltas) Agrupar(IEnumerable<PasoVM> pasos)
+    {
+        PasoVM? ticket = null;
+        var vueltas = new List<VueltaVM>();
+        VueltaVM? v = null;
+        foreach (var p in pasos.OrderBy(p => p.Inicio).ThenBy(p => p.Id))
+        {
+            if (p.Paso == PasosBitacora.Ticket) { ticket ??= p; continue; }
+            if (v == null || p.Paso == PasosBitacora.Sobre)
+            {
+                v = new VueltaVM { LoteId = p.LoteId, Usuario = p.Usuario, Inicio = p.Inicio };
+                vueltas.Add(v);
+            }
+            v.Pasos.Add(p);
+            if (p.Fin is DateTime f && (v.Fin == null || f > v.Fin)) v.Fin = f;
+        }
+        return (ticket, vueltas);
+    }
+
+    /// <summary>«3 ms», «8,4 s», «2 min 5 s», «1,5 h»; null = el paso no terminó.</summary>
+    public static string Duracion(DateTime inicio, DateTime? fin)
+    {
+        if (fin is not DateTime f) return "no terminó";
+        var es = System.Globalization.CultureInfo.GetCultureInfo("es-EC");
+        var t = f - inicio;
+        if (t < TimeSpan.Zero) t = TimeSpan.Zero;
+        return t.TotalSeconds < 1 ? $"{t.TotalMilliseconds.ToString("0", es)} ms"
+             : t.TotalMinutes < 1 ? $"{t.TotalSeconds.ToString("0.#", es)} s"
+             : t.TotalHours < 1 ? $"{(int)t.TotalMinutes} min {t.Seconds} s"
+             : $"{t.TotalHours.ToString("0.#", es)} h";
+    }
 }

@@ -388,3 +388,17 @@ button.tr-chip { font: inherit; font-size: 12.5px; font-weight: 600; cursor: poi
 .tr-marca { width: 16px; height: 16px; flex: none; margin: 0; accent-color: var(--tr-azul); cursor: pointer; }
 .tr-fila-acc { display: flex; flex: none; gap: 8px; align-items: center; }
 .tr-fila-acc form { display: inline; }
+
+/* Paso a paso (bitácora del sobre): una vuelta por evaluación, cada paso con su hora y lo que tardó. */
+.tr-vuelta { border: 1px solid var(--st-line); border-radius: 10px; background: #fff; margin: 0 0 8px; }
+.tr-vuelta > summary { cursor: pointer; padding: 8px 12px; font-size: 13px; }
+.tr-vuelta > summary:focus-visible { outline: 2px solid var(--tr-acento); outline-offset: 2px; }
+.tr-pasos { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.tr-pasos th { text-align: left; font-weight: 600; color: var(--st-muted); padding: 6px 12px; border-top: 1px solid var(--st-line); }
+.tr-pasos td { padding: 6px 12px; border-top: 1px solid var(--st-line); vertical-align: top; }
+.tr-pasos .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tr-pasos .tr-hora { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--st-muted); }
+.tr-ia-resp { margin-top: 4px; }
+.tr-ia-resp > summary { cursor: pointer; color: var(--tr-acento); }
+.tr-ia-resp pre { white-space: pre-wrap; word-break: break-word; max-height: 280px; overflow: auto; background: var(--st-bg-soft);
+                  border-radius: 6px; padding: 8px; font-size: 12px; margin: 6px 0; }

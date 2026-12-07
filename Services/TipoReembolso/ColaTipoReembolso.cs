@@ -79,7 +79,7 @@ public sealed class ColaTipoReembolso : BackgroundService
             db.Add(new TipoReembolsoLoteItem
             {
                 LoteId = lote.Id, Ticket = t.Ticket, NumeroSobre = t.NumeroSobre, EstadoTicket = t.Estado, Agente = t.Agente,
-                Beneficiario = t.Beneficiario, ValorZendesk = t.Valor, CategoriaZendesk = t.CategoriaZendesk,
+                Beneficiario = t.Beneficiario, ValorZendesk = t.Valor, CategoriaZendesk = t.CategoriaZendesk, TicketCreado = t.Creado,
             });
         await db.SaveChangesAsync(ct);
         Encolar(lote.Id);
@@ -175,6 +175,7 @@ public sealed class ColaTipoReembolso : BackgroundService
     private async Task<bool> LeerBandejaAsync(IServiceScope scope, ApplicationDbContext db, TipoReembolsoLote lote, CancellationToken stop)
     {
         var limite = lote.Total > 0 ? lote.Total : (int?)null;
+        var paso = new Bitacora { LoteId = lote.Id, Usuario = lote.Usuario }.Abrir(PasosBitacora.Bandeja, $"Vista {lote.Referencia} de Zendesk");
         List<TicketBandeja> tickets;
         try { tickets = await scope.ServiceProvider.GetRequiredService<BandejaZendesk>().LeerVistaAsync(lote.Referencia!, stop, limite); }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -182,10 +183,15 @@ public sealed class ColaTipoReembolso : BackgroundService
             lote.Estado = EstadosLote.Fallido; lote.Terminado = DateTime.UtcNow; lote.Total = 0;
             lote.Nota = Cortar("No se pudo leer la bandeja de Zendesk: " + ex.Message);
             await db.SaveChangesAsync(stop);
+            Bitacora.Cerrar(paso, lote.Nota);
+            await TipoReembolsoService.GuardarPasosAsync(_scopes, new[] { paso }, _log, stop);
             _log.LogWarning(ex, "[TipoReembolso] Corrida {Lote}: no se pudo leer la vista {Vista}.", lote.Id, lote.Referencia);
             return false;
         }
+        var leidos = tickets.Count;
         tickets = UnoPorTicket(tickets);
+        Bitacora.Cerrar(paso, ResultadoBandeja(tickets.Count, leidos - tickets.Count));
+        await TipoReembolsoService.GuardarPasosAsync(_scopes, new[] { paso }, _log, stop);
         lote.Total = tickets.Count;
         if (limite != null) lote.Referencia = Cortar200($"{lote.Referencia} (primeros {tickets.Count})");
         if (tickets.Count == 0)
@@ -198,11 +204,16 @@ public sealed class ColaTipoReembolso : BackgroundService
             db.Add(new TipoReembolsoLoteItem
             {
                 LoteId = lote.Id, Ticket = t.Ticket, NumeroSobre = t.NumeroSobre, EstadoTicket = t.Estado, Agente = t.Agente,
-                Beneficiario = t.Beneficiario, ValorZendesk = t.Valor, CategoriaZendesk = t.CategoriaZendesk,
+                Beneficiario = t.Beneficiario, ValorZendesk = t.Valor, CategoriaZendesk = t.CategoriaZendesk, TicketCreado = t.Creado,
             });
         await db.SaveChangesAsync(stop);   // la corrida y sus tickets juntos: si se reinicia antes, se vuelve a leer
         return true;
     }
+
+    /// <summary>«3.916 tickets», «0 tickets», «200 tickets (1 llegó repetido y se tomó una vez)».</summary>
+    public static string ResultadoBandeja(int tickets, int repetidos) =>
+        tickets.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("es-EC")) + (tickets == 1 ? " ticket" : " tickets")
+        + (repetidos <= 0 ? "" : repetidos == 1 ? " (1 llegó repetido y se tomó una vez)" : $" ({repetidos} llegaron repetidos y se tomaron una vez)");
 
     /// <summary>Cada ticket una sola vez en la corrida (la base no acepta repetidos): se queda el primero.</summary>
     public static List<TicketBandeja> UnoPorTicket(IEnumerable<TicketBandeja> tickets) => tickets.DistinctBy(t => t.Ticket).ToList();
@@ -276,6 +287,7 @@ public sealed class ColaTipoReembolso : BackgroundService
                         UsarIa = lote.UsarIa,
                         Forzar = relanzar,
                         ZendeskConocido = true, CategoriaZendesk = it.CategoriaZendesk, Ticket = it.Ticket,
+                        LoteId = id, TicketCreado = it.TicketCreado,
                     }, stop);
                     if (r.OcrLeidos > 0) Interlocked.Increment(ref ocrSobres);
                     if (r.IaLlamada) Interlocked.Increment(ref iaLlamadas);

@@ -28,6 +28,8 @@ public sealed class TicketBandeja
     public string? Beneficiario { get; set; }
     public decimal? Valor { get; set; }
     public string? CategoriaZendesk { get; set; }
+    /// <summary>Cuándo se creó el ticket en Zendesk, en UTC (null en el CSV).</summary>
+    public DateTime? Creado { get; set; }
 }
 
 public sealed class BandejaZendesk
@@ -89,6 +91,7 @@ public sealed class BandejaZendesk
                 var it = new TicketBandeja
                 {
                     Ticket = t.GetProperty("id").GetInt64(),
+                    Creado = FechaUtc(t, "created_at"),
                     Estado = t.TryGetProperty("status", out var st) && st.GetString() is { } e ? EstadoEs.GetValueOrDefault(e, e) : null,
                 };
                 if (t.TryGetProperty("custom_fields", out var cf) && cf.ValueKind == JsonValueKind.Array)
@@ -316,6 +319,12 @@ public sealed class BandejaZendesk
             if (N(c.ValorZendesk) == t || N(c.Nombre) == t || N(c.Codigo) == t) return c.Codigo;
         return null;
     }
+
+    /// <summary>Una fecha de Zendesk («2026-12-07T15:04:26Z») en UTC; null si no viene o no se entiende.</summary>
+    public static DateTime? FechaUtc(JsonElement t, string campo) =>
+        t.TryGetProperty(campo, out var v) && v.ValueKind == JsonValueKind.String
+        && DateTime.TryParse(v.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var f)
+            ? DateTime.SpecifyKind(f, DateTimeKind.Utc) : null;
 
     private static string? Sobre(string? s)
     {

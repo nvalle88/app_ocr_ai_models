@@ -882,6 +882,21 @@
             ],
             "novedades": [
                 {
+                    "id": "tipo-reembolso-paso-a-paso-2026-12-07",
+                    "fecha": "2026-12-07",
+                    "titulo": "Cada sobre muestra su paso a paso, con la hora de cada cosa",
+                    "resumen": "En el detalle del sobre, «Paso a paso» dice cuándo llegó el ticket a Zendesk y, en cada vuelta, a qué hora se leyeron los datos del sobre, los adjuntos y cada documento, qué dio cada tipo, qué se le preguntó a la IA y qué contestó, la decisión y si el tipo va a Zendesk, con lo que tardó cada paso. En la bandeja, «Inició» es ahora cuando Nexus empezó con el sobre, y lo que tarda menos de un minuto se ve en segundos.",
+                    "pantalla": "/Studio/TipoReembolso/Sobre",
+                    "ir": "/Studio/TipoReembolso",
+                    "pasos": [
+                        {
+                            "el": "#trPasos",
+                            "titulo": "Paso a paso",
+                            "texto": "Abre una vuelta para ver sus pasos. En la pregunta a la IA, «Lo que contestó la IA» trae la respuesta completa y «Ver lo que se le mandó» abre lo que recibió."
+                        }
+                    ]
+                },
+                {
                     "id": "tipo-reembolso-despertador-azure-2026-12-07",
                     "fecha": "2026-12-07",
                     "titulo": "Clasificar la bandeja ya no se corta, y la revisión automática la despierta Azure",

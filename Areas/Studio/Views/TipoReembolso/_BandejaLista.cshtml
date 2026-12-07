@@ -13,7 +13,7 @@
     {
         if (x.Termino is not DateTime t) return "";
         var m = (t - x.Inicio).TotalMinutes;
-        return m < 1 ? "menos de 1 min" : m < 60 ? $"{m:0} min" : m < 48 * 60 ? $"{m / 60:0.#} h" : $"{m / 1440:0} días";
+        return m < 1 ? BitacoraVista.Duracion(x.Inicio, t) : m < 60 ? $"{m:0} min" : m < 48 * 60 ? $"{m / 60:0.#} h" : $"{m / 1440:0} días";
     }
     var paginas = Math.Max(1, (Model.Total + Model.PorPagina - 1) / Model.PorPagina);
     var estados = new (string? Clave, string Texto, string Cls)[]
