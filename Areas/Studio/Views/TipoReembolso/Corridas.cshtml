@@ -114,7 +114,14 @@
                     <partial name="_Embudo" model="new EmbudoVM { Lote = l, Mini = true }" />
                     <span class="tr-mini-txt">@l.PorReglas sobre · @l.PorOcr documento · @l.PorIa IA · @l.ParaRevision revisión</span>
                 </span>
-                <span class="tr-num"><b>@l.Procesados.ToString("N0", es) / @l.Total.ToString("N0", es)</b>tickets</span>
+                @if (l.Estado is "EnCola" or "Corriendo" && l.Procesados == 0 && (l.Fuente is "VISTA" or "AUTOMATICO") && (l.Total == 0 || l.Referencia?.Contains("(primeros") != true))
+                {
+                    <span class="tr-num"><b>Leyendo</b>la bandeja</span>
+                }
+                else
+                {
+                    <span class="tr-num"><b>@l.Procesados.ToString("N0", es) / @l.Total.ToString("N0", es)</b>tickets</span>
+                }
                 <span class="tr-est @e.Cls">@e.Txt</span>
                 <i class="fa fa-chevron-right tr-flecha" aria-hidden="true"></i>
             </a>
@@ -165,7 +172,7 @@
                     <legend>Cuándo</legend>
                     <label><input type="checkbox" name="activo" value="true" checked="@Model.AutoActivo" /> Revisar la bandeja sola</label>
                     <label>Cada <input type="number" name="minutos" min="5" max="1440" value="@Model.AutoMinutos" class="tr-input is-num" aria-label="Minutos" /> minutos</label>
-                    <p class="tr-ayuda" style="margin-left:0">Si una corrida sigue en curso, la siguiente espera a que termine.</p>
+                    <p class="tr-ayuda" style="margin-left:0">Azure avisa a Nexus cada 5 minutos. Nexus lanza una corrida sobre la bandeja solo si la revisión está encendida y ya pasaron estos minutos desde la última. Si una corrida sigue en curso, la siguiente espera a que termine.</p>
                 </fieldset>
                 <div class="tr-fin">
                     <button class="tr-btn-p"><i class="fa fa-save" aria-hidden="true"></i> Guardar</button>

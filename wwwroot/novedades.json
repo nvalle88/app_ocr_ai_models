@@ -882,6 +882,21 @@
             ],
             "novedades": [
                 {
+                    "id": "tipo-reembolso-despertador-azure-2026-12-07",
+                    "fecha": "2026-12-07",
+                    "titulo": "Clasificar la bandeja ya no se corta, y la revisión automática la despierta Azure",
+                    "resumen": "«Clasificar» anota la corrida al instante y la bandeja se lee por detrás, aunque traiga miles de tickets. La revisión automática ahora la avisa Azure cada 5 minutos; Nexus lanza la corrida solo si está encendida y ya pasaron los minutos. Al llegar al tope, la corrida termina: los sobres que faltan no se tocan y quedan para la siguiente, ninguno se evalúa sin sus documentos.",
+                    "pantalla": "/Studio/TipoReembolso/Corridas",
+                    "ir": "/Studio/TipoReembolso/Corridas",
+                    "pasos": [
+                        {
+                            "el": "#trCorridas",
+                            "titulo": "Corridas",
+                            "texto": "Mientras se lee la bandeja, la corrida dice «Leyendo la bandeja». Si llegó al tope, lo dice en su nota y cuántos tickets quedaron para la siguiente."
+                        }
+                    ]
+                },
+                {
                     "id": "tipo-reembolso-corridas-solo-nexus-2026-12-07",
                     "fecha": "2026-12-07",
                     "titulo": "Las corridas muestran solo el tipo de Nexus",

@@ -208,23 +208,22 @@ public sealed partial class TipoReembolsoController : Controller
         if (!PuedeCorridas) return Forbid();
         // Vacío = toda la bandeja; si no, solo los primeros N (para probar sin recorrer miles de sobres).
         if (cuantos is int c0) cuantos = Math.Clamp(c0, 1, 10000);
+        if (fuente != "CSV")
+        {
+            // La bandeja se lee por detrás, en la cola: son miles de tickets y no caben en el tiempo de una página.
+            var vista = await _bandeja.VistaAsync(ct);
+            var nuevo = await ColaTipoReembolso.AnotarAsync(_db, "VISTA", vista, cuantos, Usuario, true, true, ct);
+            _cola.Encolar(nuevo);
+            return RedirectToAction(nameof(Lote), new { id = nuevo });
+        }
         List<TicketBandeja> tickets; string referencia;
         try
         {
-            if (fuente == "CSV")
-            {
-                if (csv is null || csv.Length == 0) { TempData["Error"] = "Elige el CSV exportado de la vista."; return RedirectToAction(nameof(Corridas)); }
-                await using var s = csv.OpenReadStream();
-                tickets = await _bandeja.LeerCsvAsync(s, ct);
-                if (cuantos is int n) tickets = tickets.Take(n).ToList();
-                referencia = Path.GetFileName(csv.FileName);
-            }
-            else
-            {
-                referencia = await _bandeja.VistaAsync(ct);
-                tickets = await _bandeja.LeerVistaAsync(referencia, ct, cuantos);
-                fuente = "VISTA";
-            }
+            if (csv is null || csv.Length == 0) { TempData["Error"] = "Elige el CSV exportado de la vista."; return RedirectToAction(nameof(Corridas)); }
+            await using var s = csv.OpenReadStream();
+            tickets = await _bandeja.LeerCsvAsync(s, ct);
+            if (cuantos is int n) tickets = tickets.Take(n).ToList();
+            referencia = Path.GetFileName(csv.FileName);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or HttpRequestException)
         {

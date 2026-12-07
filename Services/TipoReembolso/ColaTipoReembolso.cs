@@ -11,16 +11,22 @@ namespace app_ocr_ai_models.Services.TipoReembolso;
 //     procesó, cuántos decidió cada etapa (reglas, fechas del OCR, IA), cuántos quedaron para revisión, cuántos
 //     coinciden con Zendesk, errores, documentos leídos con OCR, llamadas y tokens de la IA. Ticket por ticket, en
 //     TipoReembolsoLoteItem, qué evaluación le tocó o qué error dio.
-//   · Automático: cada AUTO_INTERVALO_MINUTOS, si AUTO_ACTIVO = 1, lee la vista VISTA_BANDEJA y crea un lote. Lo ya
-//     evaluado no se vuelve a evaluar (no se lee el broker, ni Zendesk, ni el OCR, ni la IA): cada corrida trabaja lo
-//     nuevo, lo que quedó sin pasar por sus documentos y lo que falló (hasta 3 veces; después espera a una persona). Si
-//     la lectura de Zendesk falla, la corrida queda registrada igual, como Fallida, con el motivo.
+//   · Una corrida sobre la bandeja se anota al instante y SIN leerla (el botón «Clasificar» y el despertador vuelven en
+//     milisegundos): la vista de Zendesk —miles de tickets— la lee esta cola por detrás, al empezar la corrida. Si la
+//     lectura falla, la corrida queda Fallida con el motivo.
+//   · Automático: NO hay reloj aquí. Una Logic App de Azure (logic-app-nexus-despertador) llama cada pocos minutos a
+//     POST /api/TipoReembolso/Despertar, y Nexus decide (DespertarAsync): si AUTO_ACTIVO = 0 no hace nada; si hay una
+//     corrida en cola o corriendo, espera; si no pasaron AUTO_INTERVALO_MINUTOS desde la última automática, espera; si
+//     toca, anota la corrida y responde. Lo ya evaluado no se vuelve a evaluar (no se lee el broker, ni Zendesk, ni el
+//     OCR, ni la IA): cada corrida trabaja lo nuevo, lo que quedó sin pasar por sus documentos y lo que falló (hasta 3
+//     veces; después espera a una persona).
 //   · Relanzar (bandeja «Con error»): una corrida como cualquier otra, con sus mismos topes, que evalúa de nuevo los
 //     sobres que una persona eligió aunque ya hayan agotado sus reintentos.
 //   · Freno: si fallan 5 sobres seguidos en el mismo paso, la corrida se detiene sola y dice por qué (FrenoCorrida). Lo
 //     que no alcanzó a tocar queda para la corrida siguiente.
-//   · Topes por corrida: OCR_MAX_LOTE sobres leídos con OCR e IA_MAX_LOTE llamadas a la IA. Pasado el tope, el resto
-//     se evalúa solo con reglas y queda para la próxima.
+//   · Topes por corrida: OCR_MAX_LOTE sobres leídos con OCR e IA_MAX_LOTE llamadas a la IA (0 = sin tope). Al llegar
+//     al tope la corrida TERMINA: lo que falta no se toca y queda para la siguiente. Ningún sobre se evalúa sin pasar
+//     por sus documentos por culpa del tope (Néstor, 7-dic-2026).
 //   · Si la aplicación se reinicia a media corrida, la corrida sigue donde quedó (los tickets ya hechos no se repiten).
 // =============================================================================
 
@@ -37,6 +43,25 @@ public sealed class ColaTipoReembolso : BackgroundService
     public ColaTipoReembolso(IServiceScopeFactory scopes, ILogger<ColaTipoReembolso> log) { _scopes = scopes; _log = log; }
 
     public void Encolar(int loteId) => _cola.Writer.TryWrite(loteId);
+
+    /// <summary>Fuentes cuya corrida se anota sin tickets: la vista de Zendesk se lee por detrás, al empezar.</summary>
+    public static bool LeeLaBandeja(string fuente) => fuente is "VISTA" or "AUTOMATICO";
+
+    /// <summary>Anota una corrida sobre la vista de Zendesk SIN leerla, y no la pone en cola (lo hace quien llama, después
+    /// de confirmar la transacción). <paramref name="cuantos"/> = los primeros N tickets; null = toda la bandeja. Hasta
+    /// que se lee la vista, <c>Total</c> guarda ese límite (0 = toda).</summary>
+    public static async Task<int> AnotarAsync(ApplicationDbContext db, string fuente, string vista, int? cuantos, string usuario,
+                                              bool leerOcr, bool usarIa, CancellationToken ct = default)
+    {
+        var lote = new TipoReembolsoLote
+        {
+            Fuente = fuente, Referencia = vista, Usuario = usuario, Creado = DateTime.UtcNow, Estado = EstadosLote.EnCola,
+            Total = cuantos ?? 0, LeerOcr = leerOcr, UsarIa = usarIa,
+        };
+        db.Add(lote);
+        await db.SaveChangesAsync(ct);
+        return lote.Id;
+    }
 
     /// <summary>Guarda el lote con sus tickets y lo pone en cola.</summary>
     public async Task<int> CrearAsync(ApplicationDbContext db, string fuente, string? referencia, IReadOnlyList<TicketBandeja> tickets,
@@ -76,7 +101,6 @@ public sealed class ColaTipoReembolso : BackgroundService
             _log.LogWarning(ex, "[TipoReembolso] No se pudieron retomar las corridas pendientes (¿falta el script TipoReembolso01?).");
         }
 
-        var programador = Task.Run(() => ProgramadorAsync(stop), stop);
         await foreach (var id in _cola.Reader.ReadAllAsync(stop))
         {
             try { await CorrerAsync(id, stop); }
@@ -96,54 +120,93 @@ public sealed class ColaTipoReembolso : BackgroundService
                 catch (Exception ex2) when (ex2 is not OperationCanceledException) { _log.LogWarning(ex2, "[TipoReembolso] Tampoco se pudo marcar la corrida {Lote} como fallida.", id); }
             }
         }
-        await programador;
     }
 
-    // ------------------------------------------------------------------ revisión automática
+    // ------------------------------------------------------------------ revisión automática (la despierta Azure)
 
-    private async Task ProgramadorAsync(CancellationToken stop)
+    /// <summary>Qué hizo Nexus con un llamado del despertador.</summary>
+    public enum Despertar { Apagado, EnCurso, NoToca, Anotada }
+
+    /// <summary>La decisión, sin base: apagado → nada; una corrida en cola o corriendo → espera; la última automática hace
+    /// menos de <paramref name="minutos"/> → espera; si no, toca.</summary>
+    public static Despertar Decidir(bool activo, bool hayEnCurso, DateTime? ultimaAutomatica, int minutos, DateTime ahora) =>
+        !activo ? Despertar.Apagado
+        : hayEnCurso ? Despertar.EnCurso
+        : ultimaAutomatica is DateTime u && ahora - u < TimeSpan.FromMinutes(Math.Max(minutos, 5)) ? Despertar.NoToca
+        : Despertar.Anotada;
+
+    private static readonly SemaphoreSlim _unDespertar = new(1, 1);
+
+    /// <summary>Lo que hace Nexus cuando lo despierta la Logic App: decide con AUTO_ACTIVO y, si toca, anota la corrida y
+    /// vuelve. No lee la bandeja ni espera a la corrida: eso lo hace la cola por detrás. La revisión y la creación van
+    /// juntas, con un candado en la base (sp_getapplock), para que dos llamados seguidos no anoten dos corridas.</summary>
+    public async Task<(Despertar Que, int? Lote)> DespertarAsync(CancellationToken ct = default)
     {
-        using var reloj = new PeriodicTimer(TimeSpan.FromMinutes(1));
-        while (await reloj.WaitForNextTickAsync(stop))
+        await _unDespertar.WaitAsync(ct);
+        try
         {
-            try { await TalVezAutomaticoAsync(stop); }
-            catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
-            catch (Exception ex) { _log.LogWarning(ex, "[TipoReembolso] La revisión automática no pudo arrancar."); }
+            using var scope = _scopes.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+            if (tx != null)
+                await db.Database.ExecuteSqlRawAsync(
+                    "EXEC sp_getapplock @Resource = 'TipoReembolsoCorrida', @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 10000", ct);
+            var p = await db.Set<TipoReembolsoParametro>().AsNoTracking()
+                            .Where(x => x.Clave.StartsWith("AUTO_") || x.Clave == "VISTA_BANDEJA").ToDictionaryAsync(x => x.Clave, x => x.Valor, ct);
+            var minutos = int.TryParse(p.GetValueOrDefault("AUTO_INTERVALO_MINUTOS"), out var m) ? m : 60;
+            var hayEnCurso = await db.Set<TipoReembolsoLote>().AnyAsync(l => l.Estado == EstadosLote.EnCola || l.Estado == EstadosLote.Corriendo, ct);
+            var ultima = await db.Set<TipoReembolsoLote>().Where(l => l.Fuente == "AUTOMATICO").MaxAsync(l => (DateTime?)l.Creado, ct);
+            var que = Decidir(p.GetValueOrDefault("AUTO_ACTIVO") == "1", hayEnCurso, ultima, minutos, DateTime.UtcNow);
+            if (que != Despertar.Anotada) return (que, null);
+
+            var id = await AnotarAsync(db, "AUTOMATICO", p.GetValueOrDefault("VISTA_BANDEJA") ?? BandejaZendesk.VistaPorDefecto, null,
+                                       UsuarioAutomatico, p.GetValueOrDefault("AUTO_LEER_OCR") == "1", p.GetValueOrDefault("AUTO_USAR_IA") == "1", ct);
+            if (tx != null) await tx.CommitAsync(ct);
+            Encolar(id);
+            _log.LogInformation("[TipoReembolso] Revisión automática: corrida {Lote} anotada.", id);
+            return (que, id);
         }
+        finally { _unDespertar.Release(); }
     }
 
-    private async Task TalVezAutomaticoAsync(CancellationToken stop)
+    /// <summary>Lee la vista de Zendesk de una corrida anotada sin tickets y los guarda. false = la corrida terminó aquí
+    /// (falló la lectura o la bandeja vino vacía).</summary>
+    private async Task<bool> LeerBandejaAsync(IServiceScope scope, ApplicationDbContext db, TipoReembolsoLote lote, CancellationToken stop)
     {
-        using var scope = _scopes.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        var p = await db.Set<TipoReembolsoParametro>().AsNoTracking()
-                        .Where(x => x.Clave.StartsWith("AUTO_") || x.Clave == "VISTA_BANDEJA").ToDictionaryAsync(x => x.Clave, x => x.Valor, stop);
-        if (p.GetValueOrDefault("AUTO_ACTIVO") != "1") return;
-        var minutos = int.TryParse(p.GetValueOrDefault("AUTO_INTERVALO_MINUTOS"), out var m) && m >= 5 ? m : 60;
-        if (await db.Set<TipoReembolsoLote>().AnyAsync(l => l.Estado == EstadosLote.EnCola || l.Estado == EstadosLote.Corriendo, stop)) return;
-        var ultima = await db.Set<TipoReembolsoLote>().Where(l => l.Fuente == "AUTOMATICO").MaxAsync(l => (DateTime?)l.Creado, stop);
-        if (ultima is DateTime u && DateTime.UtcNow - u < TimeSpan.FromMinutes(minutos)) return;
-
-        var vista = p.GetValueOrDefault("VISTA_BANDEJA") ?? BandejaZendesk.VistaPorDefecto;
-        var leerOcr = p.GetValueOrDefault("AUTO_LEER_OCR") == "1";
-        var usarIa = p.GetValueOrDefault("AUTO_USAR_IA") == "1";
+        var limite = lote.Total > 0 ? lote.Total : (int?)null;
         List<TicketBandeja> tickets;
-        try { tickets = await scope.ServiceProvider.GetRequiredService<BandejaZendesk>().LeerVistaAsync(vista, stop); }
+        try { tickets = await scope.ServiceProvider.GetRequiredService<BandejaZendesk>().LeerVistaAsync(lote.Referencia!, stop, limite); }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // La corrida queda registrada aunque no haya podido leer la bandeja.
-            db.Add(new TipoReembolsoLote
-            {
-                Fuente = "AUTOMATICO", Referencia = vista, Usuario = UsuarioAutomatico, Creado = DateTime.UtcNow, Terminado = DateTime.UtcNow,
-                Estado = EstadosLote.Fallido, LeerOcr = leerOcr, UsarIa = usarIa,
-                Nota = ("No se pudo leer la vista de Zendesk: " + ex.Message) is var n && n.Length > 400 ? n[..400] : n,
-            });
+            lote.Estado = EstadosLote.Fallido; lote.Terminado = DateTime.UtcNow; lote.Total = 0;
+            lote.Nota = Cortar("No se pudo leer la bandeja de Zendesk: " + ex.Message);
             await db.SaveChangesAsync(stop);
-            return;
+            _log.LogWarning(ex, "[TipoReembolso] Corrida {Lote}: no se pudo leer la vista {Vista}.", lote.Id, lote.Referencia);
+            return false;
         }
-        var id = await CrearAsync(db, "AUTOMATICO", vista, tickets, UsuarioAutomatico, leerOcr, usarIa, stop);
-        _log.LogInformation("[TipoReembolso] Revisión automática: corrida {Lote} con {N} tickets de la vista {Vista}.", id, tickets.Count, vista);
+        lote.Total = tickets.Count;
+        if (limite != null) lote.Referencia = Cortar200($"{lote.Referencia} (primeros {tickets.Count})");
+        if (tickets.Count == 0)
+        {
+            lote.Estado = EstadosLote.Terminado; lote.Terminado = DateTime.UtcNow; lote.Nota = "La bandeja no trae tickets.";
+            await db.SaveChangesAsync(stop);
+            return false;
+        }
+        foreach (var t in tickets)
+            db.Add(new TipoReembolsoLoteItem
+            {
+                LoteId = lote.Id, Ticket = t.Ticket, NumeroSobre = t.NumeroSobre, EstadoTicket = t.Estado, Agente = t.Agente,
+                Beneficiario = t.Beneficiario, ValorZendesk = t.Valor, CategoriaZendesk = t.CategoriaZendesk,
+            });
+        await db.SaveChangesAsync(stop);   // la corrida y sus tickets juntos: si se reinicia antes, se vuelve a leer
+        return true;
     }
+
+    private static string Cortar200(string s) => s.Length > 200 ? s[..200] : s;
+
+    /// <summary>¿Llegó la corrida a su tope? 0 o menos = sin tope.</summary>
+    public static bool LlegoAlTope(int ocrSobres, int maxOcr, int iaLlamadas, int maxIa) =>
+        (maxOcr > 0 && ocrSobres >= maxOcr) || (maxIa > 0 && iaLlamadas >= maxIa);
 
     // ------------------------------------------------------------------ una corrida
 
@@ -165,6 +228,10 @@ public sealed class ColaTipoReembolso : BackgroundService
         if (lote is null || lote.Estado is EstadosLote.Terminado or EstadosLote.Fallido or EstadosLote.Detenido) return;
         lote.Estado = EstadosLote.Corriendo;
         await db.SaveChangesAsync(stop);
+        // Corrida de la bandeja anotada sin tickets: la vista de Zendesk se lee aquí, por detrás.
+        if (LeeLaBandeja(lote.Fuente) && !await db.Set<TipoReembolsoLoteItem>().AnyAsync(i => i.LoteId == id, stop)
+            && !await LeerBandejaAsync(scope, db, lote, stop))
+            return;
 
         var p = await db.Set<TipoReembolsoParametro>().AsNoTracking().ToDictionaryAsync(x => x.Clave, x => x.Valor, stop);
         var maxOcr = int.TryParse(p.GetValueOrDefault("OCR_MAX_LOTE"), out var mo) ? mo : 200;
@@ -172,6 +239,8 @@ public sealed class ColaTipoReembolso : BackgroundService
         var origen = lote.Fuente switch { "AUTOMATICO" => "AUTOMATICO", FuenteRelanzar => FuenteRelanzar, _ => "LOTE" };
         var relanzar = lote.Fuente == FuenteRelanzar;
         var ocrSobres = 0;
+        var iaLlamadas = lote.IaLlamadas;
+        var tope = false;
         var freno = new FrenoCorrida();
 
         while (true)
@@ -192,16 +261,19 @@ public sealed class ColaTipoReembolso : BackgroundService
                 try
                 {
                     if (freno.Detenida) { h.Omitido = true; return h; }
+                    // Llegó al tope: este sobre no se toca (nada de evaluarlo sin sus documentos); queda para la siguiente.
+                    if (LlegoAlTope(Volatile.Read(ref ocrSobres), maxOcr, Volatile.Read(ref iaLlamadas), maxIa)) { tope = true; h.Omitido = true; return h; }
                     using var s2 = _scopes.CreateScope();
                     var svc = s2.ServiceProvider.GetRequiredService<TipoReembolsoService>();
                     var r = await svc.EvaluarConDetalleAsync(it.NumeroSobre, null, origen, lote.Usuario, new OpcionesEvaluacion
                     {
-                        LeerOcr = lote.LeerOcr && Volatile.Read(ref ocrSobres) < maxOcr,
-                        UsarIa = lote.UsarIa && lote.IaLlamadas < maxIa,
+                        LeerOcr = lote.LeerOcr,
+                        UsarIa = lote.UsarIa,
                         Forzar = relanzar,
                         ZendeskConocido = true, CategoriaZendesk = it.CategoriaZendesk, Ticket = it.Ticket,
                     }, stop);
                     if (r.OcrLeidos > 0) Interlocked.Increment(ref ocrSobres);
+                    if (r.IaLlamada) Interlocked.Increment(ref iaLlamadas);
                     h.R = r; h.EvaluacionId = r.Evaluacion?.Id;
                     if (r.ErrorPaso != null) h.Error = Cortar($"{PasosError.Nombre(r.ErrorPaso)}: {r.ErrorMensaje}");
                     else if (r.Evaluacion is null) h.Error = "El sobre no está en el broker.";
@@ -247,6 +319,17 @@ public sealed class ColaTipoReembolso : BackgroundService
                 await db.SaveChangesAsync(stop);
             }
 
+            if (tope)
+            {
+                var faltan = lote.Total - lote.Procesados;
+                var cual = string.Join(" o ", new[] { maxOcr > 0 ? $"{maxOcr} sobres leídos" : null, maxIa > 0 ? $"{maxIa} preguntas a la IA" : null }.Where(x => x != null));
+                lote.Estado = EstadosLote.Terminado;
+                lote.Terminado = DateTime.UtcNow;
+                lote.Nota = Cortar($"Llegó al tope de la corrida ({cual}): los {faltan} tickets que faltan no se tocaron y quedan para la siguiente corrida.");
+                await db.SaveChangesAsync(stop);
+                _log.LogInformation("[TipoReembolso] Corrida {Lote} llegó al tope: quedan {N} tickets para la siguiente.", id, faltan);
+                return;
+            }
             if (freno.Motivo is string motivo)
             {
                 lote.Estado = EstadosLote.Detenido;
