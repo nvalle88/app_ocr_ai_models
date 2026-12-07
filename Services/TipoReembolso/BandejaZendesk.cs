@@ -75,6 +75,8 @@ public sealed class BandejaZendesk
         cli.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/json");
 
         var lista = new List<TicketBandeja>();
+        // Zendesk pagina la vista por posición: si un ticket cambia de lugar mientras se lee, llega en dos páginas.
+        var vistos = new HashSet<long>();
         var agentes = new Dictionary<long, List<TicketBandeja>>();
         string? url = $"{raiz}/api/v2/views/{vista}/tickets.json?per_page=100";
         var paginas = 0;
@@ -83,6 +85,7 @@ public sealed class BandejaZendesk
             using var doc = JsonDocument.Parse(await GetAsync(cli, url, ct));
             foreach (var t in doc.RootElement.GetProperty("tickets").EnumerateArray())
             {
+                if (!vistos.Add(t.GetProperty("id").GetInt64())) continue;
                 var it = new TicketBandeja
                 {
                     Ticket = t.GetProperty("id").GetInt64(),

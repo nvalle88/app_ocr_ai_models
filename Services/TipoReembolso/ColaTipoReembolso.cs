@@ -67,6 +67,7 @@ public sealed class ColaTipoReembolso : BackgroundService
     public async Task<int> CrearAsync(ApplicationDbContext db, string fuente, string? referencia, IReadOnlyList<TicketBandeja> tickets,
                                       string usuario, bool leerOcr, bool usarIa, CancellationToken ct = default)
     {
+        tickets = UnoPorTicket(tickets);
         var lote = new TipoReembolsoLote
         {
             Fuente = fuente, Referencia = referencia is { Length: > 200 } ? referencia[..200] : referencia, Usuario = usuario,
@@ -112,7 +113,7 @@ public sealed class ColaTipoReembolso : BackgroundService
                 {
                     using var scope = _scopes.CreateScope();
                     var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-                    var msg = ex.Message.Length > 400 ? ex.Message[..400] : ex.Message;
+                    var msg = Cortar(ex.GetBaseException().Message);
                     await db.Set<TipoReembolsoLote>().Where(l => l.Id == id).ExecuteUpdateAsync(u => u
                         .SetProperty(l => l.Estado, EstadosLote.Fallido).SetProperty(l => l.Terminado, DateTime.UtcNow)
                         .SetProperty(l => l.Nota, msg), stop);
@@ -184,6 +185,7 @@ public sealed class ColaTipoReembolso : BackgroundService
             _log.LogWarning(ex, "[TipoReembolso] Corrida {Lote}: no se pudo leer la vista {Vista}.", lote.Id, lote.Referencia);
             return false;
         }
+        tickets = UnoPorTicket(tickets);
         lote.Total = tickets.Count;
         if (limite != null) lote.Referencia = Cortar200($"{lote.Referencia} (primeros {tickets.Count})");
         if (tickets.Count == 0)
@@ -201,6 +203,9 @@ public sealed class ColaTipoReembolso : BackgroundService
         await db.SaveChangesAsync(stop);   // la corrida y sus tickets juntos: si se reinicia antes, se vuelve a leer
         return true;
     }
+
+    /// <summary>Cada ticket una sola vez en la corrida (la base no acepta repetidos): se queda el primero.</summary>
+    public static List<TicketBandeja> UnoPorTicket(IEnumerable<TicketBandeja> tickets) => tickets.DistinctBy(t => t.Ticket).ToList();
 
     private static string Cortar200(string s) => s.Length > 200 ? s[..200] : s;
 

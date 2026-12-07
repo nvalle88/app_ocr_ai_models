@@ -119,4 +119,32 @@ public class TipoReembolsoDespertarTests
         Assert.Equal(D.NoToca, (await cola.DespertarAsync()).Que);
         Assert.Equal(2, Lotes(sp).Count);
     }
+
+    // Producción, 7-dic-2026: la vista de Zendesk trajo el ticket 10208611 en dos páginas y la corrida falló al guardar.
+    [Fact]
+    public void Un_ticket_repetido_en_la_bandeja_entra_una_sola_vez()
+    {
+        var r = ColaTipoReembolso.UnoPorTicket(new[]
+        {
+            new TicketBandeja { Ticket = 1, NumeroSobre = "NA-1" },
+            new TicketBandeja { Ticket = 2, NumeroSobre = "NA-2" },
+            new TicketBandeja { Ticket = 1, NumeroSobre = "NA-1-otra" },
+        });
+        Assert.Equal(new long[] { 1, 2 }, r.Select(x => x.Ticket));
+        Assert.Equal("NA-1", r[0].NumeroSobre);   // se queda el primero
+    }
+
+    [Fact]
+    public async Task Una_corrida_con_tickets_repetidos_los_guarda_una_vez()
+    {
+        var (cola, sp) = Cola();
+        using var scope = sp.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var id = await cola.CrearAsync(db, "CSV", "x.csv", new[]
+        {
+            new TicketBandeja { Ticket = 7 }, new TicketBandeja { Ticket = 7 }, new TicketBandeja { Ticket = 8 },
+        }, "x", true, false);
+        Assert.Equal(2, db.Set<TipoReembolsoLoteItem>().Count(i => i.LoteId == id));
+        Assert.Equal(2, db.Set<TipoReembolsoLote>().Single(l => l.Id == id).Total);
+    }
 }
