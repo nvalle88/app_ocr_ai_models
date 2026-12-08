@@ -29,6 +29,10 @@
         : Url.Action("Index");
     var csv = Url.Action("Preparar") + new Microsoft.AspNetCore.Http.Extensions.QueryBuilder(s.Seleccion()) { { "formato", "csv" } }.ToString();
     var verbo = deshacer ? "Volver atrás" : "Enviar";
+    var donde = deshacer ? "en Zendesk" : "a Zendesk";
+    string Cuantos(int n, string uno, string varios) => n.ToString("N0", es) + " " + (n == 1 ? uno : varios);
+    // Con pocos, todo a la vista (un sobre solo dice por qué sin abrir nada); con muchos, plegado.
+    var abrirTodo = Model.Lineas.Count <= 10;
 }
 @section Styles {
     <link rel="stylesheet" href="~/css/app/aud-historial.css" asp-append-version="true" />
@@ -50,19 +54,19 @@
         @if (!Model.Config.Escribir)
         {
             <div class="tr-aviso is-error" role="alert"><i class="fa fa-power-off" aria-hidden="true"></i>
-                La escritura en Zendesk está apagada: se puede revisar la lista, pero no mandarla. Se prende en
-                <a asp-action="Index">Envíos a Zendesk › Configuración</a>.</div>
+                <span>La escritura en Zendesk está apagada: se puede revisar la lista, pero no mandarla. Se prende en
+                <a asp-action="Index">Envíos a Zendesk › Configuración</a>.</span></div>
         }
     </div>
 
     <div class="tr-plan-resumen" role="group" aria-label="Resumen">
-        <span class="tr-est ok">@va.Count.ToString("N0", es) @(deshacer ? "vuelven a lo de antes" : "se ponen")</span>
-        @if (sob.Count > 0) { <span class="tr-est pend">@sob.Count.ToString("N0", es) sobrescriben otro tipo</span> }
-        @if (nFuera > 0) { <span class="tr-est">@nFuera.ToString("N0", es) no se tocan</span> }
+        <span class="tr-est ok">@(deshacer ? Cuantos(va.Count, "vuelve a lo de antes", "vuelven a lo de antes") : Cuantos(va.Count, "se pone", "se ponen"))</span>
+        @if (sob.Count > 0) { <span class="tr-est pend">@Cuantos(sob.Count, "sobrescribe otro tipo", "sobrescriben otro tipo")</span> }
+        @if (nFuera > 0) { <span class="tr-est">@Cuantos(nFuera, "no se toca", "no se tocan")</span> }
         <span class="tr-suave">@(Model.LeidoAhora ? "Lo que tiene cada ticket se leyó de Zendesk ahora." : $"Son más de {PlanEnvioZendesk.LeerAhoraHasta.ToString("N0", es)}: lo que tiene cada ticket es lo último que se sabe.")</span>
     </div>
 
-    <form method="post" asp-action="Confirmar" data-tr-plan data-base="@va.Count" data-verbo="@verbo" data-por-minuto="@Model.Config.PorMinuto">
+    <form method="post" asp-action="Confirmar" data-tr-plan data-base="@va.Count" data-verbo="@verbo" data-donde="@donde" data-por-minuto="@Model.Config.PorMinuto">
         @foreach (var p in s.Seleccion()) { <input type="hidden" name="@p.Key" value="@p.Value" /> }
         <input type="hidden" name="huella" value="@PlanEnvioZendesk.Huella(Model.Lineas)" />
 
@@ -96,7 +100,7 @@
 
         @if (va.Count > 0)
         {
-            <details class="tr-card tr-plan-grupo" open="@(va.Count <= 20)">
+            <details class="tr-card tr-plan-grupo" open="@(abrirTodo || va.Count <= 20)">
                 <summary><i class="fa fa-check" aria-hidden="true"></i> @(deshacer ? "Vuelven a lo que tenían antes" : "Se ponen") <b>@va.Count.ToString("N0", es)</b></summary>
                 <ul class="tr-plan-lista">
                     @foreach (var x in va)
@@ -112,7 +116,7 @@
 
         @foreach (var g in fuera)
         {
-            <details class="tr-card tr-plan-grupo is-fuera">
+            <details class="tr-card tr-plan-grupo is-fuera" open="@(abrirTodo || va.Count + sob.Count == 0 && g.Count() <= 20)">
                 <summary><i class="fa fa-minus-circle" aria-hidden="true"></i> No se tocan · @EnviosZendeskTipo.NombreCaso(g.Key) <b>@g.Count().ToString("N0", es)</b></summary>
                 <ul class="tr-plan-lista">
                     @foreach (var x in g)
@@ -135,7 +139,7 @@
             {
                 <button class="tr-btn-p" data-tr-plan-btn data-apagado="@(Model.Config.Escribir ? "0" : "1")" disabled="@(!Model.Config.Escribir)">
                     <i class="fa @(deshacer ? "fa-undo" : "fa-paper-plane")" aria-hidden="true"></i>
-                    <span data-tr-plan-txt>@verbo @((va.Count + sob.Count).ToString("N0", es)) en Zendesk</span></button>
+                    <span data-tr-plan-txt>@verbo @((va.Count + sob.Count).ToString("N0", es)) @donde</span></button>
                 <span class="tr-suave" data-tr-plan-dur>Se mandan @Model.Config.PorMinuto por minuto: @PlanEnvioZendesk.Duracion(va.Count + sob.Count, Model.Config.PorMinuto).</span>
             }
             <a class="tr-btn" href="@csv"><i class="fa fa-download" aria-hidden="true"></i> Descargar la lista</a>

@@ -470,7 +470,7 @@
         var base = parseInt(f.getAttribute('data-base'), 10) || 0, marc = 0;
         f.querySelectorAll('[data-tr-plan-sob]').forEach(function (x) { if (x.checked) marc++; });
         var n = base + marc, txt = f.querySelector('[data-tr-plan-txt]'), btn = f.querySelector('[data-tr-plan-btn]');
-        if (txt) txt.textContent = f.getAttribute('data-verbo') + ' ' + n.toLocaleString('es-EC') + ' en Zendesk'
+        if (txt) txt.textContent = f.getAttribute('data-verbo') + ' ' + n.toLocaleString('es-EC') + ' ' + (f.getAttribute('data-donde') || 'en Zendesk')
             + (marc > 0 ? ' (' + marc.toLocaleString('es-EC') + (marc === 1 ? ' sobrescribe)' : ' sobrescriben)') : '');
         if (btn && btn.getAttribute('data-apagado') !== '1') btn.disabled = n === 0;
         var d = f.querySelector('[data-tr-plan-dur]'), pm = parseInt(f.getAttribute('data-por-minuto'), 10) || 1;

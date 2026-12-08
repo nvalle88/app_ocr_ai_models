@@ -422,6 +422,7 @@ button.tr-chip { font: inherit; font-size: 12.5px; font-weight: 600; cursor: poi
 .tr-sel-barra button[disabled] { opacity: .5; cursor: not-allowed; }
 .tr-zd-resp { display: block; color: var(--st-muted); font-size: 12px; margin-top: 2px; }
 .tr-zd-resp .fa { margin-right: 4px; }
+.tr-filtros-grid select.tr-sel { font-weight: 400; }
 .tr-tanda-avance { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
 
 /* Vista previa de un envío a Zendesk. */
