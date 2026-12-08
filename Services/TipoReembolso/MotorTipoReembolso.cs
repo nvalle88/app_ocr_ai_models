@@ -47,6 +47,9 @@ public sealed class ConfiguracionTipoReembolso
     /// <summary>Si sale Ambulatorio pero el cliente marcó «Atención hospitalaria» y declaró desde este monto, va a revisión
     /// (MONTO_REVISAR_ATE_HOS). 0 = no se revisa.</summary>
     public decimal MontoRevisarAteHos { get; set; } = 1500m;
+    /// <summary>Tipos que van a revisión aunque el motor los decida, con ese tipo como sugerencia (REVISAR_&lt;tipo&gt; = 1).
+    /// Vacío por defecto; ArmarConfiguracion pone Hospitalario y HH si la base no dice otra cosa.</summary>
+    public HashSet<string> RevisarSiempre { get; set; } = new(StringComparer.Ordinal);
     public decimal MontoAlto { get; set; } = 10000m;
     public decimal PrecisionMinima { get; set; } = 0.80m;
     /// <summary>Precisión que debe tener una regla aprendida de un diagnóstico para que el diagnóstico del cliente cuente
@@ -207,7 +210,7 @@ public sealed class FechasOcr
 
 public static class MotorTipoReembolso
 {
-    public const string VersionMotor = "2026.12.10";
+    public const string VersionMotor = "2026.12.11";
 
     public const string Ambulatorio = "AMBULATORIO", Hospitalario = "HOSPITALARIO", HospitalDia = "HOSPITAL_DIA",
                         HH = "HH", Mixto = "MIXTO", Onco = "ONCO";

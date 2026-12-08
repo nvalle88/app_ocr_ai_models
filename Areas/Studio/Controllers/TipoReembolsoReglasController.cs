@@ -42,9 +42,9 @@ public sealed class TipoReembolsoReglasController : Controller
     {
         [MotorTipoReembolso.Onco] = (Array.Empty<string>(), new[] { "PRODUCTO_ONCO", "DX_CANCER" }),
         [MotorTipoReembolso.Ambulatorio] = (new[] { "MONTO_ZONA", "MONTO_REVISAR_ATE_HOS", "DIAS_MISMO_EVENTO" }, Array.Empty<string>()),
-        [MotorTipoReembolso.Hospitalario] = (new[] { "FECHAS_MAX_DIAS", "DIAS_MISMO_EVENTO" }, new[] { TipoReembolsoService.ListaCobroInternacion, "DX_PARTO" }),
+        [MotorTipoReembolso.Hospitalario] = (new[] { "REVISAR_HOSPITALARIO", "FECHAS_MAX_DIAS", "DIAS_MISMO_EVENTO" }, new[] { TipoReembolsoService.ListaCobroInternacion, "DX_PARTO" }),
         [MotorTipoReembolso.HospitalDia] = (Array.Empty<string>(), new[] { TipoReembolsoService.ListaCobroQuirofano }),
-        [MotorTipoReembolso.HH] = (Array.Empty<string>(), new[] { "DX_HH" }),
+        [MotorTipoReembolso.HH] = (new[] { "REVISAR_HH" }, new[] { "DX_HH" }),
         [MotorTipoReembolso.Mixto] = (new[] { "DIAS_MISMO_EVENTO" }, Array.Empty<string>()),
     };
 
@@ -70,6 +70,8 @@ public sealed class TipoReembolsoReglasController : Controller
     {
         ["MONTO_ZONA"] = new("Monto máximo de Ambulatorio", "Si las facturas leídas en los documentos suman más, el sobre no es Ambulatorio: va a otro tipo o a revisión. Es el total de las facturas, no lo que declaró el cliente. 0 = sin tope.", "usd", 0, 1000000),
         ["MONTO_REVISAR_ATE_HOS"] = new("Monto que hace revisar un Ambulatorio con atención hospitalaria", "Si sale Ambulatorio pero el cliente marcó «Atención hospitalaria» y declaró este monto o más, el sobre va a revisión: suele ser una atención hospitalaria a la que le faltan documentos. 0 = no se revisa.", "usd", 0, 1000000),
+        ["REVISAR_HOSPITALARIO"] = new("Hospitalario lo revisa siempre una persona", "Aunque los documentos confirmen Hospitalario, el sobre va a revisión con «Hospitalario» como sugerencia. Medido de mayo a septiembre de 2026: cuando el motor decía Hospitalario, acertaba menos de la mitad de las veces. Se cambia a «No» cuando el motor lo decida bien.", "sino", 0, 1),
+        ["REVISAR_HH"] = new("HH lo revisa siempre una persona", "Aunque los documentos confirmen HH, el sobre va a revisión con «HH» como sugerencia. Medido de mayo a septiembre de 2026: cuando el motor decía HH, acertaba una de cada tres veces. Se cambia a «No» cuando el motor lo decida bien.", "sino", 0, 1),
         ["FECHAS_MAX_DIAS"] = new("Días máximos entre ingreso y alta", "En el documento, ingreso y alta más separados que esto no se toman como la misma internación.", "dias", 1, 365),
         ["DIAS_MISMO_EVENTO"] = new("Días del mismo evento", "Una factura fechada hasta estos días antes del ingreso o después del alta es de la misma atención. Más lejos, una factura ambulatoria hace pensar en Mixto, y una internación lejos de todas las facturas es de otra atención (por ejemplo, una epicrisis vieja adjunta a un control).", "dias", 0, 90),
         ["IA_MAX_CARACTERES"] = new("Texto del documento que se manda a la IA", "Tope por sobre, en caracteres. Más texto cuesta más.", "num", 2000, 200000),

@@ -12,10 +12,13 @@
     string V(string clave) => Model.Todos.GetValueOrDefault(clave) ?? "";
     string Usd(string clave) => decimal.TryParse(V(clave), System.Globalization.NumberStyles.Number, inv, out var d) ? "US$ " + d.ToString("N0", es) : V(clave);
     string P(decimal? d) => d is decimal x ? (x * 100).ToString("0.#", inv) : "";
+    // Sin fila en la base, Hospitalario y HH van a revisión (como en TipoReembolsoService.ArmarConfiguracion).
+    bool RevisaSiempre(string clave) => V(clave) is var v && (v == "" ? clave is "REVISAR_HOSPITALARIO" or "REVISAR_HH" : v.Trim() == "1");
     string Mostrar(string clave, string? valor)
     {
-        if (valor == null) return "";
         var ui = TipoReembolsoReglasController.Parametros[clave];
+        if (ui.Formato == "sino") return RevisaSiempre(clave) ? "Sí" : "No";
+        if (valor == null) return "";
         if (!decimal.TryParse(valor, System.Globalization.NumberStyles.Number, inv, out var d)) return valor;
         return ui.Formato == "pct" ? (d * 100).ToString("0.#", inv) : d.ToString(ui.Formato == "usd" ? "0.##" : "0", inv);
     }
@@ -133,6 +136,10 @@
                         <li>Los documentos muestran <b>al menos una noche</b> (ingreso y alta en días distintos, hasta <b>@V("FECHAS_MAX_DIAS") días</b>; notas en días seguidos, o días de estancia escritos) <b>y una factura que cobra internación</b> (lo de «Lo que cobra internación», abajo).</li>
                         <li>O un <b>diagnóstico de su lista</b> (abajo) o las palabras «cesárea» o «parto normal» escritos en los documentos, con una factura de hospital o clínica, aunque falten las fechas.</li>
                         <li>No es Hospitalario si el ingreso y el alta son el mismo día, ni si esa internación es de otra atención: ninguna factura cobra internación y todas están a más de <b>@V("DIAS_MISMO_EVENTO") días</b> de ella.</li>
+                        @if (RevisaSiempre("REVISAR_HOSPITALARIO"))
+                        {
+                            <li><b>Hoy, aunque se confirme, va para revisión</b> con «Hospitalario» como sugerencia: de mayo a septiembre, cuando el motor decía Hospitalario acertaba menos de la mitad de las veces. Se cambia en «Parámetros».</li>
+                        }
                         break;
                     case MotorTipoReembolso.HospitalDia:
                         <li>Los documentos muestran <b>ingreso y alta el mismo día</b> <b>y una factura que cobra quirófano</b> (lo de «Lo que cobra quirófano», abajo).</li>
@@ -142,6 +149,10 @@
                     case MotorTipoReembolso.HH:
                         <li><b>Ingreso y alta el mismo día y una factura que cobra quirófano</b>, <b>y</b> un diagnóstico o un procedimiento de la lista HH <b>escrito en los documentos</b> (sus listas, abajo). HH gana sobre Hospital del día.</li>
                         <li>O los documentos no confirman ningún tipo y el cliente puso un diagnóstico que fue HH en casi todos los casos aprendidos (ver «Lo que puso el cliente»).</li>
+                        @if (RevisaSiempre("REVISAR_HH"))
+                        {
+                            <li><b>Hoy, aunque se confirme, va para revisión</b> con «HH» como sugerencia: de mayo a septiembre, cuando el motor decía HH acertaba una de cada tres veces. Se cambia en «Parámetros».</li>
+                        }
                         break;
                     case MotorTipoReembolso.Ambulatorio:
                         <li><b>Todas las facturas</b> sin internación ni quirófano, <b>y que sumen hasta @Usd("MONTO_ZONA")</b> (el total de las facturas leído en los documentos).</li>
@@ -190,9 +201,20 @@
                         {
                             <form method="post" asp-action="Parametro" data-tr-ajax>
                                 <input type="hidden" name="clave" value="@clave" /><input type="hidden" name="tipo" value="@Model.Tipo" />
-                                @if (ui.Formato == "usd") { <span class="tr-unidad">US$</span> }
-                                <input name="valor" value="@Mostrar(clave, p?.Valor)" class="tr-input is-num" inputmode="decimal" aria-label="@ui.Nombre" />
-                                @if (ui.Formato != "usd" && Unidad(ui.Formato) != "") { <span class="tr-unidad">@Unidad(ui.Formato)</span> }
+                                @if (ui.Formato == "sino")
+                                {
+                                    var si = RevisaSiempre(clave);
+                                    <select name="valor" class="tr-input" aria-label="@ui.Nombre">
+                                        <option value="1" selected="@si">Sí, va a revisión</option>
+                                        <option value="0" selected="@(!si)">No, lo decide el motor</option>
+                                    </select>
+                                }
+                                else
+                                {
+                                    @if (ui.Formato == "usd") { <span class="tr-unidad">US$</span> }
+                                    <input name="valor" value="@Mostrar(clave, p?.Valor)" class="tr-input is-num" inputmode="decimal" aria-label="@ui.Nombre" />
+                                    @if (ui.Formato != "usd" && Unidad(ui.Formato) != "") { <span class="tr-unidad">@Unidad(ui.Formato)</span> }
+                                }
                                 <button class="tr-btn is-chico">Guardar</button>
                             </form>
                         }

@@ -638,6 +638,10 @@ public static class AnalisisPorTipo
             && c.MontoRevisarAteHos > 0 && k.Valor >= c.MontoRevisarAteHos)
             return (null, r.Motivo + $" Pero el cliente marcó «Atención hospitalaria» y declaró US$ {k.Valor.ToString("N2", Es)}:"
                           + $" desde US$ {c.MontoRevisarAteHos.ToString("N0", Es)} lo ve una persona, porque puede ser una atención hospitalaria con documentos incompletos.", null);
+        // Un tipo que el motor todavía no decide bien va a revisión, con ese tipo como sugerencia (Reglas › el tipo ›
+        // «Lo revisa siempre una persona»). Hoy Hospitalario y HH: ver ArmarConfiguracion.
+        if (r.Tipo != null && c.RevisarSiempre.Contains(r.Tipo))
+            return (null, r.Motivo + $" Pero «{c.NombreCategoria.GetValueOrDefault(r.Tipo, r.Tipo)}» lo revisa siempre una persona.", null);
         return r;
     }
 

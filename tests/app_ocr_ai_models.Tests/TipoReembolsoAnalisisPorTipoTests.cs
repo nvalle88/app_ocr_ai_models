@@ -558,6 +558,51 @@ public class TipoReembolsoAnalisisPorTipoTests
         Assert.Equal("AMBULATORIO", MotorTipoReembolso.Evaluar(SobreApp(2500, new[] { "ATE_HOS" }, null, null, FacturaConsulta), c).Categoria);
     }
 
+    // ------------------------------------------------------------------ tipos que siempre revisa una persona
+
+    [Fact]
+    public void Hospitalario_confirmado_va_a_revision_con_su_sugerencia_si_lo_revisa_siempre_una_persona()
+    {
+        var c = Cfg(); c.RevisarSiempre.Add("HOSPITALARIO");
+        var r = MotorTipoReembolso.Evaluar(Sobre(EpicrisisNoche, FacturaInternacion), c);
+        Assert.Null(r.Categoria);
+        Assert.Equal(("HOSPITALARIO", "5 revisión"), (r.Sugerencia, r.Paso));
+        Assert.Equal(ResultadoAnalisis.Confirmado, Analisis(r, "HOSPITALARIO").Resultado);
+        Assert.Contains("«Hospitalario» lo revisa siempre una persona", r.Explicacion);
+    }
+
+    [Fact]
+    public void HH_confirmado_va_a_revision_con_su_sugerencia_si_lo_revisa_siempre_una_persona()
+    {
+        var c = Cfg(); c.RevisarSiempre.Add("HH");
+        var r = MotorTipoReembolso.Evaluar(Sobre(ProtocoloMismoDiaCatarata, FacturaQuirofano), c);
+        Assert.Null(r.Categoria);
+        Assert.Equal("HH", r.Sugerencia);
+    }
+
+    [Fact]
+    public void Revisar_un_tipo_no_toca_a_los_demas()
+    {
+        var c = Cfg(); c.RevisarSiempre.Add("HOSPITALARIO"); c.RevisarSiempre.Add("HH");
+        Assert.Equal("AMBULATORIO", MotorTipoReembolso.Evaluar(Sobre(FacturaConsulta), c).Categoria);
+    }
+
+    [Theory]
+    [InlineData(null, null, "HH,HOSPITALARIO")]          // sin filas en la base: Hospitalario y HH
+    [InlineData("0", null, "HH")]
+    [InlineData("0", "0", "")]
+    [InlineData("1", "1", "HH,HOSPITALARIO")]
+    public void Sin_parametro_Hospitalario_y_HH_van_a_revision(string? hosp, string? hh, string esperado)
+    {
+        var p = new Dictionary<string, string>();
+        if (hosp != null) p["REVISAR_HOSPITALARIO"] = hosp;
+        if (hh != null) p["REVISAR_HH"] = hh;
+        var cats = new[] { "AMBULATORIO", "HOSPITALARIO", "HH" }
+            .Select(k => new TipoReembolsoCategoria { Codigo = k, Nombre = k, ValorZendesk = "", Activa = true }).ToArray();
+        var c = TipoReembolsoService.ArmarConfiguracion(p, Array.Empty<TipoReembolsoLista>(), Array.Empty<TipoReembolsoRegla>(), cats);
+        Assert.Equal(esperado, string.Join(",", c.RevisarSiempre.OrderBy(x => x, StringComparer.Ordinal)));
+    }
+
     [Fact]
     public void Una_regla_aprendida_de_sobres_pasados_se_anota_pero_no_decide()
     {

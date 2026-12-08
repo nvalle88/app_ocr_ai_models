@@ -835,6 +835,8 @@ public sealed class TipoReembolsoService
 
     /// <summary>Listas de lo que cobra la factura: internación (en Hospitalario) y quirófano (en Hospital del día).</summary>
     public const string ListaCobroInternacion = "COBRO_INTERNACION", ListaCobroQuirofano = "COBRO_QUIROFANO";
+    /// <summary>Parámetro que manda un tipo a revisión aunque el motor lo decida (1 = sí).</summary>
+    public static string RevisarClave(string codigo) => "REVISAR_" + codigo;
 
     /// <summary>
     /// La configuración del motor a partir de lo que hay en las tablas (listas y reglas prendidas, categorías activas en su
@@ -862,6 +864,13 @@ public sealed class TipoReembolsoService
         foreach (var t in cats)
             c.Tipos[t.Codigo] = new ConfiguracionTipoReembolso.TipoEmbudo(t.Codigo, t.Nombre, t.DecideConDocumentos, t.DecideConIa,
                 t.IaConfianzaMinima ?? c.ConfianzaMinima, t.PrecisionMinima ?? c.PrecisionMinima, t.DefinicionIa ?? t.Descripcion);
+        // Tipos que van a revisión aunque el motor los decida (REVISAR_<tipo>). Sin fila en la base, Hospitalario y HH sí:
+        // medido el 8-dic-2026 en mayo-septiembre, cuando el motor decía Hospitalario acertaba el 37-48 % y HH el 27-37 %.
+        foreach (var t in cats)
+        {
+            var porDefecto = t.Codigo is MotorTipoReembolso.Hospitalario or MotorTipoReembolso.HH;
+            if (p.TryGetValue(RevisarClave(t.Codigo), out var v) ? v.Trim() == "1" : porDefecto) c.RevisarSiempre.Add(t.Codigo);
+        }
         // % de cada regla fija, puesto después de medirla (CONF_AMB_MONTO = 0.92). Sin parámetro = sin medir.
         foreach (var (k, v) in p)
             if (k.StartsWith(ReglaFija.Prefijo, StringComparison.Ordinal)

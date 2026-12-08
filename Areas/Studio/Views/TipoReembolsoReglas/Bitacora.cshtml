@@ -35,7 +35,7 @@
         if (c.Tabla == "TipoReembolsoParametro" && c.Clave.StartsWith("ZD_") && c.Clave is not ("ZD_MAX_INTENTOS" or "ZD_POR_MINUTO")) return v == "1" ? "sí" : "no";
         if (c.Tabla == "TipoReembolsoParametro" && TipoReembolsoReglasController.Parametros.TryGetValue(c.Clave, out var p)
             && decimal.TryParse(v, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var d))
-            return p.Formato switch { "pct" => (d * 100).ToString("0.#", es) + " %", "usd" => "US$ " + d.ToString("N0", es), _ => d.ToString("N0", es) };
+            return p.Formato switch { "sino" => d == 1 ? "sí" : "no", "pct" => (d * 100).ToString("0.#", es) + " %", "usd" => "US$ " + d.ToString("N0", es), _ => d.ToString("N0", es) };
         foreach (var k in Model.Categorias.Keys) v = v.Replace(k + " (manual)", Model.Categorias[k] + ", agregada a mano");
         return v;
     }
