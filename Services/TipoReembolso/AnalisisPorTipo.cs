@@ -74,7 +74,8 @@ public static class LecturaDocumentos
         (ClaseDocumento.Examen, R(@"resultados?\s+de\s+laboratorio|laboratorio\s+clinico|hemograma|informe\s+(?:radiologico|ecografico|de\s+imagen)|ecografia|tomografia|resonancia\s+magnetica|rayos\s+x|histopatolog|anatomopatolog")),
     };
 
-    /// <summary>Conceptos que, cobrados en una factura, son internación.</summary>
+    /// <summary>Conceptos que, cobrados en una factura, son internación: los de siempre. Desde 2026.12.9 se cambian en la
+    /// lista COBRO_INTERNACION (Hospitalario); estos son los que siembra TipoReembolso11 y los que valen sin esa lista.</summary>
     public static readonly (string Nombre, Regex Rx)[] Internacion =
     {
         ("habitación", R(@"habitacion|\bcuarto\b|\bsuite\b")),
@@ -85,7 +86,7 @@ public static class LecturaDocumentos
         ("cuidados intensivos", R(@"cuidados\s+intensivos|terapia\s+intensiva|\bucin?\b|\butim?\b")),
     };
 
-    /// <summary>Conceptos que, cobrados en una factura, son quirófano.</summary>
+    /// <summary>Conceptos que, cobrados en una factura, son quirófano: los de siempre (lista COBRO_QUIROFANO, Hospital del día).</summary>
     public static readonly (string Nombre, Regex Rx)[] Quirofano =
     {
         ("quirófano", R(@"quirofano|sala\s+de\s+operaciones|centro\s+quirurgico")),
@@ -144,8 +145,8 @@ public static class LecturaDocumentos
                 .Where(x => x != null).Max();
             d.TotalFactura = xml ?? Todas(RxTotal, t).Select(m => Monto(m.Groups["v"].Value)).Where(x => x != null).Max();
             var lineas = Lineas(t);
-            d.CobraInternacion = Cobros(lineas, Internacion);
-            d.CobraQuirofano = Cobros(lineas, Quirofano);
+            d.CobraInternacion = Cobros(lineas, c.CobroInternacion);
+            d.CobraQuirofano = Cobros(lineas, c.CobroQuirofano);
         }
 
         d.Diagnosticos = Diagnosticos(t);
@@ -178,7 +179,7 @@ public static class LecturaDocumentos
 
     /// <summary>Un concepto se cobra si está en un renglón con un monto, o con un monto en los dos renglones siguientes
     /// (el OCR suele partir las filas de la tabla).</summary>
-    private static List<string> Cobros(string[] lineas, (string Nombre, Regex Rx)[] conceptos)
+    private static List<string> Cobros(string[] lineas, IReadOnlyList<(string Nombre, Regex Rx)> conceptos)
     {
         var o = new List<string>();
         for (var i = 0; i < lineas.Length; i++)

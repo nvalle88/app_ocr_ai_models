@@ -8,7 +8,8 @@ namespace app_ocr_ai_models.Tests;
 // Medidor del banco de prueba: corre el motor REAL sobre sobres ya leídos y deja el resultado para compararlo con el tipo
 // que puso el agente en Zendesk. No toca bases ni Zendesk: lee los archivos que dejó banco_bajar.py.
 // Solo corre si TR_BANCO apunta a la carpeta del banco (entrada.jsonl y config.json); sin eso no hace nada, así que no
-// pesa en las pruebas normales. TR_BANCO_SALIDA pone el nombre del archivo de salida (por defecto salida.jsonl).
+// pesa en las pruebas normales. TR_BANCO_SALIDA pone el nombre del archivo de salida (por defecto salida.jsonl) y
+// TR_BANCO_CONFIG el de la configuración (por defecto config.json), para medir un cambio de listas antes de hacerlo.
 //   $env:TR_BANCO = "...\_scratch\nexus-aud-ops\banco"; dotnet test --filter TipoReembolsoBancoMedidor
 // =============================================================================
 public class TipoReembolsoBancoMedidor
@@ -20,7 +21,7 @@ public class TipoReembolsoBancoMedidor
         if (string.IsNullOrEmpty(dir) || !File.Exists(Path.Combine(dir, "entrada.jsonl"))) return;
         var salida = Path.Combine(dir, Environment.GetEnvironmentVariable("TR_BANCO_SALIDA") ?? "salida.jsonl");
 
-        var cfgJson = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "config.json"))).RootElement;
+        var cfgJson = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, Environment.GetEnvironmentVariable("TR_BANCO_CONFIG") ?? "config.json"))).RootElement;
         var p = cfgJson.GetProperty("parametros").EnumerateObject().ToDictionary(x => x.Name, x => x.Value.GetString() ?? "");
         var listas = cfgJson.GetProperty("listas").EnumerateArray().Select(x => new TipoReembolsoLista
         {

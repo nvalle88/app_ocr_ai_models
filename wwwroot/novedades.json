@@ -882,6 +882,21 @@
             ],
             "novedades": [
                 {
+                    "id": "tipo-reembolso-cobros-configurables-2026-12-08",
+                    "fecha": "2026-12-08",
+                    "titulo": "Lo que cobra la factura se cambia desde aquí",
+                    "resumen": "Las palabras de la factura que cuentan como internación (habitación, día cama, estancia, hospitalización, pensión, cuidados intensivos) y como quirófano (quirófano, derecho de sala, anestesia, sedación, recuperación) ahora son listas: la de internación en Hospitalario y la de quirófano en Hospital del día. Se apagan o se agregan como las frases y valen desde la próxima corrida. Tiene que quedar al menos una en cada lista. Lo que se cambia aquí también cambia lo que no deja confirmar Ambulatorio.",
+                    "pantalla": "/Studio/TipoReembolsoReglas",
+                    "ir": "/Studio/TipoReembolsoReglas?tipo=HOSPITALARIO",
+                    "pasos": [
+                        {
+                            "el": ".tr-lista-cobro-internacion",
+                            "titulo": "Lo que cobra internación",
+                            "texto": "Un renglón de la factura con una de estas palabras y un valor es un cobro de internación. La de quirófano está en Hospital del día."
+                        }
+                    ]
+                },
+                {
                     "id": "tipo-reembolso-lee-mejor-la-factura-2026-12-08",
                     "fecha": "2026-12-08",
                     "titulo": "Lee mejor la factura",

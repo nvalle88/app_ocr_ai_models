@@ -99,6 +99,58 @@ public class TipoReembolsoAnalisisPorTipoTests
         Assert.Empty(d.CobraInternacion);
     }
 
+    // ------------------------------------------------------------------ lo que cobra la factura, desde las listas
+
+    private static TipoReembolsoLista Cobro(string lista, string valor, string etiqueta) =>
+        new() { Lista = lista, Valor = valor, Etiqueta = etiqueta, Activa = true };
+
+    private static ConfiguracionTipoReembolso CfgCon(params TipoReembolsoLista[] listas) =>
+        TipoReembolsoService.ArmarConfiguracion(new Dictionary<string, string>(), listas, Array.Empty<TipoReembolsoRegla>(),
+            new[] { new TipoReembolsoCategoria { Codigo = "HOSPITALARIO", Nombre = "Hospitalario", ValorZendesk = "", Activa = true } });
+
+    [Fact]
+    public void Sin_listas_de_cobros_valen_los_de_siempre()
+    {
+        var c = CfgCon();
+        Assert.Equal(LecturaDocumentos.Internacion.Select(x => x.Nombre), c.CobroInternacion.Select(x => x.Nombre));
+        Assert.Equal(LecturaDocumentos.Quirofano.Select(x => x.Nombre), c.CobroQuirofano.Select(x => x.Nombre));
+    }
+
+    [Fact]
+    public void Lo_que_cobra_internacion_sale_de_su_lista()
+    {
+        // Solo «día cama» en la lista: la habitación ya no cuenta como internación; el quirófano sigue con los de siempre.
+        var c = CfgCon(Cobro(TipoReembolsoService.ListaCobroInternacion, @"dias?\s*cama", "día cama"));
+        var d = LecturaDocumentos.Leer("f.pdf", FacturaInternacion, c, new DateTime(2026, 12, 5));
+        Assert.Empty(d.CobraInternacion);
+        var d2 = LecturaDocumentos.Leer("f.pdf", FacturaInternacion.Replace("HABITACION INDIVIDUAL", "DIA CAMA"), c, new DateTime(2026, 12, 5));
+        Assert.Equal(new[] { "día cama" }, d2.CobraInternacion);
+        Assert.Equal(LecturaDocumentos.Quirofano.Length, c.CobroQuirofano.Count);
+    }
+
+    [Fact]
+    public void Una_frase_agregada_en_la_pantalla_cuenta_como_cobro()
+    {
+        var (etiqueta, rx) = SenalesLegibles.Frase("Observación de emergencia");
+        var c = CfgCon(Cobro(TipoReembolsoService.ListaCobroInternacion, rx, etiqueta));
+        var d = LecturaDocumentos.Leer("f.pdf", FacturaConsulta + "\nOBSERVACION DE EMERGENCIA 1 80.00 80.00", c, new DateTime(2026, 12, 5));
+        Assert.Equal(new[] { "observacion de emergencia" }, d.CobraInternacion);
+    }
+
+    [Fact]
+    public void El_script_siembra_los_mismos_cobros_que_el_codigo()
+    {
+        var sql = File.ReadAllText(Path.Combine(CarpetaTests(), "..", "..", "Data", "Migrations", "SQL", "TipoReembolso11_CobrosConfigurables.sql"));
+        var filas = System.Text.RegularExpressions.Regex.Matches(sql, @"\('(COBRO_\w+)',\s*N'([^']+)',\s*N'([^']+)'")
+            .Select(m => (Lista: m.Groups[1].Value, Valor: m.Groups[2].Value, Nombre: m.Groups[3].Value)).ToList();
+        Assert.Equal(LecturaDocumentos.Internacion.Select(x => (x.Nombre, x.Rx.ToString())),
+                     filas.Where(f => f.Lista == TipoReembolsoService.ListaCobroInternacion).Select(f => (f.Nombre, f.Valor)));
+        Assert.Equal(LecturaDocumentos.Quirofano.Select(x => (x.Nombre, x.Rx.ToString())),
+                     filas.Where(f => f.Lista == TipoReembolsoService.ListaCobroQuirofano).Select(f => (f.Nombre, f.Valor)));
+    }
+
+    private static string CarpetaTests([System.Runtime.CompilerServices.CallerFilePath] string aqui = "") => Path.GetDirectoryName(aqui)!;
+
     [Theory]
     [InlineData("1.234,56", 1234.56)]
     [InlineData("1,234.56", 1234.56)]

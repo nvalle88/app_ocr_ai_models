@@ -130,12 +130,12 @@
                 @switch (t.Codigo)
                 {
                     case MotorTipoReembolso.Hospitalario:
-                        <li>Los documentos muestran <b>al menos una noche</b> (ingreso y alta en días distintos, hasta <b>@V("FECHAS_MAX_DIAS") días</b>; notas en días seguidos, o días de estancia escritos) <b>y una factura que cobra internación</b> (habitación, día cama, estancia, cuidados intensivos).</li>
+                        <li>Los documentos muestran <b>al menos una noche</b> (ingreso y alta en días distintos, hasta <b>@V("FECHAS_MAX_DIAS") días</b>; notas en días seguidos, o días de estancia escritos) <b>y una factura que cobra internación</b> (lo de «Lo que cobra internación», abajo).</li>
                         <li>O un <b>diagnóstico de su lista</b> (abajo) o las palabras «cesárea» o «parto normal» escritos en los documentos, con una factura de hospital o clínica, aunque falten las fechas.</li>
                         <li>No es Hospitalario si el ingreso y el alta son el mismo día, ni si esa internación es de otra atención: ninguna factura cobra internación y todas están a más de <b>@V("DIAS_MISMO_EVENTO") días</b> de ella.</li>
                         break;
                     case MotorTipoReembolso.HospitalDia:
-                        <li>Los documentos muestran <b>ingreso y alta el mismo día</b> <b>y una factura que cobra quirófano</b> (derecho de sala, anestesia, sedación o recuperación).</li>
+                        <li>Los documentos muestran <b>ingreso y alta el mismo día</b> <b>y una factura que cobra quirófano</b> (lo de «Lo que cobra quirófano», abajo).</li>
                         <li>Con eso queda <b>probable</b> y va <b>para revisión</b>: un procedimiento del mismo día con derecho de sala también puede ser ambulatorio, y así lo puso el agente en los casos medidos.</li>
                         <li>No es Hospital del día si pasó una noche.</li>
                         break;
@@ -249,11 +249,11 @@
         @foreach (var (lista, items) in Model.Listas)
         {
             var ui = TipoReembolsoReglasController.Listas[lista];
-            var esFrase = lista == "FRASE";
+            var esFrase = ui.Formato == "frase";
             var esDx = ui.Formato is "dx" or "prefijo";
             var fija = !TipoReembolsoReglasController.ListasPorTipo.Contains(lista);
-            <section class="tr-card">
-                <h2><i class="fa @(esFrase ? "fa-quote-left" : lista.Contains("PRODUCTO") ? "fa-cube" : "fa-stethoscope")" aria-hidden="true"></i> @ui.Nombre <small>@items.Count(i => i.Activa) prendidos@(fija ? " · paso fijo del motor" : "")</small></h2>
+            <section class="tr-card tr-lista-@lista.ToLowerInvariant().Replace('_', '-')">
+                <h2><i class="fa @(lista.StartsWith("COBRO_") ? "fa-file-text-o" : esFrase ? "fa-quote-left" : lista.Contains("PRODUCTO") ? "fa-cube" : "fa-stethoscope")" aria-hidden="true"></i> @ui.Nombre <small>@items.Count(i => i.Activa) prendidos@(fija ? " · paso fijo del motor" : "")</small></h2>
                 <p>@ui.Ayuda@if (items.Any(i => !i.Activa)) { <text> Los de borde punteado están apagados: <i class="fa fa-undo" aria-hidden="true"></i> los prende.</text> }</p>
                 <ul class="tr-fichas">
                     @foreach (var it in items)
@@ -292,7 +292,7 @@
                         }
                         <button class="tr-btn is-chico"><i class="fa fa-plus" aria-hidden="true"></i> Agregar</button>
                     </form>
-                    @if (esFrase && Model.FrasesSinTipo.Any(f => f.Activa))
+                    @if (lista == "FRASE" && Model.FrasesSinTipo.Any(f => f.Activa))
                     {
                         <p class="tr-nota">Frases que todavía no son de ningún tipo. Un clic las trae a «@nombre»:</p>
                         <div class="tr-linea">

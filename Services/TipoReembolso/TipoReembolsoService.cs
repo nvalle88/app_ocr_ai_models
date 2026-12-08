@@ -833,6 +833,9 @@ public sealed class TipoReembolsoService
         return c;
     }
 
+    /// <summary>Listas de lo que cobra la factura: internación (en Hospitalario) y quirófano (en Hospital del día).</summary>
+    public const string ListaCobroInternacion = "COBRO_INTERNACION", ListaCobroQuirofano = "COBRO_QUIROFANO";
+
     /// <summary>
     /// La configuración del motor a partir de lo que hay en las tablas (listas y reglas prendidas, categorías activas en su
     /// orden). Pura: la usan el servicio y el medidor del banco de prueba, para que midan exactamente lo mismo.
@@ -869,6 +872,18 @@ public sealed class TipoReembolsoService
                                      x.Etiqueta ?? x.Valor, x.Categoria!))
                         .Select(v => v.Lista == "FRASE" ? v with { Valor = v.Valor.ToLowerInvariant() } : v)
                         .ToList();
+        // Lo que cobra la factura. Sin ninguna fila prendida (antes de TipoReembolso11) valen los de siempre; la pantalla
+        // no deja apagar el último.
+        List<(string, Regex)> Cobro(string lista)
+        {
+            var o = new List<(string, Regex)>();
+            foreach (var x in listas.Where(x => x.Lista == lista))
+                try { o.Add((x.Etiqueta ?? x.Valor, new Regex(x.Valor, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))); }
+                catch (ArgumentException ex) { log?.LogWarning(ex, "Cobro {Id} del clasificador con expresión no válida; se ignora.", x.Id); }
+            return o;
+        }
+        if (Cobro(ListaCobroInternacion) is { Count: > 0 } ci) c.CobroInternacion = ci;
+        if (Cobro(ListaCobroQuirofano) is { Count: > 0 } cq) c.CobroQuirofano = cq;
         foreach (var f in listas.Where(x => x.Lista == "FRASE"))
         {
             try
