@@ -93,9 +93,7 @@ public sealed class TipoReembolsoEnviosController : Controller
                 vm.AvanceTanda = await _db.Set<TipoReembolsoEnvio>().AsNoTracking().Where(e => e.Tanda == tid).GroupBy(e => e.Estado)
                                           .Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N, ct);
         }
-        // Para el enlace al ticket. Si no se puede leer, la lista sale igual, sin enlaces.
-        try { vm.RaizZendesk = (await _zendesk.ObtenerAsync(app_tramites.Services.Zendesk.ParametrosZendesk.Reembolso, ct)).Raiz; }
-        catch (Exception ex) when (ex is not OperationCanceledException) { vm.RaizZendesk = null; }
+        vm.RaizZendesk = await _zendesk.RaizAsync(app_tramites.Services.Zendesk.ParametrosZendesk.Reembolso, ct);
         return View(vm);
     }
 
@@ -125,6 +123,7 @@ public sealed class TipoReembolsoEnviosController : Controller
         var (vm, error) = await PlanAsync(s, ct);
         if (error != null) { TempData["Error"] = error; return Volver(s); }
         if (formato == "csv") return Csv(vm!);
+        vm!.RaizZendesk = await _zendesk.RaizAsync(app_tramites.Services.Zendesk.ParametrosZendesk.Reembolso, ct);
         return View(vm);
     }
 
@@ -280,11 +279,12 @@ public sealed class TipoReembolsoEnviosController : Controller
         static string C(string? v) => v is null ? "" : v.Contains(';') || v.Contains('"') || v.Contains('\n') ? "\"" + v.Replace("\"", "\"\"") + "\"" : v;
         string N(string? cod) => cod == null ? "" : vm.Categorias.GetValueOrDefault(cod, cod);
         var sb = new StringBuilder();
-        sb.AppendLine("Sobre;Ticket;Qué pasa;Detalle;Tipo que se pone;En Zendesk;Producto");
+        sb.AppendLine("Sobre;Ticket;Estado del ticket;Beneficiario;Qué pasa;Detalle;Tipo que se pone;En Zendesk;Producto");
         foreach (var l in vm.Lineas)
             sb.AppendLine(string.Join(';', new[]
             {
-                C(l.C.NumeroSobre), l.C.Ticket?.ToString(CultureInfo.InvariantCulture) ?? "", C(EnviosZendeskTipo.NombreCaso(l.Caso)), C(l.Que),
+                C(l.C.NumeroSobre), l.C.Ticket?.ToString(CultureInfo.InvariantCulture) ?? "", C(EnviosZendeskTipo.EstadoTexto(l.C.EstadoTicket)), C(l.C.Beneficiario),
+                C(EnviosZendeskTipo.NombreCaso(l.Caso)), C(l.Que),
                 C(l.C.Categoria == null ? (l.C.Valor == null ? "sin tipo" : l.C.Valor) : N(l.C.Categoria)),
                 C(l.C.ZendeskValor == null ? "sin tipo" : l.C.ZendeskCategoria != null ? N(l.C.ZendeskCategoria) : l.C.ZendeskValor),
                 C(l.C.Producto),
@@ -487,4 +487,6 @@ public sealed class PrepararVM
     public List<LineaPlan> Lineas { get; set; } = new();
     public EnviosZendeskTipo.Config Config { get; set; } = null!;
     public Dictionary<string, string> Categorias { get; set; } = new();
+    /// <summary>Para el enlace a cada ticket (null = sin enlaces).</summary>
+    public string? RaizZendesk { get; set; }
 }

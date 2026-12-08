@@ -63,6 +63,15 @@ public sealed class CandidatoEnvio
     public string? ZendeskFuente { get; set; }
     public bool Cerrado { get; set; }
     public bool NoEstaEnZendesk { get; set; }
+    /// <summary>Estado del ticket tal cual lo da Zendesk (closed, solved…), cuándo se supo (UTC) y de dónde: ahora o corrida.</summary>
+    public string? EstadoTicket { get; set; }
+    public DateTime? EstadoVisto { get; set; }
+    public string? EstadoFuente { get; set; }
+    /// <summary>Última modificación del ticket en Zendesk (UTC), si se leyó ahora.</summary>
+    public DateTime? TicketModificado { get; set; }
+    /// <summary>De la última corrida que trajo el ticket: a nombre de quién está y qué agente lo tiene.</summary>
+    public string? Beneficiario { get; set; }
+    public string? Agente { get; set; }
 
     public EnvioPrevio? Abierto { get; set; }
     public EnvioPrevio? Ultimo { get; set; }
@@ -169,6 +178,17 @@ public static class PlanEnvioZendesk
         if (c.ZendeskVisto is DateTime ya && ya > cuando) return;
         c.ZendeskValor = Vacio(valor) ? null : valor; c.ZendeskCategoria = Vacio(valor) ? null : categoria;
         c.ZendeskVisto = cuando; c.ZendeskFuente = fuente;
+    }
+
+    /// <summary>
+    /// Lo último que se sabe del estado del ticket. Un ticket cerrado no se reabre en Zendesk: basta una lectura que lo
+    /// diga para darlo por cerrado.
+    /// </summary>
+    public static void SaberEstado(CandidatoEnvio c, string? estado, DateTime cuando, string fuente)
+    {
+        if (EnviosZendeskTipo.EsCerrado(estado)) c.Cerrado = true;
+        if (Vacio(estado) || c.EstadoVisto is DateTime ya && ya > cuando) return;
+        c.EstadoTicket = estado; c.EstadoVisto = cuando; c.EstadoFuente = fuente;
     }
 
     /// <summary>

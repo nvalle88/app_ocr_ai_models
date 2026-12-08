@@ -112,7 +112,22 @@ else
     }
 
     <dl class="tr-ficha">
-        @if (v.TicketZendesk != null) { <dt>Ticket</dt><dd>@v.TicketZendesk</dd> }
+        @if (v.TicketZendesk is long tkz)
+        {
+            <dt>Ticket</dt>
+            <dd>
+                @if (Model.RaizZendesk != null)
+                {
+                    <a href="@EnlacesSistemas.ZendeskTicket(Model.RaizZendesk, tkz)" target="_blank" rel="noopener" title="Abrir el ticket en Zendesk">@tkz <i class="fa fa-external-link" aria-hidden="true"></i></a>
+                }
+                else { @tkz }
+                @if (EnviosZendeskTipo.EstadoTexto(Model.EstadoTicket) is string estTk)
+                {
+                    <span class="tr-plan-estado @(Model.TicketCerrado ? "is-cerrado" : "")">@estTk</span>
+                    <small style="display:block">@(Model.EstadoAhora ? "Leído de Zendesk ahora" : "Según la corrida del " + Hora(Model.EstadoVisto!.Value))</small>
+                }
+            </dd>
+        }
         @if (Model.Envio is { } env)
         {
             <dt>Envío a Zendesk</dt>
@@ -124,7 +139,13 @@ else
                 @if (Model.PuedeVerEnvios) { <a asp-controller="TipoReembolsoEnvios" asp-action="Index" asp-route-q="@Model.NumeroSobre" style="display:block">Ver los intentos</a> }
             </dd>
         }
-        @if (Model.PuedeVerEnvios && v.TicketZendesk != null && (v.Categoria != null || ultimaRev != null))
+        @if (Model.PuedeVerEnvios && v.TicketZendesk != null && (v.Categoria != null || ultimaRev != null) && Model.TicketCerrado)
+        {
+            @* Cerrado no se reabre en Zendesk: no tiene sentido ofrecer el envío. *@
+            <dt>Zendesk</dt>
+            <dd>El ticket está cerrado: Zendesk ya no deja cambiarle el tipo.</dd>
+        }
+        else if (Model.PuedeVerEnvios && v.TicketZendesk != null && (v.Categoria != null || ultimaRev != null))
         {
             @* Uno solo: también reemplaza lo que esté en la cola; si el ticket tiene otro tipo, la vista previa lo dice antes. *@
             <dt>Zendesk</dt>

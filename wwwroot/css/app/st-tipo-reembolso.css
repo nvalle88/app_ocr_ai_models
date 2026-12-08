@@ -23,7 +23,8 @@
 .tr-btn-p { background: var(--tr-azul); color: #fff; border: 1.5px solid var(--tr-azul); }
 .tr-btn-p:hover { background: var(--tr-azul-2); border-color: var(--tr-azul-2); color: #fff; text-decoration: none; }
 .tr-btn.is-chico, .tr-btn-p.is-chico { padding: 6px 12px; font-size: 12.5px; border-radius: 8px; }
-.tr-btn[aria-current="page"] { background: var(--tr-suave-azul); border-color: var(--tr-acento); }
+/* La pestaña de la página actual: pintada, para saber dónde se está (no desaparece). */
+.tr-btn[aria-current="page"], .tr-btn[aria-current="page"]:hover { background: var(--tr-azul); border-color: var(--tr-azul); color: #fff; cursor: default; }
 .tr a:focus-visible, .tr button:focus-visible, .tr input:focus-visible, .tr select:focus-visible,
 .hp a:focus-visible, .hp button:focus-visible { outline: 2px solid var(--tr-acento); outline-offset: 2px; }
 
@@ -438,6 +439,19 @@ label.tr-plan-fila { cursor: pointer; }
 .tr-plan-fila input[type=checkbox] { width: 16px; height: 16px; margin: 2px 0 0; flex: none; accent-color: var(--tr-azul); }
 .tr-plan-fila .tr-nom { font-size: 13px; }
 .tr-plan-fila .tr-meta > span:first-child { white-space: normal; }
+/* La ficha de cada ticket en la vista previa: qué ticket es, en qué está y qué se le pone. */
+.tr-plan-datos { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 4px; font-size: 12.5px; color: var(--st-ink); }
+.tr-plan-datos > span { white-space: nowrap; }
+.tr-plan-datos small { color: var(--st-muted); font-size: 11.5px; margin-right: 2px; }
+.tr-plan-datos b { font-weight: 600; }
+.tr-plan-datos a { color: var(--tr-azul); font-weight: 600; text-decoration: none; }
+.tr-plan-datos a:hover, .tr-plan-datos a:focus-visible { text-decoration: underline; }
+.tr-plan-datos a .fa { font-size: 10px; margin-left: 2px; }
+.tr-plan-estado { display: inline-block; margin-left: 6px; padding: 0 8px; border-radius: 4px; font-size: 11.5px; line-height: 18px;
+    background: var(--st-bg-soft); color: var(--st-ink); }
+.tr-plan-estado.is-cerrado { background: color-mix(in srgb, var(--st-err) 10%, #fff); color: var(--st-err); }
+.tr-plan-que { display: block; margin-top: 5px; font-size: 13px; color: var(--st-ink); }
+.tr-plan-grupo.is-fuera .tr-plan-que { color: var(--st-muted); }
 .tr-plan-grupo > summary { cursor: pointer; font-weight: 700; color: var(--tr-azul); display: flex; gap: 8px; align-items: center; }
 .tr-plan-grupo > summary:focus-visible { outline: 2px solid var(--tr-acento); outline-offset: 2px; }
 .tr-plan-grupo[open] > summary { margin-bottom: 10px; }

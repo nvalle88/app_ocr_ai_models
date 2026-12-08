@@ -34,12 +34,14 @@ public sealed partial class TipoReembolsoController : Controller
     private readonly TipoReembolsoService _svc;
     private readonly BandejaZendesk _bandeja;
     private readonly ColaTipoReembolso _cola;
+    private readonly app_tramites.Services.Zendesk.ParametrosZendesk _zendesk;
+    private readonly EnviosZendeskTipo _envios;
     private readonly ILogger<TipoReembolsoController> _log;
 
     public TipoReembolsoController(ApplicationDbContext db, TipoReembolsoService svc, BandejaZendesk bandeja, ColaTipoReembolso cola,
-                                   ILogger<TipoReembolsoController> log)
+                                   app_tramites.Services.Zendesk.ParametrosZendesk zendesk, EnviosZendeskTipo envios, ILogger<TipoReembolsoController> log)
     {
-        _db = db; _svc = svc; _bandeja = bandeja; _cola = cola; _log = log;
+        _db = db; _svc = svc; _bandeja = bandeja; _cola = cola; _zendesk = zendesk; _envios = envios; _log = log;
     }
 
     private string Usuario => User.Identity?.Name ?? "anónimo";
@@ -389,7 +391,22 @@ public sealed partial class TipoReembolsoController : Controller
             PuedeRelanzar = PuedeCorridas,
             Envio = await _db.Set<TipoReembolsoEnvio>().AsNoTracking().Where(e => e.NumeroSobre == numero).OrderByDescending(e => e.Id).FirstOrDefaultAsync(ct),
             Pasos = await PasosAsync(numero, ct),
+            RaizZendesk = await _zendesk.RaizAsync(app_tramites.Services.Zendesk.ParametrosZendesk.Reembolso, ct),
         };
+        // En qué estado estaba el ticket la última vez que una corrida lo trajo: si está cerrado, ya no se le puede mandar el tipo.
+        var ult = await (from i in _db.Set<TipoReembolsoLoteItem>().AsNoTracking()
+                         join l in _db.Set<TipoReembolsoLote>().AsNoTracking() on i.LoteId equals l.Id
+                         where i.NumeroSobre == numero && i.EstadoTicket != null
+                         orderby i.Id descending
+                         select new { i.EstadoTicket, l.Creado }).FirstOrDefaultAsync(ct);
+        if (ult != null) { vm.EstadoTicket = ult.EstadoTicket; vm.EstadoVisto = ult.Creado; }
+        // Quien puede mandar el tipo a Zendesk ve el estado de ahora: una corrida vieja puede decir «Abierto» de un ticket
+        // que ya se cerró, y entonces el botón llevaría a «no se puede». Un solo ticket, con tope de 4 segundos.
+        if (vm.PuedeVerEnvios && ev.FirstOrDefault(e => e.Vigente)?.TicketZendesk is long tk
+            && await _envios.LeerTicketAsync(tk, ct) is { Estado: not null } ahora)
+        {
+            vm.EstadoTicket = ahora.Estado; vm.EstadoVisto = DateTime.UtcNow; vm.EstadoAhora = true;
+        }
         return parcial ? PartialView("_SobreDetalle", vm) : View(vm);
     }
 
@@ -643,6 +660,14 @@ public sealed class TipoReembolsoSobreVM
     public bool PuedeRelanzar { get; set; }
     /// <summary>La bitácora: cada paso con su hora de inicio y de fin.</summary>
     public List<PasoVM> Pasos { get; set; } = new();
+    /// <summary>Para el enlace al ticket (null = sin enlace).</summary>
+    public string? RaizZendesk { get; set; }
+    /// <summary>Estado del ticket según la última corrida que lo trajo, y cuándo fue (UTC).</summary>
+    public string? EstadoTicket { get; set; }
+    public DateTime? EstadoVisto { get; set; }
+    /// <summary>El estado se leyó de Zendesk al abrir el sobre (si no, es el de la última corrida).</summary>
+    public bool EstadoAhora { get; set; }
+    public bool TicketCerrado => EnviosZendeskTipo.EsCerrado(EstadoTicket);
 }
 
 /// <param name="Leidos">En «Datos del sobre»: los datos leídos del ticket, listos para mostrar.</param>

@@ -76,6 +76,24 @@ public sealed class ParametrosZendesk
     }
 
     /// <summary>
+    /// Solo la raíz de la instancia, para armar enlaces a los tickets. Null si no se pudo leer: la pantalla sale igual, sin
+    /// enlaces.
+    /// </summary>
+    public async Task<string?> RaizAsync(string sufijo, CancellationToken ct = default)
+    {
+        try
+        {
+            var uri = await ValorAsync("UriZenDesk" + sufijo, ct);
+            return string.IsNullOrWhiteSpace(uri) ? null : new Uri(uri).GetLeftPart(UriPartial.Authority);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "[Zendesk] No se pudo leer 'UriZenDesk{Sufijo}'; los tickets salen sin enlace.", sufijo);
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Un id de Zendesk (formulario o campo) de la misma tabla. Si la fila falta o no es un número, el de respaldo: el id que
     /// se midió en Zendesk.
     /// </summary>

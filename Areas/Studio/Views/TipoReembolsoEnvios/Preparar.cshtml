@@ -33,6 +33,47 @@
     string Cuantos(int n, string uno, string varios) => n.ToString("N0", es) + " " + (n == 1 ? uno : varios);
     // Con pocos, todo a la vista (un sobre solo dice por qué sin abrir nada); con muchos, plegado.
     var abrirTodo = Model.Lineas.Count <= 10;
+    var nada = va.Count + sob.Count == 0;
+    string Fecha(DateTime utc) => HoraEcuador.DeUtc(utc).ToString("dd/MM/yyyy");
+    // De dónde sale el estado del ticket: leído ahora o lo que vio la última corrida.
+    string EstadoDe(CandidatoEnvio c) => c.EstadoFuente == "ahora" ? "leído ahora" : c.EstadoVisto is DateTime v ? "según la corrida del " + Fecha(v) : "";
+    // Lo que se pone y quién lo decidió.
+    string Pone(CandidatoEnvio c) => deshacer ? (c.Valor == null ? "sin tipo" : "«" + (c.Categoria != null ? Nom(c.Categoria) : c.Valor) + "»")
+        : c.Categoria == null ? "para revisión" : "«" + Nom(c.Categoria) + "»";
+    string QuienPone(CandidatoEnvio c) => deshacer ? "Vuelve a" : c.RevisadoPor != null ? "Revisó " + c.RevisadoPor : "Nexus dice";
+}
+@{
+    // La ficha de un ticket: la misma en todos los grupos, para que cada fila diga qué ticket es y en qué está.
+    void Ficha(LineaPlan x)
+    {
+        var c = x.C;
+        <span class="tr-txt">
+            <span class="tr-nom">@c.NumeroSobre@(c.Beneficiario != null ? " · " + c.Beneficiario : "")</span>
+            <span class="tr-plan-datos">
+                <span><small>Ticket</small>
+                    @if (c.Ticket is long tk && Model.RaizZendesk != null)
+                    {
+                        <a href="@EnlacesSistemas.ZendeskTicket(Model.RaizZendesk, tk)" target="_blank" rel="noopener" title="Abrir el ticket en Zendesk">@tk <i class="fa fa-external-link" aria-hidden="true"></i></a>
+                    }
+                    else { @(c.Ticket?.ToString() ?? "sin ticket") }
+                    @if (EnviosZendeskTipo.EstadoTexto(c.EstadoTicket) is string est)
+                    {
+                        <b class="tr-plan-estado @(c.Cerrado ? "is-cerrado" : "")" title="@EstadoDe(c)">@est</b>
+                    }
+                </span>
+                <span><small>En Zendesk</small> <b>@EnZd(c)</b></span>
+                <span><small>@QuienPone(c)</small> <b>@Pone(c)</b></span>
+                @if (c.Producto != null) { <span><small>Producto</small> @c.Producto</span> }
+                @if (c.Agente != null) { <span><small>Agente</small> @c.Agente</span> }
+            </span>
+            <span class="tr-plan-que">@x.Que</span>
+            <span class="tr-meta">
+                @if (EstadoDe(c) is { Length: > 0 } de) { <span>Estado del ticket @de</span> }
+                @if (c.TicketModificado is DateTime m) { <span>Última modificación en Zendesk: @Fecha(m)</span> }
+                @if (c.ZendeskVisto != null && c.ZendeskFuente != "ahora") { <span>Tipo @Visto(c)</span> }
+            </span>
+        </span>
+    }
 }
 @section Styles {
     <link rel="stylesheet" href="~/css/app/aud-historial.css" asp-append-version="true" />
@@ -44,7 +85,7 @@
         <div>
             <div class="tr-migas"><a asp-action="Index">Envíos a Zendesk</a></div>
             <h1><i class="fa @(deshacer ? "fa-undo" : "fa-paper-plane")" aria-hidden="true"></i> @titulo</h1>
-            <p>@Model.Origen. Todavía no se ha mandado nada: revisa la lista y confirma abajo.</p>
+            <p>@Model.Origen. @(nada ? (Model.Lineas.Count == 1 ? "No se puede mandar: abajo está por qué." : "Ninguno se puede mandar: abajo está por qué.") : "Todavía no se ha mandado nada: revisa la lista y confirma abajo.")</p>
         </div>
         <div class="tr-acciones"><partial name="~/Areas/Studio/Views/TipoReembolso/_Pestanas.cshtml" /></div>
     </header>
@@ -60,7 +101,7 @@
     </div>
 
     <div class="tr-plan-resumen" role="group" aria-label="Resumen">
-        <span class="tr-est ok">@(deshacer ? Cuantos(va.Count, "vuelve a lo de antes", "vuelven a lo de antes") : Cuantos(va.Count, "se pone", "se ponen"))</span>
+        @if (va.Count > 0) { <span class="tr-est ok">@(deshacer ? Cuantos(va.Count, "vuelve a lo de antes", "vuelven a lo de antes") : Cuantos(va.Count, "se pone", "se ponen"))</span> }
         @if (sob.Count > 0) { <span class="tr-est pend">@Cuantos(sob.Count, "sobrescribe otro tipo", "sobrescriben otro tipo")</span> }
         @if (nFuera > 0) { <span class="tr-est">@Cuantos(nFuera, "no se toca", "no se tocan")</span> }
         <span class="tr-suave">@(Model.LeidoAhora ? "Lo que tiene cada ticket se leyó de Zendesk ahora." : $"Son más de {PlanEnvioZendesk.LeerAhoraHasta.ToString("N0", es)}: lo que tiene cada ticket es lo último que se sabe.")</span>
@@ -88,10 +129,7 @@
                     {
                         <label class="tr-plan-fila">
                             <input type="checkbox" name="sob" value="@x.C.Ticket|@x.C.ZendeskValor" checked data-tr-plan-sob />
-                            <span class="tr-txt">
-                                <span class="tr-nom">@x.C.NumeroSobre · ticket @x.C.Ticket: <b>@EnZd(x.C)</b> pasa a <b>«@Nom(x.C.Categoria)»</b></span>
-                                <span class="tr-meta"><span>@x.Que</span>@if (x.C.Producto != null) { <span>Producto @x.C.Producto</span> }<span>@Visto(x.C)</span></span>
-                            </span>
+                            @{ Ficha(x); }
                         </label>
                     }
                 </div>
@@ -105,10 +143,7 @@
                 <ul class="tr-plan-lista">
                     @foreach (var x in va)
                     {
-                        <li class="tr-plan-fila"><span class="tr-txt">
-                            <span class="tr-nom">@x.C.NumeroSobre · ticket @x.C.Ticket</span>
-                            <span class="tr-meta"><span>@x.Que</span>@if (x.C.Producto != null) { <span>Producto @x.C.Producto</span> }</span>
-                        </span></li>
+                        <li class="tr-plan-fila">@{ Ficha(x); }</li>
                     }
                 </ul>
             </details>
@@ -121,19 +156,16 @@
                 <ul class="tr-plan-lista">
                     @foreach (var x in g)
                     {
-                        <li class="tr-plan-fila"><span class="tr-txt">
-                            <span class="tr-nom">@x.C.NumeroSobre@(x.C.Ticket != null ? $" · ticket {x.C.Ticket}" : "")</span>
-                            <span class="tr-meta"><span>@x.Que</span></span>
-                        </span></li>
+                        <li class="tr-plan-fila">@{ Ficha(x); }</li>
                     }
                 </ul>
             </details>
         }
 
         <div class="tr-plan-fin">
-            @if (va.Count + sob.Count == 0)
+            @if (nada)
             {
-                <div class="tr-vacio">No hay nada que @(deshacer ? "volver atrás" : "mandar"): ninguno cumple. El detalle está arriba.</div>
+                if (Model.Lineas.Count > 1) { <div class="tr-vacio">No hay nada que @(deshacer ? "volver atrás" : "mandar"): ninguno cumple. El detalle está arriba.</div> }
             }
             else
             {

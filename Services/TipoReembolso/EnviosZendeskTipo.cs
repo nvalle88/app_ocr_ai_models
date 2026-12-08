@@ -595,6 +595,9 @@ public sealed class EnviosZendeskTipo
 
     public static bool EsCerrado(string? estado) => estado is not null && (estado.Equals("closed", StringComparison.OrdinalIgnoreCase) || estado == "Cerrado");
 
+    /// <summary>El estado del ticket para la pantalla: «Cerrado», «Abierto»… (la corrida ya lo guarda así; la lectura en vivo no).</summary>
+    public static string? EstadoTexto(string? estado) => estado is null ? null : BandejaZendesk.EstadoEs.GetValueOrDefault(estado, estado);
+
     /// <summary>Los envíos anteriores de cada sobre.</summary>
     private async Task<Dictionary<string, List<EnvioPrevio>>> PreviosAsync(IReadOnlyCollection<string> sobres, CancellationToken ct) =>
         (await _db.Set<TipoReembolsoEnvio>().AsNoTracking().Where(e => sobres.Contains(e.NumeroSobre))
@@ -649,11 +652,33 @@ public sealed class EnviosZendeskTipo
             };
             c.Valor = ValorDe(c.Categoria);
             if (ev != null) PlanEnvioZendesk.Saber(c, ValorDe(ev.CategoriaZendesk), ev.CategoriaZendesk, ev.FechaHora, "evaluacion");
-            if (lc != null) { PlanEnvioZendesk.Saber(c, ValorDe(lc.CategoriaZendesk), lc.CategoriaZendesk, lc.Cuando, "corrida"); c.Cerrado = EsCerrado(lc.EstadoTicket); }
+            if (lc != null) { PlanEnvioZendesk.Saber(c, ValorDe(lc.CategoriaZendesk), lc.CategoriaZendesk, lc.Cuando, "corrida"); PlanEnvioZendesk.SaberEstado(c, lc.EstadoTicket, lc.Cuando, "corrida"); }
             if (previos.TryGetValue(s, out var ps)) SaberDeEnvios(c, ps, Codigo);
             lista.Add(c);
         }
+        await SaberDeCorridasAsync(lista, ct);
         return lista;
+    }
+
+    /// <summary>
+    /// De la última corrida que trajo cada ticket: a nombre de quién está, qué agente lo tiene y en qué estado estaba. Así
+    /// la vista previa muestra el ticket aunque se pida desde un sobre suelto.
+    /// </summary>
+    private async Task SaberDeCorridasAsync(IReadOnlyCollection<CandidatoEnvio> cs, CancellationToken ct)
+    {
+        var sobres = cs.Select(c => c.NumeroSobre).Distinct().ToList();
+        if (sobres.Count == 0) return;
+        var ult = (await (from i in _db.Set<TipoReembolsoLoteItem>().AsNoTracking()
+                          join l in _db.Set<TipoReembolsoLote>().AsNoTracking() on i.LoteId equals l.Id
+                          where i.NumeroSobre != null && sobres.Contains(i.NumeroSobre)
+                          select new { i.Id, i.NumeroSobre, i.EstadoTicket, i.Agente, i.Beneficiario, l.Creado }).ToListAsync(ct))
+                  .GroupBy(x => x.NumeroSobre!).ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.Id).First());
+        foreach (var c in cs)
+        {
+            if (!ult.TryGetValue(c.NumeroSobre, out var u)) continue;
+            c.Beneficiario ??= u.Beneficiario; c.Agente ??= u.Agente;
+            PlanEnvioZendesk.SaberEstado(c, u.EstadoTicket, u.Creado, "corrida");
+        }
     }
 
     /// <summary>
@@ -680,7 +705,30 @@ public sealed class EnviosZendeskTipo
             SaberDeEnvios(c, ps, Codigo);
             lista.Add(c);
         }
+        await SaberDeCorridasAsync(lista, ct);
         return lista;
+    }
+
+    /// <summary>
+    /// Un ticket leído ahora, para el sobre: en qué estado está de verdad (una corrida vieja puede decir «Abierto» de un
+    /// ticket que ya se cerró). Null si Zendesk no contesta en 4 segundos o el ticket no está: queda lo de la corrida.
+    /// </summary>
+    public async Task<EscrituraZendeskTipo.TicketLeido?> LeerTicketAsync(long ticket, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(4));
+        try
+        {
+            var cfg = await ConfigAsync(cts.Token);
+            var (cli, raiz) = await ClienteAsync(cts.Token);
+            using var liberar = cli;
+            return (await EscrituraZendeskTipo.LeerAsync(cli, raiz, new[] { ticket }, cfg.Campo, cts.Token)).GetValueOrDefault(ticket);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _log.LogWarning(ex, "No se pudo leer el ticket {Ticket} de Zendesk para el sobre; queda lo de la corrida.", ticket);
+            return null;
+        }
     }
 
     /// <summary>
@@ -703,7 +751,10 @@ public sealed class EnviosZendeskTipo
             {
                 if (!leidos.TryGetValue(c.Ticket!.Value, out var t)) { c.NoEstaEnZendesk = true; continue; }
                 PlanEnvioZendesk.Saber(c, t.Valor, BandejaZendesk.CodigoDeTexto(t.Valor, cats), ahora, "ahora");
-                c.Cerrado = EsCerrado(t.Estado);
+                PlanEnvioZendesk.SaberEstado(c, t.Estado, ahora, "ahora");
+                if (DateTime.TryParse(t.Sello, System.Globalization.CultureInfo.InvariantCulture,
+                                      System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var mod))
+                    c.TicketModificado = mod;
             }
             return true;
         }

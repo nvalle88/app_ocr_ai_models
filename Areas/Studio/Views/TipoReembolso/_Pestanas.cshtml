@@ -1,36 +1,27 @@
 @* Botones de la cabecera para moverse entre Bandeja, Corridas, Tipos de reembolso y Bitácora (como «Volver / Calidad» del Historial).
-   ViewData["TrPestana"] = bandeja | corridas | errores | reglas | prompt | envios | bitacora: el de la página actual no se muestra.
+   ViewData["TrPestana"] = bandeja | corridas | errores | reglas | prompt | envios | bitacora (y sobre → Bandeja, lote → Corridas):
+   todos se ven siempre, y el de la página actual queda pintado para saber dónde se está.
    Cada botón sale solo con su permiso: Corridas y Con error, Prompt y Envíos a Zendesk; Tipos y Bitácora, con cualquiera del módulo. *@
 @using app_ocr_ai_models.Services.Seguridad
 @{
     var act = ViewData["TrPestana"] as string ?? "bandeja";
+    act = act switch { "sobre" => "bandeja", "lote" => "corridas", _ => act };
     bool P(string f) => PermisosNexus.Tiene(User, f);
+    string? Aqui(string p) => act == p ? "page" : null;
 }
-@if (act != "bandeja")
+<a class="tr-btn" asp-controller="TipoReembolso" asp-action="Index" aria-current="@Aqui("bandeja")"><i class="fa fa-inbox" aria-hidden="true"></i> Bandeja</a>
+@if (P(Funcionalidades.TipoReembolsoCorridas))
 {
-    <a class="tr-btn" asp-controller="TipoReembolso" asp-action="Index"><i class="fa fa-inbox" aria-hidden="true"></i> Bandeja</a>
+    <a class="tr-btn" asp-controller="TipoReembolso" asp-action="Corridas" aria-current="@Aqui("corridas")"><i class="fa fa-cogs" aria-hidden="true"></i> Corridas</a>
+    <a class="tr-btn" asp-controller="TipoReembolso" asp-action="Errores" aria-current="@Aqui("errores")"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> Con error</a>
 }
-@if (P(Funcionalidades.TipoReembolsoCorridas) && act != "corridas")
+<a class="tr-btn" asp-controller="TipoReembolsoReglas" asp-action="Index" aria-current="@Aqui("reglas")"><i class="fa fa-sliders" aria-hidden="true"></i> Tipos de reembolso</a>
+@if (P(Funcionalidades.TipoReembolsoIa))
 {
-    <a class="tr-btn" asp-controller="TipoReembolso" asp-action="Corridas"><i class="fa fa-cogs" aria-hidden="true"></i> Corridas</a>
+    <a class="tr-btn" asp-controller="TipoReembolsoReglas" asp-action="Prompt" aria-current="@Aqui("prompt")"><i class="fa fa-magic" aria-hidden="true"></i> Prompt de la IA</a>
 }
-@if (P(Funcionalidades.TipoReembolsoCorridas) && act != "errores")
+@if (P(Funcionalidades.TipoReembolsoZendesk))
 {
-    <a class="tr-btn" asp-controller="TipoReembolso" asp-action="Errores"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> Con error</a>
+    <a class="tr-btn" asp-controller="TipoReembolsoEnvios" asp-action="Index" aria-current="@Aqui("envios")"><i class="fa fa-paper-plane" aria-hidden="true"></i> Envíos a Zendesk</a>
 }
-@if (act != "reglas")
-{
-    <a class="tr-btn" asp-controller="TipoReembolsoReglas" asp-action="Index"><i class="fa fa-sliders" aria-hidden="true"></i> Tipos de reembolso</a>
-}
-@if (P(Funcionalidades.TipoReembolsoIa) && act != "prompt")
-{
-    <a class="tr-btn" asp-controller="TipoReembolsoReglas" asp-action="Prompt"><i class="fa fa-magic" aria-hidden="true"></i> Prompt de la IA</a>
-}
-@if (P(Funcionalidades.TipoReembolsoZendesk) && act != "envios")
-{
-    <a class="tr-btn" asp-controller="TipoReembolsoEnvios" asp-action="Index"><i class="fa fa-paper-plane" aria-hidden="true"></i> Envíos a Zendesk</a>
-}
-@if (act != "bitacora")
-{
-    <a class="tr-btn" asp-controller="TipoReembolsoReglas" asp-action="Bitacora"><i class="fa fa-history" aria-hidden="true"></i> Bitácora</a>
-}
+<a class="tr-btn" asp-controller="TipoReembolsoReglas" asp-action="Bitacora" aria-current="@Aqui("bitacora")"><i class="fa fa-history" aria-hidden="true"></i> Bitácora</a>

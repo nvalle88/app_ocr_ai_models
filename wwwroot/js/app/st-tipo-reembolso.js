@@ -450,7 +450,8 @@
     // cuántos van, y los botones se prenden solo con algo marcado. form[data-tr-plan] (la vista previa): el botón dice
     // cuántos van —los que se ponen más los que quedan marcados para sobrescribir— y cuánto tarda; al confirmar se
     // apaga para no mandarlo dos veces.
-    function marcas(f) { return Array.prototype.slice.call(document.querySelectorAll('input[type=checkbox][form="' + f.id + '"]')); }
+    // Las apagadas (tickets cerrados en Zendesk) no cuentan ni se marcan con «Marcar esta página».
+    function marcas(f) { return Array.prototype.slice.call(document.querySelectorAll('input[type=checkbox][form="' + f.id + '"]:not(:disabled)')); }
     function contarSel(f) {
         var ms = marcas(f), n = ms.filter(function (x) { return x.checked; }).length;
         var t = f.querySelector('[data-tr-sel-n]');

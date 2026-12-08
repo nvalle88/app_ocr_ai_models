@@ -885,7 +885,7 @@
                     "id": "tipo-reembolso-enviar-a-zendesk-2026-12-07",
                     "fecha": "2026-12-07",
                     "titulo": "Mandar el tipo a Zendesk: uno, los marcados o todos los de un filtro",
-                    "resumen": "En una corrida se marcan los tickets (o se eligen todos los del filtro) y «Enviar…» muestra antes qué se pone, qué tickets ya tienen otro tipo y se sobrescribirán —uno por uno, con su casilla para dejarlo como está— y qué no se toca. En lote van solo los que aún no se han enviado. Desde un sobre se manda ese solo. En «Envíos a Zendesk» se buscan los envíos por fecha, tipo, producto, quién, cómo se pidió o tanda, y se pueden volver a enviar o volver atrás: de cada envío queda lo que el ticket tenía antes y lo que contestó Zendesk.",
+                    "resumen": "En una corrida se marcan los tickets (o se eligen todos los del filtro) y «Enviar…» muestra antes qué se pone, qué tickets ya tienen otro tipo y se sobrescribirán —uno por uno, con su casilla para dejarlo como está— y qué no se toca. En lote van solo los que aún no se han enviado. Cada ticket de la lista dice en qué estado está en Zendesk, a nombre de quién y se abre con un clic; uno cerrado ya no se puede cambiar, y el sobre ya no ofrece mandarlo. Desde un sobre se manda ese solo. En «Envíos a Zendesk» se buscan los envíos por fecha, tipo, producto, quién, cómo se pidió o tanda, y se pueden volver a enviar o volver atrás: de cada envío queda lo que el ticket tenía antes y lo que contestó Zendesk.",
                     "pantalla": "/Studio/TipoReembolsoEnvios",
                     "ir": "/Studio/TipoReembolsoEnvios",
                     "pasos": [

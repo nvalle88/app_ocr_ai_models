@@ -127,7 +127,10 @@
             <div class="tr-con-marca">
             @if (envia)
             {
-                <label class="tr-marca-celda"><input type="checkbox" class="tr-marca" name="t" value="@f.Ticket" form="trSelLote" aria-label="Marcar el ticket @f.Ticket" /></label>
+                @* Un ticket cerrado no se reabre en Zendesk: no se puede marcar para mandarle el tipo. *@
+                var cerrado = EnviosZendeskTipo.EsCerrado(f.EstadoTicket);
+                <label class="tr-marca-celda" title="@(cerrado ? "Cerrado en Zendesk: ya no se le puede cambiar el tipo" : null)"><input type="checkbox" class="tr-marca" name="t" value="@f.Ticket" form="trSelLote"
+                       disabled="@cerrado" aria-label="@(cerrado ? $"El ticket {f.Ticket} está cerrado en Zendesk" : $"Marcar el ticket {f.Ticket}")" /></label>
             }
             <a class="tr-fila" href="@(abre ? Url.Action("Sobre", new { numero = f.NumeroSobre }) : null)" data-tr-sobre="@(abre ? f.NumeroSobre : null)" aria-disabled="@(abre ? null : "true")">
                 <span class="tr-ico @icoCls"><i class="fa @ico" aria-hidden="true"></i></span>
@@ -136,7 +139,7 @@
                     <span class="tr-meta">
                         <span><b>@(f.NumeroSobre ?? "sin número de sobre")</b></span>
                         <span>ticket @f.Ticket</span>
-                        @if (f.EstadoTicket != null) { <span>@f.EstadoTicket</span> }
+                        @if (f.EstadoTicket != null) { <span class="@(EnviosZendeskTipo.EsCerrado(f.EstadoTicket) ? "is-warn" : null)">@EnviosZendeskTipo.EstadoTexto(f.EstadoTicket)</span> }
                         @if (f.Agente != null) { <span><i class="fa fa-user" aria-hidden="true"></i>@f.Agente</span> }
                         @if (f.CategoriaZendesk != null) { <span>Zendesk tenía «@N(f.CategoriaZendesk)»</span> }
                     </span>
