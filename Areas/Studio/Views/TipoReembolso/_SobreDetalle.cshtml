@@ -119,10 +119,18 @@ else
             <dd>
                 <span class="tr-est @(env.Estado switch { EstadoEnvio.Escrito => "ok", EstadoEnvio.Fallido => "mal", EstadoEnvio.Pendiente => "curso", _ => "pend" })">@(env.Estado switch
                     { EstadoEnvio.Escrito => "Escrito", EstadoEnvio.Fallido => "Falló", EstadoEnvio.Pendiente => "Pendiente", EstadoEnvio.Omitido => "No se escribió", _ => "Cancelado" })</span>
-                @N(env.Categoria)@(env.Escrito is DateTime w ? ", " + Hora(w) : "")
+                @(env.Origen == EnviosZendeskTipo.OrigenDeshacer ? "volver a lo de antes" : N(env.Categoria))@(env.Escrito is DateTime w ? ", " + Hora(w) : "")
                 @if (env.Estado != EstadoEnvio.Escrito && !string.IsNullOrWhiteSpace(env.Motivo)) { <small style="display:block">@env.Motivo</small> }
                 @if (Model.PuedeVerEnvios) { <a asp-controller="TipoReembolsoEnvios" asp-action="Index" asp-route-q="@Model.NumeroSobre" style="display:block">Ver los intentos</a> }
             </dd>
+        }
+        @if (Model.PuedeVerEnvios && v.TicketZendesk != null && (v.Categoria != null || ultimaRev != null))
+        {
+            @* Uno solo: también reemplaza lo que esté en la cola; si el ticket tiene otro tipo, la vista previa lo dice antes. *@
+            <dt>Zendesk</dt>
+            <dd><a class="tr-btn is-chico" asp-controller="TipoReembolsoEnvios" asp-action="Preparar" asp-route-accion="@AccionTanda.Enviar"
+                   asp-route-sobre="@Model.NumeroSobre" asp-route-volver="@Url.Action("Sobre", "TipoReembolso", new { numero = Model.NumeroSobre })">
+                <i class="fa fa-paper-plane" aria-hidden="true"></i> @(Model.Envio is { Estado: EstadoEnvio.Escrito } ? "Volver a enviar a Zendesk…" : "Enviar a Zendesk…")</a></dd>
         }
         @if (ev != null && ev.Comparacion == null)
         {

@@ -408,3 +408,40 @@ button.tr-chip { font: inherit; font-size: 12.5px; font-weight: 600; cursor: poi
 .tr-pasos .tr-leidos th { white-space: nowrap; font-weight: 600; color: var(--st-muted); }
 .tr-ia-resp pre { white-space: pre-wrap; word-break: break-word; max-height: 280px; overflow: auto; background: var(--st-bg-soft);
                   border-radius: 6px; padding: 8px; font-size: 12px; margin: 6px 0; }
+
+/* Mandar a Zendesk: marcar filas (corrida y envíos). La casilla va en su propia celda, fuera del enlace o del details
+   de la fila; el borde entre filas pasa a la envoltura. */
+.tr-con-marca { display: flex; align-items: stretch; border-bottom: 1px solid var(--st-bg-soft); }
+.tr-con-marca:last-child { border-bottom: 0; }
+.tr-con-marca > .tr-fila, .tr-con-marca > .tr-envio { flex: 1 1 auto; min-width: 0; border-bottom: 0; }
+.tr-marca-celda { display: flex; align-items: flex-start; padding: 17px 0 0 16px; cursor: pointer; }
+.tr-sel-barra { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 10px; padding: 10px 14px;
+                background: var(--tr-suave-azul); border: 1px solid color-mix(in srgb, var(--tr-azul) 15%, #fff); border-radius: 12px; font-size: 13px; }
+.tr-sel-n { font-weight: 700; color: var(--tr-azul); font-variant-numeric: tabular-nums; min-width: 11ch; }
+.tr-sel-todos { color: var(--st-muted); font-size: 12px; }
+.tr-sel-barra button[disabled] { opacity: .5; cursor: not-allowed; }
+.tr-zd-resp { display: block; color: var(--st-muted); font-size: 12px; margin-top: 2px; }
+.tr-zd-resp .fa { margin-right: 4px; }
+.tr-tanda-avance { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+
+/* Vista previa de un envío a Zendesk. */
+.tr-plan-resumen { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin: 0 0 12px; }
+.tr-plan-sob { border-color: color-mix(in srgb, var(--st-warn) 45%, #fff); background: color-mix(in srgb, var(--st-warn) 5%, #fff); }
+.tr-plan-sob > h2, .tr-plan-sob > h2 .fa { color: var(--st-warn); }
+.tr-plan-sob > .tr-acciones { margin: 0 0 10px; }
+.tr-plan-lista { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow: auto; background: #fff;
+                 border: 1px solid var(--st-line); border-radius: 10px; }
+.tr-plan-fila { display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px; border-bottom: 1px solid var(--st-bg-soft); font-size: 13px; }
+.tr-plan-fila:last-child { border-bottom: 0; }
+label.tr-plan-fila { cursor: pointer; }
+.tr-plan-fila input[type=checkbox] { width: 16px; height: 16px; margin: 2px 0 0; flex: none; accent-color: var(--tr-azul); }
+.tr-plan-fila .tr-nom { font-size: 13px; }
+.tr-plan-fila .tr-meta > span:first-child { white-space: normal; }
+.tr-plan-grupo > summary { cursor: pointer; font-weight: 700; color: var(--tr-azul); display: flex; gap: 8px; align-items: center; }
+.tr-plan-grupo > summary:focus-visible { outline: 2px solid var(--tr-acento); outline-offset: 2px; }
+.tr-plan-grupo[open] > summary { margin-bottom: 10px; }
+.tr-plan-grupo.is-fuera > summary { color: var(--st-muted); }
+.tr-plan-fin { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: center; margin-top: 12px;
+               padding: 12px 16px; background: #fff; border: 1px solid var(--st-line); border-radius: 12px; }
+.tr-plan-fin .tr-vacio { padding: 6px 0; flex: 1 1 100%; align-items: flex-start; text-align: left; }
+.tr-plan-fin button[disabled] { opacity: .5; cursor: not-allowed; }

@@ -1,13 +1,18 @@
 @model app_ocr_ai_models.Areas.Studio.Controllers.EnviosVM
 @using app_ocr_ai_models.Services
 @using app_ocr_ai_models.Services.TipoReembolso
+@using app_ocr_ai_models.Areas.Studio.Controllers
 @{
     ViewData["Title"] = "Envíos a Zendesk · Tipo de reembolso";
     ViewData["TrPestana"] = "envios";
     var es = System.Globalization.CultureInfo.GetCultureInfo("es-EC");
     var c = Model.Config;
+    var f = Model.F;
     var paginas = Math.Max(1, (Model.Total + Model.PorPagina - 1) / Model.PorPagina);
-    string Nom(string? k) => k == null ? "—" : Model.Categorias.GetValueOrDefault(k, k);
+    var aqui = Context.Request.Path + Context.Request.QueryString;
+    string Nom(string? k) => k == null ? "sin tipo" : Model.Categorias.GetValueOrDefault(k, k);
+    // Un valor del campo como se ve: el nombre del tipo si es uno de Nexus; si no, tal cual.
+    string Como(string? v) => string.IsNullOrWhiteSpace(v) ? "sin tipo" : "«" + (BandejaZendesk.CodigoDeTexto(v, Model.CategoriasLista) is string cod ? Nom(cod) : v) + "»";
     string Hora(DateTime utc) => HoraEcuador.DeUtc(utc).ToString("dd/MM/yyyy HH:mm");
     (string Cls, string Ico, string Texto) Ui(string e) => e switch
     {
@@ -22,12 +27,24 @@
         "Escrito" => "Escrito", "Omitido" => "No se escribió", "Reintentar" => "Falló, se reintenta", "Fallido" => "Falló",
         "Pedido" => "Pedido", "Cancelado" => "Cancelado", _ => r,
     };
-    object Ruta(string? estado, int? pagina = null) => new { estado, q = Model.Q, pagina };
+    string Quien(TipoReembolsoEnvio e) => e.Origen switch
+    {
+        EnviosZendeskTipo.OrigenRevision => "Revisión de " + e.Usuario,
+        EnviosZendeskTipo.OrigenManual => "Enviado por " + e.Usuario,
+        EnviosZendeskTipo.OrigenDeshacer => "Volver atrás, por " + e.Usuario,
+        _ => "Decisión de Nexus",
+    };
     var filtros = new (string? Clave, string Texto)[]
     {
         (null, "Todos"), (EstadoEnvio.Pendiente, "Pendientes"), (EstadoEnvio.Fallido, "Fallidos"), (EstadoEnvio.Escrito, "Escritos"),
         (EstadoEnvio.Omitido, "No se escribieron"), (EstadoEnvio.Cancelado, "Cancelados"),
     };
+    // «Todos los del filtro» va por enlace (un GET con botones pierde la acción): los filtros puestos + todos + la acción.
+    string TodosDelFiltro(string accion)
+    {
+        var q = new Microsoft.AspNetCore.Http.Extensions.QueryBuilder(f.Pares(f.Estado)) { { "todos", "true" }, { "accion", accion } };
+        return Url.Action("Preparar") + q.ToString();
+    }
 }
 @section Styles {
     <link rel="stylesheet" href="~/css/app/aud-historial.css" asp-append-version="true" />
@@ -40,7 +57,7 @@
             <div class="tr-migas"><a asp-controller="TipoReembolso" asp-action="Index">Studio · Tipo de reembolso</a></div>
             <h1><i class="fa fa-paper-plane" aria-hidden="true"></i> Envíos a Zendesk</h1>
             <p>El tipo que Nexus pone en el campo «Tipo de Reembolso» de cada ticket. Solo cambia ese campo: no agrega comentarios ni
-               cambia estado, grupo ni agente. Lo que falla se reintenta solo o desde aquí.</p>
+               cambia estado, grupo ni agente. De cada envío queda lo que el ticket tenía antes y lo que contestó Zendesk, para poder volver atrás.</p>
         </div>
         <div class="tr-acciones"><partial name="~/Areas/Studio/Views/TipoReembolso/_Pestanas.cshtml" /></div>
     </header>
@@ -53,20 +70,20 @@
     <section class="tr-card" id="trConfig" data-tr-zona>
         <h2><i class="fa fa-sliders" aria-hidden="true"></i> Configuración
             <span class="tr-est @(c.Escribir ? "ok" : "pend")">@(c.Escribir ? "Escribiendo en Zendesk" : "Apagada")</span></h2>
-        <p>@(c.Escribir ? "Nexus anota y manda los cambios de tipo según lo marcado abajo."
-                        : "Apagada: no se anota ningún envío nuevo y no se manda nada. Lo que ya estaba pendiente espera a que se prenda.")</p>
+        <p>@(c.Escribir ? "Nexus manda lo que se envía a mano y, sin que nadie lo pida, lo marcado abajo."
+                        : "Apagada: no se manda nada a Zendesk, ni a mano ni solo. Lo que ya estaba pendiente espera a que se prenda.")</p>
         <form method="post" asp-action="Config" class="tr-form tr-zd-config" data-tr-ajax data-tr-zonas="trConfig trEnvios">
-            <input type="hidden" name="estado" value="@Model.Estado" /><input type="hidden" name="q" value="@Model.Q" />
+            <input type="hidden" name="volver" value="@aqui" />
             <label class="tr-check tr-zd-principal"><input type="checkbox" name="escribir" value="true" checked="@c.Escribir" /><input type="hidden" name="escribir" value="false" />
-                Escribir el tipo en Zendesk</label>
+                Escribir en Zendesk</label>
             <fieldset class="tr-zd-que">
-                <legend>Qué se escribe</legend>
+                <legend>Qué se manda solo, sin que nadie lo envíe</legend>
                 <label class="tr-check"><input type="checkbox" name="revisados" value="true" checked="@c.Revisados" /><input type="hidden" name="revisados" value="false" />
                     Lo que confirma o corrige una persona en la bandeja</label>
                 <label class="tr-check"><input type="checkbox" name="nexus" value="true" checked="@c.Nexus" /><input type="hidden" name="nexus" value="false" />
                     Lo que Nexus decide solo (reglas, documentos o IA)</label>
                 <label class="tr-check"><input type="checkbox" name="respetarPersonas" value="true" checked="@c.RespetarPersonas" /><input type="hidden" name="respetarPersonas" value="false" />
-                    No cambiar el tipo que puso una persona a mano en Zendesk</label>
+                    En eso, no cambiar el tipo que puso una persona a mano en Zendesk</label>
             </fieldset>
             <div class="tr-campos">
                 <label>Intentos antes de darlo por fallido <input type="number" name="maxIntentos" value="@c.MaxIntentos" min="1" max="20" class="tr-input" required />
@@ -78,105 +95,193 @@
         </form>
     </section>
 
-    @* La búsqueda queda fuera de la zona: Buscar, Limpiar filtros, los chips y el paginado traen solo #trEnvios. *@
-    <form method="get" asp-action="Index" class="tr-barra" role="search" data-tr-ajax data-tr-zonas="trEnvios">
-        <input type="hidden" name="estado" value="@Model.Estado" />
-        <input type="search" name="q" value="@Model.Q" placeholder="Número de sobre o de ticket…" aria-label="Buscar un envío" autocomplete="off" />
-        <button class="tr-btn-p"><i class="fa fa-search" aria-hidden="true"></i> Buscar</button>
-        <button type="button" class="tr-btn" data-tr-limpiar>Limpiar filtros</button>
+    @* Los filtros quedan fuera de la zona: Buscar, Limpiar filtros, los chips y el paginado traen solo #trEnvios. *@
+    <form method="get" asp-action="Index" class="tr-filtrar" role="search" data-tr-ajax data-tr-zonas="trEnvios">
+        <input type="hidden" name="estado" value="@f.Estado" />
+        <div class="tr-barra" style="margin:0">
+            <input type="search" name="q" value="@f.Q" placeholder="Número de sobre o de ticket…" aria-label="Buscar un envío" autocomplete="off" />
+            <button class="tr-btn-p"><i class="fa fa-search" aria-hidden="true"></i> Buscar</button>
+            <button type="button" class="tr-btn" data-tr-limpiar>Limpiar filtros</button>
+        </div>
+        <div class="tr-filtros-grid">
+            <partial name="_FiltroMultiple" model="@(new FiltroMultipleVM("tipo", "Tipo", "Todos los tipos", Model.CategoriasLista.Select(x => (x.Codigo, x.Nombre)), f.Tipos))" />
+            <partial name="_FiltroMultiple" model="@(new FiltroMultipleVM("producto", "Producto", "Todos", Model.Productos.Select(p => (p, p)), f.Productos))" />
+            <partial name="_FiltroMultiple" model="@(new FiltroMultipleVM("quien", "Quién", "Cualquiera", Model.Usuarios.Select(u => (u, u)), f.Quienes))" />
+            <partial name="_FiltroMultiple" model="@(new FiltroMultipleVM("como", "Cómo se pidió", "De cualquier forma", TipoReembolsoEnviosController.Origenes.Select(o => (o.Key, o.Value)), f.Origenes))" />
+            <label>Tanda
+                <select name="tanda" class="tr-sel">
+                    <option value="">Todas</option>
+                    @foreach (var t in Model.Tandas)
+                    {
+                        <option value="@t.Id" selected="@(f.Tanda == t.Id)">@t.Id · @AccionTanda.Nombre(t.Accion) · @Hora(t.Creado) · @t.Total.ToString("N0", es)</option>
+                    }
+                </select>
+            </label>
+            <label>Desde <input type="date" name="desde" value="@f.Desde?.ToString("yyyy-MM-dd")" class="tr-sel" /></label>
+            <label>Hasta <input type="date" name="hasta" value="@f.Hasta?.ToString("yyyy-MM-dd")" class="tr-sel" /></label>
+        </div>
     </form>
 
     <div id="trEnvios" data-tr-zona>
+
+        @if (Model.Tanda is { } td)
+        {
+            var avance = Model.AvanceTanda;
+            int N(string e) => avance.GetValueOrDefault(e);
+            var faltan = N(EstadoEnvio.Pendiente) + N(EstadoEnvio.Fallido);
+            <section class="tr-card tr-tanda" aria-label="Tanda @td.Id">
+                <h2><i class="fa fa-paper-plane-o" aria-hidden="true"></i> Tanda @td.Id · @AccionTanda.Nombre(td.Accion)
+                    @if (faltan > 0 && c.Escribir) { <span class="tr-est curso">Mandándose</span> }
+                    else if (faltan > 0) { <span class="tr-est pend">Esperando: la escritura está apagada</span> }
+                    else { <span class="tr-est ok">Terminada</span> }</h2>
+                <p>@td.Origen · @Hora(td.Creado) · @td.Usuario@(td.Sobrescriben > 0 ? $" · {td.Sobrescriben.ToString("N0", es)} cambian un tipo que el ticket ya tenía" : "")</p>
+                <p class="tr-tanda-avance">
+                    <b>@td.Total.ToString("N0", es) envíos:</b>
+                    <span class="tr-est ok">@N(EstadoEnvio.Escrito).ToString("N0", es) escritos</span>
+                    <span class="tr-est curso">@N(EstadoEnvio.Pendiente).ToString("N0", es) pendientes</span>
+                    @if (N(EstadoEnvio.Fallido) > 0) { <span class="tr-est mal">@N(EstadoEnvio.Fallido).ToString("N0", es) fallidos</span> }
+                    @if (N(EstadoEnvio.Omitido) > 0) { <span class="tr-est pend">@N(EstadoEnvio.Omitido).ToString("N0", es) no se escribieron</span> }
+                    @if (N(EstadoEnvio.Cancelado) > 0) { <span class="tr-est">@N(EstadoEnvio.Cancelado).ToString("N0", es) cancelados</span> }
+                    @if (faltan > 0 && c.Escribir) { <span class="tr-suave">Faltan @PlanEnvioZendesk.Duracion(faltan, c.PorMinuto).</span> }
+                </p>
+                @if (!string.IsNullOrWhiteSpace(td.Resumen)) { <p class="tr-suave">No entraron en la tanda: @td.Resumen.</p> }
+                <div class="tr-acciones">
+                    @if (faltan > 0)
+                    {
+                        <form method="post" asp-action="CancelarTanda" data-tr-ajax data-tr-zonas="trEnvios">
+                            <input type="hidden" name="tanda" value="@td.Id" />
+                            <button class="tr-btn is-chico"><i class="fa fa-ban" aria-hidden="true"></i> Cancelar los @faltan.ToString("N0", es) que faltan</button>
+                        </form>
+                    }
+                    @if (N(EstadoEnvio.Escrito) > 0 && td.Accion != AccionTanda.Deshacer)
+                    {
+                        <a class="tr-btn is-chico" asp-action="Preparar" asp-route-accion="@AccionTanda.Deshacer" asp-route-tanda="@td.Id" asp-route-estado="@EstadoEnvio.Escrito" asp-route-todos="true">
+                            <i class="fa fa-undo" aria-hidden="true"></i> Volver atrás los @N(EstadoEnvio.Escrito).ToString("N0", es) escritos…</a>
+                    }
+                </div>
+            </section>
+        }
 
         <div class="tr-filtros" role="group" aria-label="Estado del envío">
             @foreach (var (clave, texto) in filtros)
             {
                 var n = clave == null ? Model.Conteo.Values.Sum() : Model.Conteo.GetValueOrDefault(clave);
-                <a class="tr-chip @(clave == EstadoEnvio.Fallido ? "is-rev" : "")" asp-action="Index" asp-all-route-data="@(new Dictionary<string, string?> { ["estado"] = clave, ["q"] = Model.Q })"
-                   aria-current="@(Model.Estado == clave ? "true" : null)" data-tr-ir="trEnvios">@texto <i>@n.ToString("N0", es)</i></a>
+                <a class="tr-chip @(clave == EstadoEnvio.Fallido ? "is-rev" : "")" href="@(Url.Action("Index") + f.Qs(clave))"
+                   aria-current="@(f.Estado == clave ? "true" : null)" data-tr-ir="trEnvios">@texto <i>@n.ToString("N0", es)</i></a>
             }
             @if (Model.Conteo.GetValueOrDefault(EstadoEnvio.Fallido) > 0)
             {
                 <form method="post" asp-action="ReintentarFallidos" style="margin-left:auto" data-tr-ajax data-tr-zonas="trEnvios">
-                    <input type="hidden" name="estado" value="@Model.Estado" /><input type="hidden" name="q" value="@Model.Q" />
+                    <input type="hidden" name="volver" value="@aqui" />
                     <button class="tr-btn is-chico"><i class="fa fa-repeat" aria-hidden="true"></i> Reintentar todos los fallidos</button>
                 </form>
             }
         </div>
 
+        @* Las casillas de las filas son de este formulario (atributo form): las filas tienen sus propios formularios y no se
+           pueden anidar. Lleva a la vista previa: nada se manda sin verla antes. *@
+        @if (Model.Total > 0)
+        {
+            <form id="trSelEnvios" method="get" asp-action="Preparar" class="tr-sel-barra" data-tr-sel>
+                <label class="tr-check"><input type="checkbox" data-tr-sel-pagina /> Marcar esta página</label>
+                <span class="tr-sel-n" data-tr-sel-n aria-live="polite">Ninguno marcado</span>
+                <button class="tr-btn-p is-chico" name="accion" value="@AccionTanda.Reenviar" data-tr-sel-btn disabled><i class="fa fa-paper-plane" aria-hidden="true"></i> Volver a enviar los marcados…</button>
+                <button class="tr-btn is-chico" name="accion" value="@AccionTanda.Deshacer" data-tr-sel-btn disabled><i class="fa fa-undo" aria-hidden="true"></i> Volver atrás los marcados…</button>
+                <span class="tr-sel-todos">Los @Model.Total.ToString("N0", es) del filtro:
+                    <a href="@TodosDelFiltro(AccionTanda.Reenviar)">volver a enviar…</a> ·
+                    <a href="@TodosDelFiltro(AccionTanda.Deshacer)">volver atrás…</a></span>
+            </form>
+        }
+
         <div class="tr-lista">
             @if (Model.Filas.Count == 0)
             {
-                <div class="tr-vacio">@(Model.Estado != null || !string.IsNullOrWhiteSpace(Model.Q) ? "Ningún envío con estos filtros."
-                    : c.Escribir ? "Todavía no hay envíos. Se anotan al revisar un sobre en la bandeja." : "No hay envíos. La escritura está apagada.")</div>
+                <div class="tr-vacio">@(f.Hay ? "Ningún envío con estos filtros."
+                    : "Todavía no hay envíos. Se mandan desde una corrida, marcando los tickets, o desde un sobre.")</div>
             }
             @foreach (var e in Model.Filas)
             {
                 var ui = Ui(e.Estado);
                 var its = Model.Intentos.GetValueOrDefault(e.Id) ?? new();
-                <details class="tr-envio">
-                    <summary class="tr-fila">
-                        <span class="tr-ico @(e.Estado == EstadoEnvio.Escrito ? "is-ok" : e.Estado == EstadoEnvio.Fallido ? "is-err" : "is-warn")"><i class="fa @ui.Ico" aria-hidden="true"></i></span>
-                        <span class="tr-txt">
-                            <span class="tr-nom">@e.NumeroSobre · <b>@Nom(e.Categoria)</b></span>
-                            <span class="tr-meta">
-                                @if (e.Ticket != null) { <span>Ticket <b>@e.Ticket</b></span> }
-                                <span>@(e.Origen == EnviosZendeskTipo.OrigenRevision ? "Revisión de " + e.Usuario : "Decisión de Nexus")</span>
-                                @if (e.ValorAntes != null) { <span>En Zendesk tenía <b>@e.ValorAntes</b></span> }
-                                <span>@e.Intentos intento@(e.Intentos == 1 ? "" : "s")</span>
-                                <span>@(e.Escrito is DateTime w ? "Escrito " + Hora(w) : "Actualizado " + Hora(e.Actualizado))</span>
+                var que = e.Origen == EnviosZendeskTipo.OrigenDeshacer
+                    ? (string.IsNullOrWhiteSpace(e.ValorZendesk) ? "Dejar sin tipo" : "Volver a " + Como(e.ValorZendesk))
+                    : Nom(e.Categoria);
+                <div class="tr-con-marca">
+                    <label class="tr-marca-celda"><input type="checkbox" class="tr-marca" name="id" value="@e.Id" form="trSelEnvios" aria-label="Marcar el envío del sobre @e.NumeroSobre" /></label>
+                    <details class="tr-envio">
+                        <summary class="tr-fila">
+                            <span class="tr-ico @(e.Estado == EstadoEnvio.Escrito ? "is-ok" : e.Estado == EstadoEnvio.Fallido ? "is-err" : "is-warn")"><i class="fa @ui.Ico" aria-hidden="true"></i></span>
+                            <span class="tr-txt">
+                                <span class="tr-nom">@e.NumeroSobre · <b>@que</b></span>
+                                <span class="tr-meta">
+                                    @if (e.Ticket != null) { <span>Ticket <b>@e.Ticket</b></span> }
+                                    <span>@Quien(e)@(e.Tanda != null ? $" · tanda {e.Tanda}" : "")</span>
+                                    @if (e.Producto != null) { <span>Producto @e.Producto</span> }
+                                    @if (e.Estado == EstadoEnvio.Escrito) { <span>Antes tenía <b>@Como(e.ValorAntes)</b></span> }
+                                    else if (e.Sobrescribir) { <span>Al confirmar tenía <b>@Como(e.ValorVisto)</b>: se cambia</span> }
+                                    <span>@e.Intentos intento@(e.Intentos == 1 ? "" : "s")</span>
+                                    <span>@(e.Escrito is DateTime w ? "Escrito " + Hora(w) : "Actualizado " + Hora(e.Actualizado))</span>
+                                </span>
+                                @if (!string.IsNullOrWhiteSpace(e.Motivo)) { <span class="tr-por">@e.Motivo</span> }
                             </span>
-                            @if (!string.IsNullOrWhiteSpace(e.Motivo)) { <span class="tr-por">@e.Motivo</span> }
-                        </span>
-                        <span class="tr-est @ui.Cls">@ui.Texto</span>
-                        <i class="fa fa-chevron-down tr-flecha" aria-hidden="true"></i>
-                    </summary>
-                    <div class="tr-envio-det">
-                        <div class="tr-acciones">
-                            @if (e.Ticket != null && Model.RaizZendesk != null)
-                            {
-                                <a class="tr-btn is-chico" href="@EnlacesSistemas.ZendeskTicket(Model.RaizZendesk, e.Ticket.Value)" target="_blank" rel="noopener"><i class="fa fa-external-link" aria-hidden="true"></i> Ver el ticket</a>
-                            }
-                            <a class="tr-btn is-chico" asp-controller="TipoReembolso" asp-action="Sobre" asp-route-numero="@e.NumeroSobre"><i class="fa fa-envelope-o" aria-hidden="true"></i> Ver el sobre</a>
-                            @if (e.Ticket != null && e.Estado is EstadoEnvio.Fallido or EstadoEnvio.Omitido or EstadoEnvio.Pendiente)
-                            {
-                                <form method="post" asp-action="Reintentar" data-tr-ajax data-tr-zonas="trEnvios">
-                                    <input type="hidden" name="id" value="@e.Id" /><input type="hidden" name="estado" value="@Model.Estado" />
-                                    <input type="hidden" name="q" value="@Model.Q" /><input type="hidden" name="pagina" value="@Model.Pagina" />
-                                    <button class="tr-btn-p is-chico"><i class="fa fa-repeat" aria-hidden="true"></i> @(e.Estado == EstadoEnvio.Pendiente ? "Mandar ya" : "Reintentar")</button>
-                                </form>
-                            }
-                            @if (e.Estado is EstadoEnvio.Pendiente or EstadoEnvio.Fallido)
-                            {
-                                <form method="post" asp-action="Cancelar" data-tr-ajax data-tr-zonas="trEnvios">
-                                    <input type="hidden" name="id" value="@e.Id" /><input type="hidden" name="estado" value="@Model.Estado" />
-                                    <input type="hidden" name="q" value="@Model.Q" /><input type="hidden" name="pagina" value="@Model.Pagina" />
-                                    <button class="tr-btn is-chico"><i class="fa fa-ban" aria-hidden="true"></i> Cancelar</button>
-                                </form>
-                            }
+                            <span class="tr-est @ui.Cls">@ui.Texto</span>
+                            <i class="fa fa-chevron-down tr-flecha" aria-hidden="true"></i>
+                        </summary>
+                        <div class="tr-envio-det">
+                            <div class="tr-acciones">
+                                @if (e.Ticket != null && Model.RaizZendesk != null)
+                                {
+                                    <a class="tr-btn is-chico" href="@EnlacesSistemas.ZendeskTicket(Model.RaizZendesk, e.Ticket.Value)" target="_blank" rel="noopener"><i class="fa fa-external-link" aria-hidden="true"></i> Ver el ticket</a>
+                                }
+                                <a class="tr-btn is-chico" asp-controller="TipoReembolso" asp-action="Sobre" asp-route-numero="@e.NumeroSobre"><i class="fa fa-envelope-o" aria-hidden="true"></i> Ver el sobre</a>
+                                @if (e.Ticket != null && e.Estado is EstadoEnvio.Fallido or EstadoEnvio.Pendiente)
+                                {
+                                    <form method="post" asp-action="Reintentar" data-tr-ajax data-tr-zonas="trEnvios">
+                                        <input type="hidden" name="id" value="@e.Id" /><input type="hidden" name="volver" value="@aqui" />
+                                        <button class="tr-btn-p is-chico"><i class="fa fa-repeat" aria-hidden="true"></i> @(e.Estado == EstadoEnvio.Pendiente ? "Mandar ya" : "Reintentar")</button>
+                                    </form>
+                                }
+                                @if (e.Estado is EstadoEnvio.Pendiente or EstadoEnvio.Fallido)
+                                {
+                                    <form method="post" asp-action="Cancelar" data-tr-ajax data-tr-zonas="trEnvios">
+                                        <input type="hidden" name="id" value="@e.Id" /><input type="hidden" name="volver" value="@aqui" />
+                                        <button class="tr-btn is-chico"><i class="fa fa-ban" aria-hidden="true"></i> Cancelar</button>
+                                    </form>
+                                }
+                                @if (e.Ticket != null && e.Estado is EstadoEnvio.Omitido or EstadoEnvio.Cancelado or EstadoEnvio.Escrito)
+                                {
+                                    <a class="tr-btn is-chico" asp-action="Preparar" asp-route-accion="@AccionTanda.Reenviar" asp-route-id="@e.Id"><i class="fa fa-paper-plane" aria-hidden="true"></i> Volver a enviar…</a>
+                                }
+                                @if (e.Estado == EstadoEnvio.Escrito)
+                                {
+                                    <a class="tr-btn is-chico" asp-action="Preparar" asp-route-accion="@AccionTanda.Deshacer" asp-route-id="@e.Id"><i class="fa fa-undo" aria-hidden="true"></i> Volver atrás…</a>
+                                }
+                            </div>
+                            <ol class="tr-intentos">
+                                @foreach (var i in its)
+                                {
+                                    var resp = RespuestaZendesk.Legible(i.RespuestaZendesk, Como);
+                                    var despues = i.Resultado is "Pedido" or "Escrito" ? Como(i.ValorDespues) : i.ValorDespues == null ? "sin cambio" : Como(i.ValorDespues);
+                                    <li>
+                                        <b>@ResultadoTxt(i.Resultado)</b> · @Hora(i.FechaHora)@if (i.Usuario != null) { <text> · @i.Usuario</text> }
+                                        @if (i.ValorAntes != null || i.ValorDespues != null) { <small>@Como(i.ValorAntes) → @despues</small> }
+                                        @if (!string.IsNullOrWhiteSpace(i.Mensaje)) { <span>@i.Mensaje</span> }
+                                        @if (resp != null) { <span class="tr-zd-resp"><i class="fa fa-reply" aria-hidden="true"></i> @resp</span> }
+                                    </li>
+                                }
+                            </ol>
                         </div>
-                        <ol class="tr-intentos">
-                            @foreach (var i in its)
-                            {
-                                <li>
-                                    <b>@ResultadoTxt(i.Resultado)</b> · @Hora(i.FechaHora)@if (i.Usuario != null) { <text> · @i.Usuario</text> }
-                                    @if (i.Http != null) { <small>(Zendesk respondió @i.Http)</small> }
-                                    @if (i.ValorAntes != null || i.ValorDespues != null) { <small>@(i.ValorAntes ?? "vacío") → @(i.ValorDespues ?? "sin cambio")</small> }
-                                    @if (!string.IsNullOrWhiteSpace(i.Mensaje)) { <span>@i.Mensaje</span> }
-                                </li>
-                            }
-                        </ol>
-                    </div>
-                </details>
+                    </details>
+                </div>
             }
         </div>
 
         @if (paginas > 1)
         {
             <nav class="tr-pag" aria-label="Páginas">
-                @if (Model.Pagina > 1) { <a class="tr-btn is-chico" asp-action="Index" asp-all-route-data="@(new Dictionary<string, string?> { ["estado"] = Model.Estado, ["q"] = Model.Q, ["pagina"] = (Model.Pagina - 1).ToString() })" data-tr-ir="trEnvios"><i class="fa fa-chevron-left" aria-hidden="true"></i> Anterior</a> }
+                @if (Model.Pagina > 1) { <a class="tr-btn is-chico" href="@(Url.Action("Index") + f.Qs(f.Estado, Model.Pagina - 1))" data-tr-ir="trEnvios"><i class="fa fa-chevron-left" aria-hidden="true"></i> Anterior</a> }
                 <span>Página @Model.Pagina de @paginas</span>
-                @if (Model.Pagina < paginas) { <a class="tr-btn is-chico" asp-action="Index" asp-all-route-data="@(new Dictionary<string, string?> { ["estado"] = Model.Estado, ["q"] = Model.Q, ["pagina"] = (Model.Pagina + 1).ToString() })" data-tr-ir="trEnvios">Siguiente <i class="fa fa-chevron-right" aria-hidden="true"></i></a> }
+                @if (Model.Pagina < paginas) { <a class="tr-btn is-chico" href="@(Url.Action("Index") + f.Qs(f.Estado, Model.Pagina + 1))" data-tr-ir="trEnvios">Siguiente <i class="fa fa-chevron-right" aria-hidden="true"></i></a> }
             </nav>
         }
     </div>

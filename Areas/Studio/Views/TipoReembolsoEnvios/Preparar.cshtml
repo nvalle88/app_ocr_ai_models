@@ -1,0 +1,147 @@
+@model app_ocr_ai_models.Areas.Studio.Controllers.PrepararVM
+@using app_ocr_ai_models.Services
+@using app_ocr_ai_models.Services.TipoReembolso
+@{
+    var es = System.Globalization.CultureInfo.GetCultureInfo("es-EC");
+    var s = Model.Sel;
+    var deshacer = Model.Accion == AccionTanda.Deshacer;
+    var titulo = deshacer ? "Volver atrás en Zendesk" : Model.Accion == AccionTanda.Reenviar ? "Volver a enviar a Zendesk" : "Enviar el tipo a Zendesk";
+    ViewData["Title"] = titulo + " · Tipo de reembolso";
+    ViewData["TrPestana"] = "envios";
+    string Nom(string? k) => k == null ? "sin tipo" : Model.Categorias.GetValueOrDefault(k, k);
+    string EnZd(CandidatoEnvio c) => c.ZendeskValor == null ? "sin tipo" : "«" + (c.ZendeskCategoria != null ? Nom(c.ZendeskCategoria) : c.ZendeskValor) + "»";
+    string Hora(DateTime utc) => HoraEcuador.DeUtc(utc).ToString("dd/MM/yyyy HH:mm");
+    string Visto(CandidatoEnvio c) => c.ZendeskVisto is not DateTime v ? "" : c.ZendeskFuente switch
+    {
+        "ahora" => "leído ahora",
+        "corrida" => "según la corrida del " + Hora(v),
+        "evaluacion" => "según la evaluación del " + Hora(v),
+        _ => "según el envío del " + Hora(v),
+    };
+    var va = Model.Lineas.Where(l => l.Caso == CasoEnvio.Va).ToList();
+    var sob = Model.Lineas.Where(l => l.Caso == CasoEnvio.Sobrescribe).ToList();
+    var fuera = Model.Lineas.Where(l => !l.SeManda).GroupBy(l => l.Caso).OrderBy(g => g.Key).ToList();
+    var nFuera = fuera.Sum(g => g.Count());
+    // A dónde vuelve «Volver»: lo mismo que hace el controlador si hay un error.
+    var volver = s.Volver != null && Url.IsLocalUrl(s.Volver) ? s.Volver
+        : s.Lote is int l0 ? Url.Action("Lote", "TipoReembolso", new { id = l0, cat = s.Cat, paso = s.Paso, q = s.Q })
+        : s.Sobre != null ? Url.Action("Sobre", "TipoReembolso", new { numero = s.Sobre })
+        : Url.Action("Index");
+    var csv = Url.Action("Preparar") + new Microsoft.AspNetCore.Http.Extensions.QueryBuilder(s.Seleccion()) { { "formato", "csv" } }.ToString();
+    var verbo = deshacer ? "Volver atrás" : "Enviar";
+}
+@section Styles {
+    <link rel="stylesheet" href="~/css/app/aud-historial.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app/st-tipo-reembolso.css" asp-append-version="true" />
+}
+
+<div class="tr">
+    <header class="tr-cab">
+        <div>
+            <div class="tr-migas"><a asp-action="Index">Envíos a Zendesk</a></div>
+            <h1><i class="fa @(deshacer ? "fa-undo" : "fa-paper-plane")" aria-hidden="true"></i> @titulo</h1>
+            <p>@Model.Origen. Todavía no se ha mandado nada: revisa la lista y confirma abajo.</p>
+        </div>
+        <div class="tr-acciones"><partial name="~/Areas/Studio/Views/TipoReembolso/_Pestanas.cshtml" /></div>
+    </header>
+
+    <div id="trAvisos">
+        @if (TempData["Error"] is string err) { <div class="tr-aviso is-error" role="alert"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> @err</div> }
+        @if (!Model.Config.Escribir)
+        {
+            <div class="tr-aviso is-error" role="alert"><i class="fa fa-power-off" aria-hidden="true"></i>
+                La escritura en Zendesk está apagada: se puede revisar la lista, pero no mandarla. Se prende en
+                <a asp-action="Index">Envíos a Zendesk › Configuración</a>.</div>
+        }
+    </div>
+
+    <div class="tr-plan-resumen" role="group" aria-label="Resumen">
+        <span class="tr-est ok">@va.Count.ToString("N0", es) @(deshacer ? "vuelven a lo de antes" : "se ponen")</span>
+        @if (sob.Count > 0) { <span class="tr-est pend">@sob.Count.ToString("N0", es) sobrescriben otro tipo</span> }
+        @if (nFuera > 0) { <span class="tr-est">@nFuera.ToString("N0", es) no se tocan</span> }
+        <span class="tr-suave">@(Model.LeidoAhora ? "Lo que tiene cada ticket se leyó de Zendesk ahora." : $"Son más de {PlanEnvioZendesk.LeerAhoraHasta.ToString("N0", es)}: lo que tiene cada ticket es lo último que se sabe.")</span>
+    </div>
+
+    <form method="post" asp-action="Confirmar" data-tr-plan data-base="@va.Count" data-verbo="@verbo" data-por-minuto="@Model.Config.PorMinuto">
+        @foreach (var p in s.Seleccion()) { <input type="hidden" name="@p.Key" value="@p.Value" /> }
+        <input type="hidden" name="huella" value="@PlanEnvioZendesk.Huella(Model.Lineas)" />
+
+        @if (sob.Count > 0)
+        {
+            <section class="tr-card tr-plan-sob" aria-labelledby="trSobT">
+                <h2 id="trSobT"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i>
+                    @(sob.Count == 1 ? "Este ticket ya tiene otro tipo en Zendesk: se sobrescribirá" : $"Estos {sob.Count.ToString("N0", es)} tickets ya tienen otro tipo en Zendesk: se sobrescribirán")</h2>
+                <p>Quita la marca de los que no quieras cambiar. Si alguno cambia en Zendesk antes de mandarse, ese no se toca.</p>
+                @if (sob.Count > 1)
+                {
+                    <div class="tr-acciones">
+                        <button type="button" class="tr-btn is-chico" data-tr-plan-todos="1">Marcar todos</button>
+                        <button type="button" class="tr-btn is-chico" data-tr-plan-todos="0">Quitar todos</button>
+                    </div>
+                }
+                <div class="tr-plan-lista">
+                    @foreach (var x in sob)
+                    {
+                        <label class="tr-plan-fila">
+                            <input type="checkbox" name="sob" value="@x.C.Ticket|@x.C.ZendeskValor" checked data-tr-plan-sob />
+                            <span class="tr-txt">
+                                <span class="tr-nom">@x.C.NumeroSobre · ticket @x.C.Ticket: <b>@EnZd(x.C)</b> pasa a <b>«@Nom(x.C.Categoria)»</b></span>
+                                <span class="tr-meta"><span>@x.Que</span>@if (x.C.Producto != null) { <span>Producto @x.C.Producto</span> }<span>@Visto(x.C)</span></span>
+                            </span>
+                        </label>
+                    }
+                </div>
+            </section>
+        }
+
+        @if (va.Count > 0)
+        {
+            <details class="tr-card tr-plan-grupo" open="@(va.Count <= 20)">
+                <summary><i class="fa fa-check" aria-hidden="true"></i> @(deshacer ? "Vuelven a lo que tenían antes" : "Se ponen") <b>@va.Count.ToString("N0", es)</b></summary>
+                <ul class="tr-plan-lista">
+                    @foreach (var x in va)
+                    {
+                        <li class="tr-plan-fila"><span class="tr-txt">
+                            <span class="tr-nom">@x.C.NumeroSobre · ticket @x.C.Ticket</span>
+                            <span class="tr-meta"><span>@x.Que</span>@if (x.C.Producto != null) { <span>Producto @x.C.Producto</span> }</span>
+                        </span></li>
+                    }
+                </ul>
+            </details>
+        }
+
+        @foreach (var g in fuera)
+        {
+            <details class="tr-card tr-plan-grupo is-fuera">
+                <summary><i class="fa fa-minus-circle" aria-hidden="true"></i> No se tocan · @EnviosZendeskTipo.NombreCaso(g.Key) <b>@g.Count().ToString("N0", es)</b></summary>
+                <ul class="tr-plan-lista">
+                    @foreach (var x in g)
+                    {
+                        <li class="tr-plan-fila"><span class="tr-txt">
+                            <span class="tr-nom">@x.C.NumeroSobre@(x.C.Ticket != null ? $" · ticket {x.C.Ticket}" : "")</span>
+                            <span class="tr-meta"><span>@x.Que</span></span>
+                        </span></li>
+                    }
+                </ul>
+            </details>
+        }
+
+        <div class="tr-plan-fin">
+            @if (va.Count + sob.Count == 0)
+            {
+                <div class="tr-vacio">No hay nada que @(deshacer ? "volver atrás" : "mandar"): ninguno cumple. El detalle está arriba.</div>
+            }
+            else
+            {
+                <button class="tr-btn-p" data-tr-plan-btn data-apagado="@(Model.Config.Escribir ? "0" : "1")" disabled="@(!Model.Config.Escribir)">
+                    <i class="fa @(deshacer ? "fa-undo" : "fa-paper-plane")" aria-hidden="true"></i>
+                    <span data-tr-plan-txt>@verbo @((va.Count + sob.Count).ToString("N0", es)) en Zendesk</span></button>
+                <span class="tr-suave" data-tr-plan-dur>Se mandan @Model.Config.PorMinuto por minuto: @PlanEnvioZendesk.Duracion(va.Count + sob.Count, Model.Config.PorMinuto).</span>
+            }
+            <a class="tr-btn" href="@csv"><i class="fa fa-download" aria-hidden="true"></i> Descargar la lista</a>
+            <a class="tr-btn" href="@volver">Volver</a>
+        </div>
+    </form>
+</div>
+
+@section Scripts { <script src="~/js/app/st-tipo-reembolso.js" asp-append-version="true"></script> }

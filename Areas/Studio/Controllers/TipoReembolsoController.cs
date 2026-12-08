@@ -276,26 +276,31 @@ public sealed partial class TipoReembolsoController : Controller
         p.Valor = valor; p.ModificadoPor = Usuario; p.Modificado = DateTime.UtcNow;
     }
 
-    // GET /Studio/TipoReembolso/Lote/5?cat=&coincide=&paso=&q=&pagina=
-    public async Task<IActionResult> Lote(int id, string? cat, string? coincide, string? paso, string? q, int pagina = 1, CancellationToken ct = default)
+    // GET /Studio/TipoReembolso/Lote/5?cat=&paso=&q=&pagina=
+    public async Task<IActionResult> Lote(int id, string? cat, string? paso, string? q, int pagina = 1, CancellationToken ct = default)
     {
         if (!PuedeCorridas) return Forbid();
         var lote = await _db.Set<TipoReembolsoLote>().AsNoTracking().FirstOrDefaultAsync(l => l.Id == id, ct);
         if (lote is null) return NotFound();
-        var consulta = Filtrar(Filas(id), cat, coincide, paso, q);
+        var consulta = Filtrar(Filas(_db, id), cat, paso, q);
         var total = await consulta.CountAsync(ct);
         pagina = Math.Clamp(pagina, 1, Math.Max(1, (total + PorPagina - 1) / PorPagina));
         // Chips por tipo: cuentan con los demás filtros puestos, sin el del tipo.
-        var conteo = await Filtrar(Filas(id), null, coincide, paso, q)
+        var conteo = await Filtrar(Filas(_db, id), null, paso, q)
             .GroupBy(f => f.Error != null ? "ERROR" : f.EvaluacionId == null ? "PENDIENTE" : f.Categoria ?? "REVISION")
             .Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N, ct);
         var vm = new TipoReembolsoLoteVM
         {
             ConteoTipo = conteo,
-            Lote = lote, Cat = cat, Coincide = coincide, Paso = paso, Q = q, Pagina = pagina, Total = total, PorPagina = PorPagina,
+            Lote = lote, Cat = cat, Paso = paso, Q = q, Pagina = pagina, Total = total, PorPagina = PorPagina,
             Filas = await consulta.OrderBy(f => f.Ticket).Skip((pagina - 1) * PorPagina).Take(PorPagina).ToListAsync(ct),
-            Categorias = (await _svc.ConfiguracionAsync(ct)).NombreCategoria, EsAdmin = PuedeCorridas,
+            Categorias = (await _svc.ConfiguracionAsync(ct)).NombreCategoria, EsAdmin = PuedeCorridas, PuedeEnviar = PuedeZendesk,
         };
+        // Lo último que se mandó a Zendesk de cada sobre de la página.
+        var nums = vm.Filas.Where(f => f.NumeroSobre != null).Select(f => f.NumeroSobre!).ToList();
+        if (nums.Count > 0)
+            vm.Envios = (await _db.Set<TipoReembolsoEnvio>().AsNoTracking().Where(e => nums.Contains(e.NumeroSobre)).ToListAsync(ct))
+                        .GroupBy(e => e.NumeroSobre).ToDictionary(g => g.Key, g => g.OrderByDescending(e => e.Id).First());
         return View(vm);
     }
 
@@ -308,14 +313,14 @@ public sealed partial class TipoReembolsoController : Controller
     }
 
     // GET /Studio/TipoReembolso/Descargar/5 — los mismos filtros de la pantalla; CSV con «;» para el Excel en español.
-    public async Task<IActionResult> Descargar(int id, string? cat, string? coincide, string? paso, string? q, CancellationToken ct)
+    public async Task<IActionResult> Descargar(int id, string? cat, string? paso, string? q, CancellationToken ct)
     {
         if (!PuedeCorridas) return Forbid();
         var lote = await _db.Set<TipoReembolsoLote>().AsNoTracking().FirstOrDefaultAsync(l => l.Id == id, ct);
         if (lote is null) return NotFound();
         var nombres = (await _svc.ConfiguracionAsync(ct)).NombreCategoria;
         string N(string? c) => c is null ? "" : nombres.GetValueOrDefault(c, c);
-        var filas = await Filtrar(Filas(id), cat, coincide, paso, q).OrderBy(f => f.Ticket).ToListAsync(ct);
+        var filas = await Filtrar(Filas(_db, id), cat, paso, q).OrderBy(f => f.Ticket).ToListAsync(ct);
         var sb = new StringBuilder();
         static string C(string? v) => v is null ? "" : v.Contains(';') || v.Contains('"') || v.Contains('\n') ? "\"" + v.Replace("\"", "\"\"") + "\"" : v;
         sb.AppendLine("Ticket;Sobre;Estado del ticket;Agente;Beneficiario;Valor;Tipo según Nexus;Paso;Etapas;Confianza IA;Explicación;Evaluado (hora Ecuador);Error");
@@ -332,10 +337,11 @@ public sealed partial class TipoReembolsoController : Controller
         return File(bytes, "text/csv; charset=utf-8", $"tipo-reembolso-corrida-{id}-{HoraEcuador.DeUtc(lote.Creado):yyyy-MM-dd-HHmm}.csv");
     }
 
-    private IQueryable<FilaLote> Filas(int id) =>
-        from i in _db.Set<TipoReembolsoLoteItem>().AsNoTracking()
+    /// <summary>Los tickets de una corrida con su evaluación. También la usa «Enviar a Zendesk» para los de un filtro.</summary>
+    internal static IQueryable<FilaLote> Filas(ApplicationDbContext db, int id) =>
+        from i in db.Set<TipoReembolsoLoteItem>().AsNoTracking()
         where i.LoteId == id
-        join e0 in _db.Set<TipoReembolsoEvaluacion>().AsNoTracking() on i.EvaluacionId equals (long?)e0.Id into ej
+        join e0 in db.Set<TipoReembolsoEvaluacion>().AsNoTracking() on i.EvaluacionId equals (long?)e0.Id into ej
         from e in ej.DefaultIfEmpty()
         select new FilaLote
         {
@@ -344,13 +350,10 @@ public sealed partial class TipoReembolsoController : Controller
             Categoria = e.Categoria, PasoEval = e.Paso, Explicacion = e.Explicacion, Etapas = e.Etapas, IaConfianza = e.IaConfianza, FechaHora = e.FechaHora,
         };
 
-    private static IQueryable<FilaLote> Filtrar(IQueryable<FilaLote> f, string? cat, string? coincide, string? paso, string? q)
+    internal static IQueryable<FilaLote> Filtrar(IQueryable<FilaLote> f, string? cat, string? paso, string? q)
     {
         if (cat == "REVISION") f = f.Where(x => x.EvaluacionId != null && x.Categoria == null);
         else if (!string.IsNullOrEmpty(cat)) f = f.Where(x => x.Categoria == cat);
-        if (coincide == "si") f = f.Where(x => x.CategoriaZendesk != null && x.CategoriaZendesk == x.Categoria);
-        else if (coincide == "no") f = f.Where(x => x.CategoriaZendesk != null && x.EvaluacionId != null && x.CategoriaZendesk != x.Categoria);
-        else if (coincide == "vacio") f = f.Where(x => x.CategoriaZendesk == null);
         if (paso == "error") f = f.Where(x => x.Error != null);
         else if (paso == "pendiente") f = f.Where(x => x.EvaluacionId == null && x.Error == null);
         else if (paso == "R") f = f.Where(x => x.PasoEval != null && (x.PasoEval.StartsWith("0") || x.PasoEval.StartsWith("1") || x.PasoEval.StartsWith("2")));
@@ -593,7 +596,6 @@ public sealed class TipoReembolsoLoteVM
     public TipoReembolsoLote Lote { get; set; } = null!;
     public List<FilaLote> Filas { get; set; } = new();
     public string? Cat { get; set; }
-    public string? Coincide { get; set; }
     public string? Paso { get; set; }
     public string? Q { get; set; }
     public int Pagina { get; set; }
@@ -603,6 +605,10 @@ public sealed class TipoReembolsoLoteVM
     public Dictionary<string, string> Categorias { get; set; } = new();
     /// <summary>Tickets por tipo (ERROR, PENDIENTE, REVISION o el código), con los demás filtros.</summary>
     public Dictionary<string, int> ConteoTipo { get; set; } = new();
+    /// <summary>Puede mandar el tipo a Zendesk (marcar y enviar).</summary>
+    public bool PuedeEnviar { get; set; }
+    /// <summary>El último envío a Zendesk de cada sobre de la página.</summary>
+    public Dictionary<string, TipoReembolsoEnvio> Envios { get; set; } = new();
 }
 
 /// <summary>El embudo de una corrida: grande en la corrida (los pasos filtran) o mini en la lista de corridas.</summary>

@@ -446,4 +446,68 @@
         };
         setTimeout(refrescar, cada);
     }
+    // Mandar a Zendesk. form[data-tr-sel]: las casillas de las filas son suyas (atributo form); «Marcar esta página»,
+    // cuántos van, y los botones se prenden solo con algo marcado. form[data-tr-plan] (la vista previa): el botón dice
+    // cuántos van —los que se ponen más los que quedan marcados para sobrescribir— y cuánto tarda; al confirmar se
+    // apaga para no mandarlo dos veces.
+    function marcas(f) { return Array.prototype.slice.call(document.querySelectorAll('input[type=checkbox][form="' + f.id + '"]')); }
+    function contarSel(f) {
+        var ms = marcas(f), n = ms.filter(function (x) { return x.checked; }).length;
+        var t = f.querySelector('[data-tr-sel-n]');
+        if (t) t.textContent = n === 0 ? 'Ninguno marcado' : n === 1 ? '1 marcado' : n.toLocaleString('es-EC') + ' marcados';
+        f.querySelectorAll('[data-tr-sel-btn]').forEach(function (b) { b.disabled = n === 0; });
+        var p = f.querySelector('[data-tr-sel-pagina]');
+        if (p) { p.checked = n > 0 && n === ms.length; p.indeterminate = n > 0 && n < ms.length; }
+    }
+    function duracion(n, pm) {
+        var min = Math.ceil(n / Math.max(1, pm));
+        if (min <= 1) return 'menos de un minuto';
+        if (min < 60) return 'unos ' + min + ' minutos';
+        var h = Math.floor(min / 60), m = min % 60;
+        return 'unas ' + h + ' h' + (m > 0 ? ' ' + m + ' min' : '');
+    }
+    function plan(f) {
+        var base = parseInt(f.getAttribute('data-base'), 10) || 0, marc = 0;
+        f.querySelectorAll('[data-tr-plan-sob]').forEach(function (x) { if (x.checked) marc++; });
+        var n = base + marc, txt = f.querySelector('[data-tr-plan-txt]'), btn = f.querySelector('[data-tr-plan-btn]');
+        if (txt) txt.textContent = f.getAttribute('data-verbo') + ' ' + n.toLocaleString('es-EC') + ' en Zendesk'
+            + (marc > 0 ? ' (' + marc.toLocaleString('es-EC') + (marc === 1 ? ' sobrescribe)' : ' sobrescriben)') : '');
+        if (btn && btn.getAttribute('data-apagado') !== '1') btn.disabled = n === 0;
+        var d = f.querySelector('[data-tr-plan-dur]'), pm = parseInt(f.getAttribute('data-por-minuto'), 10) || 1;
+        if (d) d.textContent = n === 0 ? 'No queda ninguno: marca al menos uno.' : 'Se mandan ' + pm + ' por minuto: ' + duracion(n, pm) + '.';
+    }
+    document.addEventListener('change', function (e) {
+        var x = e.target;
+        if (!x || x.type !== 'checkbox' || !x.matches) return;
+        if (x.matches('[data-tr-plan-sob]')) { plan(x.closest('form[data-tr-plan]')); return; }
+        if (x.matches('[data-tr-sel-pagina]')) {
+            var f = x.closest('form[data-tr-sel]');
+            marcas(f).forEach(function (m) { m.checked = x.checked; });
+            contarSel(f); return;
+        }
+        var id = x.getAttribute('form'), g = id && document.getElementById(id);
+        if (g && g.matches('form[data-tr-sel]')) contarSel(g);
+    });
+    document.addEventListener('click', function (e) {
+        var b = e.target.closest && e.target.closest('[data-tr-plan-todos]');
+        if (!b) return;
+        var f = b.closest('form[data-tr-plan]'), v = b.getAttribute('data-tr-plan-todos') === '1';
+        f.querySelectorAll('[data-tr-plan-sob]').forEach(function (x) { x.checked = v; });
+        plan(f);
+    });
+    document.addEventListener('submit', function (e) {
+        var f = e.target;
+        if (!f.matches || !f.matches('form[data-tr-plan]')) return;
+        var btn = f.querySelector('[data-tr-plan-btn]');
+        if (!btn || btn.disabled || f.getAttribute('data-enviando') === '1') { e.preventDefault(); return; }
+        f.setAttribute('data-enviando', '1');
+        setTimeout(function () { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }, 0);
+    });
+    // Al volver con Atrás el navegador puede dejar casillas marcadas: el conteo y los botones se rehacen.
+    function iniciarMarcas() {
+        document.querySelectorAll('form[data-tr-sel]').forEach(contarSel);
+        document.querySelectorAll('form[data-tr-plan]').forEach(function (f) { f.removeAttribute('data-enviando'); plan(f); });
+    }
+    iniciarMarcas();
+    window.addEventListener('pageshow', iniciarMarcas);
 })();

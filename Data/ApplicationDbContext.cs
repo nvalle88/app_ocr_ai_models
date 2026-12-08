@@ -31,6 +31,7 @@ namespace app_ocr_ai_models.Data
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
+            modelBuilder.HasDbFunction(typeof(SqlJson).GetMethod(nameof(SqlJson.Valor))!).HasName("JSON_VALUE").IsBuiltIn();
 
 
             modelBuilder.Entity<IdentityRole>(entity =>
@@ -283,15 +284,26 @@ namespace app_ocr_ai_models.Data
             {
                 e.ToTable("TipoReembolsoEnvio"); e.HasKey(x => x.Id);
                 e.Property(x => x.NumeroSobre).HasMaxLength(20).IsUnicode(false).IsRequired();
-                e.Property(x => x.Categoria).HasMaxLength(30).IsUnicode(false).IsRequired();
-                e.Property(x => x.ValorZendesk).HasMaxLength(120).IsRequired();
+                e.Property(x => x.Categoria).HasMaxLength(30).IsUnicode(false);
+                e.Property(x => x.ValorZendesk).HasMaxLength(120);
                 e.Property(x => x.Origen).HasMaxLength(20).IsUnicode(false).IsRequired();
+                e.Property(x => x.Producto).HasMaxLength(20).IsUnicode(false);
+                e.Property(x => x.ValorVisto).HasMaxLength(120);
                 e.Property(x => x.Estado).HasMaxLength(20).IsUnicode(false).IsRequired();
                 e.Property(x => x.Motivo).HasMaxLength(600);
                 e.Property(x => x.ValorAntes).HasMaxLength(120);
                 e.Property(x => x.Usuario).HasMaxLength(256).IsRequired();
                 e.HasIndex(x => new { x.Estado, x.ProximoIntento });
                 e.HasIndex(x => new { x.NumeroSobre, x.Id });
+                e.HasIndex(x => new { x.Tanda, x.Estado });
+            });
+            modelBuilder.Entity<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoTanda>(e =>
+            {
+                e.ToTable("TipoReembolsoTanda"); e.HasKey(x => x.Id);
+                e.Property(x => x.Accion).HasMaxLength(12).IsUnicode(false).IsRequired();
+                e.Property(x => x.Origen).HasMaxLength(400);
+                e.Property(x => x.Resumen).HasMaxLength(600);
+                e.Property(x => x.Usuario).HasMaxLength(256).IsRequired();
             });
             modelBuilder.Entity<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoEnvioIntento>(e =>
             {

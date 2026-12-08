@@ -22,6 +22,11 @@ namespace app_ocr_ai_models.Services.TipoReembolso;
 //     tiempo, se reintenta cada vez más espaciado (1 min, 5 min, 30 min, 2 h, 12 h) hasta ZD_MAX_INTENTOS; después,
 //     Fallido. Credenciales, permisos o un valor que no existe no se reintentan solos: repetir no lo arregla.
 //   · Desde «Envíos a Zendesk» se reintenta (uno o todos los fallidos) o se cancela.
+//   · A MANO (Origen Manual): una persona manda uno, los marcados o todos los de un filtro, en una TANDA. Antes de
+//     confirmar ve qué pasa con cada uno (PlanEnvioZendesk) y marca uno por uno los que sobrescriben un tipo que el
+//     ticket ya tenía. Se guarda lo que vio (ValorVisto): si al escribir el ticket tiene otra cosa, no se escribe.
+//     VOLVER ATRÁS (Origen Deshacer) vuelve a poner lo que tenía el ticket antes de que Nexus lo cambiara (ValorAntes).
+//     De cada intento queda lo que contestó Zendesk (RespuestaZendesk), sin datos personales.
 //   · Configurable: ZD_ESCRIBIR (apagado por defecto), ZD_ESCRIBIR_REVISADOS, ZD_ESCRIBIR_NEXUS, ZD_MAX_INTENTOS,
 //     ZD_POR_MINUTO, ZD_RESPETAR_PERSONAS. Con ZD_ESCRIBIR = 0 no se anotan envíos nuevos ni se manda nada; lo que ya
 //     estaba pendiente espera a que se prenda.
@@ -32,8 +37,11 @@ public sealed class TipoReembolsoEnvio
     public long Id { get; set; }
     public string NumeroSobre { get; set; } = null!;
     public long? Ticket { get; set; }
-    public string Categoria { get; set; } = null!;
-    public string ValorZendesk { get; set; } = null!;
+    /// <summary>El tipo que se pone (código). Null al volver atrás a un valor que no es un tipo de Nexus o a «sin tipo».</summary>
+    public string? Categoria { get; set; }
+    /// <summary>El valor que se escribe en el campo. Null = dejarlo vacío (volver atrás a «sin tipo»).</summary>
+    public string? ValorZendesk { get; set; }
+    /// <summary>Revision | Nexus | Manual | Deshacer.</summary>
     public string Origen { get; set; } = null!;
     public long? EvaluacionId { get; set; }
     public long? RevisionId { get; set; }
@@ -46,6 +54,39 @@ public sealed class TipoReembolsoEnvio
     public DateTime Creado { get; set; }
     public DateTime Actualizado { get; set; }
     public DateTime? Escrito { get; set; }
+    /// <summary>La tanda en la que lo pidió una persona (null: los automáticos).</summary>
+    public int? Tanda { get; set; }
+    /// <summary>Producto del contrato, para buscar los envíos por producto.</summary>
+    public string? Producto { get; set; }
+    /// <summary>Lo que tenía el campo en Zendesk cuando la persona confirmó (null = sin tipo).</summary>
+    public string? ValorVisto { get; set; }
+    /// <summary>La persona confirmó cambiar el tipo que ya tenía el ticket (el de <see cref="ValorVisto"/>).</summary>
+    public bool Sobrescribir { get; set; }
+    /// <summary>El envío que este deshace.</summary>
+    public long? Deshace { get; set; }
+}
+
+/// <summary>Un envío hecho de una vez por una persona: enviar, volver a enviar o volver atrás.</summary>
+public sealed class TipoReembolsoTanda
+{
+    public int Id { get; set; }
+    /// <summary>Ver <see cref="AccionTanda"/>.</summary>
+    public string Accion { get; set; } = null!;
+    /// <summary>De dónde salió: «Corrida 1 · Hospitalario», «Sobre NA-…», «Envíos a Zendesk · Fallidos».</summary>
+    public string? Origen { get; set; }
+    public int? LoteId { get; set; }
+    public int Total { get; set; }
+    public int Sobrescriben { get; set; }
+    /// <summary>Lo que quedó fuera y por qué.</summary>
+    public string? Resumen { get; set; }
+    public string Usuario { get; set; } = null!;
+    public DateTime Creado { get; set; }
+}
+
+public static class AccionTanda
+{
+    public const string Enviar = "ENVIAR", Reenviar = "REENVIAR", Deshacer = "DESHACER";
+    public static string Nombre(string? a) => a switch { Reenviar => "Volver a enviar", Deshacer => "Volver atrás", _ => "Enviar" };
 }
 
 public sealed class TipoReembolsoEnvioIntento
@@ -59,6 +100,9 @@ public sealed class TipoReembolsoEnvioIntento
     public string? ValorAntes { get; set; }
     public string? ValorDespues { get; set; }
     public string? Usuario { get; set; }
+    /// <summary>Lo que contestó Zendesk, sin datos personales: el cambio que registró (antes y después), lo leído del
+    /// ticket si no se escribió, o el error tal cual.</summary>
+    public string? RespuestaZendesk { get; set; }
 }
 
 public static class EstadoEnvio
@@ -68,7 +112,8 @@ public static class EstadoEnvio
 }
 
 /// <summary>Lo que pasó en un intento.</summary>
-public sealed record ResultadoEnvio(string Resultado, int? Http, string Mensaje, string? Antes = null, string? Despues = null, TimeSpan? Espera = null)
+public sealed record ResultadoEnvio(string Resultado, int? Http, string Mensaje, string? Antes = null, string? Despues = null, TimeSpan? Espera = null,
+                                    string? Respuesta = null)
 {
     public const string Escrito = "Escrito", Omitido = "Omitido", Reintentar = "Reintentar", Fallido = "Fallido";
 }
@@ -109,37 +154,73 @@ public static class EscrituraZendeskTipo
         return l;
     }
 
-    /// <summary>Un intento: lee el ticket, decide si corresponde y cambia solo el campo del tipo.</summary>
-    public static async Task<ResultadoEnvio> IntentarAsync(HttpClient cli, string raiz, long ticket, long campo, string valor,
-                                                           bool respetarPersonas, CancellationToken ct)
+    /// <summary>Lo que interesa de un ticket: estado, sello de la última modificación y el valor del campo del tipo.</summary>
+    public static (string? Estado, string? Valor, string? Sello) Leido(JsonElement t, long campo)
+    {
+        string? estado = t.TryGetProperty("status", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() : null;
+        string? sello = t.TryGetProperty("updated_at", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;
+        string? valor = null;
+        if (t.TryGetProperty("custom_fields", out var cf) && cf.ValueKind == JsonValueKind.Array)
+            foreach (var f in cf.EnumerateArray())
+                if (f.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number && id.GetInt64() == campo
+                    && f.TryGetProperty("value", out var v) && v.ValueKind == JsonValueKind.String)
+                    valor = v.GetString();
+        return (estado, string.IsNullOrWhiteSpace(valor) ? null : valor, sello);
+    }
+
+    public sealed record TicketLeido(long Id, string? Estado, string? Valor, string? Sello);
+
+    /// <summary>Lee varios tickets de una vez (de a 100 por pedido). Los que no vienen no están en Zendesk. Solo lectura.</summary>
+    public static async Task<Dictionary<long, TicketLeido>> LeerAsync(HttpClient cli, string raiz, IEnumerable<long> tickets, long campo, CancellationToken ct)
+    {
+        var r = new Dictionary<long, TicketLeido>();
+        foreach (var lote in tickets.Distinct().Chunk(100))
+        {
+            using var g = await cli.GetAsync($"{raiz}/api/v2/tickets/show_many.json?ids={string.Join(',', lote)}", ct);
+            g.EnsureSuccessStatusCode();
+            using var doc = JsonDocument.Parse(await g.Content.ReadAsStringAsync(ct));
+            foreach (var t in doc.RootElement.GetProperty("tickets").EnumerateArray())
+            {
+                if (!t.TryGetProperty("id", out var idt) || idt.ValueKind != JsonValueKind.Number) continue;
+                var (estado, valor, sello) = Leido(t, campo);
+                r[idt.GetInt64()] = new(idt.GetInt64(), estado, valor, sello);
+            }
+        }
+        return r;
+    }
+
+    /// <summary>
+    /// Un intento: lee el ticket, decide si corresponde y cambia solo el campo del tipo. <paramref name="valor"/> null deja
+    /// el campo vacío (volver atrás a «sin tipo»). <paramref name="antesDeEscribir"/>, para lo que pidió una persona: mira
+    /// lo que tiene ahora el ticket y devuelve el motivo para no escribir, o null.
+    /// </summary>
+    public static async Task<ResultadoEnvio> IntentarAsync(HttpClient cli, string raiz, long ticket, long campo, string? valor,
+                                                           bool respetarPersonas, CancellationToken ct, Func<string?, string?>? antesDeEscribir = null)
     {
         try
         {
             // 1. El ticket como está ahora.
             using var g = await cli.GetAsync($"{raiz}/api/v2/tickets/{ticket}.json", ct);
-            if (!g.IsSuccessStatusCode) return PorRespuesta(g, await Texto(g, ct), "leer el ticket");
-            string? estado, actual = null, sello;
-            using (var doc = JsonDocument.Parse(await g.Content.ReadAsStringAsync(ct)))
-            {
-                var t = doc.RootElement.GetProperty("ticket");
-                estado = t.TryGetProperty("status", out var s) ? s.GetString() : null;
-                sello = t.TryGetProperty("updated_at", out var u) ? u.GetString() : null;
-                if (t.TryGetProperty("custom_fields", out var cf) && cf.ValueKind == JsonValueKind.Array)
-                    foreach (var f in cf.EnumerateArray())
-                        if (f.TryGetProperty("id", out var id) && id.GetInt64() == campo && f.TryGetProperty("value", out var v) && v.ValueKind == JsonValueKind.String)
-                            actual = v.GetString();
-            }
+            var tg = await Texto(g, ct);
+            if (!g.IsSuccessStatusCode) return PorRespuesta(g, tg, "leer el ticket") with { Respuesta = RespuestaError(g, tg) };
+            string? estado, actual, sello;
+            using (var doc = JsonDocument.Parse(tg))
+                (estado, actual, sello) = Leido(doc.RootElement.GetProperty("ticket"), campo);
+            var leido = JsonSerializer.Serialize(new { leido = new { id = ticket, status = estado, updated_at = sello, valor_del_campo = actual } });
+            var http = (int)g.StatusCode;
             if (string.Equals(estado, "closed", StringComparison.OrdinalIgnoreCase))
-                return new(ResultadoEnvio.Omitido, (int)g.StatusCode, "El ticket está cerrado: Zendesk no deja cambiarlo.", actual);
-            if (string.Equals(actual, valor, StringComparison.OrdinalIgnoreCase))
-                return new(ResultadoEnvio.Omitido, (int)g.StatusCode, "Zendesk ya tenía ese tipo.", actual, actual);
+                return new(ResultadoEnvio.Omitido, http, "El ticket está cerrado: Zendesk no deja cambiarlo.", actual, Respuesta: leido);
+            if (actual is null ? valor is null : string.Equals(actual, valor, StringComparison.OrdinalIgnoreCase))
+                return new(ResultadoEnvio.Omitido, http, valor is null ? "El ticket ya estaba sin tipo." : "Zendesk ya tenía ese tipo.", actual, actual, Respuesta: leido);
+            if (antesDeEscribir?.Invoke(actual) is string no)
+                return new(ResultadoEnvio.Omitido, http, no, actual, Respuesta: leido);
 
-            // 2. ¿Una persona puso el tipo a mano en Zendesk? Eso no se pisa.
+            // 2. ¿Una persona puso el tipo a mano en Zendesk? Eso no se pisa (en lo automático).
             if (respetarPersonas && actual != null)
             {
                 var quien = await PersonaQueLoCambioAsync(cli, raiz, ticket, campo, ct);
                 if (quien != null)
-                    return new(ResultadoEnvio.Omitido, 200, $"Lo puso {quien} en Zendesk: no se cambia lo que eligió una persona.", actual);
+                    return new(ResultadoEnvio.Omitido, 200, $"Lo puso {quien} en Zendesk: no se cambia lo que eligió una persona.", actual, Respuesta: leido);
             }
 
             // 3. Solo el campo del tipo; safe_update: si alguien guardó el ticket entre la lectura y ahora, Zendesk responde 409.
@@ -150,25 +231,67 @@ public static class EscrituraZendeskTipo
             using var p = await cli.PutAsync($"{raiz}/api/v2/tickets/{ticket}.json", new StringContent(cuerpo, Encoding.UTF8, "application/json"), ct);
             var texto = await Texto(p, ct);
             if (!p.IsSuccessStatusCode)
-            {
-                var r = PorRespuesta(p, texto, "escribir el tipo");
-                return r with { Antes = actual };
-            }
-            string? despues = null;
+                return PorRespuesta(p, texto, "escribir el tipo") with { Antes = actual, Respuesta = RespuestaError(p, texto) };
+            string? despues = null, respuesta;
             using (var doc = JsonDocument.Parse(texto))
-                if (doc.RootElement.TryGetProperty("ticket", out var t) && t.TryGetProperty("custom_fields", out var cf))
-                    foreach (var f in cf.EnumerateArray())
-                        if (f.GetProperty("id").GetInt64() == campo && f.TryGetProperty("value", out var v) && v.ValueKind == JsonValueKind.String)
-                            despues = v.GetString();
-            if (!string.Equals(despues, valor, StringComparison.OrdinalIgnoreCase))
-                return new(ResultadoEnvio.Fallido, (int)p.StatusCode, $"Zendesk respondió bien pero el campo quedó en «{despues ?? "vacío"}».", actual, despues);
-            return new(ResultadoEnvio.Escrito, (int)p.StatusCode, "Tipo escrito en Zendesk.", actual, despues);
+            {
+                if (doc.RootElement.TryGetProperty("ticket", out var t)) despues = Leido(t, campo).Valor;
+                respuesta = RespuestaCambio(doc.RootElement, campo, p);
+            }
+            if (!(despues is null ? valor is null : string.Equals(despues, valor, StringComparison.OrdinalIgnoreCase)))
+                return new(ResultadoEnvio.Fallido, (int)p.StatusCode, $"Zendesk respondió bien pero el campo quedó en «{despues ?? "vacío"}».", actual, despues, Respuesta: respuesta);
+            return new(ResultadoEnvio.Escrito, (int)p.StatusCode, valor is null ? "Tipo borrado en Zendesk: el ticket queda sin tipo." : "Tipo escrito en Zendesk.",
+                       actual, despues, Respuesta: respuesta);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
         {
             return new(ResultadoEnvio.Reintentar, null, "Zendesk no respondió: " + Cortar(ex.Message, 300));
         }
     }
+
+    /// <summary>
+    /// De la respuesta al cambio, lo que sirve para seguirlo y deshacerlo, sin datos personales: el registro del cambio en
+    /// Zendesk (id, fecha, autor y canal), el cambio del campo del tipo (antes y después) y el estado del ticket.
+    /// </summary>
+    public static string RespuestaCambio(JsonElement r, long campo, HttpResponseMessage? http = null)
+    {
+        object? audit = null, ticket = null;
+        if (r.TryGetProperty("audit", out var a) && a.ValueKind == JsonValueKind.Object)
+        {
+            object? cambio = null;
+            if (a.TryGetProperty("events", out var evs) && evs.ValueKind == JsonValueKind.Array)
+                foreach (var e in evs.EnumerateArray())
+                    if (e.TryGetProperty("type", out var ty) && ty.GetString() == "Change" && e.TryGetProperty("field_name", out var fn)
+                        && fn.ToString() == campo.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                        cambio = new { id = Num(e, "id"), previous_value = Txt(e, "previous_value"), value = Txt(e, "value") };
+            audit = new
+            {
+                id = Num(a, "id"), created_at = Txt(a, "created_at"), author_id = Num(a, "author_id"),
+                via = a.TryGetProperty("via", out var via) && via.TryGetProperty("channel", out var ch) ? ch.ToString() : null,
+                cambio,
+            };
+        }
+        if (r.TryGetProperty("ticket", out var t) && t.ValueKind == JsonValueKind.Object)
+            ticket = new { id = Num(t, "id"), status = Txt(t, "status"), updated_at = Txt(t, "updated_at") };
+        return JsonSerializer.Serialize(new Dictionary<string, object?> { ["audit"] = audit, ["ticket"] = ticket, ["x-request-id"] = Pedido(http) });
+
+        static long? Num(JsonElement x, string k) => x.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt64() : null;
+        static string? Txt(JsonElement x, string k) => x.TryGetProperty(k, out var v) && v.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined) ? v.ToString() : null;
+    }
+
+    /// <summary>Un error de Zendesk tal cual vino (el cuerpo y el código), con el id del pedido para preguntarle a Zendesk.</summary>
+    public static string RespuestaError(HttpResponseMessage r, string texto)
+    {
+        var o = new Dictionary<string, object?> { ["http"] = (int)r.StatusCode, ["x-request-id"] = Pedido(r) };
+        try { using var d = JsonDocument.Parse(texto); o["cuerpo"] = d.RootElement.Clone(); }
+        catch (JsonException) { o["cuerpo"] = Cortar(texto, 2000); }
+        return Cortar(JsonSerializer.Serialize(o), 4000);
+    }
+
+    private static string? Pedido(HttpResponseMessage? r) =>
+        r == null ? null
+        : r.Headers.TryGetValues("X-Request-Id", out var v) ? v.FirstOrDefault()
+        : r.Headers.TryGetValues("X-Zendesk-Request-Id", out var z) ? z.FirstOrDefault() : null;
 
     /// <summary>Nombre de quien cambió el campo por última vez, si fue una persona desde Zendesk; null si no.</summary>
     private static async Task<string?> PersonaQueLoCambioAsync(HttpClient cli, string raiz, long ticket, long campo, CancellationToken ct)
@@ -238,7 +361,9 @@ public sealed class EnviosZendeskTipo
 {
     public static readonly TimeSpan[] Esperas =
         { TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(30), TimeSpan.FromHours(2), TimeSpan.FromHours(12) };
-    public const string OrigenRevision = "Revision", OrigenNexus = "Nexus";
+    public const string OrigenRevision = "Revision", OrigenNexus = "Nexus", OrigenManual = "Manual", OrigenDeshacer = "Deshacer";
+    /// <summary>Lo pidió una persona (enviar, volver a enviar o volver atrás), no la revisión ni Nexus solo.</summary>
+    public static bool EsAMano(string? origen) => origen is OrigenManual or OrigenDeshacer;
     private const long CampoTipoPorDefecto = 360029618432;
 
     private readonly ApplicationDbContext _db;
@@ -334,11 +459,11 @@ public sealed class EnviosZendeskTipo
             .OrderBy(e => e.ProximoIntento).ThenBy(e => e.Id).Select(e => e.Id).Take(cfg.PorMinuto).ToListAsync(ct);
         if (ids.Count == 0) return 0;
 
-        var (token, raiz) = await _zendesk.ObtenerAsync(ParametrosZendesk.Reembolso, ct);
-        using var cli = _http.CreateClient();
-        cli.Timeout = TimeSpan.FromSeconds(30);
-        cli.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        cli.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        var (cli, raiz) = await ClienteAsync(ct);
+        using var liberar = cli;
+        var cats = await _db.Set<TipoReembolsoCategoria>().AsNoTracking().ToListAsync(ct);
+        string? Codigo(string? v) => BandejaZendesk.CodigoDeTexto(v, cats);
+        string Nombre(string? c) => cats.FirstOrDefault(x => x.Codigo == c)?.Nombre ?? c ?? "";
 
         List<(string Nombre, string Valor)> opciones;
         try
@@ -364,11 +489,16 @@ public sealed class EnviosZendeskTipo
                 .ExecuteUpdateAsync(u => u.SetProperty(e => e.ProximoIntento, DateTime.UtcNow.AddMinutes(10)), ct);
             if (tomado == 0) continue;
             var e = await _db.Set<TipoReembolsoEnvio>().FirstAsync(x => x.Id == id, ct);
-            var cat = await _db.Set<TipoReembolsoCategoria>().AsNoTracking().FirstOrDefaultAsync(c => c.Codigo == e.Categoria, ct);
-            var valor = EscrituraZendeskTipo.Opcion(opciones, e.ValorZendesk, cat?.Nombre, e.Categoria);
-            var r = valor is null
+            var cat = cats.FirstOrDefault(c => c.Codigo == e.Categoria);
+            // Volver atrás a «sin tipo» deja el campo vacío; lo demás tiene que ser una opción del campo.
+            var valor = e.ValorZendesk is null ? null : EscrituraZendeskTipo.Opcion(opciones, e.ValorZendesk, cat?.Nombre, e.Categoria);
+            // Lo pedido por una persona se escribe solo si el ticket tiene lo que ella vio al confirmar; no se mira quién lo
+            // puso: ella ya decidió sobrescribirlo.
+            var aMano = EsAMano(e.Origen);
+            var r = e.ValorZendesk != null && valor is null
                 ? new ResultadoEnvio(ResultadoEnvio.Fallido, null, $"«{e.ValorZendesk}» no es una opción del campo «Tipo de Reembolso» en Zendesk. Revisar el valor en Tipos de reembolso.")
-                : await EscrituraZendeskTipo.IntentarAsync(cli, raiz, e.Ticket!.Value, cfg.Campo, valor, cfg.RespetarPersonas, ct);
+                : await EscrituraZendeskTipo.IntentarAsync(cli, raiz, e.Ticket!.Value, cfg.Campo, valor, !aMano && cfg.RespetarPersonas, ct,
+                      aMano ? actual => PlanEnvioZendesk.PuedeEscribir(actual, e.ValorVisto, e.Sobrescribir, e.Origen == OrigenDeshacer, Codigo, Nombre) : null);
             Registrar(e, r, cfg.MaxIntentos, ColaTipoReembolso.UsuarioAutomatico);
             await _db.SaveChangesAsync(ct);
             hechos++;
@@ -407,6 +537,7 @@ public sealed class EnviosZendeskTipo
             EnvioId = e.Id, FechaHora = ahora, Resultado = r.Resultado, Http = r.Http, Mensaje = EscrituraZendeskTipo.Cortar(e.Motivo, 1000),
             ValorAntes = r.Antes == null ? null : EscrituraZendeskTipo.Cortar(r.Antes, 120),
             ValorDespues = r.Despues == null ? null : EscrituraZendeskTipo.Cortar(r.Despues, 120), Usuario = usuario,
+            RespuestaZendesk = r.Respuesta,
         };
     }
 
@@ -444,6 +575,295 @@ public sealed class EnviosZendeskTipo
         _db.Add(new TipoReembolsoEnvioIntento { EnvioId = e.Id, FechaHora = DateTime.UtcNow, Resultado = "Cancelado", Usuario = usuario, Mensaje = e.Motivo });
         await _db.SaveChangesAsync(ct);
         return true;
+    }
+
+    // ------------------------------------------------------------------ a mano: vista previa, tandas y volver atrás
+
+    /// <summary>El cliente de la API de Zendesk de reembolsos.</summary>
+    private async Task<(HttpClient Cli, string Raiz)> ClienteAsync(CancellationToken ct)
+    {
+        var (token, raiz) = await _zendesk.ObtenerAsync(ParametrosZendesk.Reembolso, ct);
+        var cli = _http.CreateClient();
+        cli.Timeout = TimeSpan.FromSeconds(30);
+        cli.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        cli.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        return (cli, raiz);
+    }
+
+    /// <summary>Lo que leyó una corrida de un ticket, y cuándo.</summary>
+    public sealed record LeidoCorrida(long Ticket, string? EstadoTicket, string? CategoriaZendesk, DateTime Cuando);
+
+    public static bool EsCerrado(string? estado) => estado is not null && (estado.Equals("closed", StringComparison.OrdinalIgnoreCase) || estado == "Cerrado");
+
+    /// <summary>Los envíos anteriores de cada sobre.</summary>
+    private async Task<Dictionary<string, List<EnvioPrevio>>> PreviosAsync(IReadOnlyCollection<string> sobres, CancellationToken ct) =>
+        (await _db.Set<TipoReembolsoEnvio>().AsNoTracking().Where(e => sobres.Contains(e.NumeroSobre))
+                  .Select(e => new { e.NumeroSobre, P = new EnvioPrevio(e.Id, e.Estado, e.Categoria, e.ValorZendesk, e.ValorAntes, e.Origen, e.Actualizado, e.Escrito) })
+                  .ToListAsync(ct))
+        .GroupBy(x => x.NumeroSobre).ToDictionary(g => g.Key, g => g.Select(x => x.P).OrderBy(p => p.Id).ToList());
+
+    /// <summary>Lo que dicen del ticket los envíos anteriores: lo que se escribió, o lo que se leyó al intentarlo.</summary>
+    private static void SaberDeEnvios(CandidatoEnvio c, IEnumerable<EnvioPrevio> ps, Func<string?, string?> codigo)
+    {
+        foreach (var p in ps)
+        {
+            if (p.Estado == EstadoEnvio.Escrito && p.Escrito is DateTime w) PlanEnvioZendesk.Saber(c, p.ValorZendesk, p.Categoria ?? codigo(p.ValorZendesk), w, "envio");
+            else if (p.ValorAntes != null) PlanEnvioZendesk.Saber(c, p.ValorAntes, codigo(p.ValorAntes), p.Actualizado, "envio");
+        }
+        var lista = ps.ToList();
+        c.Abierto = lista.LastOrDefault(p => p.Estado is EstadoEnvio.Pendiente or EstadoEnvio.Fallido);
+        c.Ultimo = lista.LastOrDefault();
+    }
+
+    /// <summary>
+    /// Enviar o volver a enviar: por cada sobre, el tipo que hay que poner (lo de la persona que lo revisó o, si nadie, lo
+    /// de Nexus) y lo último que se sabe de su ticket (la evaluación, la corrida o los envíos anteriores, lo más nuevo).
+    /// </summary>
+    public async Task<List<CandidatoEnvio>> CandidatosAsync(IReadOnlyCollection<string> sobres, IReadOnlyDictionary<string, LeidoCorrida>? corrida,
+                                                            CancellationToken ct)
+    {
+        var cats = await _db.Set<TipoReembolsoCategoria>().AsNoTracking().ToListAsync(ct);
+        string? Codigo(string? v) => BandejaZendesk.CodigoDeTexto(v, cats);
+        string? ValorDe(string? cod) => cod == null ? null : cats.FirstOrDefault(c => c.Codigo == cod)?.ValorZendesk;
+        var evs = (await _db.Set<TipoReembolsoEvaluacion>().AsNoTracking().Where(e => e.Vigente && sobres.Contains(e.NumeroSobre))
+                            .Select(e => new { e.Id, e.NumeroSobre, e.Categoria, e.TicketZendesk, e.CategoriaZendesk, e.FechaHora,
+                                               Producto = SqlJson.Valor(e.EvidenciaJson, "$.producto") })
+                            .ToListAsync(ct))
+                  .GroupBy(e => e.NumeroSobre).ToDictionary(g => g.Key, g => g.OrderByDescending(e => e.Id).First());
+        var revs = (await _db.Set<TipoReembolsoRevision>().AsNoTracking().Where(r => sobres.Contains(r.NumeroSobre))
+                             .Select(r => new { r.Id, r.NumeroSobre, r.Categoria, r.Usuario, r.Nombre }).ToListAsync(ct))
+                   .GroupBy(r => r.NumeroSobre).ToDictionary(g => g.Key, g => g.OrderByDescending(r => r.Id).First());
+        var previos = await PreviosAsync(sobres, ct);
+
+        var lista = new List<CandidatoEnvio>(sobres.Count);
+        foreach (var s in sobres)
+        {
+            evs.TryGetValue(s, out var ev); revs.TryGetValue(s, out var rev);
+            LeidoCorrida? lc = null; corrida?.TryGetValue(s, out lc);
+            var c = new CandidatoEnvio
+            {
+                NumeroSobre = s, Ticket = lc?.Ticket ?? ev?.TicketZendesk, EvaluacionId = ev?.Id, Producto = Cortar(ev?.Producto, 20),
+                // La revisión de una persona manda sobre lo que dijo Nexus (como en el sobre).
+                Categoria = ev == null ? null : rev?.Categoria ?? ev.Categoria, RevisionId = ev == null ? null : rev?.Id,
+                RevisadoPor = ev == null || rev == null ? null : rev.Nombre ?? rev.Usuario,
+            };
+            c.Valor = ValorDe(c.Categoria);
+            if (ev != null) PlanEnvioZendesk.Saber(c, ValorDe(ev.CategoriaZendesk), ev.CategoriaZendesk, ev.FechaHora, "evaluacion");
+            if (lc != null) { PlanEnvioZendesk.Saber(c, ValorDe(lc.CategoriaZendesk), lc.CategoriaZendesk, lc.Cuando, "corrida"); c.Cerrado = EsCerrado(lc.EstadoTicket); }
+            if (previos.TryGetValue(s, out var ps)) SaberDeEnvios(c, ps, Codigo);
+            lista.Add(c);
+        }
+        return lista;
+    }
+
+    /// <summary>
+    /// Volver atrás: por cada envío escrito, lo que tenía el ticket antes de que Nexus lo cambiara. Si se marcaron varios
+    /// del mismo sobre, cuenta el más nuevo.
+    /// </summary>
+    public async Task<List<CandidatoEnvio>> CandidatosDeshacerAsync(IReadOnlyCollection<long> envios, CancellationToken ct)
+    {
+        var cats = await _db.Set<TipoReembolsoCategoria>().AsNoTracking().ToListAsync(ct);
+        string? Codigo(string? v) => BandejaZendesk.CodigoDeTexto(v, cats);
+        var sel = await _db.Set<TipoReembolsoEnvio>().AsNoTracking().Where(e => envios.Contains(e.Id)).ToListAsync(ct);
+        var sobres = sel.Select(e => e.NumeroSobre).Distinct().ToList();
+        var previos = await PreviosAsync(sobres, ct);
+        var lista = new List<CandidatoEnvio>();
+        foreach (var e in sel.GroupBy(x => x.NumeroSobre).Select(g => g.OrderByDescending(x => x.Id).First()).OrderBy(x => x.Id))
+        {
+            var ps = previos.GetValueOrDefault(e.NumeroSobre) ?? new();
+            var c = new CandidatoEnvio
+            {
+                NumeroSobre = e.NumeroSobre, Ticket = e.Ticket, Producto = e.Producto, EvaluacionId = e.EvaluacionId, RevisionId = e.RevisionId,
+                Valor = PlanEnvioZendesk.Vacio(e.ValorAntes) ? null : e.ValorAntes, Categoria = Codigo(e.ValorAntes),
+                Deshace = ps.FirstOrDefault(p => p.Id == e.Id), HayOtroDespues = ps.Any(p => p.Id > e.Id && p.Estado == EstadoEnvio.Escrito),
+            };
+            SaberDeEnvios(c, ps, Codigo);
+            lista.Add(c);
+        }
+        return lista;
+    }
+
+    /// <summary>
+    /// Para la vista previa (y al confirmar): si son pocos, lee de Zendesk ahora lo que tiene cada ticket, de a 100 por
+    /// pedido. Devuelve false si no se leyó (muchos, o Zendesk no respondió): queda lo último que se sabía.
+    /// </summary>
+    public async Task<bool> LeerAhoraAsync(IReadOnlyList<CandidatoEnvio> cs, CancellationToken ct)
+    {
+        var tickets = cs.Where(c => c.Ticket != null).Select(c => c.Ticket!.Value).Distinct().ToList();
+        if (tickets.Count == 0 || tickets.Count > PlanEnvioZendesk.LeerAhoraHasta) return false;
+        try
+        {
+            var cfg = await ConfigAsync(ct);
+            var cats = await _db.Set<TipoReembolsoCategoria>().AsNoTracking().ToListAsync(ct);
+            var (cli, raiz) = await ClienteAsync(ct);
+            using var liberar = cli;
+            var leidos = await EscrituraZendeskTipo.LeerAsync(cli, raiz, tickets, cfg.Campo, ct);
+            var ahora = DateTime.UtcNow;
+            foreach (var c in cs.Where(c => c.Ticket != null))
+            {
+                if (!leidos.TryGetValue(c.Ticket!.Value, out var t)) { c.NoEstaEnZendesk = true; continue; }
+                PlanEnvioZendesk.Saber(c, t.Valor, BandejaZendesk.CodigoDeTexto(t.Valor, cats), ahora, "ahora");
+                c.Cerrado = EsCerrado(t.Estado);
+            }
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _log.LogWarning(ex, "No se pudieron leer {N} tickets de Zendesk para la vista previa; queda lo último que se sabía.", tickets.Count);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Anota de una vez lo que se manda: los que van y los que sobrescriben y la persona dejó marcados, con lo que vio en
+    /// cada uno (<paramref name="confirmados"/>: ticket → valor que tenía; "" = sin tipo). Si el ticket ya no tiene lo que
+    /// vio, no se anota. Todo o nada: si falla, no queda ninguno. Devuelve la tanda (null si no se anotó nada) y lo que
+    /// quedó fuera, con su motivo.
+    /// </summary>
+    public async Task<(TipoReembolsoTanda? Tanda, List<LineaPlan> Fuera)> AnotarAsync(string accion, string? origen, int? loteId,
+        IReadOnlyList<LineaPlan> plan, IReadOnlyDictionary<long, string> confirmados, string usuario, CancellationToken ct)
+    {
+        var cfg = await ConfigAsync(ct);
+        if (!cfg.Escribir) throw new InvalidOperationException("La escritura en Zendesk está apagada: no se anotó nada.");
+        var cats = await _db.Set<TipoReembolsoCategoria>().AsNoTracking().ToListAsync(ct);
+        string? Codigo(string? v) => BandejaZendesk.CodigoDeTexto(v, cats);
+        string Como(string? v) => PlanEnvioZendesk.Vacio(v) ? "sin tipo" : "«" + (Codigo(v) is string c ? cats.First(x => x.Codigo == c).Nombre : v) + "»";
+        var deshacer = accion == AccionTanda.Deshacer;
+
+        var van = new List<(LineaPlan L, bool Sob, string? Visto)>();
+        var fuera = new List<LineaPlan>();
+        foreach (var l in plan)
+        {
+            if (l.Caso == CasoEnvio.Va)
+                van.Add((l, deshacer, deshacer ? l.C.Deshace!.ValorZendesk : null));
+            else if (l.Caso == CasoEnvio.Sobrescribe && l.C.Ticket is long tk)
+            {
+                if (!confirmados.TryGetValue(tk, out var visto)) fuera.Add(l with { Caso = CasoEnvio.NoSePuede, Que = "No se marcó para sobrescribir: " + l.Que });
+                else if (!PlanEnvioZendesk.Igual(visto, l.C.ZendeskValor, Codigo))
+                    fuera.Add(l with { Caso = CasoEnvio.NoSePuede, Que = $"Cambió desde que lo viste: tenía {Como(visto)} y ahora tiene {Como(l.C.ZendeskValor)}. No se sobrescribe sin volver a confirmarlo." });
+                else van.Add((l, true, l.C.ZendeskValor));
+            }
+            else fuera.Add(l);
+        }
+        if (van.Count == 0) return (null, fuera);
+
+        var ahora = DateTime.UtcNow;
+        await using var tx = await _db.Database.BeginTransactionAsync(ct);
+        try
+        {
+            var tanda = new TipoReembolsoTanda
+            {
+                Accion = accion, Origen = Cortar(origen, 400), LoteId = loteId, Total = van.Count, Sobrescriben = deshacer ? 0 : van.Count(v => v.Sob),
+                Resumen = Cortar(ResumenFuera(fuera), 600), Usuario = usuario, Creado = ahora,
+            };
+            _db.Add(tanda);
+            await _db.SaveChangesAsync(ct);
+
+            // Uno por uno se reemplaza lo que estaba en la cola de ese sobre (en lote, esos ya quedaron fuera).
+            var idsAbiertos = van.Where(v => v.L.C.Abierto != null).Select(v => v.L.C.Abierto!.Id).ToList();
+            var abiertos = await _db.Set<TipoReembolsoEnvio>().Where(e => idsAbiertos.Contains(e.Id)
+                                       && (e.Estado == EstadoEnvio.Pendiente || e.Estado == EstadoEnvio.Fallido)).ToDictionaryAsync(e => e.Id, ct);
+            var anotados = new List<(TipoReembolsoEnvio E, string Que, bool Reemplaza, string? Visto)>();
+            foreach (var (l, sob, visto) in van)
+            {
+                var c = l.C;
+                var reemplaza = c.Abierto != null && abiertos.ContainsKey(c.Abierto.Id);
+                var e = reemplaza ? abiertos[c.Abierto!.Id] : new TipoReembolsoEnvio { NumeroSobre = c.NumeroSobre, Creado = ahora };
+                e.Ticket = c.Ticket; e.Categoria = c.Categoria; e.ValorZendesk = c.Valor;
+                e.Origen = deshacer ? OrigenDeshacer : OrigenManual; e.EvaluacionId = c.EvaluacionId; e.RevisionId = c.RevisionId;
+                e.Usuario = usuario; e.Estado = EstadoEnvio.Pendiente; e.Intentos = 0; e.ProximoIntento = ahora; e.Actualizado = ahora;
+                e.Motivo = null; e.ValorAntes = null; e.Escrito = null;
+                e.Tanda = tanda.Id; e.Producto = c.Producto; e.ValorVisto = Cortar(visto, 120); e.Sobrescribir = sob; e.Deshace = c.Deshace?.Id;
+                if (!reemplaza) _db.Add(e);
+                anotados.Add((e, l.Que, reemplaza, visto));
+            }
+            await _db.SaveChangesAsync(ct);
+            foreach (var (e, que, reemplaza, visto) in anotados)
+                _db.Add(new TipoReembolsoEnvioIntento
+                {
+                    EnvioId = e.Id, FechaHora = ahora, Resultado = "Pedido", Usuario = usuario, ValorAntes = Cortar(visto, 120), ValorDespues = e.ValorZendesk,
+                    Mensaje = Cortar($"{AccionTanda.Nombre(accion)}, tanda {tanda.Id}{(reemplaza ? " (reemplaza el que estaba en la cola)" : "")}: {que}", 1000),
+                });
+            await _db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            return (tanda, fuera);
+        }
+        catch (DbUpdateException ex)
+        {
+            await tx.RollbackAsync(ct);
+            _db.ChangeTracker.Clear();
+            _log.LogWarning(ex, "No se pudo anotar la tanda de envíos a Zendesk.");
+            throw new InvalidOperationException("Otro proceso anotó envíos de estos sobres al mismo tiempo: no se anotó nada. Vuelve a intentarlo.", ex);
+        }
+    }
+
+    /// <summary>«Ya tienen ese tipo: 500 · Para revisión: 442…», para la tanda.</summary>
+    public static string ResumenFuera(IEnumerable<LineaPlan> fuera) =>
+        string.Join(" · ", fuera.GroupBy(l => l.Caso).OrderBy(g => g.Key)
+                         .Select(g => $"{NombreCaso(g.Key)}: {g.Count().ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("es-EC"))}"));
+
+    public static string NombreCaso(CasoEnvio c) => c switch
+    {
+        CasoEnvio.Va => "Se ponen",
+        CasoEnvio.Sobrescribe => "Sobrescriben",
+        CasoEnvio.YaTiene => "Ya tienen ese tipo",
+        CasoEnvio.EnCola => "Ya en la cola",
+        CasoEnvio.Cancelado => "Cancelados antes",
+        CasoEnvio.ParaRevision => "Para revisión",
+        _ => "No se pueden",
+    };
+
+    /// <summary>Cancela lo que de la tanda aún no se mandó (pendiente o fallido). Lo escrito queda.</summary>
+    public async Task<int> CancelarTandaAsync(int tanda, string usuario, CancellationToken ct = default)
+    {
+        var abiertos = await _db.Set<TipoReembolsoEnvio>().Where(e => e.Tanda == tanda && (e.Estado == EstadoEnvio.Pendiente || e.Estado == EstadoEnvio.Fallido))
+                                .ToListAsync(ct);
+        var ahora = DateTime.UtcNow;
+        foreach (var e in abiertos)
+        {
+            e.Estado = EstadoEnvio.Cancelado; e.ProximoIntento = null; e.Actualizado = ahora; e.Motivo = $"Cancelado con el resto de la tanda {tanda}: no se escribe en Zendesk.";
+            _db.Add(new TipoReembolsoEnvioIntento { EnvioId = e.Id, FechaHora = ahora, Resultado = "Cancelado", Usuario = usuario, Mensaje = e.Motivo });
+        }
+        await _db.SaveChangesAsync(ct);
+        return abiertos.Count;
+    }
+
+    private static string? Cortar(string? s, int n) => s is null ? null : EscrituraZendeskTipo.Cortar(s, n);
+}
+
+/// <summary>Lo que contestó Zendesk en un intento, en una frase para la pantalla.</summary>
+public static class RespuestaZendesk
+{
+    /// <param name="como">Un valor del campo como se muestra: «Hospitalario» o «sin tipo».</param>
+    public static string? Legible(string? json, Func<string?, string> como)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            using var d = JsonDocument.Parse(json);
+            var r = d.RootElement;
+            static string? T(JsonElement x, string k) => x.TryGetProperty(k, out var v) && v.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined) ? v.ToString() : null;
+            if (r.TryGetProperty("audit", out var a) && a.ValueKind == JsonValueKind.Object)
+            {
+                var cuando = T(a, "created_at") is string iso ? " el " + HoraEcuador.Texto(iso, "dd/MM/yyyy HH:mm:ss") : "";
+                return a.TryGetProperty("cambio", out var c) && c.ValueKind == JsonValueKind.Object
+                    ? $"Zendesk registró el cambio{cuando}: de {como(T(c, "previous_value"))} a {como(T(c, "value"))}."
+                    : $"Zendesk registró el cambio{cuando}.";
+            }
+            if (r.TryGetProperty("leido", out var l) && l.ValueKind == JsonValueKind.Object)
+            {
+                var est = T(l, "status") is string s ? BandejaZendesk.EstadoEs.GetValueOrDefault(s, s).ToLowerInvariant() : "sin estado";
+                var mod = T(l, "updated_at") is string u ? ", modificado el " + HoraEcuador.Texto(u, "dd/MM/yyyy HH:mm:ss") : "";
+                return $"Zendesk dijo: ticket {est}{mod}, el campo tenía {como(T(l, "valor_del_campo"))}.";
+            }
+            if (r.TryGetProperty("http", out var h))
+            {
+                var cuerpo = r.TryGetProperty("cuerpo", out var b) ? b.ValueKind == JsonValueKind.String ? b.GetString() : b.GetRawText() : null;
+                return $"Zendesk respondió {h}" + (string.IsNullOrWhiteSpace(cuerpo) ? "." : ": " + EscrituraZendeskTipo.Cortar(cuerpo, 400));
+            }
+            return null;
+        }
+        catch (JsonException) { return EscrituraZendeskTipo.Cortar(json, 400); }
     }
 }
 
