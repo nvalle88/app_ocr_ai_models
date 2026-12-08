@@ -390,15 +390,28 @@ public sealed partial class TipoReembolsoController : Controller
         return parcial ? PartialView("_SobreDetalle", vm) : View(vm);
     }
 
-    /// <summary>La bitácora del sobre, sin los datos de cada paso (son largos: se abren aparte con <see cref="PasoDatos"/>).</summary>
+    /// <summary>
+    /// La bitácora del sobre. Los datos de cada paso se ven ahí mismo, al desplegarlos: la foto del ticket como tabla y lo
+    /// que se le mandó a la IA como texto.
+    /// </summary>
     private async Task<List<PasoVM>> PasosAsync(string numero, CancellationToken ct)
     {
         try
         {
-            return await _db.Set<TipoReembolsoPaso>().AsNoTracking().Where(p => p.NumeroSobre == numero)
-                            .OrderBy(p => p.Inicio).ThenBy(p => p.Id).Take(500)
-                            .Select(p => new PasoVM(p.Id, p.Paso, p.Detalle, p.Resultado, p.Inicio, p.Fin, p.LoteId, p.Usuario, p.Respuesta, p.Datos != null))
-                            .ToListAsync(ct);
+            var filas = await _db.Set<TipoReembolsoPaso>().AsNoTracking().Where(p => p.NumeroSobre == numero)
+                                 .OrderBy(p => p.Inicio).ThenBy(p => p.Id).Take(500)
+                                 .Select(p => new
+                                 {
+                                     p.Id, p.Paso, p.Detalle, p.Resultado, p.Inicio, p.Fin, p.LoteId, p.Usuario, p.Respuesta,
+                                     Datos = p.Paso == PasosBitacora.Sobre || p.Paso == PasosBitacora.Ia ? p.Datos : null,
+                                 })
+                                 .ToListAsync(ct);
+            var cats = await _db.Set<TipoReembolsoCategoria>().AsNoTracking().ToListAsync(ct);
+            string? NombreTipo(string t) => BandejaZendesk.CodigoDeTexto(t, cats) is string cod ? cats.First(c => c.Codigo == cod).Nombre : null;
+            return filas.Select(p => new PasoVM(p.Id, p.Paso, p.Detalle, p.Resultado, p.Inicio, p.Fin, p.LoteId, p.Usuario, p.Respuesta,
+                                                p.Paso == PasosBitacora.Sobre ? SobreZendesk.FotoLegible(p.Datos, NombreTipo) : null,
+                                                p.Paso == PasosBitacora.Ia ? p.Datos : null))
+                        .ToList();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -406,13 +419,6 @@ public sealed partial class TipoReembolsoController : Controller
             _log.LogWarning(ex, "No se pudo leer la bitácora del sobre {Sobre}.", numero);
             return new();
         }
-    }
-
-    // GET /Studio/TipoReembolso/PasoDatos/123 — los datos del paso, tal cual: la foto del ticket o lo que se le mandó a la IA.
-    public async Task<IActionResult> PasoDatos(long id, CancellationToken ct)
-    {
-        var texto = await _db.Set<TipoReembolsoPaso>().AsNoTracking().Where(p => p.Id == id).Select(p => p.Datos).FirstOrDefaultAsync(ct);
-        return texto is null ? NotFound() : Content(texto, "text/plain; charset=utf-8");
     }
 
     /// <summary>
@@ -633,8 +639,10 @@ public sealed class TipoReembolsoSobreVM
     public List<PasoVM> Pasos { get; set; } = new();
 }
 
+/// <param name="Leidos">En «Datos del sobre»: los datos leídos del ticket, listos para mostrar.</param>
+/// <param name="Enviado">En «Pregunta a la IA»: lo que se le mandó.</param>
 public sealed record PasoVM(long Id, string Paso, string? Detalle, string? Resultado, DateTime Inicio, DateTime? Fin, int? LoteId, string? Usuario,
-                            string? Respuesta, bool TieneDatos)
+                            string? Respuesta, IReadOnlyList<(string Dato, string Valor)>? Leidos = null, string? Enviado = null)
 {
     public string Nombre => PasosBitacora.Nombre(Paso);
 }

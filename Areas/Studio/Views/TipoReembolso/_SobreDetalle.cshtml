@@ -347,12 +347,11 @@ else
 {
     var (llego, vueltas) = BitacoraVista.Agrupar(Model.Pasos);
     string Seg(DateTime utc) => HoraEcuador.DeUtc(utc).ToString("dd/MM/yyyy HH:mm:ss");
-    string HoraSeg(DateTime utc) => HoraEcuador.DeUtc(utc).ToString("HH:mm:ss");
     <h5 class="tr-sec" id="trPasos">Paso a paso</h5>
-    <p class="tr-suave" style="margin:0 0 6px">Cada paso con la hora en que empezó y cuánto tardó. Los seis tipos se analizan en un solo cálculo, por eso llevan la misma hora.</p>
+    <p class="tr-suave" style="margin:0 0 6px">Cada paso con la fecha y hora en que empezó (hora de Ecuador) y cuánto tardó. Los seis tipos se analizan en un solo cálculo, por eso llevan la misma hora.</p>
     @if (llego != null)
     {
-        <p class="tr-linea" style="margin:0 0 8px"><b>Llegó a Zendesk:</b> @Seg(llego.Inicio)@(llego.Detalle != null ? $" ({llego.Detalle})" : "")</p>
+        <p class="tr-linea" style="margin:0 0 8px"><b>Ticket creado en Zendesk:</b> @Seg(llego.Inicio)@(llego.Detalle != null ? $" ({llego.Detalle})" : "")</p>
     }
     @foreach (var vu in vueltas.AsEnumerable().Reverse())
     {
@@ -362,25 +361,41 @@ else
                 <span class="tr-suave"> · @Seg(vu.Inicio) · @BitacoraVista.Duracion(vu.Inicio, vu.Fin)@(vu.LoteId == null && vu.Usuario != null ? $" · {vu.Usuario}" : "")</span>
             </summary>
             <table class="tr-pasos">
-                <thead><tr><th scope="col">Hora</th><th scope="col">Paso</th><th scope="col">Qué salió</th><th scope="col" class="num">Tardó</th></tr></thead>
+                <thead><tr><th scope="col">Fecha y hora</th><th scope="col">Paso</th><th scope="col">Qué salió</th><th scope="col" class="num">Tardó</th></tr></thead>
                 <tbody>
                     @foreach (var p in vu.Pasos)
                     {
                         <tr>
-                            <td class="tr-hora">@HoraSeg(p.Inicio)</td>
+                            <td class="tr-hora">@Seg(p.Inicio)</td>
                             <td><b>@p.Nombre</b>@if (p.Detalle != null) { <br /><span class="tr-suave">@p.Detalle</span> }</td>
                             <td>@p.Resultado
-                                @if (p.Paso == PasosBitacora.Ia && (p.Respuesta != null || p.TieneDatos))
+                                @if (p.Leidos is { Count: > 0 } leidos)
+                                {
+                                    <details class="tr-ia-resp">
+                                        <summary>Ver los datos leídos</summary>
+                                        <table class="tr-leidos">
+                                            <tbody>
+                                                @foreach (var (dato, valor) in leidos)
+                                                {
+                                                    <tr><th scope="row">@dato</th><td>@valor</td></tr>
+                                                }
+                                            </tbody>
+                                        </table>
+                                    </details>
+                                }
+                                @if (p.Respuesta != null)
                                 {
                                     <details class="tr-ia-resp">
                                         <summary>Lo que contestó la IA</summary>
-                                        @if (p.Respuesta != null) { <pre>@p.Respuesta</pre> } else { <p class="tr-suave">No llegó respuesta.</p> }
-                                        @if (p.TieneDatos) { <a href="@Url.Action("PasoDatos", "TipoReembolso", new { id = p.Id })" target="_blank" rel="noopener">Ver lo que se le mandó</a> }
+                                        <pre>@p.Respuesta</pre>
                                     </details>
                                 }
-                                else if (p.TieneDatos)
+                                @if (p.Enviado != null)
                                 {
-                                    <br /><a href="@Url.Action("PasoDatos", "TipoReembolso", new { id = p.Id })" target="_blank" rel="noopener">Ver los datos leídos</a>
+                                    <details class="tr-ia-resp">
+                                        <summary>Lo que se le mandó a la IA</summary>
+                                        <pre>@p.Enviado</pre>
+                                    </details>
                                 }
                             </td>
                             <td class="num">@BitacoraVista.Duracion(p.Inicio, p.Fin)</td>

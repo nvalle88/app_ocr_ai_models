@@ -298,7 +298,7 @@ public static class PasosBitacora
 
     public static string Nombre(string paso) => paso switch
     {
-        Ticket => "Llegó a Zendesk", Sobre => "Datos del sobre", Adjuntos => "Adjuntos del ticket", Documento => "Lectura del documento",
+        Ticket => "Ticket creado en Zendesk", Sobre => "Datos del sobre", Adjuntos => "Adjuntos del ticket", Documento => "Lectura del documento",
         Tipo => "Análisis del tipo", Ia => "Pregunta a la IA", Decision => "Decisión", Zendesk => "Tipo en Zendesk",
         Bandeja => "Lectura de la bandeja", _ => paso,
     };

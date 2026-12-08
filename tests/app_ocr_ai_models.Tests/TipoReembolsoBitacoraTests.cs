@@ -115,7 +115,7 @@ public class TipoReembolsoBitacoraTests
     public void La_pantalla_separa_cada_vuelta_y_muestra_una_vez_la_llegada_a_Zendesk()
     {
         var t0 = new DateTime(2026, 12, 7, 15, 0, 0, DateTimeKind.Utc);
-        PasoVM P(long id, string paso, DateTime ini, int? lote = 4) => new(id, paso, null, null, ini, ini.AddSeconds(1), lote, "automático", null, false);
+        PasoVM P(long id, string paso, DateTime ini, int? lote = 4) => new(id, paso, null, null, ini, ini.AddSeconds(1), lote, "automático", null);
         var pasos = new[]
         {
             P(1, PasosBitacora.Ticket, t0.AddHours(-3)), P(2, PasosBitacora.Sobre, t0), P(3, PasosBitacora.Documento, t0.AddSeconds(1)),

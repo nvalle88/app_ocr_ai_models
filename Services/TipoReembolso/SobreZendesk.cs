@@ -118,6 +118,54 @@ public static class SobreZendesk
         return JsonSerializer.Serialize(foto, new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
     }
 
+    /// <summary>
+    /// La foto, para leerla en el paso a paso: cada dato con su nombre y su valor listo para mostrar (fecha y hora de Ecuador,
+    /// US$, Sí/No y el nombre del tipo). <paramref name="nombreTipo"/> traduce el tipo de Zendesk («hospitalario») al nombre
+    /// del tipo. Null si no hay foto o no se entiende.
+    /// </summary>
+    public static List<(string Dato, string Valor)>? FotoLegible(string? foto, Func<string, string?>? nombreTipo = null)
+    {
+        if (string.IsNullOrWhiteSpace(foto)) return null;
+        JsonDocument doc;
+        try { doc = JsonDocument.Parse(foto); }
+        catch (JsonException) { return null; }
+        using (doc)
+        {
+            var r = doc.RootElement;
+            if (r.ValueKind != JsonValueKind.Object) return null;
+            var filas = new List<(string, string)>();
+            static string? Txt(JsonElement e, string k) => e.TryGetProperty(k, out var v) && v.ValueKind != JsonValueKind.Null
+                ? (v.ValueKind == JsonValueKind.String ? v.GetString() : v.ToString()) : null;
+            static string? Fecha(string? iso) =>
+                DateTime.TryParse(iso, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var f)
+                    ? HoraEcuador.DeUtc(f).ToString("dd/MM/yyyy HH:mm:ss", CultureInfo.InvariantCulture) : iso;
+            void Fila(string dato, string? valor) { if (!string.IsNullOrWhiteSpace(valor)) filas.Add((dato, valor)); }
+
+            Fila("Ticket de Zendesk", Txt(r, "Ticket"));
+            Fila("Estado del ticket", Txt(r, "Estado del ticket"));
+            Fila("Creado en Zendesk", Fecha(Txt(r, "Creado en Zendesk (UTC)")));
+            Fila("Última modificación del ticket", Fecha(Txt(r, "Última modificación del ticket (UTC)")));
+            Fila("Leído por Nexus", Fecha(Txt(r, "Leído (UTC)")));
+            if (r.TryGetProperty("Campos", out var c) && c.ValueKind == JsonValueKind.Object)
+            {
+                Fila(Sobre, Txt(c, Sobre));
+                var valor = Txt(c, Valor);
+                Fila(Valor, BandejaZendesk.Numero(valor) is decimal n ? "US$ " + n.ToString("N2", Es) : valor);
+                Fila(Categorias, Txt(c, Categorias));
+                Fila(Diagnostico, Txt(c, Diagnostico));
+                Fila(Producto, Txt(c, Producto));
+                var tipo = Txt(c, Tipo);
+                Fila("Tipo de reembolso en Zendesk", tipo is null ? "Sin tipo" : nombreTipo?.Invoke(tipo) ?? tipo);
+                foreach (var m in new[] { Oncologico, Embarazo, MedicinaContinua, Coordinacion })
+                {
+                    var v = Txt(c, m);
+                    Fila(m, v is null ? null : EsSi(v) ? "Sí" : MotorTipoReembolso.Normalizar(v).Trim() is "no" or "false" or "0" ? "No" : v);
+                }
+            }
+            return filas;
+        }
+    }
+
     /// <summary>Lo que dice la bitácora al leer: «Leído: US$ 99,00, 2 categorías y 1 diagnóstico».</summary>
     public static string Resumen(DatosSobreTipo d, IReadOnlyCollection<string> sinCodigo)
     {

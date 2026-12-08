@@ -124,6 +124,33 @@ public class TipoReembolsoSobreZendeskTests
     }
 
     [Fact]
+    public void La_foto_se_muestra_legible_con_fecha_de_Ecuador_US_y_Si_No()
+    {
+        var foto = SobreZendesk.Foto(Leer(Ticket(tipo: "hospitalario")), new DateTime(2026, 12, 8, 0, 37, 1, DateTimeKind.Utc));
+        var filas = SobreZendesk.FotoLegible(foto, t => t == "hospitalario" ? "Hospitalario" : null)!.ToDictionary(x => x.Dato, x => x.Valor);
+        Assert.Equal("10231095", filas["Ticket de Zendesk"]);
+        Assert.Equal("Abierto", filas["Estado del ticket"]);
+        Assert.Equal("07/12/2026 10:04:26", filas["Creado en Zendesk"]);               // 15:04 UTC
+        Assert.Equal("07/12/2026 11:10:00", filas["Última modificación del ticket"]);
+        Assert.Equal("07/12/2026 19:37:01", filas["Leído por Nexus"]);                 // 00:37 UTC del día siguiente
+        Assert.Equal("US$ 99,00", filas[SobreZendesk.Valor]);
+        Assert.Equal("Hospitalario", filas["Tipo de reembolso en Zendesk"]);
+        Assert.Equal("Sí", filas[SobreZendesk.MedicinaContinua]);
+        Assert.Equal("No", filas[SobreZendesk.Oncologico]);
+        Assert.Equal("na-3082590", filas[SobreZendesk.Sobre]);   // tal cual lo tenía el ticket
+        Assert.DoesNotContain(filas.Values, v => v.Contains("1712345678"));
+    }
+
+    [Fact]
+    public void Sin_tipo_en_Zendesk_lo_dice_y_sin_foto_no_hay_tabla()
+    {
+        var filas = SobreZendesk.FotoLegible(SobreZendesk.Foto(Leer(Ticket()), DateTime.UtcNow))!;
+        Assert.Contains(("Tipo de reembolso en Zendesk", "Sin tipo"), filas);
+        Assert.Null(SobreZendesk.FotoLegible(null));
+        Assert.Null(SobreZendesk.FotoLegible("INSTRUCCIONES: esto no es una foto"));
+    }
+
+    [Fact]
     public void Un_resultado_de_la_busqueda_se_lee_igual()
     {
         // La búsqueda devuelve los tickets con la misma forma; sin «status» ni fechas, no se cae.
