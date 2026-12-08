@@ -885,7 +885,7 @@
                     "id": "tipo-reembolso-diagnosticos-del-catalogo-2026-12-08",
                     "fecha": "2026-12-08",
                     "titulo": "Diagnósticos del catálogo CIE-10 y la IA tal como está",
-                    "resumen": "En «Tipos de reembolso» el diagnóstico de una lista se busca por código o por nombre y se elige del catálogo CIE-10 de Saludsa: lo que no está en el catálogo no se guarda, y el nombre sale del catálogo. La lista de Hospitalario se llama «Diagnósticos de Hospitalario». Las reglas aprendidas ya no salen: no deciden el tipo. La IA tiene un solo interruptor, en Corridas › Revisión automática: apagada, ninguna corrida le pregunta y cada tipo lo dice.",
+                    "resumen": "En «Tipos de reembolso» el diagnóstico de una lista se busca por código o por nombre y se elige del catálogo CIE-10 de Saludsa: lo que no está en el catálogo no se guarda, y el nombre sale del catálogo. La lista de Hospitalario se llama «Diagnósticos de Hospitalario». Las reglas aprendidas ya no salen: no deciden el tipo. La IA tiene un solo interruptor, en Corridas › Revisión automática: apagada, ninguna corrida le pregunta y cada tipo lo dice. Ambulatorio vuelve a mirar el monto, pero el de las facturas leídas en los documentos: si suman más del máximo (US$ 3.000, se cambia en el tipo), no es Ambulatorio.",
                     "pantalla": "/Studio/TipoReembolsoReglas",
                     "ir": "/Studio/TipoReembolsoReglas?tipo=HOSPITALARIO",
                     "pasos": [

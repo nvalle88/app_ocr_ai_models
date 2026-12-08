@@ -143,7 +143,7 @@
                         <li>El diagnóstico HH que puso el cliente en el App no cuenta.</li>
                         break;
                     case MotorTipoReembolso.Ambulatorio:
-                        <li><b>Todas las facturas</b> sin internación ni quirófano.</li>
+                        <li><b>Todas las facturas</b> sin internación ni quirófano, <b>y que sumen hasta @Usd("MONTO_ZONA")</b> (el total de las facturas leído en los documentos).</li>
                         <li>Una epicrisis de otra atención adjunta no lo impide. Una internación en las mismas fechas de las facturas (± <b>@V("DIAS_MISMO_EVENTO") días</b>), sí: entonces no lo deciden los documentos.</li>
                         break;
                     case MotorTipoReembolso.Mixto:

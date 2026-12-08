@@ -284,6 +284,7 @@ public static class AnalisisPorTipo
     }
 
     private static string D(DateTime f) => f.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+    private static readonly CultureInfo Es = CultureInfo.GetCultureInfo("es-EC");
     private static string Lista(IEnumerable<string> x) => string.Join(", ", x);
 
     /// <summary>Un análisis por tipo (los seis, activos o no: el que está apagado no se elige).</summary>
@@ -396,6 +397,12 @@ public static class AnalisisPorTipo
         foreach (var d in conInternacion) am.EnContra.Add(Cobra(d, d.CobraInternacion, "internación"));
         foreach (var d in conQuirofano) am.EnContra.Add(Cobra(d, d.CobraQuirofano, "quirófano"));
         if (parto.Count > 0 && deHospital.Count > 0) am.EnContra.Add(new("Parto o cesárea con factura de hospital o clínica", parto[0].Nombre));
+        // El total de las facturas leído en los documentos (cada factura una vez), no el que declaró el cliente. Más del
+        // máximo de Ambulatorio no es Ambulatorio (Néstor, 8-dic-2026: medido en producción, los que pasaban de US$ 3.000
+        // y tenían tipo en Zendesk eran Onco, HH u Hospitalario).
+        var totalFacturas = FacturasUnaVez(facturas).Where(x => x.Total != null).Sum(x => x.Total!.Value);
+        if (c.MontoZona > 0 && totalFacturas > c.MontoZona)
+            am.EnContra.Add(new($"Las facturas suman US$ {totalFacturas.ToString("N2", Es)}: más que el máximo de Ambulatorio (US$ {c.MontoZona.ToString("N0", Es)})", null));
         var descartaAm = am.EnContra.Count > 0;
         var enLasFechas = nocheDelEvento && facturas.Any(DelEvento);
         if (!descartaAm && enLasFechas)

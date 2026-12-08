@@ -214,6 +214,20 @@ public class TipoReembolsoAnalisisPorTipoTests
     }
 
     [Fact]
+    public void Facturas_que_pasan_del_maximo_de_ambulatorio_no_son_ambulatorio()
+    {
+        var cara = FacturaConsulta.Replace("40.00 40.00", "3500.00 3500.00").Replace("VALOR TOTAL 40.00", "VALOR TOTAL 3500.00");
+        var c = Cfg(); c.MontoZona = 3000m;
+        var r = MotorTipoReembolso.Evaluar(SobreApp(40, null, null, null, cara), c);     // el cliente declaró 40: no cuenta
+        Assert.Null(r.Categoria);
+        var am = Analisis(r, "AMBULATORIO");
+        Assert.Equal(ResultadoAnalisis.Descartado, am.Resultado);
+        Assert.Contains(am.EnContra, x => x.Que.Contains("3.500,00") && x.Que.Contains("3.000"));
+        // Hasta el máximo sí es Ambulatorio, aunque el cliente declare más.
+        Assert.Equal("AMBULATORIO", MotorTipoReembolso.Evaluar(SobreApp(9000, null, null, null, FacturaConsulta), c).Categoria);
+    }
+
+    [Fact]
     public void Una_epicrisis_vieja_adjunta_no_descarta_ambulatorio()
     {
         var vieja = EpicrisisNoche.Replace("03/11/2026", "01/06/2026").Replace("05/11/2026", "04/06/2026");

@@ -41,7 +41,7 @@ public sealed class TipoReembolsoReglasController : Controller
     public static readonly IReadOnlyDictionary<string, (string[] Parametros, string[] Listas)> Fijos = new Dictionary<string, (string[], string[])>
     {
         [MotorTipoReembolso.Onco] = (Array.Empty<string>(), new[] { "PRODUCTO_ONCO", "DX_CANCER" }),
-        [MotorTipoReembolso.Ambulatorio] = (new[] { "DIAS_MISMO_EVENTO" }, Array.Empty<string>()),
+        [MotorTipoReembolso.Ambulatorio] = (new[] { "MONTO_ZONA", "DIAS_MISMO_EVENTO" }, Array.Empty<string>()),
         [MotorTipoReembolso.Hospitalario] = (new[] { "FECHAS_MAX_DIAS", "DIAS_MISMO_EVENTO" }, new[] { "DX_PARTO" }),
         [MotorTipoReembolso.HH] = (Array.Empty<string>(), new[] { "DX_HH" }),
         [MotorTipoReembolso.Mixto] = (new[] { "DIAS_MISMO_EVENTO" }, Array.Empty<string>()),
@@ -67,6 +67,7 @@ public sealed class TipoReembolsoReglasController : Controller
 
     public static readonly IReadOnlyDictionary<string, ParametroUi> Parametros = new Dictionary<string, ParametroUi>
     {
+        ["MONTO_ZONA"] = new("Monto máximo de Ambulatorio", "Si las facturas leídas en los documentos suman más, el sobre no es Ambulatorio: va a otro tipo o a revisión. Es el total de las facturas, no lo que declaró el cliente. 0 = sin tope.", "usd", 0, 1000000),
         ["FECHAS_MAX_DIAS"] = new("Días máximos entre ingreso y alta", "En el documento, ingreso y alta más separados que esto no se toman como la misma internación.", "dias", 1, 365),
         ["DIAS_MISMO_EVENTO"] = new("Días del mismo evento", "Una factura fechada hasta estos días antes del ingreso o después del alta es de la misma atención. Más lejos, una factura ambulatoria hace pensar en Mixto, y una internación lejos de todas las facturas es de otra atención (por ejemplo, una epicrisis vieja adjunta a un control).", "dias", 0, 90),
         ["IA_MAX_CARACTERES"] = new("Texto del documento que se manda a la IA", "Tope por sobre, en caracteres. Más texto cuesta más.", "num", 2000, 200000),
