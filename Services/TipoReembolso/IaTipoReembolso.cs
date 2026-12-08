@@ -117,7 +117,9 @@ Responde SOLO con este JSON, sin texto antes ni después:
                               + (partes.Count > 0 ? " " + string.Join(". ", partes) + "." : ""));
             }
         }
-        sb.AppendLine($"Por qué no decidieron las reglas: {motor.Explicacion}");
+        // A la IA solo va lo de los documentos: el motivo se vuelve a sacar sin el análisis del cliente.
+        var porQue = motor.Evidencia.Analisis.Count > 0 ? AnalisisPorTipo.Elegir(motor.Evidencia.Analisis, c).Motivo : motor.Explicacion;
+        sb.AppendLine($"Por qué no decidieron las reglas: {porQue}");
         if (permitidos != null)
             sb.AppendLine("Responde solo con uno de estos tipos (el código) o NINGUNA:").AppendLine(ListaTipos(permitidos));
         sb.AppendLine();

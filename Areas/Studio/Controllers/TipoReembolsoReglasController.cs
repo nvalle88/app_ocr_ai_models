@@ -94,7 +94,7 @@ public sealed class TipoReembolsoReglasController : Controller
         if (actual is null) return View(new ReglasTipoVM { PuedeEditar = PuedeReglas });
         tipo = actual.Codigo;
 
-        // Las reglas aprendidas no se muestran: no deciden el tipo (desde el 7-dic-2026 deciden los documentos).
+        // Las reglas aprendidas no se muestran como lista: de ellas solo cuentan los diagnósticos del cliente (DelClienteAsync).
         var valores = await _db.Set<TipoReembolsoParametro>().AsNoTracking().ToDictionaryAsync(p => p.Clave, ct);
         var fijos = Fijos.GetValueOrDefault(tipo);
         var listas = await _db.Set<TipoReembolsoLista>().AsNoTracking()
@@ -113,7 +113,27 @@ public sealed class TipoReembolsoReglasController : Controller
             vm.Listas.Add((l, listas.Where(x => x.Lista == l && x.Categoria == tipo)
                                     .OrderByDescending(x => x.Activa).ThenByDescending(x => x.Decide).ThenBy(x => l == "FRASE" ? (x.Etiqueta ?? x.Valor) : x.Valor).ToList()));
         if (tipo == MotorTipoReembolso.Ambulatorio) vm.NoAmbulatorio = await NoAmbulatorioAsync(cats, ct);
+        else vm.DelCliente = await DelClienteAsync(tipo, valores, ct);
         return View(vm);
+    }
+
+    /// <summary>
+    /// Los diagnósticos del cliente que cuentan para este tipo en el análisis del cliente (el mismo criterio que
+    /// AnalisisPorTipo.AnalizarCliente): reglas aprendidas prendidas de un solo diagnóstico, con precisión de al menos
+    /// CLIENTE_PRECISION y precisión mínima de al menos PRECISION_MINIMA.
+    /// </summary>
+    private async Task<List<ReglasTipoVM.DxCliente>> DelClienteAsync(string tipo, Dictionary<string, TipoReembolsoParametro> valores, CancellationToken ct)
+    {
+        static decimal Num(Dictionary<string, TipoReembolsoParametro> v, string k, decimal def) =>
+            v.TryGetValue(k, out var p) && decimal.TryParse(p.Valor.Replace(',', '.'), System.Globalization.NumberStyles.Number,
+                                                            System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : def;
+        var pCli = Num(valores, "CLIENTE_PRECISION", 0.90m); var pMin = Num(valores, "PRECISION_MINIMA", 0.80m);
+        var reglas = await _db.Set<TipoReembolsoRegla>().AsNoTracking()
+                              .Where(r => r.Activa && r.Categoria == tipo && r.Senal.StartsWith("dx ") && !r.Senal.StartsWith("dx grupo")
+                                          && !r.Senal.Contains(" & ") && r.Precision >= pCli && r.PrecisionMinima >= pMin)
+                              .OrderByDescending(r => r.Muestra).ToListAsync(ct);
+        return reglas.Select(r => { var dx = r.Senal[3..].Trim().ToUpperInvariant();
+                                    return new ReglasTipoVM.DxCliente(dx, CatalogoCie10.Nombre(dx), r.Aciertos, r.Muestra, r.Precision); }).ToList();
     }
 
     /// <summary>
@@ -491,6 +511,9 @@ public sealed class ReglasTipoVM
     public List<GrupoOtroTipo> NoAmbulatorio { get; set; } = new();
 
     public sealed record GrupoOtroTipo(string Tipo, string Nombre, List<(string Valor, string? Detalle)> Items);
+    /// <summary>Diagnósticos que, puestos por el cliente, apuntan a este tipo (de lo aprendido).</summary>
+    public List<DxCliente> DelCliente { get; set; } = new();
+    public sealed record DxCliente(string Dx, string? Nombre, int? Aciertos, int? Muestra, decimal? Precision);
 }
 
 public sealed class PromptTipoVM

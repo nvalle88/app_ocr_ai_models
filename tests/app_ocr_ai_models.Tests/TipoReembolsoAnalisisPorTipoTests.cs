@@ -65,6 +65,10 @@ public class TipoReembolsoAnalisisPorTipoTests
         "PROTOCOLO OPERATORIO\nFecha de ingreso: 04/11/2026\nFecha de alta: 04/11/2026\nDiagnóstico: H25.1 Catarata senil\n" +
         "Procedimiento: facoemulsificación con lente intraocular";
 
+    private const string RecetaSola =
+        "RECETA MEDICA\nDr. XXXX\nFecha: 02/12/2026\nDiagnóstico: J06.9 Infección aguda de las vías respiratorias superiores\n" +
+        "Rp. Paracetamol 500 mg, 1 tableta cada 8 horas por 3 días";
+
     private const string FacturaConsulta =
         "CENTRO MEDICO NORTE\nRUC 1799999999001\nFACTURA 001-001-000000123\nCLAVE DE ACCESO 999\nFecha Emisión: 08/11/2026\n" +
         "CONSULTA MEDICA ESPECIALIDAD 1 40.00 40.00\nVALOR TOTAL 40.00";
@@ -166,10 +170,14 @@ public class TipoReembolsoAnalisisPorTipoTests
     }
 
     [Fact]
-    public void Mismo_dia_y_factura_de_quirofano_es_hospital_del_dia()
+    public void Mismo_dia_y_factura_de_quirofano_es_hospital_del_dia_probable_y_va_a_revision()
     {
+        // Medido el 8-dic-2026: los 5 sobres que se confirmaban así, el agente los puso Ambulatorio.
         var r = MotorTipoReembolso.Evaluar(Sobre(ProtocoloMismoDiaHernia, FacturaQuirofano), Cfg());
-        Assert.Equal("HOSPITAL_DIA", r.Categoria);
+        Assert.Null(r.Categoria);
+        Assert.Equal("HOSPITAL_DIA", r.Sugerencia);
+        Assert.Equal(ResultadoAnalisis.Probable, Analisis(r, "HOSPITAL_DIA").Resultado);
+        Assert.Contains(Analisis(r, "HOSPITAL_DIA").NoEncontrado, x => x.Contains("persona"));
         Assert.Equal(ResultadoAnalisis.Descartado, Analisis(r, "HOSPITALARIO").Resultado);
         Assert.Equal(ResultadoAnalisis.Descartado, Analisis(r, "AMBULATORIO").Resultado);
     }
@@ -179,7 +187,7 @@ public class TipoReembolsoAnalisisPorTipoTests
     {
         var r = MotorTipoReembolso.Evaluar(Sobre(ProtocoloMismoDiaCatarata, FacturaQuirofano), Cfg());
         Assert.Equal("HH", r.Categoria);
-        Assert.Equal(ResultadoAnalisis.Confirmado, Analisis(r, "HOSPITAL_DIA").Resultado);
+        Assert.Equal(ResultadoAnalisis.Probable, Analisis(r, "HOSPITAL_DIA").Resultado);
     }
 
     [Fact]
@@ -190,19 +198,107 @@ public class TipoReembolsoAnalisisPorTipoTests
     }
 
     [Fact]
-    public void El_diagnostico_HH_que_solo_puso_el_cliente_no_hace_HH()
+    public void El_diagnostico_HH_que_solo_puso_el_cliente_no_hace_HH_en_los_documentos()
     {
+        // Sin regla aprendida para H25 en esta configuración: el cliente no desempata.
         var r = MotorTipoReembolso.Evaluar(SobreApp(900, new[] { "ATE_HOS" }, new[] { "H25" }, null, ProtocoloMismoDiaHernia, FacturaQuirofano), Cfg());
-        Assert.Equal("HOSPITAL_DIA", r.Categoria);
+        Assert.Null(r.Categoria);
         var hh = Analisis(r, "HH");
         Assert.Equal(ResultadoAnalisis.Descartado, hh.Resultado);
         Assert.Contains(hh.EnContra, h => h.Que.Contains("cliente"));
     }
 
     [Fact]
-    public void Con_HH_apagado_queda_hospital_del_dia()
+    public void Con_HH_apagado_se_sugiere_hospital_del_dia()
     {
-        Assert.Equal("HOSPITAL_DIA", MotorTipoReembolso.Evaluar(Sobre(ProtocoloMismoDiaCatarata, FacturaQuirofano), Cfg(apagado: "HH")).Categoria);
+        var r = MotorTipoReembolso.Evaluar(Sobre(ProtocoloMismoDiaCatarata, FacturaQuirofano), Cfg(apagado: "HH"));
+        Assert.Null(r.Categoria);
+        Assert.Equal("HOSPITAL_DIA", r.Sugerencia);
+    }
+
+    // ------------------------------------------------------------------ los dos análisis: documentos y cliente
+
+    private static ConfiguracionTipoReembolso CfgAprendido()
+    {
+        var c = Cfg();
+        c.Reglas = new()
+        {
+            new(1, "dx O82", new[] { "dx O82" }, "HOSPITALARIO", 0.8996m, 0.9474m),
+            new(2, "dx H25", new[] { "dx H25" }, "HH", 0.8289m, 0.9080m),
+            new(3, "dx J06", new[] { "dx J06" }, "HH", 0.50m, 0.95m),                 // muestra chica: no cuenta
+            new(4, "dx K35 & monto < 500", new[] { "dx K35", "monto < 500" }, "HOSPITALARIO", 0.9m, 0.95m),   // no es solo un diagnóstico
+        };
+        return c;
+    }
+
+    [Fact]
+    public void El_diagnostico_fuerte_del_cliente_desempata_cuando_los_documentos_dudan()
+    {
+        var r = MotorTipoReembolso.Evaluar(SobreApp(400, null, new[] { "O82" }, null, ProtocoloMismoDiaHernia, FacturaQuirofano), CfgAprendido());
+        Assert.Equal("HOSPITALARIO", r.Categoria);
+        Assert.Equal("3 documentos y cliente", r.Paso);
+        Assert.Equal(ReglaFija.Aprendida(1), r.Regla);
+        Assert.Contains("O82", r.Explicacion);
+        Assert.Equal("HOSPITALARIO", r.Evidencia.Cliente!.Tipo);
+    }
+
+    [Fact]
+    public void Si_los_documentos_confirman_otro_tipo_que_el_cliente_va_a_revision()
+    {
+        var r = MotorTipoReembolso.Evaluar(SobreApp(400, null, new[] { "O82" }, null, FacturaConsulta), CfgAprendido());
+        Assert.Null(r.Categoria);
+        Assert.Contains("No coinciden", r.Explicacion);
+    }
+
+    [Fact]
+    public void Si_los_documentos_y_el_cliente_coinciden_decide_el_documento()
+    {
+        var r = MotorTipoReembolso.Evaluar(SobreApp(900, null, new[] { "H25" }, null, ProtocoloMismoDiaCatarata, FacturaQuirofano), CfgAprendido());
+        Assert.Equal("HH", r.Categoria);
+        Assert.Equal("3 documentos", r.Paso);
+        Assert.Contains("Coincide con el cliente", r.Explicacion);
+    }
+
+    [Theory]
+    [InlineData("J06")]   // regla con muestra chica
+    [InlineData("K35")]   // regla de diagnóstico y monto
+    public void Solo_cuentan_las_reglas_de_un_diagnostico_con_precision_y_muestra(string dx)
+    {
+        var r = MotorTipoReembolso.Evaluar(SobreApp(400, null, new[] { dx }, null, ProtocoloMismoDiaHernia, FacturaQuirofano), CfgAprendido());
+        Assert.Null(r.Evidencia.Cliente!.Tipo);
+        Assert.Null(r.Categoria);
+    }
+
+    [Fact]
+    public void Sin_factura_y_sin_nada_de_otro_tipo_en_ninguno_de_los_dos_es_ambulatorio()
+    {
+        var r = MotorTipoReembolso.Evaluar(SobreApp(80, new[] { "MED" }, new[] { "J06" }, null, RecetaSola), Cfg());
+        Assert.Equal("AMBULATORIO", r.Categoria);
+        Assert.Equal(ReglaFija.AmbCliente, r.Regla);
+        Assert.Equal("3 documentos y cliente", r.Paso);
+    }
+
+    [Theory]
+    [InlineData(80, "ATE_HOS", null, null)]       // marcó atención hospitalaria
+    [InlineData(4500, "MED", null, null)]         // declaró más que el máximo de Ambulatorio
+    [InlineData(80, "MED", "H25", null)]          // diagnóstico de la lista HH
+    [InlineData(80, "MED", null, "ONC")]          // producto oncológico
+    public void Sin_factura_y_con_algo_de_otro_tipo_del_cliente_va_a_revision(int valor, string cat, string? dx, string? producto)
+    {
+        var r = MotorTipoReembolso.Evaluar(SobreApp(valor, new[] { cat }, dx == null ? null : new[] { dx }, producto, RecetaSola), Cfg());
+        Assert.Null(r.Categoria);
+        Assert.NotEmpty(r.Evidencia.Cliente!.DeOtroTipo);
+    }
+
+    [Fact]
+    public void Lo_del_cliente_no_va_a_la_IA_ni_en_el_motivo()
+    {
+        var s = SobreApp(4321.09m, new[] { "ATE_HOS" }, new[] { "O82" }, null, RecetaSola);
+        var r = MotorTipoReembolso.Evaluar(s, CfgAprendido());
+        var m = IaTipoReembolso.ArmarMensajeConAviso(s, r, CfgAprendido(), 30000);
+        Assert.DoesNotContain("O82", m.Texto);
+        Assert.DoesNotContain("4.321", m.Texto);
+        Assert.DoesNotContain("cliente", m.Texto);
     }
 
     [Fact]

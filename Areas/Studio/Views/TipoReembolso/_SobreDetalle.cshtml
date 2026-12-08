@@ -232,7 +232,28 @@ else
         @if (ev.Comparacion is { } k)
         {
             <h5 class="tr-sec" id="trComparacion">Lo que dijo el cliente frente a los documentos</h5>
-            <p class="tr-suave" style="margin:0 0 6px">Se guarda para estadísticas. No cambia el tipo.</p>
+            @if (ev.Cliente is { } cli)
+            {
+                @* El análisis del cliente: se junta con el de los documentos para decidir. *@
+                <ul class="tr-cliente">
+                    @if (cli.Tipo != null)
+                    {
+                        <li>Su diagnóstico <b>@AnalisisPorTipo.DxConNombre(cli.Diagnostico!)</b> fue @N(cli.Tipo) en el @cli.Precision?.ToString("P0", es) de lo aprendido.</li>
+                    }
+                    @foreach (var x in cli.DeOtroTipo.Where(x => cli.Tipo == null || !x.Contains(cli.Diagnostico!)))
+                    {
+                        <li>@x</li>
+                    }
+                    @if (cli.Tipo == null && cli.DeOtroTipo.Count == 0)
+                    {
+                        <li>No puso nada de otro tipo que Ambulatorio.</li>
+                    }
+                </ul>
+            }
+            else
+            {
+                <p class="tr-suave" style="margin:0 0 6px">Evaluado antes de que se usara lo del cliente para decidir.</p>
+            }
             <table class="tr-tabla">
                 <thead><tr><th></th><th>En el App</th><th>En los documentos</th><th>¿Coincide?</th></tr></thead>
                 <tbody>

@@ -228,6 +228,24 @@ public sealed class AnalisisTipo
     public List<Hallazgo> Frases { get; set; } = new();
 }
 
+/// <summary>
+/// El análisis de lo que llenó el cliente en el App, aparte del de los documentos. Uno no borra al otro: el tipo se decide
+/// con los dos (ver <see cref="AnalisisPorTipo.Elegir"/>).
+/// </summary>
+public sealed class AnalisisCliente
+{
+    /// <summary>El tipo al que apunta un diagnóstico del cliente que casi siempre fue de ese tipo (regla aprendida, medida
+    /// contra el agente); null si no puso ninguno así o si los que puso apuntan a tipos distintos.</summary>
+    public string? Tipo { get; set; }
+    /// <summary>El diagnóstico que lo dice («O82»), la regla aprendida y su precisión.</summary>
+    public string? Diagnostico { get; set; }
+    public int? Regla { get; set; }
+    public decimal? Precision { get; set; }
+    /// <summary>Lo que el cliente puso que no es de Ambulatorio: diagnósticos de las listas de los otros tipos, la casilla
+    /// de atención hospitalaria, un monto mayor que el máximo de Ambulatorio o un producto oncológico.</summary>
+    public List<string> DeOtroTipo { get; set; } = new();
+}
+
 /// <summary>Lo que dijo el cliente en el App frente a lo que muestran los documentos. Solo para estadísticas.</summary>
 public sealed class ComparacionApp
 {
@@ -360,14 +378,17 @@ public static class AnalisisPorTipo
                     : ResultadoAnalisis.Descartado;
 
         // ---- Hospital del día: ingreso y alta el mismo día y una factura que cobra quirófano. Se descarta si hay una noche.
+        // Con eso queda probable, no confirmado: en los 474 sobres medidos contra el agente (8-dic-2026), los 5 que el
+        // motor confirmaba así eran Ambulatorio (procedimientos del mismo día con derecho de sala). Lo decide una persona.
         var hd = Nuevo(MotorTipoReembolso.HospitalDia);
         if (mismoDia) hd.Encontrado.Add(new($"Ingreso y alta el mismo día ({D(l.Ingreso!.Value)})", fechasDoc));
         foreach (var d in conQuirofano) hd.Encontrado.Add(Cobra(d, d.CobraQuirofano, "quirófano"));
         if (!mismoDia) hd.NoEncontrado.Add("Ingreso y alta el mismo día");
         if (conQuirofano.Count == 0) hd.NoEncontrado.Add("Una factura que cobre quirófano, anestesia, sedación o recuperación");
         if (nocheDelEvento) hd.EnContra.Add(new("Pasó al menos una noche: " + Lista(noches.Select(n => n.Que.ToLowerInvariant())), noches[0].Documento));
+        var hdCompleto = hd.EnContra.Count == 0 && mismoDia && conQuirofano.Count > 0;
+        if (hdCompleto) hd.NoEncontrado.Add("Que lo confirme una persona: un procedimiento del mismo día con quirófano también puede ser ambulatorio");
         hd.Resultado = hd.EnContra.Count > 0 ? ResultadoAnalisis.Descartado
-                     : mismoDia && conQuirofano.Count > 0 ? ResultadoAnalisis.Confirmado
                      : mismoDia || conQuirofano.Count > 0 ? ResultadoAnalisis.Probable
                      : ResultadoAnalisis.Descartado;
 
@@ -377,16 +398,17 @@ public static class AnalisisPorTipo
         var procHH = hh.Frases.Select(p => new Hallazgo(PrefijoProcedimientoHH + p.Que, p.Documento)).ToList();
         hh.Frases = new();
         var hayHH = dxHH.Count > 0 || procHH.Count > 0;
-        if (hd.Resultado != ResultadoAnalisis.Descartado) hh.Encontrado.Add(new($"Hospital del día {ResultadoAnalisis.Nombre(hd.Resultado).ToLowerInvariant()}", null));
+        if (hd.Resultado != ResultadoAnalisis.Descartado)
+            hh.Encontrado.Add(new(hdCompleto ? "Ingreso y alta el mismo día y una factura que cobra quirófano" : "Hospital del día probable", null));
         hh.Encontrado.AddRange(dxHH); hh.Encontrado.AddRange(procHH);
-        if (hd.Resultado != ResultadoAnalisis.Confirmado) hh.NoEncontrado.Add("Hospital del día confirmado");
+        if (!hdCompleto) hh.NoEncontrado.Add("Ingreso y alta el mismo día y una factura que cobre quirófano");
         if (!hayHH) hh.NoEncontrado.Add("Diagnóstico o procedimiento de la lista HH escrito en los documentos");
         if (hd.Resultado == ResultadoAnalisis.Descartado) hh.EnContra.Add(new("No es hospital del día", null));
         var appHH = s.Diagnosticos.Where(c.DxHH.Contains).OrderBy(z => z, StringComparer.Ordinal).ToList();
         if (!hayHH && appHH.Count > 0)
             hh.EnContra.Add(new($"El diagnóstico HH ({Lista(appHH)}) lo puso el cliente en el App; no está en los documentos", null, DelApp: true));
         hh.Resultado = hh.EnContra.Count > 0 || !hayHH ? ResultadoAnalisis.Descartado
-                     : hd.Resultado == ResultadoAnalisis.Confirmado ? ResultadoAnalisis.Confirmado
+                     : hdCompleto ? ResultadoAnalisis.Confirmado
                      : ResultadoAnalisis.Probable;
 
         // ---- Ambulatorio: todas las facturas son ambulatorias. Una epicrisis vieja adjunta no lo descarta.
@@ -484,13 +506,64 @@ public static class AnalisisPorTipo
 
     public const string PrefijoProcedimientoHH = "Procedimiento de la lista HH: ";
 
+    /// <summary>
+    /// El análisis del cliente. El diagnóstico «fuerte» sale de las reglas aprendidas de un solo diagnóstico, prendidas, de
+    /// un tipo que no es Ambulatorio, con precisión de al menos <c>CLIENTE_PRECISION</c> (90 %) y precisión mínima de al
+    /// menos <c>PRECISION_MINIMA</c> (80 %), que exige una muestra suficiente. Medido el 8-dic-2026 en 474 sobres con el
+    /// tipo del agente: acertó 8 de 8; y si el cliente no puso nada de otro tipo, el sobre fue Ambulatorio 329 de 340 veces.
+    /// </summary>
+    public static AnalisisCliente AnalizarCliente(DatosSobreTipo s, ConfiguracionTipoReembolso c)
+    {
+        var k = new AnalisisCliente();
+        var dxs = s.Diagnosticos.Select(d => d.Trim().ToUpperInvariant()).Where(d => d.Length > 0).Distinct().ToList();
+        static string DxDe(ConfiguracionTipoReembolso.ReglaSenal r) => r.Partes[0][3..].Trim().ToUpperInvariant();
+        var fuertes = c.Reglas.Where(r => r.Partes.Length == 1 && r.Partes[0].StartsWith("dx ", StringComparison.Ordinal)
+                                          && !r.Partes[0].StartsWith("dx grupo", StringComparison.Ordinal)
+                                          && r.Categoria != MotorTipoReembolso.Ambulatorio && c.Activo(r.Categoria)
+                                          && (r.Precision ?? 0m) >= c.PrecisionCliente && (r.PrecisionMinima ?? 0m) >= c.PrecisionMinima
+                                          && dxs.Contains(DxDe(r)))
+                              .OrderByDescending(r => r.Precision).ToList();
+        if (fuertes.Count > 0 && fuertes.Select(r => r.Categoria).Distinct().Count() == 1)
+        {
+            var r = fuertes[0];
+            k.Tipo = r.Categoria; k.Diagnostico = DxDe(r); k.Regla = r.Id; k.Precision = r.Precision;
+        }
+        foreach (var d in dxs)
+        {
+            if (c.DxHH.Contains(d)) k.DeOtroTipo.Add($"Diagnóstico {DxConNombre(d)} de la lista de HH");
+            else if (c.DxParto.Contains(d)) k.DeOtroTipo.Add($"Diagnóstico {DxConNombre(d)} de la lista de Hospitalario");
+            else if (c.DxCancerPrefijos.Any(p => d.StartsWith(p, StringComparison.Ordinal))) k.DeOtroTipo.Add($"Diagnóstico {DxConNombre(d)} de la lista de cáncer");
+            else if (fuertes.FirstOrDefault(r => DxDe(r) == d) is { } f)
+                k.DeOtroTipo.Add($"Diagnóstico {DxConNombre(d)}, que fue {c.NombreCategoria.GetValueOrDefault(f.Categoria, f.Categoria)} en lo aprendido");
+        }
+        if (s.Categorias.Contains("ATE_HOS")) k.DeOtroTipo.Add("Marcó «Atención hospitalaria»");
+        if (s.Valor > c.MontoZona)
+            k.DeOtroTipo.Add($"Declaró US$ {s.Valor.ToString("N2", System.Globalization.CultureInfo.GetCultureInfo("es-EC"))}, más que el máximo de Ambulatorio");
+        if (!string.IsNullOrEmpty(s.Producto) && c.ProductosOnco.Contains(s.Producto)) k.DeOtroTipo.Add($"El producto del contrato ({s.Producto}) es oncológico");
+        return k;
+    }
+
+    /// <summary>«O82 (parto único por cesárea)», o solo el código si no está en el catálogo.</summary>
+    public static string DxConNombre(string d) => CatalogoCie10.Nombre(d) is { } n ? $"{d} ({Minuscula(n)})" : d;
+
     /// <summary>Hay un diagnóstico o un procedimiento de la lista HH escrito en los documentos (lo que pide HH).</summary>
     public static bool HHEscrito(EvidenciaTipo ev, ConfiguracionTipoReembolso c) =>
         ev.Documentos.Any(d => d.Diagnosticos.Any(c.DxHH.Contains))
         || ev.Analisis.Any(a => a.Tipo == MotorTipoReembolso.HH && a.Encontrado.Any(h => h.Que.StartsWith(PrefijoProcedimientoHH, StringComparison.Ordinal)));
 
-    /// <summary>El tipo que deciden los documentos, o null y por qué no.</summary>
-    public static (string? Tipo, string Motivo) Elegir(IReadOnlyList<AnalisisTipo> analisis, ConfiguracionTipoReembolso c)
+    /// <summary>
+    /// El tipo que deciden los dos análisis (documentos y cliente), o null y por qué no. <c>Regla</c> dice qué decidió:
+    /// los documentos (DOC_tipo), el diagnóstico del cliente (REGLA_id) o los dos juntos para Ambulatorio (AMB_CLIENTE).
+    /// <list type="bullet">
+    /// <item>Los documentos confirman un tipo y el cliente no dice otro con seguridad: ese tipo.</item>
+    /// <item>Los documentos confirman un tipo y el diagnóstico del cliente dice otro: revisión, con los dos a la vista.</item>
+    /// <item>Los documentos no confirman ninguno y el diagnóstico del cliente dice uno: el del cliente.</item>
+    /// <item>Los documentos solo dejan Ambulatorio, sin nada en contra (lo que falta es la factura), y el cliente no puso
+    /// nada de otro tipo: Ambulatorio.</item>
+    /// </list>
+    /// </summary>
+    public static (string? Tipo, string Motivo, string? Regla) Elegir(IReadOnlyList<AnalisisTipo> analisis, ConfiguracionTipoReembolso c,
+                                                                     AnalisisCliente? cliente = null)
     {
         string N(string t) => c.NombreCategoria.GetValueOrDefault(t, t);
         var activos = analisis.Where(a => c.Activo(a.Tipo)).ToList();
@@ -504,18 +577,38 @@ public static class AnalisisPorTipo
             conf = new() { MotorTipoReembolso.Onco };
         }
         if (activos.FirstOrDefault(a => a.Tipo == MotorTipoReembolso.Mixto && a.Resultado == ResultadoAnalisis.Probable) is { } mx)
-            return (null, "Puede ser Mixto: " + Resumen(mx.Encontrado) + ". Eso no lo decide el motor.");
+            return (null, "Puede ser Mixto: " + Resumen(mx.Encontrado) + ". Eso no lo decide el motor.", null);
+        var delCliente = cliente?.Tipo is { } tc && c.Activo(tc) ? tc : null;
+        var dicho = delCliente == null ? ""
+                  : $"el diagnóstico que puso el cliente, {DxConNombre(cliente!.Diagnostico!)}, fue {N(delCliente)} en el {cliente.Precision:P0} de lo aprendido";
         if (conf.Count == 1)
         {
             var a = activos.First(z => z.Tipo == conf[0]);
-            return (conf[0], $"{N(conf[0])}: " + Resumen(a.Encontrado) + "." + nota);
+            if (delCliente != null && delCliente != conf[0])
+                return (null, $"Los documentos dicen {N(conf[0])} ({Resumen(a.Encontrado)}), pero {dicho}. No coinciden.", null);
+            return (conf[0], $"{N(conf[0])}: " + Resumen(a.Encontrado) + "." + nota
+                             + (delCliente != null ? $" Coincide con el cliente: {dicho}." : ""), ReglaFija.Documentos(conf[0]));
         }
-        if (conf.Count > 1) return (null, $"Los documentos confirman más de un tipo ({string.Join(" y ", conf.Select(N))}).");
+        if (conf.Count > 1) return (null, $"Los documentos confirman más de un tipo ({string.Join(" y ", conf.Select(N))}).", null);
         var prob = activos.Where(a => a.Resultado == ResultadoAnalisis.Probable).Select(a => N(a.Tipo)).ToList();
+        if (delCliente != null)
+            return (delCliente, $"{N(delCliente)}: los documentos no confirman ningún tipo"
+                                + (prob.Count > 0 ? $" (pueden ser: {Lista(prob)})" : "") + $", y {dicho}.",
+                    ReglaFija.Aprendida(cliente!.Regla!.Value));
+        // Solo Ambulatorio es posible, no tiene nada en contra (lo que falta es la factura) y el cliente no puso nada de otro tipo.
+        var ambP = activos.FirstOrDefault(a => a.Tipo == MotorTipoReembolso.Ambulatorio && a.Resultado == ResultadoAnalisis.Probable);
+        if (cliente != null && ambP != null && ambP.EnContra.Count == 0 && cliente.DeOtroTipo.Count == 0
+            && activos.All(a => a.Tipo == MotorTipoReembolso.Ambulatorio || a.Resultado == ResultadoAnalisis.Descartado))
+            return (MotorTipoReembolso.Ambulatorio,
+                    $"{N(MotorTipoReembolso.Ambulatorio)}: los documentos no traen nada de otro tipo"
+                    + (ambP.NoEncontrado.Count > 0 ? $" (falta: {Lista(ambP.NoEncontrado.Select(Minuscula))})" : "")
+                    + " y el cliente tampoco puso nada de otro tipo.", ReglaFija.AmbCliente);
         // Ambulatorio probable con algo en contra: se dice qué, para que la persona sepa qué mirar.
         var amb = activos.FirstOrDefault(a => a.Tipo == MotorTipoReembolso.Ambulatorio && a.Resultado == ResultadoAnalisis.Probable && a.EnContra.Count > 0);
+        var delApp = amb == null && ambP != null && cliente is { DeOtroTipo.Count: > 0 }
+                   ? $" El cliente puso algo de otro tipo: {Lista(cliente.DeOtroTipo.Select(Minuscula))}." : "";
         return (null, "Los documentos no confirman ningún tipo" + (prob.Count > 0 ? $"; pueden ser: {Lista(prob)}." : ".")
-                      + (amb != null ? $" {N(amb.Tipo)} no se confirma: {Resumen(amb.EnContra)}." : ""));
+                      + (amb != null ? $" {N(amb.Tipo)} no se confirma: {Resumen(amb.EnContra)}." : "") + delApp, null);
     }
 
     /// <summary>El mejor candidato si nadie decide: el confirmado (cuando hay más de uno, el primero) o el probable.</summary>

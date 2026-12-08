@@ -468,3 +468,7 @@ label.tr-plan-fila { cursor: pointer; }
 .tr-no-amb-grupo { border-top: 1px solid var(--st-line); padding-top: 10px; margin-top: 10px; }
 .tr-no-amb-grupo h3 { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; margin: 0 0 6px; }
 .tr-no-amb-grupo h3 a { font-size: 12px; font-weight: 400; }
+
+/* Análisis del cliente en el detalle del sobre */
+.tr-cliente { margin: 0 0 8px; padding-left: 18px; font-size: 12.5px; }
+.tr-cliente li { margin: 2px 0; }

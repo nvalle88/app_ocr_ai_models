@@ -8,12 +8,14 @@ namespace app_ocr_ai_models.Services.TipoReembolso;
 
 // =============================================================================
 // Motor del TIPO DE REEMBOLSO. Puro: no lee bases ni llama a nadie, así se prueba con datos fijos.
-// Decide con lo que muestran los DOCUMENTOS del sobre (AnalisisPorTipo): qué es cada documento, qué cobra cada factura,
-// las fechas de ingreso y alta, los diagnósticos escritos. Un análisis por tipo; un solo confirmado gana.
-// Lo que el cliente llenó en el App (atención hospitalaria, monto, diagnóstico) NO decide (Néstor, 6-dic-2026): se
-// compara con los documentos y se guarda para estadísticas. Tampoco deciden las reglas aprendidas de sobres pasados ni
-// los porcentajes medidos en ellos: se anotan en la evidencia y nada más.
-//   3  Documentos   el análisis por tipo confirma uno solo
+// Decide con DOS análisis que no se borran entre sí (Néstor, 8-dic-2026):
+//   · el de los DOCUMENTOS (AnalisisPorTipo.Analizar): qué es cada documento, qué cobra cada factura, las fechas de
+//     ingreso y alta, los diagnósticos escritos; un análisis por tipo;
+//   · el del CLIENTE (AnalisisPorTipo.AnalizarCliente): el tipo que dice su diagnóstico, si es uno de los que casi
+//     siempre fueron de ese tipo en lo aprendido, y lo que puso de otro tipo que Ambulatorio.
+// AnalisisPorTipo.Elegir los junta. El cliente solo nunca decide un sobre sin texto de documentos.
+//   3  Documentos   los documentos confirman uno solo y el cliente no dice otro; o los documentos dudan y el cliente
+//                   desempata (paso «3 documentos y cliente»)
 //   4  IA           si los documentos no alcanzan (lo agrega TipoReembolsoService)
 //   5  Revisión     si la IA tampoco decide, con la sugerencia a la vista
 // Las señales se siguen escribiendo igual que en Python («dx Z38», «texto «epicrisis»») para mostrarlas y para que las
@@ -44,6 +46,9 @@ public sealed class ConfiguracionTipoReembolso
     public decimal MontoZona { get; set; } = 3000m;
     public decimal MontoAlto { get; set; } = 10000m;
     public decimal PrecisionMinima { get; set; } = 0.80m;
+    /// <summary>Precisión que debe tener una regla aprendida de un diagnóstico para que el diagnóstico del cliente cuente
+    /// en su análisis (CLIENTE_PRECISION).</summary>
+    public decimal PrecisionCliente { get; set; } = 0.90m;
     public int FechasMaxDias { get; set; } = 30;
     /// <summary>Días antes del ingreso y después del alta en que una factura todavía es del mismo evento (DIAS_MISMO_EVENTO).
     /// 7 es propuesta, a validar con Néstor.</summary>
@@ -109,7 +114,8 @@ public static class ReglaFija
     public const string Prefijo = "CONF_";
     public const string Onco = "ONCO", Parto = "PARTO", AmbMonto = "AMB_MONTO", MontoAlto = "MONTO_ALTO",
                         OcrIngresoAlta = "OCR_INGRESO_ALTA", OcrNotas = "OCR_NOTAS", OcrDias = "OCR_DIAS",
-                        OcrMismoDiaHH = "OCR_MISMO_DIA_HH", OcrMismoDia = "OCR_MISMO_DIA", Ia = "IA";
+                        OcrMismoDiaHH = "OCR_MISMO_DIA_HH", OcrMismoDia = "OCR_MISMO_DIA", Ia = "IA",
+                        AmbCliente = "AMB_CLIENTE";
     /// <summary>Los diagnósticos, productos y frases de la lista de un tipo (votan como una sola regla).</summary>
     public static string Lista(string tipo) => "LISTA_" + tipo;
     public static string Aprendida(int id) => "REGLA_" + id;
@@ -135,6 +141,7 @@ public static class ReglaFija
     {
         foreach (var f in Fijas) if (f.Clave == regla) return f.Nombre;
         if (regla == Ia) return "La IA leyendo los documentos";
+        if (regla == AmbCliente) return "Ni los documentos ni el cliente traen nada de otro tipo";
         if (regla.StartsWith("LISTA_", StringComparison.Ordinal))
         {
             var t = regla[6..];
@@ -168,6 +175,8 @@ public sealed class EvidenciaTipo
     public List<AnalisisTipo> Analisis { get; set; } = new();
     /// <summary>Lo que dijo el cliente en el App frente a lo que muestran los documentos.</summary>
     public ComparacionApp? Comparacion { get; set; }
+    /// <summary>El análisis de lo que llenó el cliente: el tipo que dice su diagnóstico y lo que puso de otro tipo.</summary>
+    public AnalisisCliente? Cliente { get; set; }
 
     public sealed record ReglaCumplida(int Id, string Senal, string Categoria, decimal? Precision);
 }
@@ -189,7 +198,7 @@ public sealed class FechasOcr
 
 public static class MotorTipoReembolso
 {
-    public const string VersionMotor = "2026.12.6";
+    public const string VersionMotor = "2026.12.7";
 
     public const string Ambulatorio = "AMBULATORIO", Hospitalario = "HOSPITALARIO", HospitalDia = "HOSPITAL_DIA",
                         HH = "HH", Mixto = "MIXTO", Onco = "ONCO";
@@ -222,14 +231,16 @@ public static class MotorTipoReembolso
         ev.Documentos = lectura.Documentos;
         ev.Analisis = AnalisisPorTipo.Analizar(lectura, s, c);
         ev.Comparacion = AnalisisPorTipo.Comparar(s, lectura, ev.Analisis);
+        ev.Cliente = AnalisisPorTipo.AnalizarCliente(s, c);
         if (textos.Count == 0)
             return Fin(r, null, "5 revisión", "El sobre no tiene texto de documentos. Lo que llenó el cliente en el App no basta para decidir.");
 
-        var (tipo, motivo) = AnalisisPorTipo.Elegir(ev.Analisis, c);
+        // Se decide con los dos análisis: el de los documentos y el del cliente.
+        var (tipo, motivo, decide) = AnalisisPorTipo.Elegir(ev.Analisis, c, ev.Cliente);
         if (tipo != null)
         {
-            Fin(r, tipo, "3 documentos", motivo);
-            r.Regla = ReglaFija.Documentos(tipo);
+            Fin(r, tipo, decide == ReglaFija.Documentos(tipo) ? "3 documentos" : "3 documentos y cliente", motivo);
+            r.Regla = decide;
             return r;
         }
 

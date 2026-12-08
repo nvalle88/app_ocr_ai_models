@@ -882,6 +882,26 @@
             ],
             "novedades": [
                 {
+                    "id": "tipo-reembolso-documentos-y-cliente-2026-12-08",
+                    "fecha": "2026-12-08",
+                    "titulo": "El tipo se decide con dos análisis: los documentos y lo que puso el cliente",
+                    "resumen": "Lo que el cliente llenó en el App se analiza aparte y se junta con lo de los documentos; uno no borra al otro. Si los documentos dudan y el cliente puso un diagnóstico que casi siempre fue de un tipo (cesárea, catarata, recién nacido), gana ese tipo. Si los documentos dicen un tipo y ese diagnóstico dice otro, va para revisión. Si no hay factura pero ni los documentos ni el cliente traen nada de otro tipo, es Ambulatorio. Y Hospital del día ya no se confirma solo con quirófano el mismo día: va para revisión. En cada tipo se ven los diagnósticos del cliente que cuentan, en «Lo que puso el cliente».",
+                    "pantalla": "/Studio/TipoReembolsoReglas",
+                    "ir": "/Studio/TipoReembolsoReglas?tipo=HOSPITALARIO",
+                    "pasos": [
+                        {
+                            "el": ".tr-pasos",
+                            "titulo": "Cómo llega a cada tipo",
+                            "texto": "Lo de los documentos y, cuando dudan, lo del cliente."
+                        },
+                        {
+                            "el": ".tr-del-cliente",
+                            "titulo": "Lo que puso el cliente",
+                            "texto": "Los diagnósticos del cliente que cuentan para este tipo, con cuántas veces acertaron frente al tipo que puso el agente."
+                        }
+                    ]
+                },
+                {
                     "id": "tipo-reembolso-ambulatorio-sin-diagnosticos-de-otro-tipo-2026-12-08",
                     "fecha": "2026-12-08",
                     "titulo": "Ambulatorio ya no se confirma con un diagnóstico de otro tipo",
