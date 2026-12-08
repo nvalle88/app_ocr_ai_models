@@ -196,8 +196,9 @@
         <div class="tr-lista">
             @if (Model.Filas.Count == 0)
             {
-                <div class="tr-vacio">@(f.Hay ? "Ningún envío con estos filtros."
-                    : "Todavía no hay envíos. Se mandan desde una corrida, marcando los tickets, o desde un sobre.")</div>
+                <div class="tr-vacio">@(!Model.NingunoNunca ? "Ningún envío con estos filtros."
+                    : "Todavía no se ha mandado nada a Zendesk." + (c.Escribir ? "" : " La escritura está apagada: mientras siga así no se anota ningún envío, ni a mano ni solo.")
+                      + " Se mandan desde una corrida, marcando los tickets, o desde un sobre.")</div>
             }
             @foreach (var e in Model.Filas)
             {

@@ -86,6 +86,8 @@ public sealed class TipoReembolsoEnviosController : Controller
             Usuarios = await _db.Set<TipoReembolsoEnvio>().AsNoTracking().Select(e => e.Usuario).Distinct().OrderBy(u => u).ToListAsync(ct),
             Tandas = await _db.Set<TipoReembolsoTanda>().AsNoTracking().OrderByDescending(t => t.Id).Take(30).ToListAsync(ct),
         };
+        // Sin nada que mostrar: ¿lo esconden los filtros o nunca se ha anotado un envío? El mensaje dice cuál de los dos.
+        vm.NingunoNunca = total == 0 && (!f.Hay || !await _db.Set<TipoReembolsoEnvio>().AsNoTracking().AnyAsync(ct));
         if (f.Tanda is int tid)
         {
             vm.Tanda = vm.Tandas.FirstOrDefault(t => t.Id == tid) ?? await _db.Set<TipoReembolsoTanda>().AsNoTracking().FirstOrDefaultAsync(t => t.Id == tid, ct);
@@ -461,6 +463,8 @@ public sealed class EnviosVM
     public int Total { get; set; }
     public int PorPagina { get; set; }
     public Dictionary<string, int> Conteo { get; set; } = new();
+    /// <summary>No hay ni un envío anotado, con o sin filtros.</summary>
+    public bool NingunoNunca { get; set; }
     public List<TipoReembolsoEnvio> Filas { get; set; } = new();
     public Dictionary<long, List<TipoReembolsoEnvioIntento>> Intentos { get; set; } = new();
     public EnviosZendeskTipo.Config Config { get; set; } = null!;
