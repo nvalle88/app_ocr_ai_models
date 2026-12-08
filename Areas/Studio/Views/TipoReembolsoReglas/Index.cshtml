@@ -95,7 +95,7 @@
                     <ol class="tr-etapas">
                         <li class="is-siempre">
                             <span class="tr-etapa-ico"><i class="fa fa-file-text-o" aria-hidden="true"></i></span>
-                            <span><b>Documentos</b><small>Siempre. Se leen todos los adjuntos del ticket y deciden con lo de «Cómo llega Nexus». Lo que llenó el cliente en el App no decide.</small></span>
+                            <span><b>Documentos</b><small>Siempre. Se leen todos los adjuntos del ticket y deciden con lo de «Cómo llega Nexus», junto con lo que llenó el cliente en el App donde esos pasos lo dicen.</small></span>
                         </li>
                         <li>
                             <span class="tr-etapa-ico"><i class="fa fa-magic" aria-hidden="true"></i></span>
@@ -148,13 +148,17 @@
                         <li><b>Y nada de otro tipo en los documentos:</b> ningún diagnóstico de las listas de HH, Hospitalario o cáncer, ningún procedimiento HH escrito, y un producto que no sea oncológico. Si hay algo de eso, no se confirma Ambulatorio: el sobre va <b>para revisión</b> con el motivo, porque puede ser una consulta de control o una atención de ese otro tipo.</li>
                         <li>Una epicrisis de otra atención adjunta no lo impide. Una internación en las mismas fechas de las facturas (± <b>@V("DIAS_MISMO_EVENTO") días</b>), sí: entonces no lo deciden los documentos.</li>
                         <li>Si no hay factura pero <b>ni los documentos ni el cliente traen nada de otro tipo</b>, también es Ambulatorio.</li>
+                        <li>Si en los documentos <b>solo Ambulatorio es posible</b> aunque algo lo deje en duda, y el cliente <b>no marcó atención hospitalaria, no puso un diagnóstico de cáncer, su producto no es oncológico y declaró hasta @Usd("MONTO_ZONA")</b>, es Ambulatorio.</li>
+                        <li>Pero si sale Ambulatorio y el cliente <b>marcó atención hospitalaria y declaró @Usd("MONTO_REVISAR_ATE_HOS") o más</b>, va <b>para revisión</b>: suele ser una atención hospitalaria con documentos incompletos.</li>
                         break;
                     case MotorTipoReembolso.Mixto:
                         <li>Hospitalario u Hospital del día <b>y</b> facturas ambulatorias a más de <b>@V("DIAS_MISMO_EVENTO") días</b> de esa atención.</li>
                         <li>Las reglas nunca lo confirman solas: si los documentos lo hacen pensar, el sobre va a la IA o a una persona.</li>
                         break;
                     case MotorTipoReembolso.Onco:
-                        <li>Un <b>producto oncológico</b> en el contrato, <b>un cáncer escrito</b> en los documentos <b>y un tratamiento</b> (quimioterapia, radioterapia, inmunoterapia).</li>
+                        <li>Un <b>producto oncológico</b> en el contrato <b>y un diagnóstico de cáncer</b> que puso el cliente.</li>
+                        <li>O un <b>diagnóstico de cáncer</b> que puso el cliente <b>y la casilla «Gasto oncológico»</b> marcada, aunque el contrato no sea oncológico.</li>
+                        <li>O un <b>producto oncológico</b>, <b>un cáncer escrito</b> en los documentos <b>y un tratamiento</b> (quimioterapia, radioterapia, inmunoterapia).</li>
                         <li>Si los documentos también confirman una atención hospitalaria, hoy gana Onco.</li>
                         break;
                     default:
@@ -167,7 +171,7 @@
                     <li>La IA lo dice con <b>@P(t.IaConfianzaMinima) %</b> de confianza o más, citando el documento.@if (t.Codigo == MotorTipoReembolso.HH) { <text> Solo si el diagnóstico o el procedimiento HH está escrito en los documentos.</text> }</li>
                 }
             </ol>
-            <p class="tr-nota">Lo que llenó el cliente en el App (atención hospitalaria, monto, diagnóstico) no decide: se compara con los documentos y se guarda.</p>
+            <p class="tr-nota">Lo que llenó el cliente en el App (atención hospitalaria, monto, diagnóstico, gasto oncológico) decide solo en los pasos que lo dicen arriba; en lo demás se compara con los documentos y se guarda. A la IA no se le pasa.</p>
         </section>
 
         @if (Model.Parametros.Count > 0)

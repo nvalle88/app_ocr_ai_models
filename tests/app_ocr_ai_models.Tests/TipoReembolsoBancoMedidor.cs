@@ -58,7 +58,8 @@ public class TipoReembolsoBancoMedidor
             };
             foreach (var x in e.GetProperty("categorias").EnumerateArray()) s.Categorias.Add(x.GetString()!);
             foreach (var x in e.GetProperty("diagnosticos").EnumerateArray()) s.Diagnosticos.Add(x.GetString()!);
-            var r = MotorTipoReembolso.Evaluar(s, c);
+            if (e.TryGetProperty("marcas", out var mk)) foreach (var x in mk.EnumerateArray()) s.Marcas.Add(x.GetString()!);
+            var r =MotorTipoReembolso.Evaluar(s, c);
             var docs = r.Evidencia.Documentos;
             w.WriteLine(JsonSerializer.Serialize(new
             {
@@ -74,6 +75,16 @@ public class TipoReembolsoBancoMedidor
                 enContra = r.Evidencia.Analisis.ToDictionary(a => a.Tipo, a => a.EnContra.Select(h => h.Que).ToList()),
                 cliente = r.Evidencia.Cliente?.DeOtroTipo,
                 fechas = r.Evidencia.Fechas,
+                // Lo leído de los documentos, junto, para estudiar las fallas sin volver a leer el texto.
+                totalFacturas = AnalisisPorTipo.FacturasUnaVez(docs).Where(x => x.Total != null).Sum(x => x.Total!.Value),
+                emisorHospital = docs.Any(d => d.EsFactura && d.EmisorHospital),
+                internacion = docs.SelectMany(d => d.CobraInternacion).Distinct().ToList(),
+                quirofano = docs.SelectMany(d => d.CobraQuirofano).Distinct().ToList(),
+                dxDocs = docs.SelectMany(d => d.Diagnosticos).Distinct().ToList(),
+                cancer = docs.SelectMany(d => d.Cancer).Distinct().ToList(),
+                tratamiento = docs.SelectMany(d => d.TratamientoOnco).Distinct().ToList(),
+                parto = docs.Any(d => d.Parto),
+                frases = r.Evidencia.Analisis.SelectMany(a => a.Frases.Select(f => a.Tipo + ":" + f.Que)).Distinct().ToList(),
             }));
         }
     }

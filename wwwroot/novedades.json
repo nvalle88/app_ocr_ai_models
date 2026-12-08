@@ -882,6 +882,21 @@
             ],
             "novedades": [
                 {
+                    "id": "tipo-reembolso-reglas-medidas-mayo-septiembre-2026-12-08",
+                    "fecha": "2026-12-08",
+                    "titulo": "Menos sobres a revisión: tres reglas nuevas, medidas en cinco meses",
+                    "resumen": "Se midieron en 13.769 sobres de mayo a septiembre con el tipo que puso el agente (las reglas se buscaron en mayo-agosto y se comprobaron en septiembre). Onco: producto oncológico con un diagnóstico de cáncer que puso el cliente, o ese diagnóstico con «Gasto oncológico» marcado, ya es Onco (acierta 88-100 %); los Onco acertados pasan de 5 % a 77 %. Ambulatorio: si en los documentos solo Ambulatorio es posible y el cliente no marcó atención hospitalaria, no puso cáncer, su producto no es oncológico y declaró hasta el máximo, es Ambulatorio (99 %). Y si sale Ambulatorio pero el cliente marcó atención hospitalaria y declaró US$ 1.500 o más, va a revisión: así se atrapan hospitalarios con documentos incompletos. En septiembre, los sobres a revisión bajan de 81 a 58 al día y los errores de 13 a 12.",
+                    "pantalla": "/Studio/TipoReembolsoReglas",
+                    "ir": "/Studio/TipoReembolsoReglas?tipo=ONCO",
+                    "pasos": [
+                        {
+                            "el": ".tr-pasos",
+                            "titulo": "Cómo llega a Onco",
+                            "texto": "Ahora cuenta el diagnóstico de cáncer que puso el cliente, con el producto oncológico o con la casilla «Gasto oncológico». El monto que hace revisar un Ambulatorio con atención hospitalaria está en Ambulatorio › Parámetros."
+                        }
+                    ]
+                },
+                {
                     "id": "tipo-reembolso-cobros-configurables-2026-12-08",
                     "fecha": "2026-12-08",
                     "titulo": "Lo que cobra la factura se cambia desde aquí",

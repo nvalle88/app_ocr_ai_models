@@ -270,6 +270,16 @@ public sealed class AnalisisCliente
     /// <summary>Lo que el cliente puso que no es de Ambulatorio: diagnósticos de las listas de los otros tipos, la casilla
     /// de atención hospitalaria, un monto mayor que el máximo de Ambulatorio o un producto oncológico.</summary>
     public List<string> DeOtroTipo { get; set; } = new();
+    /// <summary>Marcó «Atención hospitalaria».</summary>
+    public bool AtencionHospitalaria { get; set; }
+    /// <summary>Lo que declaró en el App.</summary>
+    public decimal Valor { get; set; }
+    /// <summary>Los diagnósticos que puso que son de la lista de cáncer.</summary>
+    public List<string> DxCancer { get; set; } = new();
+    /// <summary>El producto del contrato es de la lista de productos oncológicos.</summary>
+    public bool ProductoOnco { get; set; }
+    /// <summary>Marcó «Gasto oncológico».</summary>
+    public bool GastoOncologico { get; set; }
 }
 
 /// <summary>Lo que dijo el cliente en el App frente a lo que muestran los documentos. Solo para estadísticas.</summary>
@@ -492,18 +502,30 @@ public static class AnalisisPorTipo
         if (fuera.Count == 0) mx.NoEncontrado.Add("Facturas ambulatorias fuera de las fechas del evento");
         mx.Resultado = evento.Count > 0 && fuera.Count > 0 ? ResultadoAnalisis.Probable : ResultadoAnalisis.Descartado;
 
-        // ---- Onco: producto oncológico, cáncer escrito en el documento y tratamiento oncológico.
+        // ---- Onco. Tres caminos (Néstor, 3-dic-2026: «Onco = producto oncológico + diagnóstico oncológico»):
+        //   1. producto oncológico, cáncer escrito en los documentos y tratamiento oncológico;
+        //   2. producto oncológico y un diagnóstico de cáncer puesto por el cliente;
+        //   3. un diagnóstico de cáncer puesto por el cliente y la casilla «Gasto oncológico» marcada.
+        // Medido el 8-dic-2026 en 13.769 sobres de mayo a septiembre con el tipo del agente (reglas buscadas en mayo-agosto,
+        // comprobadas en septiembre): el 2 acertó 100 % y 88 %, el 3, 98 % y 99 %. Solo el 1 acertaba 5 % de los Onco.
         var on = Nuevo(MotorTipoReembolso.Onco);
+        var dxCli = DxCancerCliente(s, c);
+        var gastoOnco = s.Marcas.Contains("onco");
         var productoOnco = !string.IsNullOrEmpty(s.Producto) && c.ProductosOnco.Contains(s.Producto);
         var cancer = docs.Where(d => d.Cancer.Count > 0).ToList();
         var trat = docs.Where(d => d.TratamientoOnco.Count > 0).ToList();
         if (productoOnco) on.Encontrado.Add(new($"Producto del contrato: {s.Producto}", null));
+        if (dxCli.Count > 0) on.Encontrado.Add(new($"Diagnóstico de cáncer que puso el cliente: {Lista(dxCli.Select(DxConNombre))}", null, DelApp: true));
+        if (gastoOnco) on.Encontrado.Add(new("El cliente marcó «Gasto oncológico»", null, DelApp: true));
         foreach (var d in cancer) on.Encontrado.Add(new("Cáncer escrito: " + Lista(d.Cancer), d.Nombre));
         foreach (var d in trat) on.Encontrado.Add(new("Tratamiento: " + Lista(d.TratamientoOnco), d.Nombre));
         if (cancer.Count == 0) on.NoEncontrado.Add("Diagnóstico de cáncer escrito en los documentos");
         if (trat.Count == 0) on.NoEncontrado.Add("Tratamiento oncológico (quimioterapia, radioterapia, inmunoterapia)");
-        if (!productoOnco) on.EnContra.Add(new($"El producto del contrato{(string.IsNullOrEmpty(s.Producto) ? "" : $" ({s.Producto})")} no es oncológico", null));
-        on.Resultado = productoOnco && cancer.Count > 0 && trat.Count > 0 ? ResultadoAnalisis.Confirmado : ResultadoAnalisis.Descartado;
+        var porDocumentos = productoOnco && cancer.Count > 0 && trat.Count > 0;
+        var porCliente = dxCli.Count > 0 && (productoOnco || gastoOnco);
+        if (!productoOnco && !porCliente)
+            on.EnContra.Add(new($"El producto del contrato{(string.IsNullOrEmpty(s.Producto) ? "" : $" ({s.Producto})")} no es oncológico", null));
+        on.Resultado = porDocumentos || porCliente ? ResultadoAnalisis.Confirmado : ResultadoAnalisis.Descartado;
 
         return res;
     }
@@ -540,8 +562,14 @@ public static class AnalisisPorTipo
     /// </summary>
     public static AnalisisCliente AnalizarCliente(DatosSobreTipo s, ConfiguracionTipoReembolso c)
     {
-        var k = new AnalisisCliente();
         var dxs = s.Diagnosticos.Select(d => d.Trim().ToUpperInvariant()).Where(d => d.Length > 0).Distinct().ToList();
+        var k = new AnalisisCliente
+        {
+            AtencionHospitalaria = s.Categorias.Contains("ATE_HOS"), Valor = s.Valor,
+            DxCancer = DxCancerCliente(s, c),
+            ProductoOnco = !string.IsNullOrEmpty(s.Producto) && c.ProductosOnco.Contains(s.Producto),
+            GastoOncologico = s.Marcas.Contains("onco"),
+        };
         static string DxDe(ConfiguracionTipoReembolso.ReglaSenal r) => r.Partes[0][3..].Trim().ToUpperInvariant();
         var fuertes = c.Reglas.Where(r => r.Partes.Length == 1 && r.Partes[0].StartsWith("dx ", StringComparison.Ordinal)
                                           && !r.Partes[0].StartsWith("dx grupo", StringComparison.Ordinal)
@@ -569,6 +597,12 @@ public static class AnalisisPorTipo
         return k;
     }
 
+    /// <summary>Los diagnósticos que puso el cliente que son de la lista de cáncer (por el inicio del código).</summary>
+    public static List<string> DxCancerCliente(DatosSobreTipo s, ConfiguracionTipoReembolso c) =>
+        s.Diagnosticos.Select(d => d.Trim().ToUpperInvariant())
+                      .Where(d => d.Length > 0 && c.DxCancerPrefijos.Any(p => d.StartsWith(p, StringComparison.Ordinal)))
+                      .Distinct().OrderBy(d => d, StringComparer.Ordinal).ToList();
+
     /// <summary>«O82 (parto único por cesárea)», o solo el código si no está en el catálogo.</summary>
     public static string DxConNombre(string d) => CatalogoCie10.Nombre(d) is { } n ? $"{d} ({Minuscula(n)})" : d;
 
@@ -586,10 +620,29 @@ public static class AnalisisPorTipo
     /// <item>Los documentos no confirman ninguno y el diagnóstico del cliente dice uno: el del cliente.</item>
     /// <item>Los documentos solo dejan Ambulatorio, sin nada en contra (lo que falta es la factura), y el cliente no puso
     /// nada de otro tipo: Ambulatorio.</item>
+    /// <item>Los documentos solo dejan Ambulatorio, aunque algo lo deje en probable, y el cliente no marcó atención
+    /// hospitalaria, no puso diagnóstico de cáncer, su producto no es oncológico y declaró hasta el máximo de Ambulatorio:
+    /// Ambulatorio (AMB_SOLO_POSIBLE).</item>
+    /// <item>Y al final: si sale Ambulatorio pero el cliente marcó atención hospitalaria y declaró desde
+    /// <c>MONTO_REVISAR_ATE_HOS</c>, revisión.</item>
     /// </list>
     /// </summary>
     public static (string? Tipo, string Motivo, string? Regla) Elegir(IReadOnlyList<AnalisisTipo> analisis, ConfiguracionTipoReembolso c,
                                                                      AnalisisCliente? cliente = null)
+    {
+        var r = ElegirSinRevisarMonto(analisis, c, cliente);
+        // Un Hospitalario con pocos documentos se escapa como Ambulatorio. Medido el 8-dic-2026 en mayo-septiembre: de los
+        // Ambulatorio decididos con «Atención hospitalaria» marcada y US$ 1.500 o más declarados, 6 de cada 10 eran
+        // Hospitalario, HH, Hospital del día u Onco para el agente.
+        if (r.Tipo == MotorTipoReembolso.Ambulatorio && cliente is { AtencionHospitalaria: true } k
+            && c.MontoRevisarAteHos > 0 && k.Valor >= c.MontoRevisarAteHos)
+            return (null, r.Motivo + $" Pero el cliente marcó «Atención hospitalaria» y declaró US$ {k.Valor.ToString("N2", Es)}:"
+                          + $" desde US$ {c.MontoRevisarAteHos.ToString("N0", Es)} lo ve una persona, porque puede ser una atención hospitalaria con documentos incompletos.", null);
+        return r;
+    }
+
+    private static (string? Tipo, string Motivo, string? Regla) ElegirSinRevisarMonto(IReadOnlyList<AnalisisTipo> analisis,
+                                                                                     ConfiguracionTipoReembolso c, AnalisisCliente? cliente)
     {
         string N(string t) => c.NombreCategoria.GetValueOrDefault(t, t);
         var activos = analisis.Where(a => c.Activo(a.Tipo)).ToList();
@@ -629,6 +682,18 @@ public static class AnalisisPorTipo
                     $"{N(MotorTipoReembolso.Ambulatorio)}: los documentos no traen nada de otro tipo"
                     + (ambP.NoEncontrado.Count > 0 ? $" (falta: {Lista(ambP.NoEncontrado.Select(Minuscula))})" : "")
                     + " y el cliente tampoco puso nada de otro tipo.", ReglaFija.AmbCliente);
+        // Solo Ambulatorio es posible aunque algo lo deje en probable, y el cliente no puso nada que apunte a una atención
+        // hospitalaria ni a Onco. Medido el 8-dic-2026 en mayo-septiembre (pesando los ambulatorios por su volumen real):
+        // 99 % en mayo-agosto y en septiembre; saca de revisión unos 20 sobres al día.
+        if (cliente != null && ambP != null && !cliente.AtencionHospitalaria && cliente.DxCancer.Count == 0 && !cliente.ProductoOnco
+            && (c.MontoZona <= 0 || cliente.Valor <= c.MontoZona)
+            && activos.All(a => a.Tipo == MotorTipoReembolso.Ambulatorio || a.Resultado == ResultadoAnalisis.Descartado))
+            return (MotorTipoReembolso.Ambulatorio,
+                    $"{N(MotorTipoReembolso.Ambulatorio)}: es el único tipo posible en los documentos"
+                    + (ambP.EnContra.Count > 0 ? $" (no lo confirman del todo: {Resumen(ambP.EnContra)})"
+                       : ambP.NoEncontrado.Count > 0 ? $" (falta: {Lista(ambP.NoEncontrado.Select(Minuscula))})" : "")
+                    + ", y el cliente no marcó atención hospitalaria, no puso diagnóstico de cáncer y declaró hasta el máximo de Ambulatorio.",
+                    ReglaFija.AmbSoloPosible);
         // Ambulatorio probable con algo en contra: se dice qué, para que la persona sepa qué mirar.
         var amb = activos.FirstOrDefault(a => a.Tipo == MotorTipoReembolso.Ambulatorio && a.Resultado == ResultadoAnalisis.Probable && a.EnContra.Count > 0);
         var delApp = amb == null && ambP != null && cliente is { DeOtroTipo.Count: > 0 }

@@ -44,6 +44,9 @@ public sealed class ConfiguracionTipoReembolso
     public int VersionReglas { get; set; } = 1;
     public decimal MontoAteHos { get; set; } = 500m;
     public decimal MontoZona { get; set; } = 3000m;
+    /// <summary>Si sale Ambulatorio pero el cliente marcó «Atención hospitalaria» y declaró desde este monto, va a revisión
+    /// (MONTO_REVISAR_ATE_HOS). 0 = no se revisa.</summary>
+    public decimal MontoRevisarAteHos { get; set; } = 1500m;
     public decimal MontoAlto { get; set; } = 10000m;
     public decimal PrecisionMinima { get; set; } = 0.80m;
     /// <summary>Precisión que debe tener una regla aprendida de un diagnóstico para que el diagnóstico del cliente cuente
@@ -120,7 +123,7 @@ public static class ReglaFija
     public const string Onco = "ONCO", Parto = "PARTO", AmbMonto = "AMB_MONTO", MontoAlto = "MONTO_ALTO",
                         OcrIngresoAlta = "OCR_INGRESO_ALTA", OcrNotas = "OCR_NOTAS", OcrDias = "OCR_DIAS",
                         OcrMismoDiaHH = "OCR_MISMO_DIA_HH", OcrMismoDia = "OCR_MISMO_DIA", Ia = "IA",
-                        AmbCliente = "AMB_CLIENTE";
+                        AmbCliente = "AMB_CLIENTE", AmbSoloPosible = "AMB_SOLO_POSIBLE";
     /// <summary>Los diagnósticos, productos y frases de la lista de un tipo (votan como una sola regla).</summary>
     public static string Lista(string tipo) => "LISTA_" + tipo;
     public static string Aprendida(int id) => "REGLA_" + id;
@@ -147,6 +150,7 @@ public static class ReglaFija
         foreach (var f in Fijas) if (f.Clave == regla) return f.Nombre;
         if (regla == Ia) return "La IA leyendo los documentos";
         if (regla == AmbCliente) return "Ni los documentos ni el cliente traen nada de otro tipo";
+        if (regla == AmbSoloPosible) return "Solo Ambulatorio es posible y el cliente no puso nada hospitalario ni oncológico";
         if (regla.StartsWith("LISTA_", StringComparison.Ordinal))
         {
             var t = regla[6..];
@@ -203,7 +207,7 @@ public sealed class FechasOcr
 
 public static class MotorTipoReembolso
 {
-    public const string VersionMotor = "2026.12.9";
+    public const string VersionMotor = "2026.12.10";
 
     public const string Ambulatorio = "AMBULATORIO", Hospitalario = "HOSPITALARIO", HospitalDia = "HOSPITAL_DIA",
                         HH = "HH", Mixto = "MIXTO", Onco = "ONCO";

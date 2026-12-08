@@ -41,7 +41,7 @@ public sealed class TipoReembolsoReglasController : Controller
     public static readonly IReadOnlyDictionary<string, (string[] Parametros, string[] Listas)> Fijos = new Dictionary<string, (string[], string[])>
     {
         [MotorTipoReembolso.Onco] = (Array.Empty<string>(), new[] { "PRODUCTO_ONCO", "DX_CANCER" }),
-        [MotorTipoReembolso.Ambulatorio] = (new[] { "MONTO_ZONA", "DIAS_MISMO_EVENTO" }, Array.Empty<string>()),
+        [MotorTipoReembolso.Ambulatorio] = (new[] { "MONTO_ZONA", "MONTO_REVISAR_ATE_HOS", "DIAS_MISMO_EVENTO" }, Array.Empty<string>()),
         [MotorTipoReembolso.Hospitalario] = (new[] { "FECHAS_MAX_DIAS", "DIAS_MISMO_EVENTO" }, new[] { TipoReembolsoService.ListaCobroInternacion, "DX_PARTO" }),
         [MotorTipoReembolso.HospitalDia] = (Array.Empty<string>(), new[] { TipoReembolsoService.ListaCobroQuirofano }),
         [MotorTipoReembolso.HH] = (Array.Empty<string>(), new[] { "DX_HH" }),
@@ -69,6 +69,7 @@ public sealed class TipoReembolsoReglasController : Controller
     public static readonly IReadOnlyDictionary<string, ParametroUi> Parametros = new Dictionary<string, ParametroUi>
     {
         ["MONTO_ZONA"] = new("Monto máximo de Ambulatorio", "Si las facturas leídas en los documentos suman más, el sobre no es Ambulatorio: va a otro tipo o a revisión. Es el total de las facturas, no lo que declaró el cliente. 0 = sin tope.", "usd", 0, 1000000),
+        ["MONTO_REVISAR_ATE_HOS"] = new("Monto que hace revisar un Ambulatorio con atención hospitalaria", "Si sale Ambulatorio pero el cliente marcó «Atención hospitalaria» y declaró este monto o más, el sobre va a revisión: suele ser una atención hospitalaria a la que le faltan documentos. 0 = no se revisa.", "usd", 0, 1000000),
         ["FECHAS_MAX_DIAS"] = new("Días máximos entre ingreso y alta", "En el documento, ingreso y alta más separados que esto no se toman como la misma internación.", "dias", 1, 365),
         ["DIAS_MISMO_EVENTO"] = new("Días del mismo evento", "Una factura fechada hasta estos días antes del ingreso o después del alta es de la misma atención. Más lejos, una factura ambulatoria hace pensar en Mixto, y una internación lejos de todas las facturas es de otra atención (por ejemplo, una epicrisis vieja adjunta a un control).", "dias", 0, 90),
         ["IA_MAX_CARACTERES"] = new("Texto del documento que se manda a la IA", "Tope por sobre, en caracteres. Más texto cuesta más.", "num", 2000, 200000),
@@ -78,8 +79,8 @@ public sealed class TipoReembolsoReglasController : Controller
 
     public static readonly IReadOnlyDictionary<string, ListaUi> Listas = new Dictionary<string, ListaUi>
     {
-        ["PRODUCTO_ONCO"] = new("Productos oncológicos", "El producto del contrato. Onco necesita uno de estos, un cáncer escrito en los documentos y un tratamiento oncológico.", "Código del producto (ONC)", "producto"),
-        ["DX_CANCER"] = new("Diagnósticos de cáncer", "Se buscan escritos en los documentos, por el inicio del código: «C» abarca de C00 a C97. También cuentan palabras como carcinoma, linfoma o leucemia.", "Busca el diagnóstico o escribe su inicio (C, D0)", "prefijo"),
+        ["PRODUCTO_ONCO"] = new("Productos oncológicos", "El producto del contrato. Con uno de estos, Onco necesita un diagnóstico de cáncer que haya puesto el cliente, o un cáncer y un tratamiento escritos en los documentos.", "Código del producto (ONC)", "producto"),
+        ["DX_CANCER"] = new("Diagnósticos de cáncer", "Se buscan por el inicio del código, en los documentos y en lo que puso el cliente: «C» abarca de C00 a C97. En los documentos también cuentan palabras como carcinoma, linfoma o leucemia.", "Busca el diagnóstico o escribe su inicio (C, D0)", "prefijo"),
         ["DX_PARTO"] = new("Diagnósticos de Hospitalario", "Uno de estos diagnósticos escrito en los documentos, con una factura de hospital o clínica, hace el sobre Hospitalario aunque falten las fechas. Las palabras «cesárea» y «parto normal» también cuentan.", "Busca el diagnóstico por código o nombre", "dx"),
         ["DX_HH"] = new("Diagnósticos de HH", "Hospital del día con uno de estos diagnósticos escrito en los documentos es HH. El que pone el cliente en el App no cuenta.", "Busca el diagnóstico por código o nombre", "dx"),
         [TipoReembolsoService.ListaCobroInternacion] = new("Lo que cobra internación", "Un renglón de la factura con una de estas palabras y un valor es un cobro de internación: con una noche en los documentos hace el sobre Hospitalario, y no deja confirmar Ambulatorio. Se buscan sin tildes y sin importar mayúsculas. Tiene que quedar al menos uno.", "Palabra o frase de la factura (día cama)", "frase"),

@@ -354,7 +354,7 @@ public class TipoReembolsoAnalisisPorTipoTests
     [Theory]
     [InlineData(80, "ATE_HOS", null, null)]       // marcó atención hospitalaria
     [InlineData(4500, "MED", null, null)]         // declaró más que el máximo de Ambulatorio
-    [InlineData(80, "MED", "H25", null)]          // diagnóstico de la lista HH
+    [InlineData(80, "MED", "C50", null)]          // diagnóstico de la lista de cáncer
     [InlineData(80, "MED", null, "ONC")]          // producto oncológico
     public void Sin_factura_y_con_algo_de_otro_tipo_del_cliente_va_a_revision(int valor, string cat, string? dx, string? producto)
     {
@@ -402,7 +402,8 @@ public class TipoReembolsoAnalisisPorTipoTests
     [InlineData("Diagnóstico: C50.9 Tumor maligno de mama", "Diagnóstico C50 de la lista de cáncer")]
     public void Un_diagnostico_de_otro_tipo_en_los_documentos_no_deja_confirmar_ambulatorio(string nota, string motivo)
     {
-        var r = MotorTipoReembolso.Evaluar(Sobre("CERTIFICADO MEDICO\n" + nota, FacturaConsulta), Cfg());
+        // Con «Atención hospitalaria» marcada: si el cliente no puso nada así, decide AMB_SOLO_POSIBLE (prueba aparte).
+        var r = MotorTipoReembolso.Evaluar(SobreApp(200, new[] { "ATE_HOS" }, null, null, "CERTIFICADO MEDICO\n" + nota, FacturaConsulta), Cfg());
         Assert.Null(r.Categoria);                                       // lo ve una persona
         var am = Analisis(r, "AMBULATORIO");
         Assert.Equal(ResultadoAnalisis.Probable, am.Resultado);         // no se descarta: puede ser una consulta de control
@@ -471,10 +472,90 @@ public class TipoReembolsoAnalisisPorTipoTests
         var sinTratamiento = MotorTipoReembolso.Evaluar(SobreApp(800, null, null, "ONC", "INFORME MEDICO\nDiagnóstico: C50.9 Carcinoma de mama"), Cfg());
         Assert.NotEqual("ONCO", sinTratamiento.Categoria);
         Assert.Equal(ResultadoAnalisis.Descartado, Analisis(sinTratamiento, "ONCO").Resultado);
-        // El cáncer que puso el cliente en el App no cuenta.
-        Assert.NotEqual("ONCO", MotorTipoReembolso.Evaluar(SobreApp(800, null, new[] { "C50" }, "ONC", "Se administra quimioterapia ciclo 3"), Cfg()).Categoria);
         // Sin producto oncológico, no es Onco.
         Assert.NotEqual("ONCO", MotorTipoReembolso.Evaluar(SobreApp(800, null, null, "IND", informe), Cfg()).Categoria);
+    }
+
+    // ------------------------------------------------------------------ 2026.12.10: medido en mayo-septiembre
+
+    [Fact]
+    public void Producto_oncologico_y_cancer_que_puso_el_cliente_es_onco()
+    {
+        var r = MotorTipoReembolso.Evaluar(SobreApp(800, new[] { "MED" }, new[] { "C50" }, "ONC", FacturaConsulta), Cfg());
+        Assert.Equal("ONCO", r.Categoria);
+        Assert.Contains(Analisis(r, "ONCO").Encontrado, h => h.Que.StartsWith("Diagnóstico de cáncer que puso el cliente: C50"));
+    }
+
+    [Fact]
+    public void Cancer_del_cliente_y_gasto_oncologico_es_onco_aunque_el_contrato_no_sea_oncologico()
+    {
+        var s = SobreApp(800, new[] { "MED" }, new[] { "D05" }, "IND", FacturaConsulta);
+        s.Marcas.Add("onco");
+        var r = MotorTipoReembolso.Evaluar(s, Cfg());
+        Assert.Equal("ONCO", r.Categoria);
+        Assert.Contains(Analisis(r, "ONCO").Encontrado, h => h.Que == "El cliente marcó «Gasto oncológico»");
+        Assert.Empty(Analisis(r, "ONCO").EnContra);
+    }
+
+    [Theory]
+    [InlineData("C50", "IND", false)]   // cáncer sin producto ni casilla
+    [InlineData(null, "ONC", false)]    // producto sin diagnóstico de cáncer
+    [InlineData("J06", "IND", true)]    // casilla con un diagnóstico que no es de cáncer
+    public void Una_sola_de_las_senales_no_hace_onco(string? dx, string producto, bool gasto)
+    {
+        var s = SobreApp(800, new[] { "MED" }, dx == null ? null : new[] { dx }, producto, FacturaConsulta);
+        if (gasto) s.Marcas.Add("onco");
+        var r = MotorTipoReembolso.Evaluar(s, Cfg());
+        Assert.NotEqual("ONCO", r.Categoria);
+        Assert.Equal(ResultadoAnalisis.Descartado, Analisis(r, "ONCO").Resultado);
+    }
+
+    [Fact]
+    public void Solo_ambulatorio_posible_y_nada_hospitalario_del_cliente_es_ambulatorio()
+    {
+        // Un diagnóstico HH escrito deja Ambulatorio en probable; si el cliente no marcó atención hospitalaria, no puso cáncer
+        // y declaró poco, es Ambulatorio (casi siempre es una consulta de control).
+        const string controlCatarata = "INFORME DE CONSULTA\nFecha: 08/11/2026\nDiagnóstico: H25.1 Catarata senil\nControl en 3 meses";
+        var r = MotorTipoReembolso.Evaluar(SobreApp(40, new[] { "CON_MED" }, null, null, FacturaConsulta, controlCatarata), Cfg());
+        Assert.Equal("AMBULATORIO", r.Categoria);
+        Assert.Equal(ReglaFija.AmbSoloPosible, r.Regla);
+        Assert.Equal("3 documentos y cliente", r.Paso);
+        Assert.Contains("no lo confirman del todo", r.Explicacion);
+    }
+
+    [Theory]
+    [InlineData(40, "ATE_HOS", null, null)]       // marcó atención hospitalaria
+    [InlineData(4500, "CON_MED", null, null)]     // declaró más que el máximo de Ambulatorio
+    [InlineData(40, "CON_MED", "C50", null)]      // puso un diagnóstico de cáncer
+    [InlineData(40, "CON_MED", null, "ONC")]      // producto oncológico
+    public void Solo_ambulatorio_posible_con_algo_del_cliente_va_a_revision(int valor, string cat, string? dx, string? producto)
+    {
+        const string controlCatarata = "INFORME DE CONSULTA\nFecha: 08/11/2026\nDiagnóstico: H25.1 Catarata senil\nControl en 3 meses";
+        var r = MotorTipoReembolso.Evaluar(SobreApp(valor, new[] { cat }, dx == null ? null : new[] { dx }, producto, FacturaConsulta, controlCatarata), Cfg());
+        Assert.NotEqual(ReglaFija.AmbSoloPosible, r.Regla);
+        Assert.NotEqual("AMBULATORIO", r.Categoria);
+    }
+
+    [Theory]
+    [InlineData(1500, true)]
+    [InlineData(1499.99, false)]
+    public void Ambulatorio_con_atencion_hospitalaria_y_monto_alto_va_a_revision(double valor, bool revision)
+    {
+        var r = MotorTipoReembolso.Evaluar(SobreApp((decimal)valor, new[] { "ATE_HOS" }, null, null, FacturaConsulta), Cfg());
+        if (revision)
+        {
+            Assert.Null(r.Categoria);
+            Assert.Contains("marcó «Atención hospitalaria» y declaró US$ 1.500,00", r.Explicacion);
+            Assert.Equal("AMBULATORIO", r.Sugerencia);
+        }
+        else Assert.Equal("AMBULATORIO", r.Categoria);
+    }
+
+    [Fact]
+    public void Con_el_monto_de_revision_en_cero_no_se_revisa()
+    {
+        var c = Cfg(); c.MontoRevisarAteHos = 0;
+        Assert.Equal("AMBULATORIO", MotorTipoReembolso.Evaluar(SobreApp(2500, new[] { "ATE_HOS" }, null, null, FacturaConsulta), c).Categoria);
     }
 
     [Fact]

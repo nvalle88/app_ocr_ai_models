@@ -850,6 +850,7 @@ public sealed class TipoReembolsoService
         {
             VersionReglas = Entero(p, "VERSION_REGLAS", 1),
             MontoAteHos = Decimal(p, "MONTO_ATE_HOS", 500m), MontoZona = Decimal(p, "MONTO_ZONA", 3000m),
+            MontoRevisarAteHos = Decimal(p, "MONTO_REVISAR_ATE_HOS", 1500m),
             MontoAlto = Decimal(p, "MONTO_ALTO", 10000m), PrecisionMinima = Decimal(p, "PRECISION_MINIMA", 0.80m),
             PrecisionCliente = Decimal(p, "CLIENTE_PRECISION", 0.90m),
             FechasMaxDias = Entero(p, "FECHAS_MAX_DIAS", 30), DiasMismoEvento = Entero(p, "DIAS_MISMO_EVENTO", 7),
