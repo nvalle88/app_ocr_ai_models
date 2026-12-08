@@ -427,8 +427,16 @@ public sealed partial class AtencionClienteController
         if (r == null) return StatusCode(503);
         t.Marca("consulta");
         var corr = Datos.CorrelacionesDeProcedimientosAsync(r.Select(z => z.I("CodigoProcedimiento") ?? 0), cts.Token);
+        // En qué farmacia va cada una, con su código y nombre allá; y el porcentaje que el crédito de farmacia aprobó en su plan.
+        var codigos = r.Select(z => z.S("CodigoSaludsa") ?? "").Where(z => z.Length > 0).ToList();
+        var farmacias = Datos.VademecumFarmaciasAsync(codigos, cts.Token);
         var cob = new Dictionary<string, Fila>();
-        if (await planTarea is { } p && !string.IsNullOrWhiteSpace(p.Plan))
+        var plan = await planTarea;
+        var credito = plan is { } pc && !string.IsNullOrWhiteSpace(pc.Plan)
+            ? Datos.VademecumCreditoAsync(codigos, r.SelectMany(z => (z.S("BeneficiosParaElPorcentaje") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)),
+                                          pc.Producto, pc.Plan!, pc.Version, cts.Token)
+            : Task.FromResult<List<Fila>?>(null);
+        if (plan is { } p && !string.IsNullOrWhiteSpace(p.Plan))
         {
             var claves = r.Select(ClaveCobertura).Distinct().Take(6).ToList();
             var tareas = claves.Select(async k =>
@@ -443,6 +451,11 @@ public sealed partial class AtencionClienteController
         try { ViewData["correlaciones"] = await corr; }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested) { _log.LogWarning(ex, "[Atención] Sin las correlaciones de las medicinas."); }
         ViewData["coberturaMed"] = cob;
+        try { ViewData["farmaciasMed"] = (await farmacias)?.GroupBy(z => z.S("CodigoSaludsa") ?? "").ToDictionary(g => g.Key, g => g.ToList()); }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested) { _log.LogWarning(ex, "[Atención] Sin los códigos de las farmacias."); }
+        try { ViewData["creditoMed"] = (await credito)?.Where(z => z.S("Clave") != null).ToDictionary(z => z.S("Clave")!, z => z); }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested) { _log.LogWarning(ex, "[Atención] Sin el porcentaje del crédito de farmacia."); }
+        ViewData["planMed"] = plan is { } pp ? $"{pp.Producto} {pp.Plan}{(pp.Version is int vv ? $" v{vv}" : "")}" : null;
         // Desde cuándo está en el plan: con los días de carencia de la cobertura, dice hasta cuándo no se la cubren todavía.
         ViewData["incluido"] = x.Fila?.Desde is DateTime inc && inc.Year > 1900 ? inc : null;
         t.Marca("cobertura");
@@ -463,24 +476,42 @@ public sealed partial class AtencionClienteController
     }
 
     [HttpGet]
-    public async Task<IActionResult> CorrelacionesBuscar(Guid caseCode, string[]? dx, string[]? prestacion, string? proceso, bool aplica = false, int pag = 1)
+    public async Task<IActionResult> CorrelacionesBuscar(Guid caseCode, string[]? dx, string[]? prestacion, string[]? principio, string? proceso, bool aplica = false, int pag = 1,
+        bool compacto = false)
     {
         var ct = HttpContext.RequestAborted;
         if (await ContextoAsync(caseCode, ct) == null) return NotFound();
         var f = new FiltroCorrelaciones
         {
             Diagnosticos = OpcionesFiltro.Lista(dx).Select(d => d.ToUpperInvariant()).ToList(), Prestaciones = OpcionesFiltro.Numeros(prestacion),
+            Principios = OpcionesFiltro.Lista(principio, porComa: false),
             Proceso = proceso is "portal" or "farmacia" ? proceso : null, Aplica = aplica, Pagina = Math.Max(1, pag),
+            // Compacto: los diagnósticos de UNA medicina, dentro de su tarjeta del vademécum (4-dic-2026: antes saltaba a otro cajón).
+            TamPagina = compacto ? 80 : FiltroCorrelaciones.Tam,
         };
         ViewData["filtro"] = f;
         if (!f.HayQueBuscar) return PartialView("_CorrelacionesResultados", null);
         using var cts = Limite(ct, 45);
         // Sin las reglas no se puede decir si aplica: mejor no responder que decir «sí» a una que el crédito de farmacia niega.
-        var reglas = await Datos.ReglasCorrelacionAsync(cts.Token);
+        var reglasTarea = Datos.ReglasCorrelacionAsync(cts.Token);
+        // El principio activo vive en el catálogo de farmacia (otra base): primero sus medicinas, y con sus códigos se busca en Lr46.
+        if (f.Principios.Count > 0)
+        {
+            var meds = await Datos.MedicinasCorrelacionAsync(f.Principios, null, cts.Token);
+            if (meds == null) return StatusCode(503);
+            f.MedicinasDePrincipios = meds.Keys.ToList();
+            // Un principio sin medicinas vigentes no puede ampliar la búsqueda a todo lo del diagnóstico.
+            if (f.MedicinasDePrincipios.Count == 0 && f.Prestaciones.Count == 0) return PartialView("_CorrelacionesResultados", new List<Fila>());
+        }
+        var reglas = await reglasTarea;
         if (reglas == null) return StatusCode(503);
         ViewData["reglas"] = reglas;
         var r = await Datos.CorrelacionesAtencionAsync(f, reglas, cts.Token);
         if (r == null) return StatusCode(503);
+        if (compacto) return r.Count == 0 ? NoContent() : PartialView("_VademecumDiagnosticos", r);
+        // El principio activo de cada medicina de la página, para mostrarlo debajo del nombre. Si no sale, la lista se muestra igual.
+        try { ViewData["medicinas"] = await Datos.MedicinasCorrelacionAsync(null, r.Where(z => z.S("Donde") == "farmacia").Select(z => z.I("NumeroProcedimiento") ?? 0), cts.Token); }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested) { _log.LogWarning(ex, "[Atención] Sin el principio activo de las medicinas."); }
         return PartialView("_CorrelacionesResultados", r);
     }
 
@@ -500,6 +531,8 @@ public sealed partial class AtencionClienteController
         var c = x.Cliente;
         var docs = new List<string>();
         if (c.Documento is string d) { docs.Add(d); if (d.Length == 10 && d[0] == '0') docs.Add(d[1..]); if (d.Length == 9) docs.Add("0" + d); }
+        // El perfil de Zendesk (VIP, capacidades especiales, queja en redes) se lee en paralelo: si falla, la ficha sale igual.
+        var perfilTarea = Servicio<LlamadaZendeskService>() is { } zd ? zd.PerfilAsync(docs, cts.Token, forzar) : Task.FromResult<PerfilZendesk?>(null);
         var plan = await HttpContext.RequestServices.GetRequiredService<FichaPlanService>()
             .DeAsync(c.Fichas, docs, k.Region, k.Producto, k.Numero, f?.CodigoPlanInterno ?? x.Fila.C.CodigoPlan, f?.VersionPlan ?? x.Fila.C.VersionPlan,
                      x.Fila.C.Inicio, cts.Token, forzar);
@@ -510,7 +543,25 @@ public sealed partial class AtencionClienteController
         ViewData["contrata"] = x.Contrata;
         ViewData["vigente"] = f?.ContratoVigente ?? (x.Fila.Abierto || x.Fila.SigueSinEl);
         ViewData["abierto"] = x.Fila.Abierto;
+        try { ViewData["zdPerfil"] = await perfilTarea; }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested) { _log.LogWarning(ex, "[Atención] Sin el perfil de Zendesk."); }
         return PartialView("_FichaPlan", plan);
+    }
+
+    // ── Las sesiones de una terapia, con el estado de cada reclamo (se trae al abrir «Ver sesiones» en la ficha) ──
+
+    [HttpGet]
+    public async Task<IActionResult> TerapiaSesiones(Guid caseCode, string beneficio, DateTime? desde, bool forzar = false)
+    {
+        var ct = HttpContext.RequestAborted;
+        if (string.IsNullOrWhiteSpace(beneficio) || beneficio.Length > 10) return BadRequest();
+        var x = await ContextoAsync(caseCode, ct);
+        if (x == null) return NotFound();
+        using var cts = Limite(ct, 30);
+        var r = await Datos.TerapiaSesionesAsync(x.Cliente.Fichas, beneficio.Trim(), desde, cts.Token, forzar);
+        if (r == null) return StatusCode(503);
+        if (r.Count == 0) return NoContent();
+        return PartialView("_TerapiaSesiones", r);
     }
 
     // ── Datos de contacto ────────────────────────────────────────────────────────────────────────────────

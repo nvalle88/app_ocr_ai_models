@@ -1,0 +1,28 @@
+@using System.Globalization
+@using app_ocr_ai_models.Services.Atencion
+@model List<Fila>
+@{
+    // Las sesiones de una terapia, un renglón por reclamo: cuándo, cuántas presentó y cuántas se le cubrieron, cuánto y en qué
+    // quedó. Va dentro del riel (debajo de la barra de la terapia), por eso es una lista corta y no una tabla. (4-dic-2026)
+    var ec = CultureInfo.GetCultureInfo("es-EC");
+    string F(DateTime? d) => d?.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) ?? "—";
+    string U(decimal? v) => "US$ " + (v ?? 0).ToString("#,0.00", ec);
+    string N(decimal? v) => (v ?? 0).ToString("#,0.##", ec);
+    DateTime? D(Fila f, string k) => f[k] is DateTime x ? x : DateTime.TryParse(f.S(k), out var y) ? y : null;
+    decimal? M(Fila f, string k) => f[k] is null ? null : Convert.ToDecimal(f[k], CultureInfo.InvariantCulture);
+    string Tono(string? g) => g switch { "Pagada" => "ok", "En trámite" => "warn", "Anulada" => "bad", _ => "muted" };
+}
+<ul class="fx-ter-lista">
+    @foreach (var f in Model)
+    {
+        var desde = D(f, "Desde"); var hasta = D(f, "Hasta");
+        var grupo = f.S("Grupo");
+        var pres = M(f, "Presentadas"); var cub = M(f, "Cubiertas");
+        <li class="t-@Tono(grupo)">
+            <p><b>@F(desde)@(hasta != null && hasta != desde ? $" al {F(hasta)}" : "")</b><span class="fx-ter-tag t-@Tono(grupo)" title="@f.S("NombreEstado")">@grupo</span></p>
+            <small>@N(pres) sesi@(pres == 1 ? "ón" : "ones") · @(grupo == "Anulada" ? "no cuenta" : $"cubiertas {N(cub)} · {U(M(f, "ValorCubierto"))}") · reclamo @f.S("NumeroReclamo")-@f.S("NumeroAlcance")@(f.S("NumeroSobre") is { Length: > 0 } so ? $" · sobre {so}" : "")</small>
+            @if (grupo != "Pagada" && grupo != "Anulada" && !string.IsNullOrWhiteSpace(f.S("NombreEstado"))) { <small>Estado del reclamo: @f.S("NombreEstado")</small> }
+        </li>
+    }
+</ul>
+@if (Model.Count >= 200) { <p class="fx-ter-pie">Se muestran las 200 más recientes.</p> }

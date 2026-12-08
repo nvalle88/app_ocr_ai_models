@@ -36,6 +36,32 @@
     }
     fichaPlan(false);
 
+    // Cómo contactarlo: va en el riel, debajo del nombre. Si Armonix no responde, «Reintentar».
+    var cto = document.querySelector('[data-atn-contacto]');
+    function contacto(forzar) {
+        if (!cto) return;
+        fetch(cto.getAttribute('data-atn-contacto') + (forzar ? '&forzar=true' : ''), { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+            .then(function (r) { if (r.redirected) throw new Error('sesion'); if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+            .then(function (html) { cto.innerHTML = html; })   // vista Razor de Nexus, escapada en el servidor
+            .catch(function (e) {
+                cto.innerHTML = '';
+                var t = document.createElement('p'); t.className = 'fx-r-tit'; t.textContent = 'Cómo contactarlo'; cto.appendChild(t);
+                var p = document.createElement('p'); p.className = 'atf-cargando is-fallo';
+                p.textContent = e.message === 'sesion' ? 'Tu sesión venció: recarga la página.' : 'Armonix no respondió. ';
+                if (e.message !== 'sesion') {
+                    var b = document.createElement('button'); b.type = 'button'; b.className = 'aud-hist-reintentar'; b.textContent = 'Reintentar';
+                    b.addEventListener('click', function () { p.textContent = 'Volviendo a consultar…'; contacto(true); });
+                    p.appendChild(b);
+                }
+                cto.appendChild(p);
+            });
+    }
+    contacto(false);
+    document.addEventListener('click', function (ev) {
+        var b = ev.target.closest && ev.target.closest('[data-atn-cto-todo]');
+        if (b) b.closest('.fx-cto').classList.add('is-todo');
+    });
+
     document.addEventListener('change', function (ev) {
         var s = ev.target.closest ? ev.target.closest('select[data-atn-ir]') : null;
         if (s && s.value) window.location.assign(s.value);
@@ -66,6 +92,7 @@
         origen = f;
         split.classList.add('con-visor');
         panel.setAttribute('aria-hidden', 'false');
+        if (!yaAbierto) setTimeout(marcarAncho, 0);
         titulo.textContent = nombre;
         nueva.href = url;
         quitarMarca();
@@ -78,6 +105,75 @@
     });
 
     document.getElementById('atnVisorCerrar').addEventListener('click', cerrar);
+
+    // El ancho del documento: la barra entre el documento y la ficha se arrastra (o se mueve con las flechas) y «Agrandar» lo
+    // lleva al máximo. A la ficha le quedan al menos FICHA_MIN px. El ancho elegido se recuerda en este navegador.
+    var asa = document.getElementById('atnVisorAsa'), bAncho = document.getElementById('atnVisorAncho');
+    var FICHA_MIN = 340, VISOR_MIN = 360, CLAVE = 'atn-visor-ancho', anchoAntes = null;
+    function maximo() { return Math.max(VISOR_MIN, split.clientWidth - FICHA_MIN); }
+    function reajustar() { window.dispatchEvent(new Event('resize')); }   // st-pdf-viewer vuelve a ajustar el documento al ancho
+    function marcarAncho() {
+        var grande = split.classList.contains('con-ancho') && panel.getBoundingClientRect().width >= maximo() - 4;
+        if (!bAncho) return;
+        bAncho.setAttribute('aria-pressed', grande ? 'true' : 'false');
+        bAncho.title = grande ? 'Volver al ancho de antes' : 'Agrandar el documento';
+        bAncho.setAttribute('aria-label', bAncho.title);
+        bAncho.querySelector('.fa').className = 'fa ' + (grande ? 'fa-compress' : 'fa-expand');
+    }
+    function ponerAncho(px, guardar) {
+        if (px == null) {
+            split.classList.remove('con-ancho'); split.style.removeProperty('--atn-vw');
+            try { localStorage.removeItem(CLAVE); } catch (e) { }
+        } else {
+            px = Math.round(Math.min(maximo(), Math.max(VISOR_MIN, px)));
+            split.classList.add('con-ancho'); split.style.setProperty('--atn-vw', px + 'px');
+            if (guardar) try { localStorage.setItem(CLAVE, String(px)); } catch (e) { }
+        }
+        if (asa) asa.setAttribute('aria-valuenow', String(Math.round(panel.getBoundingClientRect().width)));
+        marcarAncho();
+    }
+    try { var guardado = parseInt(localStorage.getItem(CLAVE), 10); if (guardado > 0) ponerAncho(guardado, false); } catch (e) { }
+    if (asa) {
+        asa.addEventListener('pointerdown', function (ev) {
+            if (ev.button !== 0) return;
+            ev.preventDefault();
+            asa.setPointerCapture(ev.pointerId);
+            split.classList.add('is-moviendo');
+            var izq = panel.getBoundingClientRect().left;
+            function mover(e) { ponerAncho(e.clientX - izq, false); }
+            function soltar() {
+                asa.removeEventListener('pointermove', mover); asa.removeEventListener('pointerup', soltar); asa.removeEventListener('pointercancel', soltar);
+                split.classList.remove('is-moviendo');
+                ponerAncho(panel.getBoundingClientRect().width, true);
+                anchoAntes = null;
+                reajustar();
+            }
+            asa.addEventListener('pointermove', mover); asa.addEventListener('pointerup', soltar); asa.addEventListener('pointercancel', soltar);
+        });
+        asa.addEventListener('dblclick', function () { ponerAncho(null); anchoAntes = null; reajustar(); });
+        asa.addEventListener('keydown', function (ev) {
+            var paso = ev.shiftKey ? 120 : 40, w = panel.getBoundingClientRect().width;
+            if (ev.key === 'ArrowLeft') w -= paso; else if (ev.key === 'ArrowRight') w += paso; else if (ev.key === 'Home') w = VISOR_MIN;
+            else if (ev.key === 'End') w = maximo(); else return;
+            ev.preventDefault();
+            ponerAncho(w, true); reajustar();
+        });
+    }
+    if (bAncho) bAncho.addEventListener('click', function () {
+        if (bAncho.getAttribute('aria-pressed') === 'true') {
+            if (anchoAntes) ponerAncho(anchoAntes, true); else ponerAncho(null);
+            anchoAntes = null;
+        } else {
+            anchoAntes = split.classList.contains('con-ancho') ? panel.getBoundingClientRect().width : null;
+            ponerAncho(maximo(), true);
+        }
+        reajustar();
+    });
+    // Si la ventana se achica, el ancho elegido no deja a la ficha sin lugar.
+    window.addEventListener('resize', function () {
+        if (split.classList.contains('con-ancho') && panel.getBoundingClientRect().width > maximo()) ponerAncho(maximo(), false);
+        else marcarAncho();
+    });
     // Esc cierra primero el cajón abierto (aud-historial.js) y el visor solo si no había ninguno: un Esc, una cosa. No se
     // puede mirar «¿hay un cajón abierto?» al llegar la tecla, porque el cajón puede haberse cerrado un instante antes con ese
     // mismo Esc; por eso se anota cuándo se cerró el último cajón y se decide cuando ya corrieron todos.
@@ -114,9 +210,11 @@ document.addEventListener('click', function (e) {
     if (!indice || !window.MutationObserver) return;
     function plano(t) { return (t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); }
     function fila(lugar) {
-        var b = lugar.querySelector('button[aria-controls]');
+        // El chip que no abre nada («no se encontró la visación») también es una pieza: con su nombre y lo que dice, sin cajón.
+        var b = lugar.querySelector('button[aria-controls]') || lugar.querySelector('.aud-visa-chip.is-vacio');
         if (!b || b.hasAttribute('data-atx-fila')) return;
         b.setAttribute('data-atx-fila', '1');
+        b.classList.add('atx-pieza');
         var nombre = lugar.getAttribute('data-atx-nombre') || '', texto = '', preex = b.classList.contains('aud-preex-chip');
         if (preex) texto = (b.getAttribute('title') || '').split(' · clic')[0];
         [].slice.call(b.childNodes).forEach(function (n) {
@@ -470,7 +568,7 @@ document.addEventListener('click', function (e) {
 
     var todo = document.querySelector('.fx-todo');
     if (todo) {
-        var vacio = /^\s*(sin |no tiene|ninguna?\b|no hay)/i;
+        var vacio = /^\s*(sin |no tiene|ninguna?\b|no hay|no se encontr)/i;
         var marcar = function () {
             Array.prototype.forEach.call(todo.children, function (pieza) {
                 var fv = pieza.querySelector('.atx-fv');
@@ -485,4 +583,63 @@ document.addEventListener('click', function (e) {
         marcar();
         new MutationObserver(marcar).observe(todo, { childList: true, subtree: true, characterData: true });
     }
+
+    // Las columnas (7-dic-2026): el ancho del riel y de la derecha se cambia arrastrando su separador o con las flechas del
+    // teclado; doble clic vuelve al de siempre. Queda guardado en este navegador para las fichas siguientes. Con las tres
+    // columnas, la ficha ocupa el alto de la ventana y cada columna baja por su cuenta (el CSS usa --fx-alto).
+    (function columnas() {
+        var fx = document.querySelector('.fx');
+        if (!fx) return;
+        var CLAVE = 'nexus.atencion.columnas', LIM = { riel: [240, 560], der: [240, 680] }, MIN_CENTRO = 420, PASO = 24;
+        var anchos = {};
+        try { anchos = JSON.parse(localStorage.getItem(CLAVE) || '{}') || {}; } catch (e) { anchos = {}; }
+        var col = function (cual) { return fx.querySelector(cual === 'riel' ? '.fx-riel' : '.fx-der'); };
+        var sepDe = function (cual) { return fx.querySelector('[data-fx-sep="' + cual + '"]'); };
+        var visible = function (el) { return !!el && getComputedStyle(el).display !== 'none'; };
+        function poner(cual, px) {
+            if (px) fx.style.setProperty('--fx-' + cual, px + 'px'); else fx.style.removeProperty('--fx-' + cual);
+            var s = sepDe(cual), c = col(cual);
+            if (s && c) { s.setAttribute('aria-valuemin', LIM[cual][0]); s.setAttribute('aria-valuemax', LIM[cual][1]); s.setAttribute('aria-valuenow', Math.round(c.getBoundingClientRect().width)); }
+        }
+        function guardar() { try { localStorage.setItem(CLAVE, JSON.stringify(anchos)); } catch (e) { /* sin almacenamiento: vale para esta ficha */ } }
+        function fijar(cual, px) {
+            var otro = cual === 'riel' ? 'der' : 'riel';
+            // El centro nunca queda más angosto que MIN_CENTRO; la otra columna cuenta solo si está al lado.
+            var ocupado = visible(sepDe(otro)) ? col(otro).getBoundingClientRect().width : 0;
+            var max = Math.min(LIM[cual][1], fx.getBoundingClientRect().width - ocupado - MIN_CENTRO);
+            px = Math.round(Math.max(LIM[cual][0], Math.min(max, px)));
+            anchos[cual] = px; poner(cual, px);
+        }
+        Object.keys(LIM).forEach(function (k) { poner(k, anchos[k]); });
+
+        fx.querySelectorAll('[data-fx-sep]').forEach(function (s) {
+            var cual = s.getAttribute('data-fx-sep'), signo = cual === 'riel' ? 1 : -1;
+            s.addEventListener('pointerdown', function (e) {
+                if (e.button !== 0) return;
+                e.preventDefault();
+                var x0 = e.clientX, w0 = col(cual).getBoundingClientRect().width;
+                s.setPointerCapture(e.pointerId); s.classList.add('is-activo'); fx.classList.add('is-moviendo');
+                var mover = function (ev) { fijar(cual, w0 + signo * (ev.clientX - x0)); };
+                var soltar = function () {
+                    s.removeEventListener('pointermove', mover); s.removeEventListener('pointerup', soltar); s.removeEventListener('pointercancel', soltar);
+                    s.classList.remove('is-activo'); fx.classList.remove('is-moviendo'); guardar();
+                };
+                s.addEventListener('pointermove', mover); s.addEventListener('pointerup', soltar); s.addEventListener('pointercancel', soltar);
+            });
+            s.addEventListener('keydown', function (e) {
+                var d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+                if (!d) return;
+                e.preventDefault();
+                fijar(cual, col(cual).getBoundingClientRect().width + d * signo * PASO); guardar();
+            });
+            s.addEventListener('dblclick', function () { delete anchos[cual]; poner(cual, null); guardar(); });
+        });
+
+        function alto() {
+            var arriba = fx.getBoundingClientRect().top + window.scrollY;
+            fx.style.setProperty('--fx-alto', Math.max(480, window.innerHeight - arriba - 12) + 'px');
+        }
+        alto();
+        window.addEventListener('resize', function () { alto(); Object.keys(LIM).forEach(function (k) { if (anchos[k]) fijar(k, anchos[k]); }); });
+    })();
 })();

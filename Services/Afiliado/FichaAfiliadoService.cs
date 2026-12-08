@@ -372,7 +372,8 @@ public sealed class FichaAfiliadoService
                 // CodigoTipoEnf dice si se declaró, si fue un hallazgo, una discapacidad…; el nombre sale de Lr13.
                 var filasCl07 = new List<ReglasPreexistencias.FilaCl07>();
                 await using (var cmd = new SqlCommand(
-                    @"SELECT c.CodigoDiagnostico, d.NombreEspanol, c.CodigoTipoEnf, c.FechaInicio, c.DiasCarenciaDiagnostico, c.EsCongenito
+                    @"SELECT c.CodigoDiagnostico, d.NombreEspanol, c.CodigoTipoEnf, c.FechaInicio, c.DiasCarenciaDiagnostico, c.EsCongenito,
+                             c.Observaciones, c.PorcentajeDiscapacidad
                       FROM Salud.dbo.Cl07DiagnosticosNoCubiertos c
                       LEFT JOIN Salud.dbo.Lr13Diagnosticos d ON d.CodigoDiagnostico = c.CodigoDiagnostico
                       WHERE c.Region=@reg AND c.CodigoProducto=@prod AND c.ContratoNumero=@c AND c.PersonaNumero=@p
@@ -393,7 +394,10 @@ public sealed class FichaAfiliadoService
                             r["CodigoTipoEnf"] == DBNull.Value ? 0 : Convert.ToInt32(r["CodigoTipoEnf"]),
                             r["FechaInicio"] == DBNull.Value ? null : Convert.ToDateTime(r["FechaInicio"]).Date,
                             r["DiasCarenciaDiagnostico"] == DBNull.Value ? null : Convert.ToInt32(r["DiasCarenciaDiagnostico"]),
-                            r["EsCongenito"] != DBNull.Value && Convert.ToBoolean(r["EsCongenito"])));
+                            r["EsCongenito"] != DBNull.Value && Convert.ToBoolean(r["EsCongenito"]),
+                            // La nota de la visación y el porcentaje de una discapacidad (4-dic-2026, para Atención al cliente).
+                            r["Observaciones"]?.ToString()?.Trim() is { Length: > 0 } obs ? obs : null,
+                            r["PorcentajeDiscapacidad"] == DBNull.Value ? null : Convert.ToInt64(r["PorcentajeDiscapacidad"]) is var pd && pd > 0 ? pd : null));
                     }
                 }
                 ficha.PacientePreexistencias = filasCl07.Select(x => x.Codigo).Distinct().ToList();

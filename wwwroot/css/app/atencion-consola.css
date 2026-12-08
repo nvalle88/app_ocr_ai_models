@@ -237,7 +237,6 @@ body:has(.atn-pag, .bq2) .nx-quien { max-width: 22ch; overflow: hidden; text-ove
 .fx-pag, .fx, .fx-centro { max-width: 100%; }
 
 @media (max-width: 1280px) {
-    .fx { grid-template-columns: 290px minmax(0, 1fr); }
     .fx-centro { padding: 16px 20px 40px; }
     /* La barra de la llamada: las acciones bajan debajo del ticket, para que el asunto se lea entero. */
     .fx-at-tk > .fx-at-cab { grid-template-columns: auto minmax(0, 1fr); }
@@ -248,7 +247,6 @@ body:has(.atn-pag, .bq2) .nx-quien { max-width: 22ch; overflow: hidden; text-ove
 }
 /* Tableta: el riel arriba, en columnas; el centro debajo a todo el ancho. */
 @media (max-width: 1080px) {
-    .fx { grid-template-columns: minmax(0, 1fr); }
     .fx-riel { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px 28px; align-items: start; padding: 16px 20px 20px; }
     .fx-riel > .fx-volver { grid-column: 1 / -1; }
     .fx-riel > .fx-bloque { border-top: 0; padding-top: 0; }
@@ -481,3 +479,206 @@ button.fx-at-paso:focus-visible { outline: 2px solid var(--st-accent); outline-o
 .fx-at-paso.is-sin { color: var(--st-muted); font-weight: 400; }
 .fx-at-paso.is-ahora { border-color: var(--st-blue); background: var(--st-blue); color: var(--st-surface, #fff); }
 .fx-at-paso.is-ahora i { color: inherit; opacity: .8; }
+
+/* ── Una pieza del mosaico que no abre cajón («no se encontró la visación»): se ve como las demás, vacía, sin salirse de su casilla ── */
+.fx-todo > div:has(.atx-pieza)::before, .fx-todo > div.aud-visa-slot:has(.atx-pieza)::before { content: none; display: none; }
+.fx-todo span.aud-visa-chip.atx-pieza { display: grid; grid-template-columns: 28px minmax(0, 1fr); column-gap: 10px; row-gap: 1px; align-items: center; align-content: center;
+    width: 100%; height: 100%; min-height: 52px; margin: 0; padding: 8px 12px; border: 0; border-radius: 12px; background: none; box-shadow: none;
+    font-size: 12px; font-weight: 400; line-height: 1.3; color: var(--st-ink); white-space: normal; cursor: help; }
+.fx-todo span.atx-pieza > .fa:first-child { grid-column: 1; grid-row: 1 / 3; width: 28px; height: 28px; border-radius: 10px; display: grid; place-items: center;
+    font-size: 13px; color: var(--st-muted); background: var(--st-bg-soft); }
+.fx-todo span.atx-pieza .atx-fn { color: var(--st-muted); font-weight: 600; font-size: 12px; }
+.fx-todo span.atx-pieza .atx-fv { font-weight: 400; }
+
+/* ── Cómo contactarlo: en el riel, debajo del nombre (antes era un cajón) ── */
+.fx-cto { display: flex; flex-direction: column; gap: 2px; }
+.fx-cto ul { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.fx-cto li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 8px; font-size: 12.5px; }
+.fx-cto li > .fa { opacity: .7; text-align: center; }
+.fx-cto li > span { min-width: 0; overflow-wrap: anywhere; }
+.fx-cto li > span small { margin-left: 6px; font-size: 11px; opacity: .65; }
+.fx-cto li > button { width: 24px; height: 22px; border: 0; border-radius: 6px; background: none; color: inherit; opacity: .55; cursor: pointer; }
+.fx-cto li:hover > button, .fx-cto li > button:focus-visible { opacity: 1; }
+.fx-cto li > button:hover { background: color-mix(in srgb, var(--st-surface, #fff) 16%, transparent); }
+.fx-cto li > button:focus-visible { outline: 2px solid var(--st-surface, #fff); outline-offset: 1px; }
+.fx-cto li > button.is-copiado .fa::before { content: "\f00c"; }
+.fx-cto .fx-cto-mas { margin-top: 2px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 11.5px; text-decoration: underline; opacity: .8; cursor: pointer; text-align: left; }
+.fx-cto li.is-oculto { display: none; }
+.fx-cto.is-todo li.is-oculto { display: grid; }
+.fx-cto.is-todo .fx-cto-mas { display: none; }
+.fx-cto-vacio { margin: 0; padding: 6px 10px; border-radius: 8px; font-size: 12px; background: color-mix(in srgb, var(--st-warn) 30%, var(--st-blue)); }
+.fx-cto-pie { margin: 2px 0 0; font-size: 11px; opacity: .6; }
+.fx-cto .atf-cargando { font-size: 12px; }
+
+/* VIP: cuando no lo es, la insignia queda tenue (se revisó, pero no hay nada que destacar). */
+.atf-insignia.is-quejas-warn { background: color-mix(in srgb, var(--st-warn) 22%, var(--st-surface, #fff)); color: color-mix(in srgb, var(--st-warn) 70%, var(--st-ink)); }
+.atf-insignia.is-quejas-bad { background: color-mix(in srgb, var(--st-err) 14%, var(--st-surface, #fff)); color: var(--st-err); border: 1px solid color-mix(in srgb, var(--st-err) 45%, var(--st-surface, #fff)); }
+
+/* Terapias en el riel: cómo quedaron sus sesiones y «Ver sesiones» con un renglón por reclamo (4-dic-2026). */
+.fx-ter-est { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 0; }
+.fx-ter-est span, .fx-ter-tag { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: var(--st-surface, #fff); color: var(--st-muted); white-space: nowrap; }
+.fx-ter-est .t-ok, .fx-ter-tag.t-ok { color: var(--st-ok); }
+.fx-ter-est .t-warn, .fx-ter-tag.t-warn { color: color-mix(in srgb, var(--st-warn) 75%, var(--st-ink)); }
+.fx-ter-est .t-bad, .fx-ter-tag.t-bad { color: var(--st-err); }
+.fx-ter-ver { margin-top: 6px; font-size: 12px; }
+.fx-ter-ver > summary { cursor: pointer; text-decoration: underline; opacity: .85; list-style: none; width: max-content; }
+.fx-ter-ver > summary::-webkit-details-marker { display: none; }
+.fx-ter-ver > summary::before { content: "\f107"; font-family: FontAwesome; margin-right: 5px; text-decoration: none; display: inline-block; }
+.fx-ter-ver[open] > summary::before { content: "\f106"; }
+.fx-ter-ver > summary:hover, .fx-ter-ver > summary:focus-visible { opacity: 1; }
+.fx-ter-ver [data-atn-bajo-cuerpo] { margin-top: 6px; }
+.fx-ter-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 260px; overflow: auto; }
+.fx-ter-lista li { padding: 6px 8px; border-radius: 8px; background: color-mix(in srgb, var(--st-surface, #fff) 10%, transparent); border-left: 3px solid color-mix(in srgb, var(--st-surface, #fff) 40%, transparent); }
+.fx-ter-lista li.t-ok { border-left-color: var(--st-ok); }
+.fx-ter-lista li.t-warn { border-left-color: var(--st-warn); }
+.fx-ter-lista li.t-bad { border-left-color: var(--st-err); opacity: .8; }
+.fx-ter-lista p { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin: 0; }
+.fx-ter-lista small { display: block; font-size: 11px; opacity: .8; margin-top: 2px; }
+.fx-ter-pie { font-size: 11px; opacity: .7; margin: 4px 0 0; }
+.fx-riel .dp-zd-cargando, .fx-riel .dp-zd-vacio, .fx-riel .dp-zd-fallo { color: inherit; font-size: 12px; }
+
+/* «Ver movimientos» de una autorización: la historia completa, movimiento por movimiento (4-dic-2026). */
+.atc-mov { margin-top: 8px; font-size: 12.5px; }
+.atc-mov > summary { cursor: pointer; color: var(--st-blue); font-weight: 600; width: max-content; }
+.atc-mov > summary:hover, .atc-mov > summary:focus-visible { text-decoration: underline; }
+.atc-mov [data-atn-bajo-cuerpo] { margin-top: 8px; }
+.atc-mov-res { margin: 0 0 6px; color: var(--st-muted); font-size: 12px; }
+.atc-mov-lista { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid var(--st-line); display: grid; gap: 8px; max-height: 420px; overflow: auto; }
+.atc-mov-lista li { position: relative; }
+.atc-mov-lista li::before { content: ""; position: absolute; left: -20px; top: 5px; width: 10px; height: 10px; border-radius: 50%; background: var(--st-surface, #fff); border: 2px solid var(--st-line); }
+.atc-mov-lista li.is-estado::before { border-color: var(--st-blue); background: var(--st-blue); }
+.atc-mov-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 3px; }
+.atc-mov-cab b { color: var(--st-ink); }
+.atc-mov-campo { margin: 2px 0 0; color: var(--st-ink); }
+.atc-mov-campo small, .atc-mov-largo small { color: var(--st-muted); margin-right: 4px; }
+.atc-mov-campo s { color: var(--st-muted); }
+.atc-mov-campo .fa { color: var(--st-muted); margin: 0 3px; }
+.atc-mov-largo { margin: 4px 0 0; }
+.atc-mov-txt { margin: 2px 0 0; white-space: pre-line; max-height: 4.2em; overflow: hidden; color: var(--st-ink); }
+.atc-mov-txt.is-abierto { max-height: none; }
+.atc-mov-ver { border: 0; background: none; padding: 0; color: var(--st-blue); font-size: 12px; cursor: pointer; text-decoration: underline; }
+.atc-mov-nada, .atc-mov-pie { margin: 2px 0 0; color: var(--st-muted); font-size: 11.5px; }
+
+/* Vademécum: la tarjeta dice el nombre, el código Salud, el tipo y el tratamiento con su etiqueta, el % del crédito con su
+   fuente, en qué farmacia va con su código y nombre allá, y los diagnósticos se abren en la misma tarjeta (4-dic-2026). */
+.vad-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 8px; }
+.vad-nombre { margin: 0; font-size: 14.5px; line-height: 1.3; color: var(--st-ink); font-weight: 700; }
+.vad-codigos { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 3px 0 0; font-size: 12px; color: var(--st-muted); }
+.vad-codigos b { color: var(--st-ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.vad-cob { max-width: 210px; text-align: center; }
+.vad-cob > small { line-height: 1.3; }
+.vad-cob.is-plan > b { color: var(--st-muted); }
+.vad-far { margin-top: 10px; }
+.vad-far caption { caption-side: top; text-align: left; font-size: 11.5px; font-weight: 600; color: var(--st-muted); padding: 0 0 4px; }
+.vad-far td.vad-cod { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--st-ink); }
+.vad-sinfar { margin: 8px 0 0; font-size: 12px; color: var(--st-muted); }
+.vad-dxs { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--st-line); font-size: 12.5px; }
+.vad-dxs > summary { cursor: pointer; color: var(--st-blue); font-weight: 600; }
+.vad-dxs > summary small { font-weight: 400; color: var(--st-muted); margin-left: 4px; }
+.vad-dxs > summary:hover, .vad-dxs > summary:focus-visible { text-decoration: underline; }
+.vad-dxs [data-atn-bajo-cuerpo] { margin-top: 6px; }
+.vad-dx { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 240px; overflow: auto; }
+.vad-dx li { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 3px 6px; border-radius: 6px; }
+.vad-dx li:nth-child(odd) { background: var(--st-bg-soft); }
+.vad-dx b { font-variant-numeric: tabular-nums; color: var(--st-ink); }
+.vad-dx small { color: var(--st-muted); white-space: nowrap; }
+.vad-dx-pie { margin: 4px 0 0; font-size: 11.5px; color: var(--st-muted); }
+.fx-uso-it p.fx-ter-est { justify-content: flex-start; margin: 6px 0 0; }
+.fx-riel .fx-ter-ver .dp-zd-cargando, .fx-riel .fx-ter-ver .dp-zd-vacio, .fx-riel .fx-ter-ver .dp-zd-fallo { display: flex; justify-content: flex-start; gap: 6px; text-align: left; background: none; border: 0; padding: 2px 0; }
+
+/* VIP y su porqué en el riel (4-dic-2026). La insignia VIP va en ámbar de relleno con letra oscura: sobre el azul del riel se
+   distingue de las demás (blancas) sin parecer un error. Va primero; el porqué ocupa todo el ancho, al final de las insignias. */
+.fx-chips .atf-insignia.is-vip { order: -1; background: var(--st-amber); color: var(--st-ink); border: 0; }
+.fx-chips .atf-insignia.is-vip .fa { color: var(--st-ink); }
+.fx-chips .atf-insignia.is-quejas-bad { background: var(--st-surface, #fff); color: var(--st-err); border: 0; box-shadow: inset 3px 0 0 var(--st-err); }
+.fx-chips .atf-insignia.is-quejas-warn { background: var(--st-surface, #fff); color: var(--st-warn); border: 0; box-shadow: inset 3px 0 0 var(--st-amber); }
+.fx-chips .atf-insignia.is-comp { background: var(--st-surface, #fff); color: var(--st-err); }
+.fx-chips .atf-insignia.is-exc { background: var(--st-surface, #fff); color: var(--st-blue); }
+.atf-esp { order: 99; flex: 1 1 100%; display: grid; gap: 6px; margin-top: 4px; }
+.atf-esp-it { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; padding: 8px 10px; border-radius: 10px;
+    background: color-mix(in srgb, var(--st-surface, #fff) 10%, transparent); border-left: 3px solid color-mix(in srgb, var(--st-surface, #fff) 45%, transparent); }
+.atf-esp-it.is-vip { border-left-color: var(--st-amber); }
+.atf-esp-it.is-comp { border-left-color: color-mix(in srgb, var(--st-err) 70%, var(--st-surface, #fff)); }
+.atf-esp-it > .fa { margin-top: 2px; font-size: 13px; opacity: .9; }
+.atf-esp-it.is-vip > .fa { color: var(--st-amber); opacity: 1; }
+.atf-esp-it b { display: block; font-size: 11.5px; font-weight: 700; opacity: .85; }
+.atf-esp-txt { margin: 2px 0 0; font-size: 12.5px; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.atf-esp-txt.is-abierto { display: block; }
+.atf-esp-ver { border: 0; background: none; padding: 0; color: inherit; font-size: 11.5px; text-decoration: underline; opacity: .85; cursor: pointer; }
+.atf-esp-it small { display: block; margin-top: 3px; font-size: 11px; opacity: .7; }
+.atf-esp-it small a { color: inherit; text-decoration: underline; }
+
+/* ══ TRES COLUMNAS, CADA UNA CON EL ANCHO QUE EL ASESOR QUIERA (7-dic-2026) ══
+   El riel (quién es y su plan) | lo que está pasando | todo lo del cliente y las búsquedas. Con espacio para las tres, la ficha
+   ocupa el alto de la ventana (--fx-alto, lo calcula atencion-cliente.js) y cada columna baja por su cuenta: la página no se
+   mueve. Los separadores cambian el ancho del riel y de la derecha (--fx-riel, --fx-der); el centro toma lo que sobra.
+   Se mide el ancho de la ficha (.atn-pag es contenedor) y no el de la ventana: con el visor de documentos abierto la ficha se
+   angosta y la derecha baja debajo del centro. */
+.fx { grid-template-columns: minmax(0, 1fr); grid-template-areas: "riel" "centro" "der"; }
+.fx-riel { grid-area: riel; }
+.fx-centro { grid-area: centro; }
+.fx-der { grid-area: der; min-width: 0; display: flex; flex-direction: column; gap: 18px; padding: 0 26px 40px; }
+.fx-sep { display: none; position: relative; z-index: 6; width: 0; cursor: col-resize; touch-action: none; outline: none; }
+.fx-sep[data-fx-sep="riel"] { grid-area: sep1; }
+.fx-sep[data-fx-sep="der"] { grid-area: sep2; }
+/* La zona que se agarra es más ancha que lo que se ve; la manija del medio dice que se puede arrastrar. */
+.fx-sep::before { content: ""; position: absolute; top: 0; bottom: 0; left: -6px; width: 12px; }
+.fx-sep::after { content: ""; position: absolute; top: 50%; left: -3px; width: 6px; height: 44px; margin-top: -22px; border-radius: 3px;
+    background: color-mix(in srgb, var(--st-blue) 30%, var(--st-surface, #fff)); box-shadow: 0 0 0 2px var(--st-surface, #fff); opacity: .7; transition: opacity .15s, background-color .15s, height .15s, margin .15s; }
+.fx-sep:hover::after, .fx-sep:focus-visible::after, .fx-sep.is-activo::after { opacity: 1; height: 64px; margin-top: -32px; background: var(--st-accent); }
+.fx.is-moviendo { cursor: col-resize; user-select: none; }
+.fx.is-moviendo iframe { pointer-events: none; }
+
+@container (min-width: 1000px) {
+    .fx { grid-template-columns: var(--fx-riel, 290px) 0 minmax(0, 1fr); grid-template-rows: auto 1fr; grid-template-areas: "riel sep1 centro" "riel sep1 der"; }
+    .fx-sep[data-fx-sep="riel"] { display: block; }
+}
+@container (min-width: 1180px) {
+    .fx { grid-template-columns: var(--fx-riel, 300px) 0 minmax(0, 1fr) 0 var(--fx-der, 320px); grid-template-rows: minmax(0, 1fr); grid-template-areas: "riel sep1 centro sep2 der";
+          height: var(--fx-alto, calc(100vh - 120px)); min-height: 0; }
+    .fx-sep[data-fx-sep="der"] { display: block; }
+    .fx-der { padding: 18px 18px 96px; border-left: 1px solid var(--st-line); background: color-mix(in srgb, var(--st-blue) 2%, var(--st-surface, #fff)); }
+    .fx-riel, .fx-centro, .fx-der { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+    .fx-riel { scrollbar-color: color-mix(in srgb, var(--st-surface, #fff) 35%, transparent) transparent; }
+    .fx-centro, .fx-der { scrollbar-color: color-mix(in srgb, var(--st-blue) 25%, transparent) transparent; }
+}
+@container (min-width: 1500px) {
+    .fx { grid-template-columns: var(--fx-riel, 330px) 0 minmax(0, 1fr) 0 var(--fx-der, 360px); }
+}
+/* Tableta y teléfono: una columna, como antes. */
+@media (max-width: 1080px) {
+    .fx { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "riel" "centro" "der"; height: auto; }
+    .fx-sep { display: none !important; }
+    .fx-riel, .fx-centro, .fx-der { overflow: visible; }
+    .fx-der { padding: 0 20px 40px; border-left: 0; background: none; }
+}
+@media (max-width: 760px) { .fx-der { padding: 0 12px 96px; } }
+
+/* ══ SU HISTORIA CON SALUDSA (8-dic-2026): un renglón por plan, el vigente arriba, con su barra sobre una regla común
+   (del primer año a hoy) para ver de un vistazo qué planes tuvo a la vez y cuándo estuvo sin plan. Va en el riel azul:
+   el texto hereda el blanco y los tonos salen de mezclar --st-surface con transparente. ══ */
+.atx-per-res { margin: 0 0 8px; font-size: 12px; line-height: 1.4; opacity: .9; }
+.atx-per-res b { font-weight: 700; }
+.atx-per-hueco { margin: 0 0 8px; padding: 6px 8px; border-radius: 6px; font-size: 11.5px; line-height: 1.35;
+                 background: color-mix(in srgb, var(--st-warn) 22%, transparent); }
+.atx-per-hueco .fa { margin-right: 4px; }
+.atx-per-regla { position: relative; height: 13px; margin: 0 0 4px; font-size: 10px; font-weight: 700; opacity: .65; font-variant-numeric: tabular-nums; }
+.atx-per-regla span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
+.atx-per-regla span:first-child { transform: none; }
+.atx-per-regla span.is-hoy { left: auto; right: 0; transform: none; }
+.atx-pers { display: flex; flex-direction: column; }
+.atx-per { padding: 8px 0 9px; border-top: 1px solid color-mix(in srgb, var(--st-surface, #fff) 14%, transparent); }
+.atx-per:first-child { border-top: 0; padding-top: 2px; }
+.atx-per.is-viejo { display: none; }
+.atx-hist.is-todo .atx-per.is-viejo { display: block; }
+.atx-per-barra { position: relative; height: 6px; margin: 0 0 6px; border-radius: 3px; background: color-mix(in srgb, var(--st-surface, #fff) 12%, transparent); }
+.atx-per-barra i { position: absolute; top: -2px; bottom: -2px; width: 1px; background: color-mix(in srgb, var(--st-surface, #fff) 22%, transparent); }
+.atx-per-barra span { z-index: 1; position: absolute; top: 0; bottom: 0; border-radius: 3px; background: color-mix(in srgb, var(--st-surface, #fff) 50%, transparent); }
+.atx-per.is-vigente .atx-per-barra span { background: var(--st-ok); }
+.atx-per-plan { margin: 0; font-size: 12.5px; font-weight: 600; line-height: 1.3; }
+.atx-per-chip { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 700; vertical-align: 1px;
+                background: var(--st-ok); color: var(--st-surface, #fff); }
+.atx-per-cuando { margin: 2px 0 0; font-size: 11.5px; font-variant-numeric: tabular-nums; opacity: .9; }
+.atx-per small { display: block; font-size: 11px; line-height: 1.35; opacity: .7; }
+.atx-per .atx-per-porque { opacity: .85; }

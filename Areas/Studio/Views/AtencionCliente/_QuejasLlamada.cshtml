@@ -15,13 +15,28 @@
     var chip = l.Count == 0 ? $"Sin quejas en {Model.Meses} meses" : $"Quejas: {l.Count}" + (abiertas > 0 ? $" · {abiertas} abierta{(abiertas == 1 ? "" : "s")}" : " · ninguna abierta");
     var decir = l.Count == 0 ? $"No tiene quejas registradas en los últimos {Model.Meses} meses."
               : abiertas > 0 ? $"Tiene {abiertas} queja{(abiertas == 1 ? "" : "s")} en gestión; la más reciente es del {F(l.First(q => q.Abierta).Creada)} ({Sobre(l.First(q => q.Abierta))})."
-              : $"Sus {l.Count} queja{(l.Count == 1 ? " ya fue atendida" : "s ya fueron atendidas")}; la última, del {F(l.Max(q => q.Creada))}.";
+              : $"Sus {l.Count} queja{(l.Count == 1 ? " ya fue atendida" : "s ya fueron atendidas")}; la última, del {F(l.Max(q => q.Creada))}.";    // Cliente con varias quejas (4-dic-2026): con 2 se avisa, con 3 o más es alerta. Va como insignia en el riel y como tarjeta
+    // en «Lo que está pasando», para que el asesor lo sepa antes de abrir nada.
+    var varias = l.Count >= 2;
+    var tonoVarias = l.Count >= 3 ? "bad" : "warn";
+    var alertas = l.Where(q => q.Abierta).Select(q => new AlertaVm("warn", "fa-bullhorn", $"Queja · Zendesk #{q.Ticket} · entró por {q.Canal ?? "no consta"}", $"«{Sobre(q)}»", "en gestión", q.Estado, q.Creada)).ToList();
+    if (varias)
+        alertas.Insert(0, new AlertaVm(tonoVarias, "fa-exclamation-circle", "Cliente con varias quejas", $"{l.Count} quejas en los últimos {Model.Meses} meses",
+            abiertas > 0 ? $"{abiertas} en gestión" : "todas atendidas",
+            "Sobre: " + string.Join(", ", l.Select(Sobre).Distinct(StringComparer.OrdinalIgnoreCase).Take(3)) + ". Atiéndalo con cuidado y revise sus quejas antes de responder.",
+            l.Max(q => q.Creada)));
+}
+@if (varias)
+{
+    <div data-atn="insignias" hidden>
+        <span class="atf-insignia is-quejas-@tonoVarias" title="@l.Count quejas en Zendesk en los últimos @Model.Meses meses@(abiertas > 0 ? $", {abiertas} en gestión" : "")."><i class="fa fa-exclamation-circle" aria-hidden="true"></i> Cliente con varias quejas · @l.Count</span>
+    </div>
 }
 @await Html.PartialAsync("_Cajon", new CajonVm
 {
     Id = "atnQuejasLlamada", Icono = "fa-bullhorn", Titulo = "Quejas", Subtitulo = $"{l.Count} en {Model.Meses} meses · por su cédula, la del titular y su contrato · primero las abiertas",
-    Chip = chip, Tono = abiertas > 0 ? "warn" : "muted", Ayuda = "Las quejas del cliente en Zendesk y qué pasó con cada una", Total = l.Count, Aviso = abiertas > 0, Decir = decir,
-    Alertas = l.Where(q => q.Abierta).Select(q => new AlertaVm("warn", "fa-bullhorn", $"Queja · Zendesk #{q.Ticket} · entró por {q.Canal ?? "no consta"}", $"«{Sobre(q)}»", "en gestión", q.Estado, q.Creada)).ToList(),
+    Chip = chip, Tono = l.Count >= 3 ? "bad" : abiertas > 0 || varias ? "warn" : "muted", Ayuda = "Las quejas del cliente en Zendesk y qué pasó con cada una", Total = l.Count, Aviso = abiertas > 0 || varias, Decir = decir,
+    Alertas = alertas,
     Cuerpo = @<text>
         @if (l.Count > 0)
         {

@@ -15,7 +15,53 @@
     string Codigo(string? dx) => dx is { Length: > 3 } d && !d.Contains('.') ? d[..3] + "." + d[3..] : dx ?? "";
     string Plural(int n, string s, string p) => n == 1 ? s : p;
     string N(int n) => n.ToString("#,0", ec);
-    var ambos = fil.Diagnosticos.Count > 0 && fil.Prestaciones.Count > 0;
+    // El principio activo como lo guarda el catálogo («METFORMINA;SITAGLIPTINA») se muestra «Metformina + sitagliptina».
+    string Pri(string? p) => Nombre(string.Join(" + ", (p ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
+    var conPri = fil.Principios.Count > 0;
+    var ambos = fil.Diagnosticos.Count > 0 && (fil.Prestaciones.Count > 0 || conPri);
+    var meds = ViewData["medicinas"] as Dictionary<int, Fila> ?? new Dictionary<int, Fila>();
+
+    // Lo de la prestación (Lr05) y del diagnóstico (Lr13) que ayuda a explicar (4-dic-2026). Los nombres de catálogo vienen en
+    // mayúsculas y se muestran como frase.
+    DateTime? Fecha(Fila f, string c) => f.TryGetValue(c, out var v) && v is DateTime d ? d : DateTime.TryParse(f.S(c), ec, DateTimeStyles.None, out var p) ? p : null;
+    string Puntos(decimal? p) => p is > 0 ? $"{p.Value.ToString("#,0.##", ec)} puntos" : "";
+    // «Salud 603007 · Harvard 603010», o uno solo cuando coinciden; con sus puntos si los tiene.
+    string Codigos(Fila f)
+    {
+        int? s = f.I("CodigoSalud") is int cs && cs > 0 ? cs : null;
+        int? h = f.I("CodigoHarvard") is int ch && ch > 0 ? ch : null;
+        var ps = Puntos(f.M("PuntosSalud"));
+        var ph = Puntos(f.M("PuntosHarvard"));
+        if (s != null && s == h && ps == ph) return $"Código Salud y Harvard {s}{(ps.Length > 0 ? $", {ps}" : "")}";
+        var partes = new List<string>();
+        if (s != null) partes.Add($"Código Salud {s}{(ps.Length > 0 ? $", {ps}" : "")}");
+        if (h != null) partes.Add($"Harvard {h}{(ph.Length > 0 ? $", {ph}" : "")}");
+        return string.Join(" · ", partes);
+    }
+    string Clase(Fila f)
+    {
+        var b = Nombre(f.S("Beneficio"));
+        var g = Nombre(f.S("GrupoAnatomia"));
+        var ben = b.Length > 0 ? $"Beneficio {b}{(f.S("CodigoBeneficio") is string cb ? $" ({cb})" : "")}" : "";
+        return string.Join(" · ", new[] { ben, g }.Where(x => x.Length > 0));
+    }
+    // La prestación ya no está vigente: fecha de fin real y pasada, o un estado distinto de 0 (el normal en 38.357 de 38.405).
+    (string Texto, string Porque)? Baja(Fila f)
+    {
+        var fin = Fecha(f, "PrFechaFin");
+        if (fin is DateTime d && d.Date < DateTime.Today) return ($"Terminó el {d:dd/MM/yyyy}", "Tiene fecha de fin en el catálogo de prestaciones, pero la correlación sigue activa");
+        if (f.I("PrEstado") is int e && e != 0) return ("Inactiva", $"En el catálogo de prestaciones tiene el estado {e} (el normal es 0)");
+        return null;
+    }
+    // Las marcas del diagnóstico que están encendidas (Lr13).
+    IEnumerable<(string Texto, string Tono, string Porque)> Marcas(Fila f)
+    {
+        if (f.I("Catastrofico") == 1) yield return ("Catastrófico", "warn", "El catálogo de diagnósticos lo marca como enfermedad catastrófica");
+        if (f.I("Raro") == 1) yield return ("Enfermedad rara", "info", "El catálogo de diagnósticos lo marca como enfermedad rara");
+        if (f.I("Hereditario") == 1) yield return ("Hereditario", "info", "El catálogo de diagnósticos lo marca como hereditario");
+        if (f.I("Maternidad") == 1) yield return ("Maternidad", "info", "El catálogo de diagnósticos lo marca como de maternidad");
+        if (f.I("DxEstado") is int e && e != 0) yield return ("Inactivo", "muted", $"En el catálogo de diagnósticos tiene el estado {e} (el normal es 0)");
+    }
 }
 @if (l == null)
 {
@@ -26,7 +72,8 @@
 {
     <div class="atc-decir is-bad"><i class="fa fa-commenting-o" aria-hidden="true"></i>
         <div><small>Para decirle al cliente</small>
-            <p>@(ambos ? "Lo que se pidió no tiene una correlación registrada con ese diagnóstico. Por eso se niega como «no corresponde al diagnóstico»: el médico puede enviar el diagnóstico que justifica lo que pidió."
+            <p>@(conPri && fil.MedicinasDePrincipios.Count == 0 && fil.Prestaciones.Count == 0 ? "Ese principio activo no tiene medicinas vigentes en el catálogo de Saludsa."
+                       : ambos ? "Lo que se pidió no tiene una correlación registrada con ese diagnóstico. Por eso se niega como «no corresponde al diagnóstico»: el médico puede enviar el diagnóstico que justifica lo que pidió."
                        : fil.Aplica ? "Ninguna aplica con esos filtros." : "No hay correlaciones registradas" + (fil.Proceso != null ? " con esos filtros." : "."))</p></div></div>
     @if (fil.Proceso != null || fil.Aplica) { <p class="vs-aviso"><i class="fa fa-filter" aria-hidden="true"></i> Prueba con «Todas» y sin «Solo las que aplican».</p> }
     return;
@@ -39,10 +86,11 @@
     var noAplican = (int)(f0.M("NoAplican") ?? 0);
     var aplican = dePortal + deFarmacia;
     var unDx = fil.Diagnosticos.Count == 1 && l.All(f => (f.S("Diagnostico") ?? "").StartsWith(fil.Diagnosticos[0], StringComparison.OrdinalIgnoreCase));
-    var unaPrest = fil.Prestaciones.Count == 1;
+    var unaPrest = fil.Prestaciones.Count == 1 && !conPri;
+    var unPri = conPri && fil.Principios.Count == 1 && fil.Prestaciones.Count == 0;
     var dxTxt = unDx ? $"{Codigo(fil.Diagnosticos[0])} ({Nombre(l.FirstOrDefault(f => f.S("Diagnostico") == fil.Diagnosticos[0])?.S("NombreDiagnostico") ?? f0.S("NombreDiagnostico"))})" : "ese diagnóstico";
-    var prTxt = unaPrest ? Nombre(f0.S("Prestacion")) : "lo que se pidió";
-    var noAceptadas = noAplican > 0 ? $" Otras {N(noAplican)} están registradas, pero el crédito de farmacia no las acepta: tienen menos de {minimo} % y nadie las confirmó." : "";
+    var prTxt = unaPrest ? Nombre(f0.S("Prestacion")) : unPri ? Pri(fil.Principios[0]) : "lo que se pidió";
+    var noAceptadas = noAplican > 0 ? $" Otras {N(noAplican)}{(conPri ? " correlaciones" : "")} están registradas, pero el crédito de farmacia no las acepta: tienen menos de {minimo} % y nadie las confirmó." : "";
 
     // La frase, según lo que se buscó.
     string tono, frase;
@@ -80,6 +128,18 @@
         if (nFarmacia > 0) partes.Add($"{N(nFarmacia)} en el crédito de farmacia");
         var detalle = partes.Count == 2 ? $": {partes[0]} y {partes[1]}" : partes.Count == 1 ? $", {partes[0][(partes[0].IndexOf(' ') + 1)..]}" : "";
         tono = "info";
+        if (conPri && fil.Diagnosticos.Count == 0)
+        {
+            // Con un principio activo cada diagnóstico se repite por cada medicina: se cuentan diagnósticos distintos.
+            var dxPor = fil.Proceso == "farmacia" ? 0 : (int)(f0.M("DxPortal") ?? 0);
+            var dxFar = fil.Proceso == "portal" ? 0 : (int)(f0.M("DxFarmacia") ?? 0);
+            var dxTodos = fil.Proceso == null ? (int)(f0.M("DxAplican") ?? 0) : dxPor + dxFar;
+            var meds0 = (int)(f0.M("MedConCorrelacion") ?? 0);
+            var dondeDx = dxPor > 0 && dxFar > 0 ? $": {N(dxFar)} en el crédito de farmacia y {N(dxPor)} en las autorizaciones del Portal de prestadores (algunos van en los dos)"
+                        : dxFar > 0 ? ", en el crédito de farmacia" : dxPor > 0 ? ", en las autorizaciones del Portal de prestadores" : "";
+            frase = $"{prTxt} aplica con {N(dxTodos)} {Plural(dxTodos, "diagnóstico", "diagnósticos")}{dondeDx}, entre {(meds0 == 1 ? "su medicina" : $"sus {N(meds0)} medicinas")} con correlación. Si la receta trae otro, se niega como «no corresponde al diagnóstico».{noAceptadas}";
+        }
+        else
         frase = fil.Diagnosticos.Count > 0
             ? $"Con {dxTxt} aplican {N(cuantos)} {Plural(cuantos, "prestación o medicina", "prestaciones y medicinas")}{detalle}.{noAceptadas}"
             : $"{prTxt} aplica con {N(cuantos)} {Plural(cuantos, "diagnóstico", "diagnósticos")}{detalle}. Si la receta o la orden trae otro, se niega como «no corresponde al diagnóstico».{noAceptadas}";
@@ -96,6 +156,24 @@
     // un solo diagnóstico exacto. Lo que varía es lo que se lee.
     var sinPr = unaPrest && fil.Diagnosticos.Count == 0;
     var sinDx = unDx && fil.Diagnosticos[0].Length > 3 && fil.Prestaciones.Count == 0;
+}
+@* Sin su columna, lo de esa prestación o ese diagnóstico se dice una vez, arriba de la lista. *@
+@if (sinPr)
+{
+    <div class="cor-ficha"><i class="fa @(f0.S("Donde") == "farmacia" ? "fa-medkit" : "fa-stethoscope")" aria-hidden="true"></i>
+        <div><b>@Nombre(f0.S("Prestacion"))</b>
+            @if (Codigos(f0) is { Length: > 0 } cod0) { <small>@cod0</small> }
+            @if (Clase(f0) is { Length: > 0 } cla0) { <small>@cla0</small> }</div>
+        @if (Baja(f0) is var (bt0, bp0)) { <span class="atc-tag is-warn" title="@bp0">@bt0</span> }
+    </div>
+}
+@if (sinDx)
+{
+    <div class="cor-ficha"><b class="cor-ficha-dx">@Codigo(f0.S("Diagnostico"))</b>
+        <div><b>@Nombre(f0.S("NombreDiagnostico"))</b>
+            @if (f0.S("GrupoDiagnostico") is string gd0) { <small>Grupo: @Nombre(gd0)</small> }</div>
+        @foreach (var m in Marcas(f0)) { <span class="atc-tag is-@m.Tono" title="@m.Porque">@m.Texto</span> }
+    </div>
 }
 <ol class="cor-lista@(sinPr ? " sin-pr" : "")@(sinDx ? " sin-dx" : "")" style="--corte: @(reglas?.Minimo.ToString("0.##", CultureInfo.InvariantCulture) ?? "70")%">
 @foreach (var f in l)
@@ -116,12 +194,20 @@
     <li class="cor-fila is-@(aplica ? "ok" : "no")">
         @if (!sinDx)
         {
-        <span class="cor-dx" title="@Nombre(f.S("NombreDiagnostico"))"><b>@Codigo(f.S("Diagnostico"))</b><small>@Nombre(f.S("NombreDiagnostico"))</small></span>
+        <span class="cor-dx" title="@Nombre(f.S("NombreDiagnostico"))"><b>@Codigo(f.S("Diagnostico"))</b><small>@Nombre(f.S("NombreDiagnostico"))</small>
+            @if (f.S("GrupoDiagnostico") is string gd) { <span class="cor-grp" title="Grupo del diagnóstico">@Nombre(gd)</span> }
+            @foreach (var m in Marcas(f)) { <span class="atc-tag is-@m.Tono cor-marca" title="@m.Porque">@m.Texto</span> }
+        </span>
         }
         @if (!sinPr)
         {
         <span class="cor-pr"><i class="fa @(donde == "farmacia" ? "fa-medkit" : "fa-stethoscope")" aria-hidden="true"></i>
-            <span><b>@Nombre(f.S("Prestacion") ?? $"Procedimiento {f.I("NumeroProcedimiento")}")</b><small>@paraQue</small></span></span>
+            <span><b>@Nombre(f.S("Prestacion") ?? $"Procedimiento {f.I("NumeroProcedimiento")}")</b>
+                @if (f.I("NumeroProcedimiento") is int np && meds.TryGetValue(np, out var md) && md.S("PrincipioActivo") is string pa) { <small class="cor-pri" title="Principio activo">@Pri(pa)</small> }
+                <small>@paraQue</small>
+                @if (Codigos(f) is { Length: > 0 } cod) { <small class="cor-cod">@cod</small> }
+                @if (Clase(f) is { Length: > 0 } cla) { <small class="cor-cod">@cla</small> }
+                @if (Baja(f) is var (bt, bp)) { <span class="atc-tag is-warn cor-marca" title="@bp">@bt</span> }</span></span>
         }
         <span class="cor-est" title="@porque">
             @if (donde == "farmacia" && prob is int pr) { <span class="cor-prob" style="--p: @Math.Clamp(pr, 0, 100)%"><span></span><b>@pr %</b></span> }

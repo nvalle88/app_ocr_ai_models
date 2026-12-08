@@ -261,6 +261,23 @@ public sealed partial class AtencionClienteController
         return PartialView("_AutorizacionLiquidacion", filas);
     }
 
+    // ── Los movimientos de una autorización (se traen al abrir «Ver movimientos» en su tarjeta) ──
+
+    [HttpGet]
+    public async Task<IActionResult> AutorizacionMovimientos(Guid caseCode, int id, bool forzar = false)
+    {
+        var ct = HttpContext.RequestAborted;
+        var x = await ContextoAsync(caseCode, ct);
+        if (x == null || Servicio<AutorizacionesCitasService>() is not { } servicio) return NotFound();
+        using var cts = Limite(ct, 40);
+        var aut = (await servicio.AutorizacionesAsync(x.Cliente.Fichas, cts.Token))?.Lista.FirstOrDefault(a => a.Id == id);
+        if (aut == null) return NotFound("Esa autorización no es de este cliente.");
+        var filas = await Datos.MovimientosAutorizacionAsync(aut.Numero, cts.Token, forzar);
+        if (filas == null) return StatusCode(503);
+        if (filas.Count == 0) return NoContent();
+        return PartialView("_AutorizacionMovimientos", filas);
+    }
+
     // ── Citas médicas ────────────────────────────────────────────────────────────────────────────────────
 
     [HttpGet]

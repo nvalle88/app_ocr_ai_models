@@ -257,6 +257,8 @@
 .axc-it p { margin: 0; font-size: 12.5px; color: var(--st-ink); }
 .axc-it small { display: block; margin-top: 2px; font-size: 11.5px; color: var(--st-muted); }
 .axc-it .axc-obs { color: var(--st-ink); font-style: italic; }
+/* La discapacidad: la misma de la insignia de la ficha, con su porcentaje. */
+.axc-disc { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: color-mix(in srgb, var(--st-blue) 9%, var(--st-surface, #fff)); color: var(--st-blue); }
 
 .axc-tabla { width: 100%; border-collapse: collapse; font-size: 12px; }
 .axc-tabla th, .axc-tabla td { padding: 5px 8px; text-align: left; border-bottom: 1px solid var(--st-line); vertical-align: top; }
@@ -345,6 +347,17 @@
 .cor-pr > .fa { margin-top: 3px; color: var(--st-muted); }
 .cor-pr b { display: block; font-size: 13px; font-weight: 700; color: var(--st-ink); overflow-wrap: anywhere; }
 .cor-pr small { display: block; font-size: 11px; color: var(--st-muted); }
+.cor-pr small.cor-pri { color: var(--st-ink); font-weight: 600; }
+/* Lo del catálogo de prestaciones y de diagnósticos: códigos Salud/Harvard, beneficio, grupo y marcas. */
+.cor-pr small.cor-cod { font-variant-numeric: tabular-nums; }
+.cor-dx .cor-grp { display: block; margin-top: 2px; font-size: 11px; color: var(--st-ink); }
+.atc-tag.cor-marca { margin: 4px 4px 0 0; padding: 1px 8px; font-size: 10.5px; }
+.cor-ficha { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--st-line); border-radius: 8px; }
+.cor-ficha > .fa { margin-top: 3px; color: var(--st-muted); }
+.cor-ficha > div { flex: 1 1 220px; min-width: 0; }
+.cor-ficha b { display: block; font-size: 13px; color: var(--st-ink); }
+.cor-ficha small { display: block; font-size: 11.5px; color: var(--st-muted); font-variant-numeric: tabular-nums; }
+.cor-ficha > b.cor-ficha-dx { flex: 0 0 auto; padding: 1px 7px; border-radius: 6px; background: color-mix(in srgb, var(--st-blue) 9%, var(--st-surface, #fff)); color: var(--st-blue); font-size: 12px; font-weight: 800; }
 .cor-est { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .cor-prob { display: inline-flex; align-items: center; gap: 6px; }
 .cor-prob > span { position: relative; width: 52px; height: 6px; border-radius: 3px; background: var(--st-line); overflow: hidden; }

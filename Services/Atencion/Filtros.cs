@@ -77,13 +77,19 @@ public sealed class FiltroCorrelaciones
     public List<string> Diagnosticos { get; set; } = new();
     /// <summary>Prestaciones o medicinas (NumeroProcedimiento).</summary>
     public List<int> Prestaciones { get; set; } = new();
+    /// <summary>Principios activos exactos (CFMedicina.PrincipioActivo, como los ofrece el combo del vademécum): trae todas sus medicinas.</summary>
+    public List<string> Principios { get; set; } = new();
+    /// <summary>Los códigos de prestación de las medicinas de esos principios (resueltos en el catálogo de farmacia, que es otra base).</summary>
+    public List<int> MedicinasDePrincipios { get; set; } = new();
     /// <summary>«portal», «farmacia» o null.</summary>
     public string? Proceso { get; set; }
     /// <summary>Solo las que aplican (las que el Portal o el crédito de farmacia de verdad aceptan).</summary>
     public bool Aplica { get; set; }
     public int Pagina { get; set; } = 1;
+    /// <summary>Cuántas por página: 25 en el cajón de Correlaciones; más en la lista corta de diagnósticos dentro del vademécum.</summary>
+    public int TamPagina { get; set; } = Tam;
 
-    public bool HayQueBuscar => Diagnosticos.Count > 0 || Prestaciones.Count > 0;
+    public bool HayQueBuscar => Diagnosticos.Count > 0 || Prestaciones.Count > 0 || Principios.Count > 0;
 }
 
 /// <summary>Cuándo aplica una correlación (consulta «correlacion_reglas»): el crédito de farmacia la acepta confirmada por una persona

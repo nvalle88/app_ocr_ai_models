@@ -40,13 +40,41 @@
         var sm = me == 0 ? "" : me == 1 ? "1 mes" : $"{me} meses";
         return sa.Length > 0 && sm.Length > 0 ? $"{sa} y {sm}" : sa + sm;
     }
-    var hechos = new List<(DateTime Cuando, bool Entra, FilaRecorrido F)>();
-    foreach (var x in c.Recorrido.Filas.Where(x => x.Clase == "salud"))
+    // Un renglón por plan (no un hecho por entrada y otro por salida, que mezclados no se entendían): primero los vigentes y
+    // luego del más reciente al más viejo. Cada uno con su barra sobre una regla común (del primer ingreso a hoy), para que se
+    // vea qué planes tuvo a la vez y cuándo estuvo sin plan.
+    var hoyH = DateTime.Today;
+    string[] mesesH = { "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic" };
+    string Mes(DateTime d) => $"{mesesH[d.Month - 1]} {d.Year}";
+    var planesH = c.Recorrido.Filas.Where(x => x.Clase == "salud")
+        .Select(x => (F: x, Ini: x.Desde, Fin: x.Abierto ? hoyH : x.Hasta ?? x.C.Fin ?? x.Desde))
+        .Select(x => (x.F, x.Ini, Fin: x.Fin < x.Ini ? x.Ini : x.Fin))
+        .OrderByDescending(x => x.F.Abierto).ThenByDescending(x => x.Ini).ToList();
+    var iniH = planesH.Count > 0 ? new DateTime(planesH.Min(x => x.Ini).Year, 1, 1) : hoyH;
+    double Pct(DateTime d) => Math.Clamp((d - iniH).TotalDays / Math.Max(1, (hoyH - iniH).TotalDays) * 100, 0, 100);
+    // Los años de la regla («10», «13», «16»…): a lo más unos 7, para que quepan en la columna; el último no pisa a «hoy».
+    var pasoH = Math.Max(1, (int)Math.Ceiling((hoyH.Year - iniH.Year) / 6.0));
+    var aniosH = new List<(int Anio, double Pct)>();
+    for (var y = iniH.Year; y <= hoyH.Year; y += pasoH)
     {
-        hechos.Add((x.Desde, true, x));
-        if (!x.Abierto && x.Hasta is DateTime hs) hechos.Add((hs, false, x));
+        var p = Pct(new DateTime(y, 1, 1));
+        if (y == iniH.Year || p <= 90) aniosH.Add((y, p));
     }
-    hechos = hechos.OrderBy(x => x.Cuando).ThenBy(x => x.Entra).ToList();
+    string P(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+    // Los tramos sin ningún plan de salud (más de un mes), uniendo los periodos.
+    var huecosH = new List<(DateTime Desde, DateTime Hasta)>();
+    {
+        DateTime? cubre = null;
+        foreach (var x in planesH.OrderBy(x => x.Ini))
+        {
+            if (cubre is DateTime cb && (x.Ini - cb).TotalDays > 31) huecosH.Add((cb, x.Ini));
+            if (cubre == null || x.Fin > cubre) cubre = x.Fin;
+        }
+        if (cubre is DateTime ult && activos == 0 && (hoyH - ult).TotalDays > 31) huecosH.Add((ult, hoyH));
+    }
+    // «Anulado: dejaron de trabajar en la empresa» → el motivo solo; «Venció», «Salió del contrato» tal cual.
+    string PorQue(FilaRecorrido x) => x.ComoTermino is { } t && t.StartsWith("Anulado: ", StringComparison.Ordinal)
+        ? char.ToUpper(t[9]) + t[10..] : x.ComoTermino ?? "Salió";
     ViewDataDictionary Preex(string parte) => new(ViewData) { ["pref"] = "aud", ["parte"] = parte, ["id"] = "audPreex" };
     // Los cajones propios, en el orden de la ficha (y de sus pestañas a la izquierda). Los que dependen de un servicio que no está
     // activo en este ambiente no se ponen. La acción da el nombre del cajón (atn + acción) y del lugar de su chip.
@@ -59,7 +87,6 @@
     cajones.Add(("Vitality", "Vitality", "Vitality", "fa-heartbeat", 11, "Buscando su membresía Vitality…"));
     if (fila != null) cajones.Add(("Certificados", "Certificados", "Certif.", "fa-certificate", 12, "Buscando sus certificados…"));
     if (fila != null) cajones.Add(("Red", "Red de atención", "Red", "fa-hospital-o", 13, "Preparando la red de su plan…"));
-    cajones.Add(("Contacto", "Datos de contacto", "Contacto", "fa-address-book-o", 14, "Leyendo sus datos de contacto…"));
     cajones.Add(("Tarifario", "Tarifario", "Tarifas", "fa-tags", 15, "Preparando el tarifario…"));
     cajones.Add(("Vademecum", "Vademécum", "Vadem.", "fa-medkit", 16, "Preparando el vademécum…"));
     cajones.Add(("Correlaciones", "Correlaciones", "Correl.", "fa-link", 17, "Preparando las correlaciones…"));
@@ -88,11 +115,15 @@
     <div class="atn-visor" id="atnVisor" role="complementary" aria-label="Documento" aria-hidden="true">
         <div class="atn-visor-head">
             <span class="atn-visor-tit"><i class="fa fa-file-pdf-o" aria-hidden="true"></i> <span id="atnVisorTit">Documento</span></span>
+            <button type="button" class="atn-visor-ico" id="atnVisorAncho" title="Agrandar el documento" aria-label="Agrandar el documento" aria-pressed="false"><i class="fa fa-expand" aria-hidden="true"></i></button>
             <a class="atn-visor-ico" id="atnVisorNueva" href="#" target="_blank" rel="noopener" title="Abrir en otra pestaña" aria-label="Abrir el documento en otra pestaña"><i class="fa fa-external-link" aria-hidden="true"></i></a>
             <button type="button" class="atn-visor-ico" id="atnVisorCerrar" title="Cerrar el documento" aria-label="Cerrar el documento"><i class="fa fa-times" aria-hidden="true"></i></button>
         </div>
         <div class="atn-visor-host" id="atnVisorHost"></div>
     </div>
+    @* La barra para cambiar el ancho del documento: se arrastra o, con el foco, se mueve con las flechas. *@
+    <div class="atn-visor-asa" id="atnVisorAsa" role="separator" aria-orientation="vertical" aria-controls="atnVisor" aria-label="Ancho del documento"
+         tabindex="0" title="Arrastra para cambiar el ancho del documento. Doble clic: ancho inicial."><span></span></div>
 
     <div class="atn-pag fx-pag" id="atnFicha">
         <div class="fx">
@@ -128,6 +159,9 @@
                         { <span class="aud-chip-info"><i class="fa fa-calendar-o" aria-hidden="true"></i> Incluido desde @Fecha(fila.Desde)</span> }
                     }
                 </div>
+
+                @* Cómo contactarlo: a la vista toda la llamada (antes era un cajón). Lo pide atencion-cliente.js. *@
+                <div class="fx-cto-slot" data-atn-contacto="@Parte("Contacto")"><p class="fx-r-tit">Cómo contactarlo</p><p class="atf-cargando"><i class="fa fa-circle-o-notch fa-spin" aria-hidden="true"></i> Leyendo sus datos de contacto…</p></div>
 
                 @if (fila == null)
                 {
@@ -192,30 +226,54 @@
                 @* Su historia con Saludsa: cuándo entró y salió de cada contrato de salud. *@
                 <div class="fx-bloque atx-hist" aria-label="Su historia con Saludsa">
                     <p class="fx-r-tit">Su historia con Saludsa</p>
-                    @if (hechos.Count == 0) { <p class="atx-hist-vacio">No ha estado en ningún contrato de salud como paciente.</p> }
+                    @if (planesH.Count == 0) { <p class="atx-hist-vacio">No ha estado en ningún plan de salud como paciente.</p> }
                     else
                     {
-                        var ocultos = Math.Max(0, hechos.Count - 4);
-                        <ol>
-                            @for (var i = 0; i < hechos.Count; i++)
+                        var verH = 4;
+                        @foreach (var h in huecosH)
+                        {
+                            <p class="atx-per-hueco"><i class="fa fa-exclamation-circle" aria-hidden="true"></i> Sin plan de salud de @Mes(h.Desde) a @(h.Hasta >= hoyH ? "hoy" : Mes(h.Hasta)) (@Duracion(h.Desde, h.Hasta))</p>
+                        }
+                        <div class="atx-per-regla" aria-hidden="true">
+                            @foreach (var (anio, p) in aniosH)
                             {
-                                var (cuando, entra, x) = hechos[i];
-                                var deLaFicha = clave != null && BuscadorClientesService.Clave(x.C) == clave;
-                                <li class="@(entra ? "is-entra" : "is-sale")@(i < ocultos ? " is-viejo" : "")">
-                                    <time>@Fecha(cuando)</time>
-                                    <p><b>@(entra ? "Entra a" : "Sale de")</b> @x.NombreDelPlan@if (deLaFicha) { <span class="atx-hist-esta">el de la ficha</span> }</p>
-                                    <small>@x.Producto · contrato @x.C.Numero@(entra ? $" · {x.PapelEnFrase}" : "")</small>
-                                    @if (!entra) { <small>@(x.ComoTermino ?? "Salió"). Estuvo @Duracion(x.Desde, cuando).</small> }
-                                </li>
+                                <span style="left:@P(p)%">@(anio == iniH.Year ? anio.ToString(CultureInfo.InvariantCulture) : (anio % 100).ToString("00", CultureInfo.InvariantCulture))</span>
                             }
-                            <li class="is-hoy"><time>Hoy</time><p>@(activos > 0 ? $"Tiene {Plural(activos, "plan de salud vigente", "planes de salud vigentes")}" : "No tiene planes de salud vigentes")</p></li>
-                        </ol>
-                        if (ocultos > 0) { <p class="atx-hist-mas"><button type="button" class="atx-hist-ver" data-atn-hist-todo>Ver @Plural(ocultos, "hecho anterior", "hechos anteriores")</button></p> }
+                            <span class="is-hoy">hoy</span>
+                        </div>
+                        <div class="atx-pers" role="list">
+                            @for (var i = 0; i < planesH.Count; i++)
+                            {
+                                var (x, ini, fin) = planesH[i];
+                                var deLaFicha = clave != null && BuscadorClientesService.Clave(x.C) == clave;
+                                var izq = Pct(ini);
+                                var ancho = Math.Max(1.5, Pct(fin) - izq);
+                                <div role="listitem" class="atx-per@(x.Abierto ? " is-vigente" : "")@(i >= verH ? " is-viejo" : "")">
+                                    <div class="atx-per-barra" aria-hidden="true">
+                                        @foreach (var (_, p) in aniosH.Skip(1)) { <i style="left:@P(p)%"></i> }
+                                        <span style="left:@P(izq)%;width:@P(ancho)%"></span>
+                                    </div>
+                                    <p class="atx-per-plan">
+                                        @x.NombreDelPlan
+                                        @if (x.Abierto) { <span class="atx-per-chip">vigente</span> }
+                                        @if (deLaFicha) { <span class="atx-hist-esta">el de la ficha</span> }
+                                    </p>
+                                    <p class="atx-per-cuando">@Mes(ini) → @(x.Abierto ? "hoy" : Mes(fin)) · @Duracion(ini, fin)</p>
+                                    <small>@x.Producto · @x.PapelEnFrase · contrato @x.C.Numero</small>
+                                    @if (!x.Abierto) { <small class="atx-per-porque">Por qué salió: @PorQue(x)</small> }
+                                </div>
+                            }
+                        </div>
+                        if (planesH.Count > verH) { <p class="atx-hist-mas"><button type="button" class="atx-hist-ver" data-atn-hist-todo>Ver @Plural(planesH.Count - verH, "plan anterior", "planes anteriores")</button></p> }
                     }
                 </div>
             </div>
 
-            @* ══ El centro: lo que está pasando y, debajo, todo lo del cliente. ══ *@
+            @* Los separadores cambian el ancho de las columnas: se arrastran (o con las flechas del teclado) y doble clic vuelve
+               al ancho de siempre. El ancho queda guardado en el navegador del asesor (7-dic-2026). *@
+            <div class="fx-sep" data-fx-sep="riel" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Ancho de la columna del cliente y su plan" title="Arrastre para cambiar el ancho · doble clic para volver al de siempre"></div>
+
+            @* ══ El centro: lo que está pasando. ══ *@
             <div class="fx-centro">
                 <div class="fx-cab">
                     <h2>Lo que está pasando</h2>
@@ -238,6 +296,25 @@
                     <p class="fx-nada" data-atn-porque-vacio hidden><span class="fx-disco is-ok"><i class="fa fa-check" aria-hidden="true"></i></span> Nada abierto ni reciente: sin reembolsos en trámite, autorizaciones abiertas, quejas en gestión ni citas próximas.</p>
                 </section>
 
+                @if (f != null && esPaciente)
+                {
+                    <div class="aud-preex-slot" data-preex-slot="panel">@await Html.PartialAsync("_Preexistencias", f, Preex("panel"))</div>
+                }
+                else if (esPaciente) { <div class="aud-preex-slot" data-preex-slot="panel"></div> }
+                @if (esPaciente) { <div hidden data-visacion-url="@Parte("Visacion")"></div> }
+                <div hidden data-recorrido-url="@Parte("RecorridoContratos")"></div>
+                @if (Model.ConFarmacia) { <div hidden data-credito-url="@Parte("CreditoFarmacia")"></div> }
+                @foreach (var k in cajones)
+                {
+                    <div hidden data-atn-cajon data-id="atn@(k.Accion)" data-url="@Parte(k.Accion)" data-slot="[data-atn-slot=@k.Accion]"
+                         data-titulo="@k.Titulo" data-nombre="@k.Pestana" data-icono="@k.Icono" data-orden="@k.Orden" data-cargando="@k.Cargando"></div>
+                }
+            </div>
+
+            <div class="fx-sep" data-fx-sep="der" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Ancho de la columna de todo lo del cliente" title="Arrastre para cambiar el ancho · doble clic para volver al de siempre"></div>
+
+            @* ══ La derecha: todo lo del cliente y las búsquedas para responderle, a la vista sin bajar por la página. ══ *@
+            <div class="fx-der" role="complementary" aria-label="Todo lo del cliente">
                 @* Todo lo del cliente: cada pieza muestra solo su número; su consulta corre en paralelo de fondo, y al abrirla ya está. *@
                 <section aria-label="Todo lo del cliente">
                     <h3 class="fx-sub">Todo lo del cliente <small data-atx-progreso></small></h3>
@@ -255,7 +332,7 @@
                         }
                         <div class="aud-rc-slot" data-rc-slot="chip" data-atx-nombre="Contratos"></div>
                         @if (esPaciente) { <div class="aud-visa-slot" data-visa-slot="chip" data-atx-nombre="Formulario de visaciones"></div> }
-                        @foreach (var k in cajones.Where(k => k.Accion is "Certificados" or "Vitality" or "Contacto")) { <div class="aud-visa-slot" data-atn-slot="@k.Accion" data-atx-nombre="@k.Titulo"></div> }
+                        @foreach (var k in cajones.Where(k => k.Accion is "Certificados" or "Vitality")) { <div class="aud-visa-slot" data-atn-slot="@k.Accion" data-atx-nombre="@k.Titulo"></div> }
                     </div>
                 </section>
 
@@ -266,20 +343,6 @@
                         @foreach (var k in cajones.Where(k => k.Accion is "Exclusiones" or "Red" or "Tarifario" or "Vademecum" or "Correlaciones")) { <div class="aud-visa-slot" data-atn-slot="@k.Accion"></div> }
                     </div>
                 </section>
-
-                @if (f != null && esPaciente)
-                {
-                    <div class="aud-preex-slot" data-preex-slot="panel">@await Html.PartialAsync("_Preexistencias", f, Preex("panel"))</div>
-                }
-                else if (esPaciente) { <div class="aud-preex-slot" data-preex-slot="panel"></div> }
-                @if (esPaciente) { <div hidden data-visacion-url="@Parte("Visacion")"></div> }
-                <div hidden data-recorrido-url="@Parte("RecorridoContratos")"></div>
-                @if (Model.ConFarmacia) { <div hidden data-credito-url="@Parte("CreditoFarmacia")"></div> }
-                @foreach (var k in cajones)
-                {
-                    <div hidden data-atn-cajon data-id="atn@(k.Accion)" data-url="@Parte(k.Accion)" data-slot="[data-atn-slot=@k.Accion]"
-                         data-titulo="@k.Titulo" data-nombre="@k.Pestana" data-icono="@k.Icono" data-orden="@k.Orden" data-cargando="@k.Cargando"></div>
-                }
             </div>
         </div>
     </div>

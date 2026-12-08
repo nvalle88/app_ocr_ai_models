@@ -203,6 +203,7 @@ public sealed partial class AtencionClienteController
         if (g == null) return StatusCode(502, "Zendesk no respondió: vuelve a intentar.");
         ViewData["caseCode"] = caseCode;
         ViewData["sobre"] = sobre.Trim();
+        ViewData["adjuntoControlador"] = "AtencionCliente";   // sus documentos los sirve AdjuntoSobrePrevio de aquí, no el de Auditoría
         return await ParteAsync("_GestionSobrePrevio", g);
     }
 
@@ -252,6 +253,8 @@ public sealed partial class AtencionClienteController
         ViewData["titulo"] = "Qué pasó con esta queja";
         ViewData["vacio"] = "En Zendesk no hay notas de personas ni respuesta al cliente para esta queja.";
         ViewData["adjuntoAccion"] = nameof(AdjuntoQueja);
+        ViewData["adjuntoControlador"] = "AtencionCliente";
+        ViewData["conInicio"] = true;   // lo que el cliente mandó al quejarse (el presupuesto, la captura)
         return await ParteAsync("_GestionSobrePrevio", g);
     }
 

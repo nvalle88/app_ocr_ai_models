@@ -66,6 +66,14 @@ public sealed record AdjuntoTicket(long Id, string Nombre, string? Tipo, long Ta
 /// <summary>Un campo del ticket con su nombre en Zendesk y su valor legible (las etiquetas, con su nombre).</summary>
 public sealed record CampoTicket(long Id, string Titulo, string Valor, bool Principal);
 
+/// <summary>
+/// Lo que Zendesk anota en el PERFIL del cliente (el usuario de Zendesk, no un ticket), por su cédula (campo «Numero Documento»):
+/// «Cliente VIP?» (85 personas el 4-dic-2026; pone la etiqueta «vip»), «Cliente con capacidades especiales» y «Cliente presentó queja
+/// en Redes Sociales?» (262). Una persona puede tener más de un usuario: basta con que uno lo diga.
+/// </summary>
+/// <summary>Lo que dice el perfil del cliente en Zendesk; Nota es el campo «Notas» del perfil (lo escriben los agentes).</summary>
+public sealed record PerfilZendesk(bool Vip, bool CapacidadesEspeciales, bool QuejaEnRedes, string? Url, string? Nota = null);
+
 /// <summary>El ticket completo: sus campos (primero los que explican la llamada) y toda la conversación, interna y pública.</summary>
 public sealed class ConversacionTicket
 {
@@ -459,5 +467,59 @@ public sealed class LlamadaZendeskService
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogWarning(ex, "No se pudo leer el formulario {Form} de Zendesk.", form); }
         return $"Formulario {form}";
+    }
+
+    /// <summary>El perfil del cliente en Zendesk (VIP, capacidades especiales, queja en redes) por su cédula, con y sin el cero
+    /// inicial. Null si Zendesk no respondió; un perfil vacío si no tiene usuario en Zendesk.</summary>
+    public async Task<PerfilZendesk?> PerfilAsync(IEnumerable<string> cedulas, CancellationToken ct, bool forzar = false)
+    {
+        var docs = cedulas.Select(IdentidadQuejas.Cedula).Where(c => c.Length >= 6)
+            .SelectMany(c => c.Length == 10 && c[0] == '0' ? new[] { c, c[1..] } : c.Length == 9 ? new[] { c, "0" + c } : new[] { c })
+            .Distinct().Take(8).ToList();
+        if (docs.Count == 0) return new PerfilZendesk(false, false, false, null);
+        var clave = "atn:zd-perfil:" + string.Join(",", docs);
+        if (!forzar && _cache.TryGetValue(clave, out PerfilZendesk? ya) && ya != null) return ya;
+        try
+        {
+            var (cli, raiz) = await ClienteAsync(ct);
+            using (cli)
+            {
+                // Zendesk junta con O los valores del mismo campo.
+                var q = "type:user " + string.Join(" ", docs.Select(d => $"numero_documento:{d}"));
+                var r = await cli.GetAsync($"{raiz}/api/v2/search.json?query={Uri.EscapeDataString(q)}&per_page=20", ct);
+                if (!r.IsSuccessStatusCode) { _log.LogWarning("Zendesk respondió {Estado} al buscar el perfil del cliente.", (int)r.StatusCode); return null; }
+                using var d = JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                bool vip = false, cap = false, redes = false;
+                var notas = new List<string>();
+                long? vipId = null, primero = null;
+                foreach (var u in d.RootElement.GetProperty("results").EnumerateArray())
+                {
+                    var id = u.TryGetProperty("id", out var i) && Num(i, out var n) ? n : 0;
+                    primero ??= id > 0 ? id : null;
+                    var etiquetas = u.TryGetProperty("tags", out var tg) && tg.ValueKind == JsonValueKind.Array
+                        ? tg.EnumerateArray().Select(x => x.GetString() ?? "").ToHashSet(StringComparer.OrdinalIgnoreCase) : new HashSet<string>();
+                    var campos = u.TryGetProperty("user_fields", out var uf) && uf.ValueKind == JsonValueKind.Object ? uf : default;
+                    bool Si(string k) => campos.ValueKind == JsonValueKind.Object && campos.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.True;
+                    string? Txt(string k) => campos.ValueKind == JsonValueKind.Object && campos.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+                    if (Si("cliente_vip_") || etiquetas.Contains("vip")) { vip = true; vipId ??= id > 0 ? id : null; }
+                    if (Si("cliente_con_capacidades_especiales")) cap = true;
+                    if (Txt("cliente_con_queja_en_redes_sociales") == "si_queja_redes_sociales") redes = true;
+                    foreach (var k in new[] { "notes", "details" })
+                        if (u.TryGetProperty(k, out var nt) && nt.ValueKind == JsonValueKind.String && nt.GetString()?.Trim() is { Length: > 0 } tx
+                            && !notas.Contains(tx, StringComparer.OrdinalIgnoreCase)) notas.Add(tx);
+                }
+                var quien = vipId ?? primero;
+                var nota = notas.Count == 0 ? null : string.Join("\n", notas);
+                if (nota?.Length > 600) nota = nota[..600].TrimEnd() + "…";
+                var perfil = new PerfilZendesk(vip, cap, redes, quien is long qi ? $"{raiz}/agent/users/{qi}" : null, nota);
+                _cache.Set(clave, perfil, TimeSpan.FromMinutes(10));
+                return perfil;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _log.LogWarning(ex, "No se pudo leer el perfil del cliente en Zendesk.");
+            return null;
+        }
     }
 }

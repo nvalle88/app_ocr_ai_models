@@ -337,6 +337,7 @@
                 var chip = t.content.querySelector('[data-atn="chip"]'), nuevo = t.content.querySelector('[data-atn="panel"] > .hp');
                 lugar.innerHTML = chip ? chip.innerHTML : '';
                 senales(marca, t.content.querySelector('[data-atn="alertas"]'));
+                insignias(marca, t.content.querySelector('[data-atn="insignias"]'));
                 if (!nuevo) { if (viejo) viejo.remove(); pestana(marca, null); return; }
                 if (viejo) {
                     if (viejo.classList.contains('is-abierto')) { nuevo.hidden = false; nuevo.classList.add('is-abierto'); nuevo.dataset.listo = '1'; }
@@ -364,4 +365,64 @@
     document.addEventListener('DOMContentLoaded', function () {
         document.querySelectorAll('[data-atn-cajon]').forEach(function (m) { cargar(m, false); });
     });
+
+    // ── Las insignias que trae un cajón para el riel ([data-atn="insignias"]: «varias quejas»…): van junto al estado del contrato,
+    //    y al volver a consultar ese cajón se reemplazan las suyas.
+    function insignias(marca, origen) {
+        var riel = document.querySelector('.fx-chips.aud-ficha-estado'), id = marca.getAttribute('data-id');
+        if (!riel) return;
+        [].slice.call(riel.querySelectorAll('[data-de="' + id + '"]')).forEach(function (x) { x.remove(); });
+        if (origen) [].slice.call(origen.children).forEach(function (el) {
+            var c = document.importNode(el, true);
+            c.setAttribute('data-de', id);
+            riel.appendChild(c);
+        });
+    }
+    window.AtnInsignias = insignias;
+
+    // ── Lo que se trae al abrirlo (details[data-atn-bajo]): los movimientos de una autorización, las sesiones de una terapia, los
+    //    diagnósticos de una medicina. Una vez; si falla, «Reintentar». Es HTML de una vista Razor de Nexus, escapado en el servidor.
+    function bajar(det, forzar) {
+        var cuerpo = det.querySelector('[data-atn-bajo-cuerpo]') || det;
+        det.setAttribute('data-estado', 'cargando');
+        linea(cuerpo, 'dp-zd-cargando', 'fa-spinner fa-spin', det.getAttribute('data-atn-cargando') || 'Consultando…');
+        fetch(det.getAttribute('data-atn-bajo') + (forzar ? '&forzar=true' : ''), { credentials: 'same-origin', headers: CABECERAS })
+            .then(function (r) {
+                if (r.redirected) throw 'sesion';
+                if (r.status === 204) return '';
+                if (r.status !== 200) throw 'fallo';
+                return r.text();
+            })
+            .then(function (html) {
+                det.setAttribute('data-estado', 'listo');
+                if (html) cuerpo.innerHTML = html;
+                else linea(cuerpo, 'dp-zd-vacio', 'fa-info-circle', det.getAttribute('data-atn-vacio') || 'No hay nada que mostrar.');
+            })
+            .catch(function (e) {
+                det.setAttribute('data-estado', 'fallo');
+                linea(cuerpo, 'dp-zd-fallo', 'fa-exclamation-triangle', e === 'sesion' ? 'Tu sesión venció: recarga la página.' : 'La fuente no respondió.',
+                      e === 'sesion' ? null : function () { bajar(det, true); });
+            });
+    }
+    document.addEventListener('toggle', function (ev) {
+        var d = ev.target;
+        if (d.matches && d.matches('details[data-atn-bajo]') && d.open && !d.getAttribute('data-estado')) bajar(d, false);
+    }, true);
+
+    // «Ver completo» de los textos de Zendesk (notas, respuestas, quejas): en Auditoría lo registran aud-quejas.js y
+    // aud-docprevios.js, que esta pantalla no carga. Sin esto, el botón no hacía nada.
+    if (!window.__zdVerCompleto) {
+        window.__zdVerCompleto = true;
+        document.addEventListener('click', function (e) {
+            var b = e.target.closest ? e.target.closest('[data-zd-ver]') : null;
+            if (!b) return;
+            var t = b.previousElementSibling;
+            if (!t) return;
+            var abrir = b.getAttribute('aria-expanded') !== 'true';
+            if (t.hasAttribute('data-zd-oculto')) t.hidden = !abrir; else t.classList.toggle('is-abierto', abrir);
+            b.setAttribute('aria-expanded', abrir ? 'true' : 'false');
+            if (!b.getAttribute('data-zd-texto')) b.setAttribute('data-zd-texto', b.textContent);
+            b.textContent = abrir ? 'Ver menos' : b.getAttribute('data-zd-texto');
+        });
+    }
 })();

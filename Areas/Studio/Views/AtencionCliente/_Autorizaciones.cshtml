@@ -105,6 +105,17 @@
                             @if (a.UltimoMovimiento != null) { <div><dt>Último movimiento</dt><dd>@F(a.UltimoMovimiento)</dd></div> }
                             @if (a.EstadoEnSistema != null) { <div><dt>Estado en Armonix</dt><dd>@a.EstadoEnSistema</dd></div> }
                         </dl>
+                        @* Todo lo que pasó con ella, movimiento por movimiento (4-dic-2026): antes solo se veía la fecha del último. Las que
+                           se aprueban en línea en el prestador (IMED, portal) nacen en un solo paso y casi nunca tienen movimientos: a esas
+                           no se les ofrece, salvo que después cambiaran de estado. *@
+                        @if (!a.EnLinea || a.Grupo is "anulada" or "en_tramite")
+                        {
+                        <details class="atc-mov" data-atn-bajo="@Url.Action("AutorizacionMovimientos", "AtencionCliente", new { area = "Studio", caseCode = llave, id = a.Id })"
+                                 data-atn-cargando="Leyendo sus movimientos en Armonix…" data-atn-vacio="Armonix no tiene movimientos registrados para esta autorización.">
+                            <summary><i class="fa fa-history" aria-hidden="true"></i> Ver movimientos</summary>
+                            <div data-atn-bajo-cuerpo></div>
+                        </details>
+                        }
                         @* Su liquidación (el reclamo que nació de ella): se trae cuando la tarjeta se ve. *@
                         @if (a.PuedeTenerLiquidacion)
                         {

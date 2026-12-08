@@ -54,13 +54,25 @@
             @if (total > 0)
             {
                 <ul class="axc-lista">
-                    @foreach (var p in preex.OrderBy(p => ReglasPreexistencias.TonoDe(p, hoy) switch { "bad" => 0, "warn" => 1, _ => 2 }).ThenBy(p => p.Codigo))
+                    @* La discapacidad primero y con su porcentaje: es la misma de la insignia de la ficha. La nota de la visación (Cl07)
+                       va en cada una: dice qué es, de cuándo y quién lo informó (4-dic-2026). *@
+                    @foreach (var p in preex.OrderBy(p => p.EsDiscapacidad ? 0 : 1).ThenBy(p => ReglasPreexistencias.TonoDe(p, hoy) switch { "bad" => 0, "warn" => 1, _ => 2 }).ThenBy(p => p.Codigo))
                     {
                         var t = ReglasPreexistencias.TonoDe(p, hoy);
-                        <li class="axc-it t-@t">
+                        <li class="axc-it t-@t@(p.EsDiscapacidad ? " is-disc" : "")">
                             <span class="axc-cod">@p.Codigo.ToUpperInvariant()</span>
                             <div>
-                                <p><b>@Cap(p.Nombre ?? p.Codigo)</b> <span class="axc-tipo">@ReglasPreexistencias.NombreTipo(p.Tipo)@(p.Congenita ? " · congénita" : "")</span></p>
+                                <p><b>@Cap(p.Nombre ?? p.Codigo)</b>
+                                    @if (p.EsDiscapacidad)
+                                    {
+                                        <span class="axc-disc" title="@ReglasPreexistencias.NombreTipo(p.Tipo)"><i class="fa fa-wheelchair" aria-hidden="true"></i> Discapacidad@(p.PorcentajeDiscapacidad is long pd ? $" {pd} %" : "")</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="axc-tipo">@ReglasPreexistencias.NombreTipo(p.Tipo)@(p.Congenita ? " · congénita" : "")</span>
+                                    }
+                                </p>
+                                @if (p.Observaciones is { Length: > 0 } ob) { <small class="axc-obs">«@ob»</small> }
                                 <small>@ReglasPreexistencias.Detalle(p)</small>
                             </div>
                         </li>

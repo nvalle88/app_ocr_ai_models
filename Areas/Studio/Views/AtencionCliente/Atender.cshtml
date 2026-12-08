@@ -26,11 +26,15 @@
     <div class="atn-visor" id="atnVisor" role="complementary" aria-label="Documento" aria-hidden="true">
         <div class="atn-visor-head">
             <span class="atn-visor-tit"><i class="fa fa-file-pdf-o" aria-hidden="true"></i> <span id="atnVisorTit">Documento</span></span>
+            <button type="button" class="atn-visor-ico" id="atnVisorAncho" title="Agrandar el documento" aria-label="Agrandar el documento" aria-pressed="false"><i class="fa fa-expand" aria-hidden="true"></i></button>
             <a class="atn-visor-ico" id="atnVisorNueva" href="#" target="_blank" rel="noopener" title="Abrir en otra pestaña" aria-label="Abrir el documento en otra pestaña"><i class="fa fa-external-link" aria-hidden="true"></i></a>
             <button type="button" class="atn-visor-ico" id="atnVisorCerrar" title="Cerrar el documento" aria-label="Cerrar el documento"><i class="fa fa-times" aria-hidden="true"></i></button>
         </div>
         <div class="atn-visor-host" id="atnVisorHost"></div>
     </div>
+    @* La barra para cambiar el ancho del documento: se arrastra o, con el foco, se mueve con las flechas. *@
+    <div class="atn-visor-asa" id="atnVisorAsa" role="separator" aria-orientation="vertical" aria-controls="atnVisor" aria-label="Ancho del documento"
+         tabindex="0" title="Arrastra para cambiar el ancho del documento. Doble clic: ancho inicial."><span></span></div>
 
     <div class="atn-pag at2">
         <section class="at2-hero">

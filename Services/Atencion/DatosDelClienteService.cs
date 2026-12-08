@@ -103,6 +103,17 @@ public sealed class DatosDelClienteService
 
     private static string Personas(IEnumerable<int> personas) => string.Join(",", personas.Where(p => p > 0).Distinct().Take(40));
 
+    /// <summary>Los movimientos de una autorización: un renglón por campo que cambió en cada movimiento (sin fecha: Armonix no la guarda).</summary>
+    public Task<List<Fila>?> MovimientosAutorizacionAsync(string numero, CancellationToken ct, bool forzar = false) =>
+        CorrerAsync("SaludConsultas", "autorizacion_movimientos", new Dictionary<string, string?> { ["numero"] = numero }, 600, ct, forzar);
+
+    /// <summary>Las sesiones de una terapia (un beneficio) desde el inicio del año de contrato: un renglón por reclamo, con su estado.</summary>
+    public Task<List<Fila>?> TerapiaSesionesAsync(IEnumerable<int> personas, string beneficio, DateTime? desde, CancellationToken ct, bool forzar = false) =>
+        CorrerAsync("SaludReclamos", "terapia_sesiones", new Dictionary<string, string?>
+        {
+            ["personas"] = Personas(personas), ["beneficio"] = beneficio, ["desde"] = desde?.ToString("yyyy-MM-dd"),
+        }, 200, ct, forzar);
+
     /// <summary>Si el contrato está al día o bloqueado, y por qué. Null si la base no responde; vacía si el contrato no es de esas personas.</summary>
     public Task<List<Fila>?> MoraAsync(int numero, string region, string producto, IEnumerable<int> personas, CancellationToken ct, bool forzar = false) =>
         CorrerAsync("SaludReclamos", "estado_mora_contrato", new Dictionary<string, string?>
@@ -269,11 +280,42 @@ public sealed class DatosDelClienteService
     public Task<List<Fila>?> CorrelacionesAtencionAsync(FiltroCorrelaciones f, ReglasCorrelacion reglas, CancellationToken ct) =>
         CorrerAsync("SaludReclamos", "correlaciones_atencion", new Dictionary<string, string?>
         {
-            ["dxs"] = string.Join(",", f.Diagnosticos.Select(d => d.Replace(',', ' '))), ["prestaciones"] = string.Join(",", f.Prestaciones),
+            ["dxs"] = string.Join(",", f.Diagnosticos.Select(d => d.Replace(',', ' '))), ["prestaciones"] = string.Join(",", f.Prestaciones.Concat(f.MedicinasDePrincipios).Distinct()),
             ["proceso"] = f.Proceso, ["aplica"] = f.Aplica ? "1" : null,
             ["corte"] = reglas.Corte.ToString(System.Globalization.CultureInfo.InvariantCulture), ["procFarmacia"] = reglas.ProcesosFarmacia, ["procPortal"] = reglas.ProcesosPortal,
-            ["pagina"] = f.Pagina.ToString(), ["tam"] = FiltroCorrelaciones.Tam.ToString(),
-        }, FiltroCorrelaciones.Tam, ct, forzar: false);
+            ["pagina"] = f.Pagina.ToString(), ["tam"] = f.TamPagina.ToString(),
+        }, f.TamPagina, ct, forzar: false);
+
+    /// <summary>En qué farmacias va cada medicina por crédito, con el código y el nombre que le da esa farmacia (consulta «vademecum_farmacias»).</summary>
+    public Task<List<Fila>?> VademecumFarmaciasAsync(IEnumerable<string> codigos, CancellationToken ct) =>
+        CorrerAsync("SaludsaCreditoFarmacia", "vademecum_farmacias", new Dictionary<string, string?>
+        {
+            ["codigos"] = string.Join(",", codigos.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim().Replace(",", "")).Distinct().Take(60)),
+        }, 400, ct, forzar: false);
+
+    /// <summary>El porcentaje con que el crédito de farmacia aprobó estas medicinas (clave «M»+código) y estos beneficios (clave «B»+código)
+    /// a los clientes de su mismo plan en los últimos 6 meses: el que más se repite (consulta «vademecum_credito»).</summary>
+    public Task<List<Fila>?> VademecumCreditoAsync(IEnumerable<string> codigos, IEnumerable<string> beneficios, string producto, string plan, int? version, CancellationToken ct) =>
+        CorrerAsync("SaludsaCreditoFarmacia", "vademecum_credito", new Dictionary<string, string?>
+        {
+            ["codigos"] = string.Join(",", codigos.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim().Replace(",", "")).Distinct().OrderBy(c => c).Take(60)),
+            ["beneficios"] = string.Join(",", beneficios.Where(b => !string.IsNullOrWhiteSpace(b)).Select(b => b.Trim()).Distinct().OrderBy(b => b).Take(20)),
+            ["producto"] = producto, ["plan"] = plan, ["version"] = version?.ToString(),
+        }, 200, ct, forzar: false, segundos: 30);
+
+    /// <summary>Las medicinas del catálogo de farmacia para Correlaciones (consulta «medicinas_correlacion»): las de unos principios
+    /// activos, o el principio de unos códigos de prestación. Clave: el código de prestación (= Lr46.NumeroProcedimiento).</summary>
+    public async Task<Dictionary<int, Fila>?> MedicinasCorrelacionAsync(IEnumerable<string>? principios, IEnumerable<int>? codigos, CancellationToken ct)
+    {
+        var pri = (principios ?? []).Select(p => p.Replace('|', ' ').Trim()).Where(p => p.Length > 0).Distinct().Take(10).ToList();
+        var cod = (codigos ?? []).Where(c => c > 0).Distinct().Take(50).ToList();
+        if (pri.Count == 0 && cod.Count == 0) return new();
+        var filas = await CorrerAsync("SaludsaCreditoFarmacia", "medicinas_correlacion", new Dictionary<string, string?>
+        {
+            ["principios"] = string.Join("|", pri), ["lista"] = string.Join(",", cod),
+        }, 500, ct, forzar: false);
+        return filas?.Where(f => f.I("CodigoProcedimiento") is int).GroupBy(f => f.I("CodigoProcedimiento")!.Value).ToDictionary(g => g.Key, g => g.First());
+    }
 
     /// <summary>Prestadores SIN convenio (o con el convenio anulado) cuyo nombre o RUC tiene lo escrito: el combo «Prestador» los
     /// suma a los del catálogo en memoria (que son solo los en convenio, 1.314 de 63.000).</summary>

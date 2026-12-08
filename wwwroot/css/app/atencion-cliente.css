@@ -123,6 +123,17 @@
              max-width: max(360px, calc(100vw - min(740px, 100vw - 460px) - 96px));
              height: calc(100vh - 16px); background: #fff; border: 1px solid var(--st-line); border-radius: 10px; flex-direction: column; overflow: hidden; }
 .atn-split.con-visor .atn-visor { display: flex; pointer-events: auto; }   /* el tema trae [aria-hidden=true]{pointer-events:none} */
+/* Ancho elegido por el asesor (barra o «Agrandar»): manda su ancho; el tope lo pone atencion-cliente.js. */
+.atn-split.con-ancho .atn-visor { max-width: none; }
+/* La barra para cambiar el ancho: va entre el documento y la ficha, solo con el documento abierto. */
+.atn-visor-asa { display: none; position: sticky; top: 8px; flex: 0 0 12px; height: calc(100vh - 16px); margin: 0 -7px; cursor: col-resize;
+                 align-items: center; justify-content: center; touch-action: none; outline: none; }
+.atn-split.con-visor .atn-visor-asa { display: flex; }
+.atn-visor-asa span { width: 4px; height: 48px; border-radius: 3px; background: var(--st-line); transition: height .15s, background .15s; }
+.atn-visor-asa:hover span, .atn-visor-asa:focus-visible span, .atn-split.is-moviendo .atn-visor-asa span { height: 88px; background: var(--st-blue); }
+.atn-split.is-moviendo { cursor: col-resize; user-select: none; }
+.atn-split.is-moviendo .atn-visor-host { pointer-events: none; }   /* que el documento no se trague el arrastre */
+#atnVisorAncho[aria-pressed="true"] { color: var(--st-blue); border-color: var(--st-blue); }
 .atn-visor-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: #fff; border-bottom: 1px solid var(--st-line); }
 .atn-visor-tit { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 700; color: var(--st-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .atn-visor-tit .fa { color: var(--st-err); }
@@ -137,6 +148,7 @@
 /* Pantalla angosta: no caben lado a lado; el visor ocupa la pantalla. */
 @media (max-width: 900px) {
     .atn-split.con-visor .atn-visor { position: fixed; inset: 0; width: 100% !important; min-width: 0; max-width: none; height: 100%; border-radius: 0; z-index: 1040; }
+    .atn-split.con-visor .atn-visor-asa, #atnVisorAncho { display: none; }
 }
 
 

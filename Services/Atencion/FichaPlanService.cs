@@ -26,10 +26,27 @@ namespace app_ocr_ai_models.Services.Atencion;
 // Solo lee; 10 minutos en memoria.
 // =============================================================================
 
-public sealed record ClienteEspecial(string Codigo, string Motivo, string? Observaciones);
+/// <summary>Una marca de la lista de clientes especiales de Armonix (VIP, complicado, excepciones de cobertura) con su porqué: la
+/// observación (de la excepción y, si es otra, la del cliente), quién la registró, desde cuándo y el sobre o ticket que la originó.</summary>
+public sealed record ClienteEspecial(string Codigo, string Motivo, string? Observaciones)
+{
+    public string? ObservacionCliente { get; init; }
+    public string? RegistradoPor { get; init; }
+    public DateTime? Desde { get; init; }
+    public string? Referencia { get; init; }
+    public string? Empresa { get; init; }
+}
 
 public sealed record TopeBeneficio(string Codigo, string Nombre, int Tope, int PeriodoDias, decimal Usadas)
 {
+    /// <summary>Sesiones presentadas en el periodo, por cómo quedó su reclamo (4-dic-2026): pagadas (10, 43, 6), en trámite
+    /// (3, 22, 30, 103, 32, 27, 98), anuladas (2, no cuentan), caducadas (37) y el resto. Los agrupadores (201) no se cuentan.</summary>
+    public decimal Pagadas { get; init; }
+    public decimal Pendientes { get; init; }
+    public decimal Anuladas { get; init; }
+    public decimal Caducadas { get; init; }
+    public decimal Otras { get; init; }
+    public bool TieneDesglose => Pagadas + Pendientes + Anuladas + Caducadas + Otras > 0;
     public decimal Quedan => Math.Max(0, Tope - Usadas);
     public bool EsTerapia => Nombre.Contains("TERAP", StringComparison.OrdinalIgnoreCase) || Nombre.Contains("ACUPUN", StringComparison.OrdinalIgnoreCase)
                              || Nombre.Contains("QUIROP", StringComparison.OrdinalIgnoreCase) || Nombre.Contains("HOMEOP", StringComparison.OrdinalIgnoreCase);
@@ -125,13 +142,22 @@ public sealed class FichaPlanService
         await using var cmd = cn.CreateCommand();
         cmd.CommandTimeout = 20;
         var nombres = docs.Select((d, i) => { cmd.Parameters.Add(new SqlParameter($"@d{i}", SqlDbType.NVarChar, 30) { Value = d }); return $"@d{i}"; });
-        cmd.CommandText = $@"SELECT ece.CodigoMotivo, ece.DescripcionMotivo, COALESCE(NULLIF(LTRIM(RTRIM(ece.Observaciones)), ''), NULLIF(LTRIM(RTRIM(ce.Observaciones)), ''))
+        cmd.CommandText = $@"SELECT ece.CodigoMotivo, ece.DescripcionMotivo, COALESCE(NULLIF(LTRIM(RTRIM(ece.Observaciones)), ''), NULLIF(LTRIM(RTRIM(ce.Observaciones)), '')),
+                                    NULLIF(LTRIM(RTRIM(ce.Observaciones)), ''), COALESCE(ece.UsuarioModificacion, ece.UsuarioCreacion), ece.FechaCreacion,
+                                    COALESCE(NULLIF(LTRIM(RTRIM(ece.NumeroSobre)), ''), NULLIF(LTRIM(RTRIM(ece.NumeroTicket)), '')),
+                                    COALESCE(NULLIF(LTRIM(RTRIM(ece.EmpresaReferencia)), ''), NULLIF(LTRIM(RTRIM(ce.EmpresaReferencia)), ''))
                              FROM Saludsa.Excepciones.ClientesEspeciales ce WITH (NOLOCK)
                              JOIN Saludsa.Excepciones.ExcepcionesClientesEspeciales ece WITH (NOLOCK) ON ece.IdClienteEspecial = ce.Id
                              WHERE ce.NumeroDocumento IN ({string.Join(", ", nombres)}) AND ce.Estado = 1 AND ece.Estado = 1 AND ece.CodigoMotivo <> 'INAC';";
         await using var rd = await cmd.ExecuteReaderAsync(ct);
         while (await rd.ReadAsync(ct))
-            l.Add(new ClienteEspecial(rd.GetString(0).Trim(), rd.IsDBNull(1) ? rd.GetString(0) : rd.GetString(1).Trim(), rd.IsDBNull(2) ? null : rd.GetString(2)));
+        {
+            string? T(int i) => rd.IsDBNull(i) ? null : Convert.ToString(rd.GetValue(i))?.Trim() is { Length: > 0 } s ? s : null;
+            l.Add(new ClienteEspecial(rd.GetString(0).Trim(), rd.IsDBNull(1) ? rd.GetString(0) : rd.GetString(1).Trim(), T(2))
+            {
+                ObservacionCliente = T(3), RegistradoPor = T(4), Desde = rd.IsDBNull(5) ? null : rd.GetDateTime(5), Referencia = T(6), Empresa = T(7),
+            });
+        }
         return l.GroupBy(e => e.Codigo).Select(g => g.First()).ToList();
     }
 
@@ -174,15 +200,24 @@ WHERE b.CodigoProducto = @p AND b.CodigoPlan = @plan AND b.VersionPlan = @v
   AND (b.FechaFinCobertura IS NULL OR b.FechaFinCobertura >= GETDATE()) AND b.CantidadPorPrestacion > 0 AND b.CantidadPorPrestacion < 999
   AND b.TipoCobertura IN ('Ambulatorio', 'Ambos')
 GROUP BY b.CodigoBeneficio;
+/* Lo usado: lo bonificado en reclamos no anulados (2) ni agrupadores (201). Y las sesiones presentadas por cómo quedó el reclamo. */
 SELECT t.CodigoBeneficio, t.Nombre, t.Tope, t.Periodo,
-       Usadas = ISNULL((SELECT SUM(d.CantidadBonificada)
-                        FROM Salud.dbo.Lr04DetalleReclamo d WITH (NOLOCK)
-                        JOIN Salud.dbo.Lr02Reclamos rc WITH (NOLOCK) ON rc.PersonaNumero = d.PersonaNumero AND rc.Region = d.Region AND rc.CodigoProducto = d.CodigoProducto
-                             AND rc.ContratoNumero = d.ContratoNumero AND rc.NumeroReclamo = d.NumeroReclamo AND rc.NumeroAlcance = d.NumeroAlcance
-                        WHERE d.PersonaNumero IN ({@in}) AND d.CodigoBeneficio = t.CodigoBeneficio AND rc.EstadoReclamo <> 2
-                          AND rc.TipoCobertura IN ('AMBULATORIO', 'AMBOS')
-                          AND d.FechaIncurrenciaDetalle >= @desde AND d.FechaIncurrenciaDetalle <= GETDATE()), 0)
-FROM @t t ORDER BY t.Nombre;
+       Usadas = ISNULL(u.Usadas, 0), Pagadas = ISNULL(u.Pagadas, 0), Pendientes = ISNULL(u.Pendientes, 0),
+       Anuladas = ISNULL(u.Anuladas, 0), Caducadas = ISNULL(u.Caducadas, 0), Otras = ISNULL(u.Otras, 0)
+FROM @t t
+OUTER APPLY (SELECT Usadas = SUM(CASE WHEN rc.EstadoReclamo NOT IN (2, 201) THEN d.CantidadBonificada END),
+                    Pagadas = SUM(CASE WHEN rc.EstadoReclamo IN (10, 43, 6) THEN d.CantidadPresentada END),
+                    Pendientes = SUM(CASE WHEN rc.EstadoReclamo IN (3, 22, 30, 103, 32, 27, 98) THEN d.CantidadPresentada END),
+                    Anuladas = SUM(CASE WHEN rc.EstadoReclamo = 2 THEN d.CantidadPresentada END),
+                    Caducadas = SUM(CASE WHEN rc.EstadoReclamo = 37 THEN d.CantidadPresentada END),
+                    Otras = SUM(CASE WHEN rc.EstadoReclamo NOT IN (10, 43, 6, 3, 22, 30, 103, 32, 27, 98, 2, 37, 201) THEN d.CantidadPresentada END)
+             FROM Salud.dbo.Lr04DetalleReclamo d WITH (NOLOCK)
+             JOIN Salud.dbo.Lr02Reclamos rc WITH (NOLOCK) ON rc.PersonaNumero = d.PersonaNumero AND rc.Region = d.Region AND rc.CodigoProducto = d.CodigoProducto
+                  AND rc.ContratoNumero = d.ContratoNumero AND rc.NumeroReclamo = d.NumeroReclamo AND rc.NumeroAlcance = d.NumeroAlcance
+             WHERE d.PersonaNumero IN ({@in}) AND d.CodigoBeneficio = t.CodigoBeneficio
+               AND rc.TipoCobertura IN ('AMBULATORIO', 'AMBOS')
+               AND d.FechaIncurrenciaDetalle >= @desde AND d.FechaIncurrenciaDetalle <= GETDATE()) u
+ORDER BY t.Nombre;
 
 SELECT x.CodigoDiagnostico, dx.NombreDiagnostico, x.Observaciones, x.FechaInicio, x.DiasCarenciaDiagnostico, x.EsCongenito, x.PorcentajeDiscapacidad
 FROM Salud.dbo.Cl32ExclusionesDiagnosticos x WITH (NOLOCK)
@@ -211,7 +246,11 @@ ORDER BY ISNULL(b.FechaExclusion, '99991231') DESC, b.FechaInclusion DESC;";
         await rd.NextResultAsync(ct);
         while (await rd.ReadAsync(ct))
             topes.Add(new TopeBeneficio(rd.GetString(0).Trim(), rd.IsDBNull(1) ? rd.GetString(0) : rd.GetString(1).Trim(), Convert.ToInt32(rd.GetValue(2)),
-                                        rd.IsDBNull(3) ? 365 : Convert.ToInt32(rd.GetValue(3)), Convert.ToDecimal(rd.GetValue(4))));
+                                        rd.IsDBNull(3) ? 365 : Convert.ToInt32(rd.GetValue(3)), Convert.ToDecimal(rd.GetValue(4)))
+            {
+                Pagadas = Convert.ToDecimal(rd.GetValue(5)), Pendientes = Convert.ToDecimal(rd.GetValue(6)), Anuladas = Convert.ToDecimal(rd.GetValue(7)),
+                Caducadas = Convert.ToDecimal(rd.GetValue(8)), Otras = Convert.ToDecimal(rd.GetValue(9)),
+            });
         await rd.NextResultAsync(ct);
         while (await rd.ReadAsync(ct))
             excl.Add(new ExclusionDiagnostico(rd.GetString(0).Trim(), rd.IsDBNull(1) ? null : rd.GetString(1), rd.IsDBNull(2) ? null : rd.GetString(2).Trim(),
