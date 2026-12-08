@@ -24,6 +24,8 @@
     var inv = System.Globalization.CultureInfo.InvariantCulture;
     var conIa = Model.Tipos.Where(t => t.DecideConIa).Select(t => t.Nombre).ToList();
     string Lista(List<string> l) => l.Count == 0 ? "ninguno" : string.Join(", ", l);
+    var queIa = Model.IaPrendida ? $"Si no alcanzan, preguntan a la IA: {Lista(conIa)}."
+                                 : "La IA está apagada: lo que no deciden los documentos va para revisión.";
 }
 @section Styles {
     <link rel="stylesheet" href="~/css/app/aud-historial.css" asp-append-version="true" />
@@ -53,7 +55,9 @@
 
     <section class="tr-card" id="trTopes" data-tr-zona>
         <h2><i class="fa fa-tachometer" aria-hidden="true"></i> Hasta dónde llega una corrida</h2>
-        <p>Todos los sobres pasan por sus documentos, y el tipo lo deciden los documentos. Si no alcanzan, preguntan a la IA: <b>@Lista(conIa)</b>. Se cambia en cada tipo, en <a asp-controller="TipoReembolsoReglas" asp-action="Index">Tipos de reembolso</a>.</p>
+        <p>Todos los sobres pasan por sus documentos, y el tipo lo deciden los documentos. <b>@queIa</b>
+            @if (Model.IaPrendida) { <text>Qué tipos se le preguntan se cambia en cada tipo, en <a asp-controller="TipoReembolsoReglas" asp-action="Index">Tipos de reembolso</a>.</text> }
+            else { <text>Se prende aquí abajo, en «Revisión automática».</text> }</p>
         @foreach (var (clave, valor) in Model.Topes)
         {
             var ui = TipoReembolsoReglasController.Parametros[clave];
@@ -76,6 +80,7 @@
                 @if (Model.AutoActivo)
                 {
                     <span>Cada @Model.AutoMinutos minutos</span>
+                    <span>@(Model.IaPrendida ? "Pregunta a la IA" : "Sin IA")</span>
                     @if (ultimaAuto != null) { <span>Última: <b>@Hora(ultimaAuto.Creado)</b>, @Estado(ultimaAuto.Estado).Txt.ToLowerInvariant()</span> }
                 }
                 else { <span>Las corridas se lanzan a mano. Encendida, quien abra el sobre ya ve su tipo.</span> }
@@ -151,7 +156,7 @@
                     <label>Los primeros <input type="number" name="cuantos" min="1" max="10000" value="20" class="tr-input is-num" aria-label="Cuántos tickets" /> tickets</label>
                     <p class="tr-ayuda" style="margin-left:0">Vacío = toda la bandeja (unos 3.600 tickets: tarda).</p>
                 </fieldset>
-                <p class="tr-ayuda" style="margin:0">Cada sobre pasa por sus documentos, y deciden los documentos. Si no alcanzan, preguntan a la IA: @Lista(conIa).</p>
+                <p class="tr-ayuda" style="margin:0">Cada sobre pasa por sus documentos, y deciden los documentos. @queIa</p>
                 <div class="tr-fin">
                     <button class="tr-btn-p"><i class="fa fa-play" aria-hidden="true"></i> Clasificar</button>
                     <button type="button" class="tr-btn" data-tr-cerrar>Cancelar</button>
@@ -172,6 +177,8 @@
                     <legend>Cuándo</legend>
                     <label><input type="checkbox" name="activo" value="true" checked="@Model.AutoActivo" /> Revisar la bandeja sola</label>
                     <label>Cada <input type="number" name="minutos" min="5" max="1440" value="@Model.AutoMinutos" class="tr-input is-num" aria-label="Minutos" /> minutos</label>
+                    <label><input type="checkbox" name="usarIa" value="true" checked="@Model.IaPrendida" /> Preguntar a la IA lo que no deciden los documentos</label>
+                    <p class="tr-ayuda" style="margin-left:0">Vale también para las corridas a mano. Apagada, eso va para revisión.</p>
                     <p class="tr-ayuda" style="margin-left:0">Azure avisa a Nexus cada 5 minutos. Nexus lanza una corrida sobre la bandeja solo si la revisión está encendida y ya pasaron estos minutos desde la última. Si una corrida sigue en curso, la siguiente espera a que termine.</p>
                 </fieldset>
                 <div class="tr-fin">

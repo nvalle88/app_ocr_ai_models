@@ -150,6 +150,9 @@ button.tr-fila { width: 100%; border: 0; border-bottom: 1px solid var(--st-bg-so
 .tr-ficha-v button:hover { color: var(--st-err); }
 .tr-ficha-v.is-apagada button:hover { color: var(--st-ok); }
 .tr-agregar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.tr-agregar .tr-input.is-ancho { min-width: 320px; flex: 1 1 320px; }
+.tr-ia-apagada { color: var(--st-ink); }
+.tr-ia-apagada .fa { color: var(--st-muted); }
 
 .tr-armar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 14px; border-radius: 12px;
             background: var(--st-bg-soft); border: 1px dashed color-mix(in srgb, var(--tr-azul) 25%, var(--st-line)); margin-bottom: 14px; }

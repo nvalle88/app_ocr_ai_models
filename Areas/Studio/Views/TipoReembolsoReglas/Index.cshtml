@@ -20,9 +20,9 @@
         return ui.Formato == "pct" ? (d * 100).ToString("0.#", inv) : d.ToString(ui.Formato == "usd" ? "0.##" : "0", inv);
     }
     string Unidad(string f) => f switch { "pct" => "%", "dias" => "días", _ => "" };
-    var paginas = Math.Max(1, (Model.Total + Model.PorPagina - 1) / Model.PorPagina);
-    var hayFiltro = !string.IsNullOrWhiteSpace(Model.Q) || Model.Estado != null;
     string? Cur(bool si) => si ? "true" : null;
+    // La IA de este tipo trabaja solo si su interruptor general está prendido (Corridas › Revisión automática).
+    var conIa = t != null && t.DecideConIa && Model.IaPrendida;
     var cuantasListas = Model.Listas.Sum(l => l.Items.Count(i => i.Activa));
 }
 @section Styles {
@@ -55,8 +55,7 @@
             <a class="tr-chip @(c.Activa ? "" : "is-apagado")" asp-action="Index" asp-route-tipo="@c.Codigo" aria-current="@Cur(Model.Tipo == c.Codigo)"
                title="@(c.Activa ? "" : "Apagado: Nexus no lo asigna")">
                 @c.Nombre
-                @if (c.DecideConIa) { <i class="fa fa-magic" title="Decide con IA" aria-label="con IA"></i> }
-                <i title="Reglas prendidas">@Model.ReglasActivas.GetValueOrDefault(c.Codigo)</i>
+                @if (c.DecideConIa && Model.IaPrendida) { <i class="fa fa-magic" title="La IA lo puede decir" aria-label="con IA"></i> }
             </a>
         }
     </nav>
@@ -100,8 +99,16 @@
                         </li>
                         <li>
                             <span class="tr-etapa-ico"><i class="fa fa-magic" aria-hidden="true"></i></span>
-                            <span><b>IA</b><small>Si los documentos no alcanzan, la IA los lee (las facturas completas primero) y dice el tipo citándolos.</small>
-                                <label class="tr-check"><input type="checkbox" name="decideConIa" value="true" checked="@t.DecideConIa" disabled="@(!Model.PuedeEditar)" /><input type="hidden" name="decideConIa" value="false" /> Decide con IA</label>
+                            <span><b>IA</b>
+                                @if (Model.IaPrendida)
+                                {
+                                    <small>Si los documentos no alcanzan, la IA los lee (las facturas completas primero) y dice el tipo citándolos.</small>
+                                }
+                                else
+                                {
+                                    <small class="tr-ia-apagada"><i class="fa fa-power-off" aria-hidden="true"></i> <b>La IA está apagada para todos los tipos.</b> Ninguna corrida le pregunta: lo que no deciden los documentos va para revisión. Se prende en <a asp-controller="TipoReembolso" asp-action="Corridas">Corridas › Revisión automática</a>.</small>
+                                }
+                                <label class="tr-check"><input type="checkbox" name="decideConIa" value="true" checked="@t.DecideConIa" disabled="@(!Model.PuedeEditar)" /><input type="hidden" name="decideConIa" value="false" /> @(Model.IaPrendida ? "La IA puede decir este tipo" : "Cuando la IA se prenda, puede decir este tipo")</label>
                             </span>
                         </li>
                     </ol>
@@ -124,7 +131,7 @@
                 {
                     case MotorTipoReembolso.Hospitalario:
                         <li>Los documentos muestran <b>al menos una noche</b> (ingreso y alta en días distintos, hasta <b>@V("FECHAS_MAX_DIAS") días</b>; notas en días seguidos, o días de estancia escritos) <b>y una factura que cobra internación</b> (habitación, día cama, estancia, cuidados intensivos).</li>
-                        <li>O un <b>parto o cesárea</b> escrito en los documentos, con una factura de hospital o clínica, aunque falten las fechas.</li>
+                        <li>O un <b>diagnóstico de su lista</b> (abajo) o las palabras «cesárea» o «parto normal» escritos en los documentos, con una factura de hospital o clínica, aunque falten las fechas.</li>
                         <li>No es Hospitalario si el ingreso y el alta son el mismo día, ni si esa internación es de otra atención: ninguna factura cobra internación y todas están a más de <b>@V("DIAS_MISMO_EVENTO") días</b> de ella.</li>
                         break;
                     case MotorTipoReembolso.HospitalDia:
@@ -151,8 +158,8 @@
                         <li>Nexus no tiene criterios de documentos para este tipo: lo pone la IA, si la prendes, o una persona al revisar.</li>
                         break;
                 }
-                <li>Un solo tipo confirmado por los documentos gana. Si no hay ninguno, si hay dos o si puede ser Mixto, el sobre va a la IA@(t.DecideConIa ? "" : " (este tipo no la usa)") y, si tampoco decide, <b>para revisión</b>.</li>
-                @if (t.DecideConIa)
+                <li>Un solo tipo confirmado por los documentos gana. Si no hay ninguno, si hay dos o si puede ser Mixto, @(conIa ? "el sobre va a la IA y, si tampoco decide, " : "el sobre va ")<b>para revisión</b>@(conIa ? "" : Model.IaPrendida ? " (este tipo no usa la IA)" : " (la IA está apagada)").</li>
+                @if (conIa)
                 {
                     <li>La IA lo dice con <b>@P(t.IaConfianzaMinima) %</b> de confianza o más, citando el documento.@if (t.Codigo == MotorTipoReembolso.HH) { <text> Solo si el diagnóstico o el procedimiento HH está escrito en los documentos.</text> }</li>
                 }
@@ -195,6 +202,7 @@
         {
             var ui = TipoReembolsoReglasController.Listas[lista];
             var esFrase = lista == "FRASE";
+            var esDx = ui.Formato is "dx" or "prefijo";
             var fija = !TipoReembolsoReglasController.ListasPorTipo.Contains(lista);
             <section class="tr-card">
                 <h2><i class="fa @(esFrase ? "fa-quote-left" : lista.Contains("PRODUCTO") ? "fa-cube" : "fa-stethoscope")" aria-hidden="true"></i> @ui.Nombre <small>@items.Count(i => i.Activa) prendidos@(fija ? " · paso fijo del motor" : "")</small></h2>
@@ -203,7 +211,7 @@
                     @foreach (var it in items)
                     {
                         var ver = esFrase ? (it.Etiqueta ?? it.Valor) : it.Valor;
-                        var det = esFrase ? SenalesLegibles.FraseLegible(it.Valor) : it.Etiqueta;
+                        var det = esFrase ? SenalesLegibles.FraseLegible(it.Valor) : esDx ? (CatalogoCie10.Describir(it.Valor) ?? "No está en el catálogo CIE-10") : it.Etiqueta;
                         <li class="tr-ficha-v @(it.Activa ? "" : "is-apagada")" title="@(esFrase ? "Busca: " + det : det)">
                             <b>@ver</b>@if (!esFrase && !string.IsNullOrEmpty(det) && det != ver) { <span>@det</span> }
                             @if (Model.PuedeEditar)
@@ -222,8 +230,18 @@
                 {
                     <form method="post" asp-action="ListaAgregar" class="tr-agregar" data-tr-ajax>
                         <input type="hidden" name="lista" value="@lista" /><input type="hidden" name="tipo" value="@Model.Tipo" />
-                        <input name="valor" class="tr-input" placeholder="@ui.Ejemplo" aria-label="@ui.Ejemplo" required />
-                        @if (!esFrase) { <input name="etiqueta" class="tr-input" placeholder="Descripción (opcional)" aria-label="Descripción" /> }
+                        @if (esDx)
+                        {
+                            @* El diagnóstico se elige del catálogo CIE-10: se busca por código o por nombre. El servidor no acepta otro. *@
+                            <input name="valor" class="tr-input is-ancho" placeholder="@ui.Ejemplo" aria-label="@ui.Ejemplo" required autocomplete="off"
+                                   list="trCie-@lista" data-tr-cie="@Url.Action("Cie10")" />
+                            <datalist id="trCie-@lista"></datalist>
+                        }
+                        else
+                        {
+                            <input name="valor" class="tr-input" placeholder="@ui.Ejemplo" aria-label="@ui.Ejemplo" required />
+                            @if (!esFrase) { <input name="etiqueta" class="tr-input" placeholder="Descripción (opcional)" aria-label="Descripción" /> }
+                        }
                         <button class="tr-btn is-chico"><i class="fa fa-plus" aria-hidden="true"></i> Agregar</button>
                     </form>
                     @if (esFrase && Model.FrasesSinTipo.Any(f => f.Activa))
@@ -245,76 +263,6 @@
             </section>
         }
 
-        <section class="tr-card">
-            <div id="trReglasCab" data-tr-zona>
-            <h2><i class="fa fa-list-ol" aria-hidden="true"></i> Reglas que dicen «@nombre» <small>@Model.ReglasActivas.GetValueOrDefault(Model.Tipo) prendidas</small></h2>
-            <p class="tr-nota is-warn"><i class="fa fa-info-circle" aria-hidden="true"></i> Desde el 7-dic-2026 estas reglas <b>no deciden</b>: decide lo que muestran los documentos («Cómo llega Nexus»). Las aprendidas salían de sobres pasados y casi todas usan lo que llenó el cliente en el App. Se anotan en el detalle de cada sobre y quedan aquí como consulta.</p>
-
-            </div>
-
-            @* La búsqueda queda fuera de la zona: Buscar, Limpiar filtros, los chips y el paginado traen solo #trReglas. *@
-            <form method="get" class="tr-barra" role="search" data-tr-ajax data-tr-zonas="trReglas">
-                <input type="hidden" name="tipo" value="@Model.Tipo" data-tr-fijo />
-                <input type="hidden" name="estado" value="@Model.Estado" />
-                <input type="search" name="q" value="@Model.Q" placeholder="Diagnóstico, frase, monto o RUC…" aria-label="Buscar regla" autocomplete="off" />
-                <button class="tr-btn-p"><i class="fa fa-search" aria-hidden="true"></i> Buscar</button>
-                <button type="button" class="tr-btn" data-tr-limpiar>Limpiar filtros</button>
-            </form>
-            <div id="trReglas" data-tr-zona>
-            <div class="tr-filtros">
-                <span class="tr-conteo" role="status">@Model.Total.ToString("N0", es) regla@(Model.Total == 1 ? "" : "s")</span>
-                <a class="tr-chip" asp-action="Index" asp-route-tipo="@Model.Tipo" asp-route-q="@Model.Q" aria-current="@Cur(Model.Estado == null)" data-tr-ir="trReglas">Todas</a>
-                <a class="tr-chip" asp-action="Index" asp-route-tipo="@Model.Tipo" asp-route-q="@Model.Q" asp-route-estado="activas" aria-current="@Cur(Model.Estado == "activas")" data-tr-ir="trReglas">Prendidas</a>
-                <a class="tr-chip" asp-action="Index" asp-route-tipo="@Model.Tipo" asp-route-q="@Model.Q" asp-route-estado="apagadas" aria-current="@Cur(Model.Estado == "apagadas")" data-tr-ir="trReglas">Apagadas</a>
-                <a class="tr-chip" asp-action="Index" asp-route-tipo="@Model.Tipo" asp-route-q="@Model.Q" asp-route-estado="manuales" aria-current="@Cur(Model.Estado == "manuales")" data-tr-ir="trReglas">Agregadas a mano</a>
-            </div>
-
-            <div class="tr-lista">
-                @if (Model.Reglas.Count == 0)
-                {
-                    <div class="tr-vacio">@(hayFiltro ? "Ninguna regla con estos filtros." : $"No hay reglas que digan «{nombre}».")</div>
-                }
-                @foreach (var r in Model.Reglas)
-                {
-                    <div class="tr-fila @(r.Activa ? "" : "is-apagada")">
-                        <span class="tr-ico @(r.Origen == "MANUAL" ? "" : "is-ok")"><i class="fa @(r.Origen == "MANUAL" ? "fa-hand-pointer-o" : "fa-line-chart")" aria-hidden="true"></i></span>
-                        <span class="tr-txt">
-                            <span class="tr-nom">@SenalesLegibles.Regla(r.Senal)</span>
-                            <span class="tr-meta">
-                                <span>@(r.Origen == "MANUAL" ? "Agregada a mano" : "Aprendida")@(r.Muestra != null ? $" de {r.Muestra.Value.ToString("N0", es)} sobres" : "")</span>
-                                @if (r.ModificadoPor != null) { <span><i class="fa fa-user" aria-hidden="true"></i>@r.ModificadoPor</span> }
-                                @if (r.Nota != null) { <span>@r.Nota</span> }
-                            </span>
-                        </span>
-                        @if (r.Precision is decimal p)
-                        {
-                            <span class="tr-acierto" style="--p:@((p * 100).ToString("0", inv))%"><b>@p.ToString("P0", es)</b></span>
-                        }
-                        else { <span class="tr-num">sin medir</span> }
-                        @if (Model.PuedeEditar)
-                        {
-                            <form method="post" asp-action="ReglaActivar" data-tr-ajax data-tr-zonas="trAvisos trTipos trReglasCab trReglas">
-                                <input type="hidden" name="id" value="@r.Id" /><input type="hidden" name="tipo" value="@Model.Tipo" />
-                                <input type="hidden" name="q" value="@Model.Q" /><input type="hidden" name="estado" value="@Model.Estado" /><input type="hidden" name="pagina" value="@Model.Pagina" />
-                                <input type="hidden" name="activa" value="@(r.Activa ? "false" : "true")" />
-                                <button class="tr-interruptor" aria-pressed="@(r.Activa ? "true" : "false")" title="@(r.Activa ? "Apagar" : "Prender") esta regla"><span class="tr-sw" aria-hidden="true"></span>@(r.Activa ? "Prendida" : "Apagada")</button>
-                            </form>
-                        }
-                        else { <span class="tr-est @(r.Activa ? "ok" : "")">@(r.Activa ? "Prendida" : "Apagada")</span> }
-                    </div>
-                }
-            </div>
-
-            @if (paginas > 1)
-            {
-                <nav class="tr-pag" aria-label="Páginas">
-                    @if (Model.Pagina > 1) { <a class="tr-btn is-chico" asp-action="Index" asp-route-tipo="@Model.Tipo" asp-route-q="@Model.Q" asp-route-estado="@Model.Estado" asp-route-pagina="@(Model.Pagina - 1)" data-tr-ir="trReglas"><i class="fa fa-chevron-left" aria-hidden="true"></i> Anterior</a> }
-                    <span>Página @Model.Pagina de @paginas</span>
-                    @if (Model.Pagina < paginas) { <a class="tr-btn is-chico" asp-action="Index" asp-route-tipo="@Model.Tipo" asp-route-q="@Model.Q" asp-route-estado="@Model.Estado" asp-route-pagina="@(Model.Pagina + 1)" data-tr-ir="trReglas">Siguiente <i class="fa fa-chevron-right" aria-hidden="true"></i></a> }
-                </nav>
-            }
-            </div>
-        </section>
     }
     </div>
 </div>

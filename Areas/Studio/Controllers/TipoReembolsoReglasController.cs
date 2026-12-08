@@ -51,6 +51,17 @@ public sealed class TipoReembolsoReglasController : Controller
     /// eran lo que llenó el cliente en el App: desde 2026.12.4 no deciden, así que ya no se muestran.</summary>
     public static readonly string[] ListasPorTipo = { "FRASE" };
 
+    /// <summary>
+    /// El interruptor de la IA: si está apagado, ninguna corrida (automática o a mano) le pregunta, aunque el tipo diga
+    /// «Decide con IA», y lo que no deciden los documentos va para revisión.
+    /// </summary>
+    public const string IaClave = "AUTO_USAR_IA";
+
+    // GET /Studio/TipoReembolsoReglas/Cie10?q=cesarea — lo que se ofrece al escribir un diagnóstico (catálogo CIE-10).
+    [HttpGet]
+    public IActionResult Cie10(string? q) =>
+        Json(CatalogoCie10.Buscar(q).Select(c => new { c = c.Codigo, n = c.Nombre }));
+
     /// <summary>Topes de las corridas (pantalla del administrador, no de un tipo).</summary>
     public static readonly string[] Topes = { "OCR_MAX_LOTE", "IA_MAX_LOTE", "IA_MAX_CARACTERES" };
 
@@ -66,9 +77,9 @@ public sealed class TipoReembolsoReglasController : Controller
     public static readonly IReadOnlyDictionary<string, ListaUi> Listas = new Dictionary<string, ListaUi>
     {
         ["PRODUCTO_ONCO"] = new("Productos oncológicos", "El producto del contrato. Onco necesita uno de estos, un cáncer escrito en los documentos y un tratamiento oncológico.", "Código del producto (ONC)", "producto"),
-        ["DX_CANCER"] = new("Diagnósticos de cáncer", "Se buscan escritos en los documentos, por el inicio del código: «C» abarca de C00 a C97. También cuentan palabras como carcinoma, linfoma o leucemia.", "Inicio del código (C, D0, D37…)", "prefijo"),
-        ["DX_PARTO"] = new("Diagnósticos de parto", "Escrito en los documentos, con una factura de hospital o clínica, el sobre es Hospitalario aunque falten las fechas. También cuentan «cesárea» o «parto normal».", "Código (O82)", "dx"),
-        ["DX_HH"] = new("Diagnósticos de la lista HH", "Hospital del día con uno de estos diagnósticos escrito en los documentos es HH. El que pone el cliente en el App no cuenta.", "Código (J34)", "dx"),
+        ["DX_CANCER"] = new("Diagnósticos de cáncer", "Se buscan escritos en los documentos, por el inicio del código: «C» abarca de C00 a C97. También cuentan palabras como carcinoma, linfoma o leucemia.", "Busca el diagnóstico o escribe su inicio (C, D0)", "prefijo"),
+        ["DX_PARTO"] = new("Diagnósticos de Hospitalario", "Uno de estos diagnósticos escrito en los documentos, con una factura de hospital o clínica, hace el sobre Hospitalario aunque falten las fechas. Las palabras «cesárea» y «parto normal» también cuentan.", "Busca el diagnóstico por código o nombre", "dx"),
+        ["DX_HH"] = new("Diagnósticos de HH", "Hospital del día con uno de estos diagnósticos escrito en los documentos es HH. El que pone el cliente en el App no cuenta.", "Busca el diagnóstico por código o nombre", "dx"),
         ["DX"] = new("Diagnósticos que dicen el tipo", "Un sobre con uno de estos diagnósticos (o uno que empiece así) vota por este tipo.", "Código o inicio (O82, C, D0)", "prefijo"),
         ["PRODUCTO"] = new("Productos que dicen el tipo", "Un sobre de uno de estos productos vota por este tipo.", "Código del producto (ONC)", "producto"),
         ["FRASE"] = new("Frases del documento", "Se buscan sin tildes y sin importar mayúsculas. En HH son sus procedimientos y cuentan como el diagnóstico HH; en los demás tipos se muestran en el análisis del sobre y no deciden.", "Palabra o frase (epicrisis)", "frase"),
@@ -82,35 +93,16 @@ public sealed class TipoReembolsoReglasController : Controller
         if (actual is null) return View(new ReglasTipoVM { PuedeEditar = PuedeReglas });
         tipo = actual.Codigo;
 
-        var conteo = await _db.Set<TipoReembolsoRegla>().AsNoTracking().GroupBy(r => r.Categoria)
-                              .Select(g => new { g.Key, Activas = g.Count(r => r.Activa) }).ToDictionaryAsync(x => x.Key, x => x.Activas, ct);
-
-        var reglas = _db.Set<TipoReembolsoRegla>().AsNoTracking().Where(r => r.Categoria == tipo);
-        if (estado == "activas") reglas = reglas.Where(r => r.Activa);
-        else if (estado == "apagadas") reglas = reglas.Where(r => !r.Activa);
-        else if (estado == "manuales") reglas = reglas.Where(r => r.Origen == "MANUAL");
-        if (!string.IsNullOrWhiteSpace(q))
-        {
-            // Se busca por el texto de la señal: «O82», «epicrisis», «1000», «LAB_IMA» o el RUC.
-            var t = q.Trim();
-            var cli = SenalesLegibles.CategoriasCliente.Where(c => c.Value.Contains(t, StringComparison.OrdinalIgnoreCase)).Select(c => c.Key).FirstOrDefault();
-            var norm = MotorTipoReembolso.Normalizar(t).Replace(".", "");
-            reglas = reglas.Where(r => r.Senal.Contains(t) || r.Senal.Contains(norm) || (cli != null && r.Senal.Contains(cli)));
-        }
-        var total = await reglas.CountAsync(ct);
-        pagina = Math.Clamp(pagina, 1, Math.Max(1, (total + PorPagina - 1) / PorPagina));
-
+        // Las reglas aprendidas no se muestran: no deciden el tipo (desde el 7-dic-2026 deciden los documentos).
         var valores = await _db.Set<TipoReembolsoParametro>().AsNoTracking().ToDictionaryAsync(p => p.Clave, ct);
         var fijos = Fijos.GetValueOrDefault(tipo);
         var listas = await _db.Set<TipoReembolsoLista>().AsNoTracking()
                               .Where(x => x.Categoria == tipo || (x.Lista == "FRASE" && x.Categoria == null)).ToListAsync(ct);
         var vm = new ReglasTipoVM
         {
-            Tipo = tipo, Actual = actual, Tipos = cats, Q = q, Estado = estado, Pagina = pagina, Total = total, PorPagina = PorPagina,
-            PuedeEditar = PuedeReglas, ReglasActivas = conteo,
+            Tipo = tipo, Actual = actual, Tipos = cats,
+            PuedeEditar = PuedeReglas, IaPrendida = valores.GetValueOrDefault(IaClave)?.Valor == "1",
             Parametros = (fijos.Parametros ?? Array.Empty<string>()).Select(k => (k, valores.GetValueOrDefault(k))).ToList(),
-            Reglas = await reglas.OrderByDescending(r => r.Activa).ThenByDescending(r => r.Precision ?? 2m)
-                                 .ThenBy(r => r.Senal).Skip((pagina - 1) * PorPagina).Take(PorPagina).ToListAsync(ct),
             Frases = await _db.Set<TipoReembolsoLista>().AsNoTracking().Where(x => x.Lista == "FRASE" && x.Activa)
                               .Select(x => x.Etiqueta ?? x.Valor).Distinct().OrderBy(x => x).ToListAsync(ct),
             Todos = valores.ToDictionary(x => x.Key, x => x.Value.Valor),
@@ -251,12 +243,18 @@ public sealed class TipoReembolsoReglasController : Controller
         switch (ui.Formato)
         {
             case "dx":
-                guardar = valor.ToUpperInvariant().Replace(".", "");
-                if (!Regex.IsMatch(guardar, @"^[A-Z]\d{2}$")) { TempData["Error"] = "El diagnóstico va como letra y dos números (por ejemplo J34)."; return Volver(tipo); }
+                // Solo lo que está en el catálogo CIE-10 de Saludsa; el nombre sale del catálogo, no de lo que se escribió.
+                guardar = CatalogoCie10.Codigo(valor);
+                if (CatalogoCie10.Nombre(guardar) is not { } nom)
+                { TempData["Error"] = $"«{Cortar(valor, 40)}» no es un diagnóstico del catálogo CIE-10. Búscalo por su código o su nombre y elígelo de la lista."; return Volver(tipo); }
+                et = nom;
                 break;
             case "prefijo":
-                guardar = valor.ToUpperInvariant().Replace(".", "");
-                if (!Regex.IsMatch(guardar, @"^[A-Z]\d{0,2}$")) { TempData["Error"] = "Escribe el código o su inicio (O82, C, D0)."; return Volver(tipo); }
+                guardar = valor.Trim().ToUpperInvariant().Replace(".", "");
+                if (guardar.Length > 3) guardar = CatalogoCie10.Codigo(guardar);
+                if (CatalogoCie10.Describir(guardar) is not { } que)
+                { TempData["Error"] = $"«{Cortar(valor, 40)}» no es un diagnóstico ni el inicio de uno en el catálogo CIE-10 (por ejemplo C, D0 o C50)."; return Volver(tipo); }
+                et = que;
                 break;
             case "producto":
                 guardar = valor.ToUpperInvariant();
@@ -445,10 +443,10 @@ public sealed class ReglasTipoVM
     public int Total { get; set; }
     public int PorPagina { get; set; }
     public bool PuedeEditar { get; set; }
-    public Dictionary<string, int> ReglasActivas { get; set; } = new();
+    /// <summary>El interruptor de la IA (<see cref="TipoReembolsoReglasController.IaClave"/>).</summary>
+    public bool IaPrendida { get; set; }
     public List<(string Clave, TipoReembolsoParametro? Valor)> Parametros { get; set; } = new();
     public List<(string Lista, List<TipoReembolsoLista> Items)> Listas { get; set; } = new();
-    public List<TipoReembolsoRegla> Reglas { get; set; } = new();
     public List<string> Frases { get; set; } = new();
     public List<TipoReembolsoLista> FrasesSinTipo { get; set; } = new();
     /// <summary>Todos los parámetros (clave → valor), para citar los días en los pasos.</summary>

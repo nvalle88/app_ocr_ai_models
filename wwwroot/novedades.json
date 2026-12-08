@@ -882,6 +882,26 @@
             ],
             "novedades": [
                 {
+                    "id": "tipo-reembolso-diagnosticos-del-catalogo-2026-12-08",
+                    "fecha": "2026-12-08",
+                    "titulo": "Diagnósticos del catálogo CIE-10 y la IA tal como está",
+                    "resumen": "En «Tipos de reembolso» el diagnóstico de una lista se busca por código o por nombre y se elige del catálogo CIE-10 de Saludsa: lo que no está en el catálogo no se guarda, y el nombre sale del catálogo. La lista de Hospitalario se llama «Diagnósticos de Hospitalario». Las reglas aprendidas ya no salen: no deciden el tipo. La IA tiene un solo interruptor, en Corridas › Revisión automática: apagada, ninguna corrida le pregunta y cada tipo lo dice.",
+                    "pantalla": "/Studio/TipoReembolsoReglas",
+                    "ir": "/Studio/TipoReembolsoReglas?tipo=HOSPITALARIO",
+                    "pasos": [
+                        {
+                            "el": "input[data-tr-cie]",
+                            "titulo": "Buscar el diagnóstico",
+                            "texto": "Escribe el código o parte del nombre (cesárea, catarata) y elige de la lista. Solo se guarda uno del catálogo CIE-10."
+                        },
+                        {
+                            "el": ".tr-ia-apagada",
+                            "titulo": "La IA, como está",
+                            "texto": "Si la IA está apagada, aquí lo dice: ninguna corrida le pregunta y lo que no deciden los documentos va para revisión."
+                        }
+                    ]
+                },
+                {
                     "id": "tipo-reembolso-enviar-a-zendesk-2026-12-07",
                     "fecha": "2026-12-07",
                     "titulo": "Mandar el tipo a Zendesk: uno, los marcados o todos los de un filtro",

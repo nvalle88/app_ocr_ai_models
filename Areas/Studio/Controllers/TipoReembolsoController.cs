@@ -218,6 +218,7 @@ public sealed partial class TipoReembolsoController : Controller
             Vista = p.GetValueOrDefault("VISTA_BANDEJA") ?? BandejaZendesk.VistaPorDefecto,
             AutoActivo = p.GetValueOrDefault("AUTO_ACTIVO") == "1",
             AutoMinutos = int.TryParse(p.GetValueOrDefault("AUTO_INTERVALO_MINUTOS"), out var m) ? m : 60,
+            IaPrendida = p.GetValueOrDefault(TipoReembolsoReglasController.IaClave) == "1",
             Categorias = (await _svc.ConfiguracionAsync(ct)).NombreCategoria,
             Topes = TipoReembolsoReglasController.Topes.Select(k => (k, p.GetValueOrDefault(k))).ToList(),
             Tipos = await _db.Set<TipoReembolsoCategoria>().AsNoTracking().Where(c => c.Activa).OrderBy(c => c.Orden).ToListAsync(ct),
@@ -236,7 +237,7 @@ public sealed partial class TipoReembolsoController : Controller
         {
             // La bandeja se lee por detrás, en la cola: son miles de tickets y no caben en el tiempo de una página.
             var vista = await _bandeja.VistaAsync(ct);
-            var nuevo = await ColaTipoReembolso.AnotarAsync(_db, "VISTA", vista, cuantos, Usuario, true, true, ct);
+            var nuevo = await ColaTipoReembolso.AnotarAsync(_db, "VISTA", vista, cuantos, Usuario, true, await IaPrendidaAsync(ct), ct);
             _cola.Encolar(nuevo);
             return RedirectToAction(nameof(Lote), new { id = nuevo });
         }
@@ -257,7 +258,7 @@ public sealed partial class TipoReembolsoController : Controller
         if (tickets.Count == 0) { TempData["Error"] = "La bandeja no trae tickets."; return RedirectToAction(nameof(Corridas)); }
         if (cuantos != null) referencia += $" (primeros {tickets.Count})";
         // Documentos e IA: cada tipo dice si los usa; la corrida los permite y respeta los topes.
-        var id = await _cola.CrearAsync(_db, fuente, referencia, tickets, Usuario, true, true, ct);
+        var id = await _cola.CrearAsync(_db, fuente, referencia, tickets, Usuario, true, await IaPrendidaAsync(ct), ct);
         return RedirectToAction(nameof(Lote), new { id });
     }
 
@@ -274,18 +275,23 @@ public sealed partial class TipoReembolsoController : Controller
 
     // POST /Studio/TipoReembolso/Automatico — encender/apagar la revisión automática y cada cuánto.
     [HttpPost, ValidateAntiForgeryToken]
-    public async Task<IActionResult> Automatico(bool activo, int minutos, CancellationToken ct)
+    public async Task<IActionResult> Automatico(bool activo, int minutos, bool usarIa, CancellationToken ct)
     {
         if (!PuedeCorridas) return Forbid();
         minutos = Math.Clamp(minutos, 5, 24 * 60);
         await GuardarParametroAsync("AUTO_ACTIVO", activo ? "1" : "0", ct);
         await GuardarParametroAsync("AUTO_INTERVALO_MINUTOS", minutos.ToString(CultureInfo.InvariantCulture), ct);
-        await GuardarParametroAsync("AUTO_LEER_OCR", "1", ct);   // lo gobierna cada tipo
-        await GuardarParametroAsync("AUTO_USAR_IA", "1", ct);
+        await GuardarParametroAsync("AUTO_LEER_OCR", "1", ct);   // los documentos se leen siempre
+        // La IA solo cambia si la persona la marcó o desmarcó aquí: guardar el intervalo ya no la prende sola.
+        await GuardarParametroAsync(TipoReembolsoReglasController.IaClave, usarIa ? "1" : "0", ct);
         await _db.SaveChangesAsync(ct);
-        TempData["Aviso"] = activo ? $"La bandeja se revisa sola cada {minutos} minutos." : "Revisión automática apagada.";
+        var ia = usarIa ? "preguntando a la IA lo que no deciden los documentos" : "sin IA: lo que no deciden los documentos va para revisión";
+        TempData["Aviso"] = activo ? $"La bandeja se revisa sola cada {minutos} minutos, {ia}." : $"Revisión automática apagada. Las corridas a mano van {ia}.";
         return RedirectToAction(nameof(Corridas));
     }
+
+    private async Task<bool> IaPrendidaAsync(CancellationToken ct) =>
+        await _db.Set<TipoReembolsoParametro>().AsNoTracking().AnyAsync(x => x.Clave == TipoReembolsoReglasController.IaClave && x.Valor == "1", ct);
 
     private async Task GuardarParametroAsync(string clave, string valor, CancellationToken ct)
     {
@@ -526,6 +532,8 @@ public sealed class TipoReembolsoIndexVM
     public bool EsAdmin { get; set; }
     public string Vista { get; set; } = "";
     public bool AutoActivo { get; set; }
+    /// <summary>El interruptor de la IA: apagado, ninguna corrida le pregunta.</summary>
+    public bool IaPrendida { get; set; }
     public int AutoMinutos { get; set; }
     public Dictionary<string, string> Categorias { get; set; } = new();
     public List<(string Clave, string? Valor)> Topes { get; set; } = new();

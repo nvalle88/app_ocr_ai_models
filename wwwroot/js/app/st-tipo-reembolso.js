@@ -512,4 +512,30 @@
     }
     iniciarMarcas();
     window.addEventListener('pageshow', iniciarMarcas);
+
+    // Diagnósticos de una lista: al escribir (código o nombre) se ofrecen los del catálogo CIE-10. Solo se guarda uno
+    // del catálogo: el servidor rechaza lo demás.
+    var cieTimer = null, cieUltimo = {};
+    document.addEventListener('input', function (e) {
+        var i = e.target;
+        if (!i.matches || !i.matches('input[data-tr-cie]')) return;
+        var q = i.value.trim(), dl = document.getElementById(i.getAttribute('list'));
+        if (!dl || q.length < 1 || cieUltimo[dl.id] === q) return;
+        clearTimeout(cieTimer);
+        cieTimer = setTimeout(function () {
+            cieUltimo[dl.id] = q;
+            fetch(i.getAttribute('data-tr-cie') + '?q=' + encodeURIComponent(q), { headers: { 'Accept': 'application/json' } })
+                .then(function (r) { return r.ok ? r.json() : []; })
+                .then(function (xs) {
+                    if (i.value.trim() !== q) return;
+                    dl.innerHTML = '';
+                    xs.forEach(function (x) {
+                        var o = document.createElement('option');
+                        o.value = x.c; o.label = x.c + ' · ' + x.n; o.textContent = x.n;
+                        dl.appendChild(o);
+                    });
+                })
+                .catch(function () { });
+        }, 200);
+    });
 })();
