@@ -199,6 +199,27 @@
             </section>
         }
 
+        @if (t.Codigo == MotorTipoReembolso.Ambulatorio)
+        {
+            <section class="tr-card tr-no-amb">
+                <h2><i class="fa fa-ban" aria-hidden="true"></i> Lo que no deja confirmar Ambulatorio <small>@Model.NoAmbulatorio.Sum(g => g.Items.Count) en total</small></h2>
+                <p>Si los documentos traen algo de esto, el sobre no se confirma como Ambulatorio: va para revisión con el motivo. Son las listas de los otros tipos: aquí solo se ven, y se cambian en cada tipo.</p>
+                @foreach (var g in Model.NoAmbulatorio)
+                {
+                    <div class="tr-no-amb-grupo">
+                        <h3>De @g.Nombre <a asp-action="Index" asp-route-tipo="@g.Tipo">Cambiar en @g.Nombre <i class="fa fa-angle-right" aria-hidden="true"></i></a></h3>
+                        <ul class="tr-fichas">
+                            @foreach (var (valor, det) in g.Items)
+                            {
+                                <li class="tr-ficha-v" title="@det"><b>@valor</b>@if (!string.IsNullOrEmpty(det) && det != valor) { <span>@det</span> }</li>
+                            }
+                        </ul>
+                    </div>
+                }
+                @if (Model.NoAmbulatorio.Count == 0) { <p class="tr-conteo">Los otros tipos no tienen nada prendido en sus listas.</p> }
+            </section>
+        }
+
         @foreach (var (lista, items) in Model.Listas)
         {
             var ui = TipoReembolsoReglasController.Listas[lista];

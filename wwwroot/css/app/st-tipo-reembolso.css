@@ -464,3 +464,7 @@ label.tr-plan-fila { cursor: pointer; }
                padding: 12px 16px; background: #fff; border: 1px solid var(--st-line); border-radius: 12px; }
 .tr-plan-fin .tr-vacio { padding: 6px 0; flex: 1 1 100%; align-items: flex-start; text-align: left; }
 .tr-plan-fin button[disabled] { opacity: .5; cursor: not-allowed; }
+/* Ambulatorio: lo de los otros tipos que no lo deja confirmar (solo se ve; se cambia en cada tipo) */
+.tr-no-amb-grupo { border-top: 1px solid var(--st-line); padding-top: 10px; margin-top: 10px; }
+.tr-no-amb-grupo h3 { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; margin: 0 0 6px; }
+.tr-no-amb-grupo h3 a { font-size: 12px; font-weight: 400; }

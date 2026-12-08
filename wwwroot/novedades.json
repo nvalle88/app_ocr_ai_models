@@ -885,7 +885,7 @@
                     "id": "tipo-reembolso-ambulatorio-sin-diagnosticos-de-otro-tipo-2026-12-08",
                     "fecha": "2026-12-08",
                     "titulo": "Ambulatorio ya no se confirma con un diagnóstico de otro tipo",
-                    "resumen": "Que las facturas no cobren internación ni quirófano ya no basta para Ambulatorio. Si los documentos traen un diagnóstico de las listas de HH, Hospitalario o cáncer, un procedimiento HH, o el producto es oncológico (OncoCare), el sobre va para revisión y el motivo dice qué se encontró: por ejemplo, «Diagnóstico H25 de la lista de HH». Las listas son las de cada tipo: lo que agregas o quitas ahí cambia también esto.",
+                    "resumen": "Que las facturas no cobren internación ni quirófano ya no basta para Ambulatorio. Si los documentos traen un diagnóstico de las listas de HH, Hospitalario o cáncer, un procedimiento HH, o el producto es oncológico (OncoCare), el sobre va para revisión y el motivo dice qué se encontró: por ejemplo, «Diagnóstico H25 de la lista de HH». En el tipo Ambulatorio se ve todo eso junto, en «Lo que no deja confirmar Ambulatorio»; se cambia en cada tipo, y lo que agregas o quitas ahí cambia también esto.",
                     "pantalla": "/Studio/TipoReembolsoReglas",
                     "ir": "/Studio/TipoReembolsoReglas?tipo=AMBULATORIO",
                     "pasos": [
@@ -893,6 +893,11 @@
                             "el": ".tr-pasos",
                             "titulo": "Cómo llega a Ambulatorio",
                             "texto": "Facturas sin internación ni quirófano, hasta el máximo, y nada de otro tipo en los documentos."
+                        },
+                        {
+                            "el": ".tr-no-amb",
+                            "titulo": "Lo de los otros tipos",
+                            "texto": "Los diagnósticos, procedimientos y productos de HH, Hospitalario y Onco que no dejan confirmar Ambulatorio. Cada grupo tiene su enlace para cambiarlo en su tipo."
                         }
                     ]
                 },

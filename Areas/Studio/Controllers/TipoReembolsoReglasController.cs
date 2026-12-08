@@ -112,7 +112,42 @@ public sealed class TipoReembolsoReglasController : Controller
         foreach (var l in (fijos.Listas ?? Array.Empty<string>()).Concat(ListasPorTipo))
             vm.Listas.Add((l, listas.Where(x => x.Lista == l && x.Categoria == tipo)
                                     .OrderByDescending(x => x.Activa).ThenByDescending(x => x.Decide).ThenBy(x => l == "FRASE" ? (x.Etiqueta ?? x.Valor) : x.Valor).ToList()));
+        if (tipo == MotorTipoReembolso.Ambulatorio) vm.NoAmbulatorio = await NoAmbulatorioAsync(cats, ct);
         return View(vm);
+    }
+
+    /// <summary>
+    /// Lo de los otros tipos que no deja confirmar Ambulatorio (el mismo criterio de AnalisisPorTipo): lo prendido en las
+    /// listas de HH (diagnósticos y procedimientos), Hospitalario y Onco (diagnósticos y productos). Se muestra en
+    /// Ambulatorio y se cambia en cada tipo.
+    /// </summary>
+    private async Task<List<ReglasTipoVM.GrupoOtroTipo>> NoAmbulatorioAsync(List<TipoReembolsoCategoria> cats, CancellationToken ct)
+    {
+        var de = new (string Tipo, string Lista)[]
+        {
+            (MotorTipoReembolso.HH, "DX_HH"), (MotorTipoReembolso.HH, "FRASE"),
+            (MotorTipoReembolso.Hospitalario, "DX_PARTO"),
+            (MotorTipoReembolso.Onco, "DX_CANCER"), (MotorTipoReembolso.Onco, "PRODUCTO_ONCO"),
+        };
+        var listas = await _db.Set<TipoReembolsoLista>().AsNoTracking()
+                              .Where(x => x.Activa && (x.Lista == "DX_HH" || x.Lista == "DX_PARTO" || x.Lista == "DX_CANCER" || x.Lista == "PRODUCTO_ONCO"
+                                                        || (x.Lista == "FRASE" && x.Categoria == MotorTipoReembolso.HH)))
+                              .ToListAsync(ct);
+        var grupos = new List<ReglasTipoVM.GrupoOtroTipo>();
+        foreach (var t in de.Select(d => d.Tipo).Distinct())
+        {
+            var items = new List<(string Valor, string? Detalle)>();
+            foreach (var (_, lista) in de.Where(d => d.Tipo == t))
+                foreach (var x in listas.Where(x => x.Lista == lista).OrderBy(x => lista == "FRASE" ? (x.Etiqueta ?? x.Valor) : x.Valor))
+                    items.Add(lista switch
+                    {
+                        "FRASE" => ("Procedimiento: " + (x.Etiqueta ?? x.Valor), "Escrito en los documentos"),
+                        "PRODUCTO_ONCO" => ("Producto " + x.Valor, x.Etiqueta),
+                        _ => (x.Valor, CatalogoCie10.Describir(x.Valor)),
+                    });
+            if (items.Count > 0) grupos.Add(new(t, cats.FirstOrDefault(c => c.Codigo == t)?.Nombre ?? t, items));
+        }
+        return grupos;
     }
 
     // POST — un tipo nuevo. Nace activo y sin IA, con los umbrales de hoy.
@@ -452,6 +487,10 @@ public sealed class ReglasTipoVM
     public List<TipoReembolsoLista> FrasesSinTipo { get; set; } = new();
     /// <summary>Todos los parámetros (clave → valor), para citar los días en los pasos.</summary>
     public Dictionary<string, string> Todos { get; set; } = new();
+    /// <summary>Solo en Ambulatorio: lo de los otros tipos que no lo deja confirmar.</summary>
+    public List<GrupoOtroTipo> NoAmbulatorio { get; set; } = new();
+
+    public sealed record GrupoOtroTipo(string Tipo, string Nombre, List<(string Valor, string? Detalle)> Items);
 }
 
 public sealed class PromptTipoVM
