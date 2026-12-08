@@ -1,0 +1,154 @@
+@using System.Globalization
+@using app_ocr_ai_models.Services.Afiliado
+@using app_ocr_ai_models.Services.Atencion
+@{
+    // «Preexistencias y exclusiones» de Atención: arriba el buscador «¿le cubren este diagnóstico?» (lo que se pregunta en la
+    // llamada), y debajo lo que ya se sabe: las suyas (Cl07 y Cl32), las coberturas de su plan que dependen del diagnóstico
+    // (Pr04 + Pr10) y las exclusiones del anexo de su plan. El cajón de Auditoría (aud-preex) es otro y no se toca.
+    var llave = ViewData["llave"];
+    var f = ViewData["ficha"] as FichaAfiliado;
+    var fp = ViewData["fichaPlan"] as FichaPlan;
+    var delPlan = ViewData["delPlan"] as List<TopeCategoria>;
+    var anexo = ViewData["anexo"] as List<app_tramites.Models.ModelAi.AnexoExclusion> ?? new();
+    var anexoPlan = ViewData["anexoPlan"] as string;
+    var nombrePlan = ViewData["nombrePlan"] as string;
+    var url = Url.Action("ExclusionesRevisar", "AtencionCliente", new { area = "Studio", caseCode = llave })!;
+    var fuente = Url.Action("ExclusionesDx", "AtencionCliente", new { area = "Studio", caseCode = llave })!;
+    var ec = CultureInfo.GetCultureInfo("es-EC");
+    var hoy = DateTime.Today;
+    string U(decimal v) => "US$ " + v.ToString("#,0.00", ec);
+    string F(DateTime? d) => d is DateTime x ? x.ToString("dd/MM/yyyy") : "—";
+    var inclusion = DateTime.TryParse(f?.PacienteDesde, out var di) ? di : (DateTime?)null;
+
+    var preex = f?.Preexistencias ?? new List<PreexistenciaFicha>();
+    var excl = fp?.Exclusiones ?? new List<ExclusionDiagnostico>();
+    var malas = preex.Count(p => ReglasPreexistencias.TonoDe(p, hoy) == "bad") + excl.Count;
+    var espera = preex.Count(p => ReglasPreexistencias.TonoDe(p, hoy) == "warn");
+    var total = preex.Count + excl.Count;
+    var tono = malas > 0 ? "bad" : espera > 0 ? "warn" : "info";
+    var chip = total == 0 ? "Preexistencias y exclusiones: no tiene" : $"Preexistencias y exclusiones: {total}";
+    string Cap(string? s) => string.IsNullOrWhiteSpace(s) ? "" : char.ToUpper(s.Trim()[0]) + s.Trim()[1..].ToLowerInvariant();
+    // La carencia de una cobertura del plan, contada desde la inclusión del paciente.
+    string Carencia(int dias) => dias <= 0 ? "sin carencia" : inclusion is DateTime i ? (i.AddDays(dias) <= hoy ? $"{dias} d · cumplida" : $"{dias} d · hasta el {F(i.AddDays(dias))}") : $"{dias} d";
+}
+@await Html.PartialAsync("_Cajon", new CajonVm
+{
+    Id = "atnExclusiones", Icono = "fa-ban", Titulo = "Preexistencias y exclusiones",
+    Subtitulo = "qué diagnósticos no le cubren o le cubren con tope" + (nombrePlan != null ? $" · {nombrePlan}" : ""),
+    Chip = chip, Tono = tono, Total = total, Aviso = malas > 0, Reconsultar = false,
+    Ayuda = "Sus preexistencias y exclusiones, los topes de su plan por diagnóstico y el buscador «¿le cubren este diagnóstico?»",
+    Cuerpo = @<text>
+        <form class="axc-f" data-atn-red="@url" data-atn-cargando="Revisando el diagnóstico en las cuatro fuentes…" autocomplete="off">
+            <span class="atf-f-l" id="axcDxL">¿Le cubren este diagnóstico?</span>
+            <div class="axc-f-fila">
+                <div class="cmb" data-cmb="exc-dx" data-cmb-nombre="dx" data-cmb-fuente="@fuente">
+                    <div class="cmb-caja"><input class="cmb-input" aria-labelledby="axcDxL" placeholder="código o nombre: E11, lumbago, embarazo…" /></div></div>
+                <button type="submit" class="atf-f-buscar"><i class="fa fa-search" aria-hidden="true"></i> Revisar</button>
+            </div>
+            <small class="axc-f-ayuda">Cruza la lista de excluidos, las posibles preexistencias de su producto, el tope de su plan para ese diagnóstico y lo que ya tiene registrado.</small>
+        </form>
+        <div data-atn-red-res></div>
+
+        <section class="axc-sec" aria-labelledby="axcSuyas">
+            <h4 class="axc-tit" id="axcSuyas">Las suyas <small>@(total == 0 ? "no tiene preexistencias ni exclusiones registradas" : "registradas en Armonix para este contrato")</small></h4>
+            @if (total > 0)
+            {
+                <ul class="axc-lista">
+                    @* La discapacidad primero y con su porcentaje: es la misma de la insignia de la ficha. La nota de la visación (Cl07)
+                       va en cada una: dice qué es, de cuándo y quién lo informó (4-dic-2026). *@
+                    @foreach (var p in preex.OrderBy(p => p.EsDiscapacidad ? 0 : 1).ThenBy(p => ReglasPreexistencias.TonoDe(p, hoy) switch { "bad" => 0, "warn" => 1, _ => 2 }).ThenBy(p => p.Codigo))
+                    {
+                        var t = ReglasPreexistencias.TonoDe(p, hoy);
+                        <li class="axc-it t-@t@(p.EsDiscapacidad ? " is-disc" : "")">
+                            <span class="axc-cod">@p.Codigo.ToUpperInvariant()</span>
+                            <div>
+                                <p><b>@Cap(p.Nombre ?? p.Codigo)</b>
+                                    @if (p.EsDiscapacidad)
+                                    {
+                                        <span class="axc-disc" title="@ReglasPreexistencias.NombreTipo(p.Tipo)"><i class="fa fa-wheelchair" aria-hidden="true"></i> Discapacidad@(p.PorcentajeDiscapacidad is long pd ? $" {pd} %" : "")</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="axc-tipo">@ReglasPreexistencias.NombreTipo(p.Tipo)@(p.Congenita ? " · congénita" : "")</span>
+                                    }
+                                </p>
+                                @if (p.Observaciones is { Length: > 0 } ob) { <small class="axc-obs">«@ob»</small> }
+                                <small>@ReglasPreexistencias.Detalle(p)</small>
+                            </div>
+                        </li>
+                    }
+                    @foreach (var e in excl.OrderBy(e => e.Codigo))
+                    {
+                        var extra = new List<string>();
+                        if (e.DiasCarencia is int dc && dc > 0) extra.Add(dc >= 999 ? "sin cobertura (999 días)" : $"carencia propia de {dc} días");
+                        if (e.EsCongenito) extra.Add("congénito");
+                        if (e.PorcentajeDiscapacidad is long pd) extra.Add($"discapacidad {pd} %");
+                        if (e.Desde is DateTime ed) extra.Add($"desde el {F(ed)}");
+                        <li class="axc-it t-bad">
+                            <span class="axc-cod">@e.Codigo</span>
+                            <div>
+                                <p><b>@Cap(e.Nombre ?? e.Codigo)</b> <span class="axc-tipo">Exclusión del contrato</span></p>
+                                @if (e.Observaciones is { Length: > 0 } o) { <small class="axc-obs">«@o»</small> }
+                                @if (extra.Count > 0) { <small>@string.Join(" · ", extra)</small> }
+                            </div>
+                        </li>
+                    }
+                </ul>
+            }
+        </section>
+
+        <section class="axc-sec" aria-labelledby="axcPlan">
+            <h4 class="axc-tit" id="axcPlan">De su plan <small>coberturas que dependen del diagnóstico, con su tope y su carencia@(inclusion is DateTime ii ? $" (contada desde su inclusión, el {F(ii)})" : "")</small></h4>
+            @if (delPlan == null)
+            {
+                <p class="vs-aviso"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> No se pudieron leer las coberturas de su plan: vuelve a abrir el cajón en un momento.</p>
+            }
+            else if (delPlan.Count == 0)
+            {
+                <p class="axc-vacio">Su plan no tiene coberturas con tope por diagnóstico (maternidad, preexistencias, discapacidad, psiquiátricas…).</p>
+            }
+            else
+            {
+                <table class="axc-tabla">
+                    <thead><tr><th scope="col">Cobertura</th><th scope="col" class="num">Tope</th><th scope="col">Carencia ambulatoria</th><th scope="col">Carencia hospitalaria</th></tr></thead>
+                    @foreach (var g in delPlan.GroupBy(t => t.TipoMaximo))
+                    {
+                        <tbody>
+                            <tr class="axc-cat"><th colspan="4" scope="rowgroup">@g.First().Categoria</th></tr>
+                            @foreach (var t in g)
+                            {
+                                <tr>
+                                    <td>@Cap(t.Nombre) <small>@t.Codigo@(t.TipoCobertura is "Ambulatorio" or "Hospitalario" ? " · " + t.TipoCobertura.ToLowerInvariant() : "")</small></td>
+                                    <td class="num">@U(t.Monto)</td>
+                                    <td>@Carencia(t.CarenciaAmb)</td>
+                                    <td>@Carencia(t.CarenciaHosp)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    }
+                </table>
+            }
+        </section>
+
+        <section class="axc-sec" aria-labelledby="axcAnexo">
+            <h4 class="axc-tit" id="axcAnexo">Del anexo de su plan <small>@(anexoPlan != null ? $"anexo {anexoPlan}" : "sin anexo vinculado")</small></h4>
+            @if (anexoPlan == null)
+            {
+                <p class="axc-vacio">Su plan no tiene un anexo cargado en Nexus, así que no hay exclusiones del anexo que mostrar.</p>
+            }
+            else if (anexo.Count == 0)
+            {
+                <p class="axc-vacio">El anexo de su plan no tiene exclusiones registradas en Nexus.</p>
+            }
+            else
+            {
+                <ol class="axc-anexo">
+                    @foreach (var a in anexo)
+                    {
+                        <li><p>@a.Texto</p>@if (a.ClausulaRef != null || a.Pagina != null) { <small>@(a.ClausulaRef ?? "")@(a.ClausulaRef != null && a.Pagina != null ? " · " : "")@(a.Pagina != null ? $"pág. {a.Pagina}" : "")</small> }</li>
+                    }
+                </ol>
+            }
+        </section>
+    </text>
+})

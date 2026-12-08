@@ -1,0 +1,136 @@
+@using app_ocr_ai_models.Services
+@using app_ocr_ai_models.Services.Atencion
+@model app_ocr_ai_models.Areas.Studio.Controllers.LlamadaVm
+@{
+    var noSon = ViewData["contratos"] as ISet<string>;
+    // La atención en curso, arriba de la ficha: el ticket que se atiende (o «sin ticket»), con su detalle completo a un clic y
+    // «Cambiar de ticket». Si otro asesor atiende el mismo ticket, se avisa.
+    var t = Model.Tickets.FirstOrDefault();
+    var atender = ViewData["urlAtender"] as string;
+    var cerrar = ViewData["urlCerrar"] as string;
+    var at = ViewData["atencion"] as app_ocr_ai_models.Services.Atencion.Atencion;
+    // Los tickets que tuvo antes del actual (en una atención cerrada, el último tramo también tiene fin: es el actual, no va).
+    var antes = at?.Tickets.Where(x => x.Hasta != null).OrderBy(x => x.Desde).ToList() ?? new();
+    if (at != null && !at.Abierta && antes.Count > 0) antes.RemoveAt(antes.Count - 1);
+    string H(DateTime utc) { var d = HoraEcuador.DeUtc(utc); var hoy = HoraEcuador.DeUtc(DateTime.UtcNow).Date;
+        return d.Date == hoy ? "hoy " + d.ToString("HH:mm") : d.Date == hoy.AddDays(-1) ? "ayer " + d.ToString("HH:mm") : d.ToString("dd/MM/yyyy HH:mm"); }
+    string Usuario(string u) => app_ocr_ai_models.Services.Seguridad.AccesoCasos.UsuarioDe(u) ?? u;
+    string Tono(TicketLlamada x) => x.Estado == "pending" ? "warn" : x.Abierto ? "info" : "muted";
+    // Una atención abierta desde la lista que ya no está en curso: se ve como quedó (cuándo, quién) y se retoma a un clic.
+    var vista = ViewData["vista"] as bool? == true && at != null;
+    var retomar = ViewData["urlRetomar"] as string;
+    var miaVista = vista && string.Equals(at!.Usuario, User.Identity?.Name, StringComparison.OrdinalIgnoreCase);
+    string QuedoVista() => at == null ? "" : (at.Estado == "vencida" ? "Quedó abierta y venció" : "Atención cerrada")
+        + $" · {H(at.Inicio)}" + (at.Fin is DateTime fn ? $" – {H(fn)}" : "") + (miaVista ? " · tuya" : $" · la atendió {Usuario(at.Usuario)}");
+}
+<section class="fx-at" aria-label="La atención" data-atn-tk-base="@Url.Action("LlamadaTicket", "AtencionCliente", new { area = "Studio", caseCode = Model.Llave })">
+    @if (Model.OtrosEnNexus.Count > 0)
+    {
+        <p class="fx-ll-aviso" role="alert"><i class="fa fa-users" aria-hidden="true"></i>
+            <span><b>Este ticket también lo está atendiendo @string.Join(" y ", Model.OtrosEnNexus.Select(o => Usuario(o.Usuario)))</b>
+                (lo abrió @H(Model.OtrosEnNexus.Max(o => o.Cuando))). Pónganse de acuerdo antes de responder al cliente.</span></p>
+    }
+    @if (Model.Error != null) { <p class="fx-ll-error"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> @Model.Error</p> }
+    @if (t == null && ViewData["sinTicket"] as bool? != true && Model.Atendiendo == null)
+    {
+        <div class="fx-at-cab is-sin">
+            <span class="fx-at-ic"><i class="fa fa-headphones" aria-hidden="true"></i></span>
+            <div class="fx-at-que"><b>No hay una atención abierta con esta persona</b><small>Inicia la atención para atarla al ticket de Zendesk de la llamada.</small></div>
+            @if (ViewData["urlIniciar"] is string ini) { <a class="fx-tkd-btn is-prim" href="@ini"><i class="fa fa-headphones" aria-hidden="true"></i> Iniciar atención</a> }
+        </div>
+    }
+    else if (t == null && vista)
+    {
+        <div class="fx-at-cab is-sin is-vista">
+            <span class="fx-at-ic"><i class="fa fa-history" aria-hidden="true"></i></span>
+            <div class="fx-at-que"><b>Atención sin ticket de Zendesk</b><small>@QuedoVista()</small></div>
+            @if (retomar != null) { <a class="fx-tkd-btn is-prim" href="@retomar"><i class="fa fa-headphones" aria-hidden="true"></i> Atender de nuevo</a> }
+        </div>
+    }
+    else if (t == null)
+    {
+        <div class="fx-at-cab is-sin">
+            <span class="fx-at-ic"><i class="fa fa-headphones" aria-hidden="true"></i></span>
+            <div class="fx-at-que"><b>Atención sin ticket de Zendesk</b><small>@(at != null ? $"Desde {H(at.Inicio)} · " : "")sigue abierta hasta que la cierres; puedes elegir el ticket cuando quieras.</small></div>
+            @if (atender != null) { <a class="fx-tkd-btn" href="@atender"><i class="fa fa-ticket" aria-hidden="true"></i> Elegir el ticket</a> }
+            @if (cerrar != null) { <form method="post" action="@cerrar" class="fx-at-cerrar">@Html.AntiForgeryToken()<button type="submit" class="fx-tkd-btn"><i class="fa fa-check" aria-hidden="true"></i> Cerrar atención</button></form> }
+        </div>
+    }
+    else
+    {
+        <details class="fx-at-tk t-@Tono(t)" data-atn-tk="@Url.Action("LlamadaTicket", "AtencionCliente", new { area = "Studio", caseCode = Model.Llave, id = t.Id })">
+            <summary class="fx-at-cab">
+                @if (vista)
+                {
+                    <span class="fx-at-vivo is-quieta is-cerrada" title="@QuedoVista()"><span><i class="fa fa-history" aria-hidden="true"></i> @(at!.Estado == "vencida" ? "Vencida" : "Cerrada")</span>
+                        <b>@H(at.Inicio)</b></span>
+                }
+                else if (at != null)
+                {
+                    <span class="fx-at-vivo" title="Atención abierta desde @H(at.Inicio)"><span><i class="fx-at-pulso" aria-hidden="true"></i>En atención</span>
+                        <b data-atn-desde="@at.Inicio.ToString("yyyy-MM-ddTHH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)Z">@H(at.Inicio)</b></span>
+                }
+                else { <span class="fx-at-vivo is-quieta"><span><i class="fa fa-phone" aria-hidden="true"></i> Ticket</span></span> }
+                <div class="fx-at-que">
+                    <p class="fx-at-l1"><b class="fx-at-num">Ticket #@t.Id</b> <span class="fx-tk-est">@t.EstadoTexto</span>
+                        @if (!string.IsNullOrWhiteSpace(t.Asunto)) { <span class="fx-at-asunto">@TextoTickets.Enlazar(t.Asunto, t.Id, noSon)</span> }</p>
+                    <small>@t.FormularioNombre · entró @H(t.Creado) · @(t.Asignado != null ? "lo tiene " + t.Asignado : "sin asignar en Zendesk")</small>
+                    @if (vista) { <small class="fx-at-quedo"><i class="fa fa-history" aria-hidden="true"></i> @QuedoVista()</small> }
+                    @if (antes.Count > 0)
+                    {
+                        // El recorrido de la atención: por qué tickets pasó antes del actual, en orden y sin repetir uno seguido
+                        // del mismo. Cada paso abre ese ticket al costado; la hora dice cuándo se atendió.
+                        var pasos = new List<AtencionTicket>();
+                        foreach (var x in antes) if (pasos.Count == 0 || pasos[^1].Ticket != x.Ticket) pasos.Add(x);
+                        if (pasos.Count > 0 && pasos[^1].Ticket == t.Id) pasos.RemoveAt(pasos.Count - 1);
+                        if (pasos.Count > 0)
+                        {
+                            <div class="fx-at-rec" data-atn-no-abrir>
+                                <small>Antes en esta atención</small>
+                                <ol>
+                                    @foreach (var x in pasos)
+                                    {
+                                        <li>@if (x.Ticket is long v) { <button type="button" class="fx-at-paso" data-atn-ver-tk="@v" title="Lo atendió de @H(x.Desde) a @H(x.Hasta!.Value). Clic para verlo">#@v <i>@HoraEcuador.DeUtc(x.Desde).ToString("HH:mm")</i></button> }
+                                            else { <span class="fx-at-paso is-sin" title="De @H(x.Desde) a @H(x.Hasta!.Value)">sin ticket <i>@HoraEcuador.DeUtc(x.Desde).ToString("HH:mm")</i></span> }</li>
+                                    }
+                                    <li><span class="fx-at-paso is-ahora">#@t.Id <i>@(vista ? "al cerrar" : "ahora")</i></span></li>
+                                </ol>
+                            </div>
+                        }
+                    }
+                </div>
+                @{
+                    // Cómo llegó la llamada, a la vista sin abrir el ticket: una franja de datos en columnas —qué pidió, por dónde,
+                    // y con qué buscarla en la central (copiables)—. El id largo se corta con «…» por CSS y va entero en el título.
+                    var datos = new List<(string Icono, string Titulo, string Valor, bool Copiar)>();
+                    if (t.Canal != null) datos.Add(("fa-sign-in", "Canal", t.Canal, false));
+                    if (t.OpcionIvr != null) datos.Add(("fa-th", "Opción del IVR", t.OpcionIvr, false));
+                    if (t.LineaMarcada != null) datos.Add(("fa-phone", "Línea marcada", t.LineaMarcada, false));
+                    if (t.Celular is { Length: > 0 } ce) datos.Add(("fa-mobile", "Celular", ce, true));
+                    if (t.Grabacion is { Length: > 0 } g) datos.Add(("fa-microphone", "Grabación", g, true));
+                    if (t.InteraccionSamy is { Length: > 0 } sm) datos.Add(("fa-commenting-o", "Interacción Samy", sm, true));
+                }
+                @if (t.TipoSolicitud != null || datos.Count > 0)
+                {
+                    <dl class="fx-at-banda" aria-label="Cómo llegó la llamada">
+                        <div class="fx-atb-c is-tipo"><dt>Tipo de solicitud</dt><dd>@(t.TipoSolicitud ?? t.FormularioNombre)</dd></div>
+                        @foreach (var (ic, ti, va, copiar) in datos)
+                        {
+                            <div class="fx-atb-c@(copiar ? " is-id" : "")">
+                                <dt><i class="fa @ic" aria-hidden="true"></i> @ti</dt>
+                                <dd><span title="@va">@va</span>@if (copiar) { <button type="button" class="fx-atb-copiar" data-atn-copiar="@va" title="Copiar @ti.ToLowerInvariant()" aria-label="Copiar @ti"><i class="fa fa-clone" aria-hidden="true"></i></button> }</dd>
+                            </div>
+                        }
+                    </dl>
+                }
+                <div class="fx-at-acc">
+                    <span class="fx-at-ver" title="Ver el ticket completo: campos, notas internas y documentos"><i class="fa fa-ticket" aria-hidden="true"></i> <span>Ver ticket</span> <i class="fa fa-chevron-down" aria-hidden="true"></i></span>
+                    @if (vista && retomar != null) { <a class="fx-at-b is-retomar" href="@retomar" data-atn-no-abrir title="Empieza una atención nueva con este mismo ticket"><i class="fa fa-headphones" aria-hidden="true"></i> <span>Atender de nuevo</span></a> }
+                    @if (atender != null) { <a class="fx-at-b" href="@atender" data-atn-no-abrir title="Atender otro ticket en esta misma atención"><i class="fa fa-exchange" aria-hidden="true"></i> <span>Cambiar</span></a> }
+                    @if (cerrar != null) { <form method="post" action="@cerrar" class="fx-at-cerrar" data-atn-no-abrir>@Html.AntiForgeryToken()<button type="submit" class="fx-at-b is-fin" title="Terminar la atención"><i class="fa fa-check" aria-hidden="true"></i> <span>Cerrar atención</span></button></form> }
+                </div>
+            </summary>
+            <div class="fx-tk-cuerpo" data-atn-tk-cuerpo></div>
+        </details>
+    }
+</section>

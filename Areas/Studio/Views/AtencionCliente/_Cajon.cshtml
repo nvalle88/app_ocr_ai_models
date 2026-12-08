@@ -1,0 +1,37 @@
+@using app_ocr_ai_models.Services.Atencion
+@model CajonVm
+@{
+    // La cabecera y el marco de un cajón propio de Atención al cliente (el mismo .hp de Auditoría), con su chip. El cuerpo lo
+    // escribe la vista que lo usa: @await Html.PartialAsync("_Cajon", new CajonVm { …, Cuerpo = @<text>…</text> }).
+    var m = Model;
+}
+<div data-atn="chip">
+    <button type="button" class="aud-visa-chip aud-chip-@m.Tono" data-hist-abrir="@m.Id" aria-controls="@m.Id" aria-expanded="false" title="@m.Ayuda · clic para verlo">
+        <i class="fa @m.Icono" aria-hidden="true"></i> @m.Chip
+        <i class="fa fa-caret-right aud-visa-flecha" aria-hidden="true"></i>
+    </button>
+</div>
+@await Html.PartialAsync("_Alertas", m.Alertas)
+<div data-atn="panel">
+    <div class="hp hp-visa hp-atn" id="@m.Id" hidden role="dialog" aria-modal="false" aria-labelledby="@(m.Id)-tit"
+         data-atn-total="@m.Total" data-atn-aviso="@(m.Aviso ? 1 : 0)">
+        <header class="hp-cab">
+            <span class="hp-cab-ico"><i class="fa @m.Icono" aria-hidden="true"></i></span>
+            <div class="hp-cab-txt">
+                <h3 id="@(m.Id)-tit">@m.Titulo</h3>
+                <small>@m.Subtitulo</small>
+            </div>
+            @if (m.Reconsultar) { <button type="button" class="hp-btn-ico" data-atn-reconsultar title="Volver a consultar" aria-label="Volver a consultar: @m.Titulo"><i class="fa fa-refresh" aria-hidden="true"></i></button> }
+            <button type="button" class="hp-btn-ico" data-hist-ancho title="Más ancho / más angosto"><i class="fa fa-arrows-h" aria-hidden="true"></i></button>
+            <button type="button" class="hp-btn-ico" data-hist-cerrar title="Cerrar (Esc)" aria-label="Cerrar: @m.Titulo"><i class="fa fa-times" aria-hidden="true"></i></button>
+        </header>
+        <div class="hp-cuerpo aud-visa" aria-live="polite">
+            @if (m.Decir != null)
+            {
+                <div class="atc-decir"><i class="fa fa-commenting-o" aria-hidden="true"></i>
+                    <div><small>Para decirle al cliente</small><p>@m.Decir</p></div></div>
+            }
+            @m.Cuerpo(null)
+        </div>
+    </div>
+</div>

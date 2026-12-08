@@ -48,6 +48,8 @@
     <!-- Plantillas de Azure (Logic App del despertador): no van en el sitio publicado. -->
     <Content Remove="Infra/**" />
     <None Remove="Infra/**" />
+    <!-- Atención al cliente: las consultas del chat del cliente que reutiliza (se leen del ensamblado). -->
+    <EmbeddedResource Include="Services/Atencion/Consultas/*.sql" />
   </ItemGroup>
 
 </Project>

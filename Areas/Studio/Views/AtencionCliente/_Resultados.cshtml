@@ -1,0 +1,182 @@
+@using System.Globalization
+@using app_ocr_ai_models.Services.Afiliado
+@using app_ocr_ai_models.Services.Atencion
+@model app_ocr_ai_models.Areas.Studio.Controllers.AtencionIndexVm
+@{
+    // Lo que sale después de buscar. Va aparte porque una búsqueda por nombre se completa por tandas: mientras quedan fichas
+    // por revisar, la pantalla vuelve a pedir esta parte sola (data-atn-seguir) y la cambia por la nueva.
+    var r = Model.Resultado!;
+    var ec = CultureInfo.GetCultureInfo("es-EC");
+    string Plural(int n, string uno, string varios) => n == 1 ? $"1 {uno}" : $"{Mil(n)} {varios}";
+    string Mil(int n) => n.ToString("#,0", ec);
+}
+@if (r.Error != null)
+{
+    <div class="atn-aviso is-err" role="alert"><i class="fa fa-plug" aria-hidden="true"></i>
+        <div><b>No se pudo buscar</b><p>@r.Error No significa que el cliente no exista.</p>
+            <a class="atn-btn" asp-area="Studio" asp-controller="AtencionCliente" asp-action="Index" asp-route-q="@Model.Texto"><i class="fa fa-refresh" aria-hidden="true"></i> Volver a intentar</a></div></div>
+}
+else if (r.Como.Como == "corto")
+{
+    <div class="atn-aviso" role="status"><i class="fa fa-keyboard-o" aria-hidden="true"></i>
+        <div><b>Falta un poco más</b><p>Escribe al menos tres letras de un apellido, o la cédula, el contrato o el sobre.</p></div></div>
+}
+else if (r.ApellidoComun is int comunes)
+{
+    @* ── Un apellido solo y muy común: no se listan cientos de personas; se pide un dato más ── *@
+    <div class="atn-noesta" role="status">
+        <div class="atn-noesta-cab"><i class="fa fa-users" aria-hidden="true"></i>
+            <div><h2>@(r.Recortada ? $"Más de {Mil(comunes)}" : Mil(comunes)) personas tienen un apellido que empieza con «@r.Como.Texto»</h2>
+                <p>Son demasiadas para revisarlas una por una. Escribe también <b>el nombre</b> o <b>el segundo apellido</b>, o busca por la cédula.</p></div></div>
+        <div class="atn-decir"><i class="fa fa-commenting-o" aria-hidden="true"></i>
+            <div><small>Para decirle al cliente</small>
+                <p>¿Me ayuda con sus dos apellidos y su nombre, o con su número de cédula?</p></div></div>
+    </div>
+}
+else if (r.Clientes.Count == 0 && !r.Completa)
+{
+    @* ── Por nombre, todavía sin nadie: sigue revisando; no se dice «no existe» hasta terminar ── *@
+    <div class="atn-progreso" role="status" data-atn-seguir="@Url.Action("Index", "AtencionCliente", new { area = "Studio", q = Model.Texto, p = r.Pagina, seguir = true, producto = Model.Producto, estado = Model.Estado, region = Model.Region })">
+        <i class="fa fa-spinner fa-pulse" aria-hidden="true"></i>
+        <div><b>Buscando «@r.Como.Texto»…</b>
+            <span>Revisadas @Mil(r.Revisadas) de @Mil(r.PorRevisar) personas con esos apellidos. Todavía no aparece nadie con ese nombre.</span>
+            <progress value="@r.Revisadas" max="@Math.Max(1, r.PorRevisar)"></progress></div>
+    </div>
+}
+else if (r.Clientes.Count == 0)
+{
+    @* ── No existe: qué se buscó, dónde, y qué hacer ahora ── *@
+    var i = r.Como;
+    var cedulaMala = i.Como == "cedula" && i.Documento is { Length: 10 } doc && !RecorridoContratosService.CedulaValida(doc);
+    <div class="atn-noesta" role="status">
+        <div class="atn-noesta-cab"><i class="fa fa-user-times" aria-hidden="true"></i>
+            <div><h2>No hay ningún cliente con @(i.Como switch { "nombre" => "el nombre", "cedula" => "la cédula", "contrato" => "el contrato", "sobre" => "el sobre", _ => "el documento" }) «@i.Texto»</h2>
+                <p>
+                    @switch (i.Como)
+                    {
+                        case "cedula": <text>Se buscó en Armonix como cédula, con y sin el cero inicial, y también como pasaporte, entre titulares y beneficiarios de contratos vigentes y anteriores.</text> break;
+                        case "documento": <text>Se buscó en Armonix como pasaporte y como documento de identidad, entre titulares y beneficiarios.</text> break;
+                        case "contrato": <text>Se buscó un contrato con ese número en todas las regiones y productos@(r.Intentos.Count > 0 ? ", y " + string.Join(" y ", r.Intentos) : "").</text> break;
+                        case "sobre": <text>Se buscó ese sobre entre los reembolsos recibidos. Revisa que el número esté completo (por ejemplo, NA-3011449).</text> break;
+                        default: <text>Se buscaron personas que están o estuvieron en un contrato y cuyos apellidos empiezan con una de esas palabras, con las demás en su nombre.</text> break;
+                    }
+                </p></div></div>
+        @if (cedulaMala)
+        {
+            <div class="atn-aviso is-warn"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i>
+                <div><b>Ese número no es una cédula válida</b><p>El último dígito no corresponde: lo más probable es que falte o sobre un número. Pídele al cliente que la repita despacio.</p></div></div>
+        }
+        <div class="atn-decir"><i class="fa fa-commenting-o" aria-hidden="true"></i>
+            <div><small>Para decirle al cliente</small>
+                <p>@(i.Como == "nombre" ? "Con ese nombre no lo encuentro. ¿Me ayuda con su número de cédula, o con la cédula del titular del contrato?"
+                     : i.Como == "sobre" ? "Con ese número de solicitud no la encuentro. ¿Me ayuda con su número de cédula para buscar sus reembolsos?"
+                     : "Con ese dato no lo encuentro. ¿Me ayuda con sus dos apellidos y su nombre, o con la cédula del titular del contrato?")</p></div></div>
+        <h3>Qué puedes probar</h3>
+        <ul class="atn-probar">
+            @if (i.Como is "cedula" or "documento" or "contrato")
+            {
+                <li>Repite el número con el cliente, dígito por dígito.</li>
+                <li>Busca por <b>apellidos y nombres</b> (primero los apellidos).</li>
+                <li>Si quien llama es un dependiente, pide la <b>cédula del titular</b>: la persona sale dentro de su contrato.</li>
+            }
+            else if (i.Como == "nombre")
+            {
+                <li>Prueba solo con el <b>primer apellido</b> y un nombre.</li>
+                <li>Si el apellido puede escribirse de dos formas (Cevallos, Zeballos), prueba la otra.</li>
+                <li>Lo más seguro es la <b>cédula</b>: no depende de cómo esté escrito el nombre.</li>
+            }
+            else
+            {
+                <li>Busca por la <b>cédula</b> del cliente: en su ficha salen todos sus sobres.</li>
+            }
+            <li>Si no aparece de ninguna forma, no está ni estuvo en un contrato de Saludsa con ese dato.</li>
+        </ul>
+    </div>
+}
+else
+{
+    @* ── Resultados: una tarjeta por persona, con sus contratos y beneficiarios a la vista ── *@
+    @if (!r.Completa)
+    {
+        <div class="atn-progreso" role="status" data-atn-seguir="@Url.Action("Index", "AtencionCliente", new { area = "Studio", q = Model.Texto, p = r.Pagina, seguir = true, producto = Model.Producto, estado = Model.Estado, region = Model.Region })">
+            <i class="fa fa-spinner fa-pulse" aria-hidden="true"></i>
+            <div><b>@Plural(r.Total, "persona", "personas") hasta ahora · sigue buscando</b>
+                <span>Revisadas @Mil(r.Revisadas) de @Mil(r.PorRevisar) personas con esos apellidos. Si ya ves a quien buscas, ábrelo: no hace falta esperar.</span>
+                <progress value="@r.Revisadas" max="@Math.Max(1, r.PorRevisar)"></progress></div>
+        </div>
+    }
+    else
+    {
+        <p class="atn-cuantos" role="status">
+            <b>@(r.Demasiadas ? $"Más de {BuscadorClientesService.TopeNombre} personas" : Plural(r.Total, "persona", "personas"))</b>
+            por @r.Como.ComoTexto «@r.Como.Texto»@(r.Paginas > 1 ? $" · página {r.Pagina} de {r.Paginas}" : "").
+            @if (r.Demasiadas) { <span>Agrega el nombre o el segundo apellido para acercarte.</span> }
+            @if (r.Recortada) { <span>Uno de esos apellidos lo llevan más de @Mil(BuscadorClientesService.MaxCandidatos) personas y se revisaron las primeras: escribe el apellido completo.</span> }
+        </p>
+    }
+        // Una fila por persona, con el contrato que más importa para la llamada: el activo; si no, el último. Los filtros se
+        // aplican aquí, en el servidor, sobre todos sus contratos; si esconden personas de la página, se dice cuántas.
+        bool Pasa(FilaRecorrido f) =>
+            (Model.Producto == null || f.C.Producto.Equals(Model.Producto, StringComparison.OrdinalIgnoreCase))
+            && (Model.Region == null || (f.C.Region ?? "").Trim().Equals(Model.Region, StringComparison.OrdinalIgnoreCase))
+            && (Model.Estado == null || (Model.Estado == "ACTIVO") == (f.Abierto || f.SigueSinEl));
+        var filas = new List<(ClienteHallado C, FilaRecorrido? F, bool Contrata, int Mas)>();
+        var escondidas = 0;
+        foreach (var c in r.Clientes)
+        {
+            var lineas = c.Salud.Select(f => (F: f, Contrata: false)).Where(x => x.F.Abierto)
+                .Concat(c.SaludContratada.Where(f => f.Abierto).Select(f => (F: f, Contrata: true)))
+                .Concat(c.Salud.Where(f => !f.Abierto).Select(f => (F: f, Contrata: false)))
+                .Concat(c.SaludContratada.Where(f => !f.Abierto).Select(f => (F: f, Contrata: true))).ToList();
+            var pasan = lineas.Where(x => Pasa(x.F)).ToList();
+            if (pasan.Count == 0 && (Model.ConFiltros)) { escondidas++; continue; }
+            // Primero el contrato que coincide con lo buscado (contrato o sobre).
+            var primera = pasan.OrderByDescending(x => c.Coinciden.Contains(BuscadorClientesService.Clave(x.F.C))).FirstOrDefault();
+            filas.Add((c, primera.F, primera.Contrata, Math.Max(0, lineas.Count - 1)));
+        }
+        string Titulo(string? s) => string.IsNullOrWhiteSpace(s) ? "" : CultureInfo.GetCultureInfo("es-EC").TextInfo.ToTitleCase(s.Trim().ToLowerInvariant());
+    @if (escondidas > 0)
+    {
+        <p class="atb-filtrado"><i class="fa fa-filter" aria-hidden="true"></i> Los filtros esconden @Plural(escondidas, "persona", "personas") de esta página.
+            <a asp-area="Studio" asp-controller="AtencionCliente" asp-action="Index" asp-route-q="@Model.Texto" asp-route-p="@r.Pagina">Ver sin filtros</a></p>
+    }
+    string Ini(string n) { var w = n.Split(' ', StringSplitOptions.RemoveEmptyEntries); return w.Length == 0 ? "?" : w.Length == 1 ? w[0][..1] : $"{w[0][0]}{w[Math.Min(2, w.Length - 1)][0]}"; }
+    <div class="bq2-lista">
+        @if (filas.Count == 0)
+        {
+            <p class="bq2-sinfilas">Con esos filtros no queda nadie en esta página. <a asp-area="Studio" asp-controller="AtencionCliente" asp-action="Index" asp-route-q="@Model.Texto">Quitar los filtros</a></p>
+        }
+        @foreach (var (c, f, contrata, mas) in filas.OrderByDescending(x => x.F != null && x.F.Abierto && (x.F.Abierto || x.F.SigueSinEl)))
+        {
+            var url = Url.Action("Atender", "AtencionCliente", new { area = "Studio", persona = c.Persona, q = Model.Texto, contrato = f?.C.Numero });
+            var coincide = f != null && c.Coinciden.Contains(BuscadorClientesService.Clave(f.C));
+            var contratoVivo = f != null && (f.Abierto || f.SigueSinEl);
+            var tono = f == null ? "muted" : contrata ? (contratoVivo ? "info" : "muted") : f.Abierto && contratoVivo ? "ok" : !f.Abierto && contratoVivo ? "bad" : "muted";
+            var estado = f == null ? "Sin plan" : contrata ? (contratoVivo ? "Lo paga para otros" : "Contrato anulado o vencido")
+                       : f.Abierto && contratoVivo ? "Vigente" : !f.Abierto && contratoVivo ? $"Salió el {f.Hasta:dd/MM/yyyy}" : f.C.Estado == 2 ? "Contrato anulado" : "Contrato vencido";
+            <a class="bq2-per t-@tono@(coincide ? " is-coincide" : "")" href="@url">
+                <span class="bq2-av" aria-hidden="true">@Ini(c.Nombre)</span>
+                <span class="bq2-quien"><b>@c.Nombre</b>
+                    <small>@(c.Documento != null ? $"{c.TipoDocumento} {c.Documento}" : "Sin documento")@(c.Edad is int e ? $" · {e} años" : "")@(f == null ? "" : contrata ? " · contratante" : f.EsTitular ? " · titular" : $" · {(f.Relacion ?? "beneficiario").ToLowerInvariant()}")</small></span>
+                <span class="bq2-plan">
+                    @if (f == null) { <b>Sin contratos de salud</b><small>Registrado en Armonix</small> }
+                    else
+                    {
+                        <b>@f.NombreDelPlan · @f.C.Numero</b>
+                        <small>@f.Producto, @Titulo(f.C.Region)@(f.EsDeEmpresa ? " · " + RecorridoContratosService.Nombre(f.C.Empresa) : "")@(mas > 0 ? $" · y {Plural(mas, "contrato más", "contratos más")}" : "")</small>
+                    }
+                    <em>@estado@(coincide ? (r.Como.Como == "sobre" ? " · coincide el sobre" : " · coincide el contrato") : "")</em>
+                </span>
+                <i class="fa fa-angle-right" aria-hidden="true"></i>
+            </a>
+        }
+    </div>
+    @if (r.Paginas > 1)
+    {
+        <nav class="atn-paginas" aria-label="Páginas">
+            @if (r.Pagina > 1) { <a class="atn-btn" asp-area="Studio" asp-controller="AtencionCliente" asp-action="Index" asp-route-q="@Model.Texto" asp-route-p="@(r.Pagina - 1)" asp-route-producto="@Model.Producto" asp-route-estado="@Model.Estado" asp-route-region="@Model.Region"><i class="fa fa-angle-left" aria-hidden="true"></i> Anterior</a> }
+            <span>Página @r.Pagina de @r.Paginas</span>
+            @if (r.Pagina < r.Paginas) { <a class="atn-btn" asp-area="Studio" asp-controller="AtencionCliente" asp-action="Index" asp-route-q="@Model.Texto" asp-route-p="@(r.Pagina + 1)" asp-route-producto="@Model.Producto" asp-route-estado="@Model.Estado" asp-route-region="@Model.Region">Siguiente <i class="fa fa-angle-right" aria-hidden="true"></i></a> }
+        </nav>
+    }
+}

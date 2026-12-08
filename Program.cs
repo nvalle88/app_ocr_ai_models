@@ -133,6 +133,20 @@ namespace app_ocr_ai_models
             builder.Services.AddScoped<app_ocr_ai_models.Services.Sobres.HistorialPacienteService>();
             // Todos los contratos del paciente (titular o dependiente) y lo que lo cubría el día de la atención. Solo lee.
             builder.Services.AddScoped<app_ocr_ai_models.Services.Afiliado.RecorridoContratosService>();
+            // Atención al cliente (el módulo del asesor): buscar a la persona con sus contratos y beneficiarios, y su historial de consultas.
+            builder.Services.AddScoped<app_ocr_ai_models.Services.Atencion.BuscadorClientesService>();
+            builder.Services.AddScoped<app_ocr_ai_models.Services.Atencion.HistorialAtencionService>();
+            // El ticket de Zendesk de la llamada (solo lee): abre la ficha desde el ticket y muestra los de la misma persona.
+            builder.Services.AddScoped<app_ocr_ai_models.Services.Atencion.LlamadaZendeskService>();
+            // Las atenciones (tablas atencion.*): qué ticket atiende cada asesor con cada persona, con su historial.
+            builder.Services.AddScoped<app_ocr_ai_models.Services.Atencion.AtencionesService>();
+            builder.Services.AddScoped<app_ocr_ai_models.Services.Atencion.AutorizacionesCitasService>();
+            builder.Services.AddScoped<app_ocr_ai_models.Services.Atencion.DatosDelClienteService>();
+            builder.Services.AddScoped<app_ocr_ai_models.Services.Atencion.FichaPlanService>();
+            builder.Services.AddScoped<app_ocr_ai_models.Services.Atencion.ExclusionesService>();
+            // Sus pantallas usan las vistas parciales de Auditoría de Casos (las mismas fichas y cajones), sin copiarlas.
+            builder.Services.Configure<Microsoft.AspNetCore.Mvc.Razor.RazorViewEngineOptions>(o =>
+                o.ViewLocationExpanders.Add(new app_ocr_ai_models.Services.Atencion.VistasDeAuditoria()));
             builder.Services.AddScoped<app_ocr_ai_models.Services.Afiliado.DeclaracionSaludService>();
             // El ticket de visación del contrato en Zendesk, leído para verlo en Nexus (PDF con PdfPig: sin OCR). Solo lee.
             builder.Services.AddScoped<app_ocr_ai_models.Services.Afiliado.VisacionZendeskService>();

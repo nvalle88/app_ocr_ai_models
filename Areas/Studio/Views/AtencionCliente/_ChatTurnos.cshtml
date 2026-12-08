@@ -1,0 +1,49 @@
+@using System.Globalization
+@model List<app_ocr_ai_models.Areas.Studio.Controllers.RespuestaChat>
+@{
+    // Los turnos del chat «Pregúntale a Nexus»: la pregunta del asesor a la derecha y la respuesta de la IA a la izquierda, con el
+    // botón al cajón donde se verifica. Las líneas que empiezan con «- » se pintan como lista. Lo pone atencion-chat.js.
+    string[] conCajon = { "Reembolsos", "Autorizaciones", "QuejasLlamada", "Citas", "Pagos" };
+    string Ver(string c) => c switch
+    {
+        "Reembolsos" => "Reembolsos y atenciones", "Autorizaciones" => "Autorizaciones", "QuejasLlamada" => "Quejas", "Citas" => "Citas médicas",
+        "Pagos" => "Pagos", "Preexistencias" => "Preexistencias", "Ticket" => "El ticket", _ => c,
+    };
+}
+@foreach (var t in Model)
+{
+    if (t.EsPregunta)
+    {
+        <div class="ach-msj is-yo"><p>@t.Texto</p><time>@t.Fecha.ToString("HH:mm", CultureInfo.InvariantCulture)</time></div>
+        continue;
+    }
+    // Párrafos y listas: las líneas seguidas que empiezan con «- » van en un mismo <ul>.
+    var bloques = new List<(bool Lista, List<string> Lineas)>();
+    foreach (var l in t.Texto.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).Where(l => l.Length > 0))
+    {
+        var item = l.StartsWith("- ") || l.StartsWith("• ");
+        var texto = item ? l[2..].Trim() : l;
+        if (item && bloques.Count > 0 && bloques[^1].Lista) bloques[^1].Lineas.Add(texto);
+        else bloques.Add((item, new List<string> { texto }));
+    }
+    <div class="ach-msj is-ia">
+        <span class="ach-av" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2l1.9 5.6L19.5 9.5l-5.6 1.9L12 17l-1.9-5.6L4.5 9.5l5.6-1.9z"/></svg></span>
+        <div class="ach-cuerpo">
+            @foreach (var b in bloques)
+            {
+                if (b.Lista) { <ul>@foreach (var li in b.Lineas) { <li>@li</li> }</ul> }
+                else { <p>@b.Lineas[0]</p> }
+            }
+            <footer>
+                <time>@t.Fecha.ToString("HH:mm", CultureInfo.InvariantCulture)</time>
+                @if (t.Cajon is string c)
+                {
+                    if (conCajon.Contains(c)) { <button type="button" class="ach-ir" data-hist-abrir="atn@(c)" aria-controls="atn@(c)">Verificar en @Ver(c) ›</button> }
+                    else if (c == "Preexistencias") { <button type="button" class="ach-ir" data-atp-ver>Verificar en @Ver(c) ›</button> }
+                    else if (c == "Ticket") { <button type="button" class="ach-ir" data-atn-ver-mi-ticket>Verificar en el ticket ›</button> }
+                }
+                <button type="button" class="ach-copiar" data-ach-copiar title="Copiar la respuesta"><i class="fa fa-clone" aria-hidden="true"></i></button>
+            </footer>
+        </div>
+    </div>
+}

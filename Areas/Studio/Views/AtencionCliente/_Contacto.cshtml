@@ -1,0 +1,33 @@
+@using app_ocr_ai_models.Services.Atencion
+@model ContactoCliente
+@{
+    // Cómo contactarlo: los teléfonos, correos y la dirección que tiene registrados en Armonix (todas sus fichas, sin repetir).
+    // Va en el riel, debajo del nombre, a la vista durante toda la llamada (4-dic-2026: antes era un cajón y había que abrirlo).
+    // Se ven los dos primeros teléfonos y el primer correo; el resto, con «Ver todos». Cada dato se copia con un clic.
+    var m = Model;
+    var items = m.Telefonos.Select((t, i) => (Icono: "fa-phone", Valor: t.Valor, Que: t.Que, Oculto: i >= 2))
+        .Concat(m.Correos.Select((c, i) => (Icono: "fa-envelope-o", Valor: c.Valor, Que: c.Que, Oculto: i >= 1)))
+        .ToList();
+    if (m.Direccion != null) items.Add(("fa-map-marker", m.Direccion, "", true));
+    var ocultos = items.Count(x => x.Oculto);
+}
+<div class="fx-cto" data-atn-contacto-src>
+    <p class="fx-r-tit">Cómo contactarlo</p>
+    @if (m.Vacio)
+    {
+        <p class="fx-cto-vacio"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> No tiene teléfono ni correo registrados en Armonix: pídale un número y un correo.</p>
+    }
+    else
+    {
+        <ul>
+            @foreach (var x in items)
+            {
+                <li class="@(x.Oculto ? "is-oculto" : "")"><i class="fa @x.Icono" aria-hidden="true"></i>
+                    <span>@x.Valor@if (!string.IsNullOrWhiteSpace(x.Que)) { <small>@x.Que.ToLowerInvariant()</small> }</span>
+                    <button type="button" data-atn-copiar="@x.Valor" title="Copiar" aria-label="Copiar @x.Valor"><i class="fa fa-clone" aria-hidden="true"></i></button></li>
+            }
+        </ul>
+        @if (ocultos > 0) { <button type="button" class="fx-cto-mas" data-atn-cto-todo>Ver todos (@ocultos más)</button> }
+        <p class="fx-cto-pie">De Armonix: confirme con el cliente que siguen siendo suyos. Desde aquí no se cambian.</p>
+    }
+</div>

@@ -1,0 +1,46 @@
+@using app_ocr_ai_models.Services.Atencion
+@{
+    // Correlaciones: si un diagnóstico «va» con una prestación o una medicina (Lr46CorrelacionDXProcedimiento, solo las activas). Se
+    // busca con CÓDIGOS elegidos en combos (correlaciones_opciones: solo lo que tiene alguna correlación) —no con texto: «diabetes»
+    // traía la gestacional—; un diagnóstico de 3 letras trae sus subcódigos. Los resultados los pide atencion-cajones.js a
+    // CorrelacionesBuscar, paginados en la base. El vademécum llega aquí con «Va con N diagnósticos» (la medicina ya puesta).
+    var llave = ViewData["llave"];
+    var url = Url.Action("CorrelacionesBuscar", "AtencionCliente", new { area = "Studio", caseCode = llave })!;
+    var opciones = Url.Action("Opciones", "AtencionCliente", new { area = "Studio", caseCode = llave, catalogo = "correlaciones" })!;
+    string Fuente(string campo) => opciones + "&campo=" + campo;
+    // El principio activo sale del catálogo de farmacia (el mismo combo del vademécum): trae todas sus medicinas, genéricas y de marca.
+    var principios = Url.Action("Opciones", "AtencionCliente", new { area = "Studio", caseCode = llave, catalogo = "vademecum" })! + "&campo=principio";
+}
+@await Html.PartialAsync("_Cajon", new CajonVm
+{
+    Id = "atnCorrelaciones", Icono = "fa-link", Titulo = "Correlaciones", Subtitulo = "qué diagnóstico va con qué prestación o medicina",
+    Chip = "Correlaciones: diagnóstico y prestación", Tono = "info", Ayuda = "Busca si un diagnóstico corresponde a una prestación o medicina, y si aplica en el Portal de prestadores y en el crédito de farmacia", Reconsultar = false,
+    Cuerpo = @<text>
+        <form class="atf-f" data-atn-red="@url" data-atn-cargando="Buscando las correlaciones…" autocomplete="off">
+            <div class="atf-f-q">
+                <div class="atf-f-prest">
+                    @await Html.PartialAsync("_Combo", new ComboVm("cor-dx", "dx", Fuente("dx"), "Diagnóstico", "E11, diabetes, lumbalgia…",
+                        Ayuda: "Código CIE-10 o nombre. Uno de 3 letras (E11) trae también sus subcódigos (E11.9)"))
+                </div>
+                <div class="atf-f-acc">
+                    <button type="submit" class="atf-f-buscar"><i class="fa fa-search" aria-hidden="true"></i> Buscar</button>
+                    <button type="reset" class="atf-f-limpiar">Limpiar</button>
+                </div>
+            </div>
+            <div class="atf-f-grid">
+                @await Html.PartialAsync("_Combo", new ComboVm("cor-prestacion", "prestacion", Fuente("prestacion"), "Prestación o medicina", "terapia, ecografía, Ozempic…",
+                    Ayuda: "Lo que se pidió: una prestación (Portal de prestadores) o una medicina (crédito de farmacia)"))
+                @await Html.PartialAsync("_Combo", new ComboVm("cor-principio", "principio", principios, "Principio activo", "metformina, levotiroxina…",
+                    Ayuda: "El que viene en la caja o en la receta: trae todas sus medicinas, genéricas y de marca"))
+                <fieldset class="atf-f-c atf-seg"><legend class="atf-f-l">Dónde se revisa</legend>
+                    <label><input type="radio" name="proceso" value="" checked /><span>Todas</span></label>
+                    <label title="Al autorizar en el Portal de prestadores: basta con que la correlación esté registrada"><input type="radio" name="proceso" value="portal" /><span>Autorizaciones</span></label>
+                    <label title="Al despachar una medicina por crédito: la acepta si una persona la confirmó o si tiene la probabilidad mínima"><input type="radio" name="proceso" value="farmacia" /><span>Crédito de farmacia</span></label></fieldset>
+                <div class="atf-f-c atf-f-chk">
+                    <label title="Quita las que están registradas pero el crédito de farmacia no acepta"><input type="checkbox" name="aplica" value="true" /><span>Solo las que aplican</span></label>
+                </div>
+            </div>
+        </form>
+        <div data-atn-red-res><p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> Elige el diagnóstico de la receta o de la orden, lo que se pidió (o su principio activo), o los dos. Sirve para explicar un «no corresponde al diagnóstico».</p></div>
+    </text>
+})

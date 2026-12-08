@@ -1,0 +1,150 @@
+@using System.Globalization
+@using app_ocr_ai_models.Services.Atencion
+@model List<Fila>?
+@{
+    // La respuesta a la llamada «¿cuánto cuesta y cuánto pago yo?»: arriba lo que le cubre su plan de esa prestación (porcentaje
+    // con y sin convenio, deducible que le falta, tope), luego la frase para el cliente y los prestadores de más barato a más caro,
+    // cada precio con lo que pagaría (aproximado). Precios de «tarifario_prestador»; cobertura de «porcentaje_por_beneficio».
+    var ec = CultureInfo.GetCultureInfo("es-EC");
+    string U(decimal? v) => v is decimal d ? "US$ " + d.ToString("#,0.00", ec) : "sin precio";
+    string P(decimal v) => v.ToString("0.##", ec) + " %";
+    var prest = ViewData["prestacion"] as string;
+    var cob = ViewData["cobertura"] as CoberturaTarifa;
+    var fil = ViewData["filtro"] as FiltroTarifario ?? new FiltroTarifario();
+    var inferido = ViewData["servicioInferido"] as string;
+}
+@if (Model == null)
+{
+    <p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> Escribe al menos tres letras de la prestación, o elige un tipo de servicio o un prestador.</p>
+    return;
+}
+@{
+    var total = (int)(Model.FirstOrDefault()?.M("Total") ?? 0);
+
+    var desdeN = total == 0 ? 0 : (fil.Pagina - 1) * FiltroTarifario.Tam + 1;
+    var hastaN = Math.Min(total, fil.Pagina * FiltroTarifario.Tam);
+}
+@* ── Cuántos salieron, con qué filtros y la página ── *@
+<div class="atf-res-cab">
+    <p><b>@total.ToString("#,0", ec)</b> precio@(total == 1 ? "" : "s")@(total > FiltroTarifario.Tam ? $" · del {desdeN:#,0} al {hastaN:#,0}" : "")
+        @if (fil.Puestos > 0) { <span>· @fil.Puestos filtro@(fil.Puestos == 1 ? "" : "s")</span> }
+        @if (!fil.Todos && fil.Prestadores.Count == 0) { <span title="Marca «Todos los precios de cada prestador» para verlos todos">· hasta 4 por prestador</span> }</p>
+    @if (inferido != null) { <p class="atf-res-inf"><i class="fa fa-magic" aria-hidden="true"></i> Tipo de servicio tomado de lo que escribiste. Si no es, elige otro en «Tipo de servicio».</p> }
+</div>
+@{
+    bool EnConvenio(Fila f) => string.Equals(f.S("Convenio"), "EN CONVENIO", StringComparison.OrdinalIgnoreCase);
+    bool EnRed(Fila f) => string.Equals(f.S("SuRed"), "EN SU RED", StringComparison.OrdinalIgnoreCase) || (f.S("SuRed") == null && EnConvenio(f));
+    decimal? Paga(Fila f) => f.M("PrecioVigente") is decimal p && p > 0 ? cob?.Paga(p, EnConvenio(f), EnRed(f)) : null;
+}
+@* ── Lo que le cubre su plan ── *@
+@if (cob == null)
+{
+    <p class="atf-cob is-sin"><i class="fa fa-question-circle" aria-hidden="true"></i>
+        <span>No salió lo que le cubre su plan de esta prestación. Dale el precio y dile que lo que le cubren se confirma al liquidar.</span></p>
+}
+else if (!cob.HayNumeros)
+{
+    <div class="atf-cob is-@(cob.NoCubre ? "bad" : "warn")">
+        <i class="fa @(cob.NoCubre ? "fa-ban" : "fa-exclamation-triangle")" aria-hidden="true"></i>
+        <div><b>@(cob.NoCubre ? "Su plan no cubre esta prestación" : "No hay un porcentaje que se pueda decir")</b>
+            <span>@(cob.Frase ?? cob.Alerta)</span></div>
+    </div>
+}
+else
+{
+    <section class="atf-cob" aria-label="Lo que le cubre su plan">
+        <div class="atf-cob-que">
+            <small>Lo que le cubre su plan</small>
+            <b>@(cob.Beneficio ?? "Esta prestación")</b>
+            @if (cob.Prestacion != null) { <span>@cob.Prestacion</span> }
+        </div>
+        <div class="atf-pcts">
+            <div class="atf-pct is-con"><b>@P(cob.Con!.Value)</b><span>en convenio</span></div>
+            <div class="atf-pct"><b>@P(cob.Sin!.Value)</b><span>sin convenio</span></div>
+        </div>
+        <ul class="atf-reglas">
+            @if (cob.AplicaDeducible(false))
+            {
+                <li class="@(cob.DeducibleFalta > 0 ? "is-warn" : "")"><i class="fa fa-filter" aria-hidden="true"></i>
+                    @(string.Equals(cob.Deducible, "solo fuera de su red", StringComparison.OrdinalIgnoreCase) ? "Fuera de su red, primero" : "Primero")
+                    se descuenta su deducible:
+                    @(cob.DeducibleFalta is decimal fa ? (fa > 0 ? $"le faltan {U(fa)}" + (cob.DeducibleMonto is decimal dm ? $" de {U(dm)}" : "") : "ya lo completó") : "no se pudo leer cuánto le falta")</li>
+            }
+            else { <li><i class="fa fa-check" aria-hidden="true"></i> No se descuenta deducible</li> }
+            @if (cob.TopeAnual is decimal tope) { <li><i class="fa fa-tachometer" aria-hidden="true"></i> Tope: hasta @U(tope) al año</li> }
+            @if (cob.CarenciaDias is int dc)
+            {
+                if (cob.EnCarencia)
+                {
+                    <li class="is-warn"><i class="fa fa-hourglass-half" aria-hidden="true"></i> En carencia: le faltan @((cob.FinCarencia!.Value - DateTime.Today).Days) días, hasta el @cob.FinCarencia!.Value.ToString("dd/MM/yyyy")</li>
+                }
+                else if (cob.FinCarencia != null)
+                {
+                    <li><i class="fa fa-check" aria-hidden="true"></i> Carencia de @dc días: ya la cumplió</li>
+                }
+                else { <li><i class="fa fa-hourglass-half" aria-hidden="true"></i> Carencia de @dc días desde que entró al plan</li> }
+            }
+        </ul>
+    </section>
+}
+@if (Model.Count == 0)
+{
+    <div class="atc-decir"><i class="fa fa-commenting-o" aria-hidden="true"></i>
+        <div><small>Para decirle al cliente</small><p>No encuentro un precio cargado@(string.IsNullOrWhiteSpace(prest) ? "" : $" para «{prest}»")@(ViewData["ciudad"] is string c && c.Length > 0 ? $" en {c}" : "").@(fil.Puestos > 0 ? " Pruebe quitando algún filtro." : " Pruebe con otras palabras.")@(cob?.HayNumeros == true ? " " + cob.Frase : "")</p></div></div>
+    return;
+}
+@{
+    // El mismo prestador puede tener dos convenios (uno por sucursal): va en una sola tarjeta, con sus precios sin repetir.
+    var grupos = Model.GroupBy(f => (f.S("Prestador") ?? f.S("NumeroConvenio") ?? "").ToUpperInvariant()).ToList();
+    var barato = Model.Where(f => f.M("PrecioVigente") > 0).OrderBy(f => f.M("PrecioVigente")).FirstOrDefault(EnRed);
+    string Decir()
+    {
+        if (barato == null)
+            return $"Encontré precios con {grupos.Count} prestador{(grupos.Count == 1 ? "" : "es")}, pero ninguno en la red de su plan: ahí le cubren menos.";
+        var precio = barato.M("PrecioVigente")!.Value;
+        var tarifa = barato.S("Tarifa") is string tn ? $" con la tarifa {tn}" + (barato.S("Cobertura") is string cb ? $" ({cb.ToLowerInvariant()})" : "") : "";
+        var inicio = $"En su red, lo más económico que encuentro es {barato.S("Prestador")}: {U(precio)} por «{barato.S("Prestacion")}»{tarifa}.";
+        if (Paga(barato) is not decimal paga) return inicio + " Es el precio del convenio; lo que le cubre se confirma al liquidar.";
+        if (cob!.EnCarencia)
+            return inicio + $" Todavía no se lo cubren: está en carencia para esta prestación hasta el {cob.FinCarencia!.Value:dd/MM/yyyy}.";
+        var porDed = cob.PorDeducible(precio, EnRed(barato));
+        if (paga >= precio && porDed >= precio)
+            return inicio + $" Hoy lo pagaría completo, porque primero se descuenta su deducible y le faltan {U(cob.DeducibleFalta)}.";
+        var pct = EnConvenio(barato) ? cob.Con!.Value : cob.Sin!.Value;
+        return inicio + $" Su plan le cubre el {P(pct)}: pagaría unos {U(paga)}" + (porDed > 0 ? $", de los que {U(porDed)} son de su deducible." : ".");
+    }
+}
+@* La frase para el cliente solo con la primera página de «más barato»: es la que tiene lo más económico de su red. *@
+@if (fil.Pagina == 1 && fil.Orden == "barato" && !string.IsNullOrWhiteSpace(prest))
+{
+    <div class="atc-decir"><i class="fa fa-commenting-o" aria-hidden="true"></i>
+        <div><small>Para decirle al cliente</small><p>@Decir()</p></div></div>
+}
+@foreach (var g in grupos)
+{
+    var f = g.First();
+    var red = EnRed(f);
+    var pctCard = cob?.HayNumeros == true ? (EnConvenio(f) ? cob.Con : cob.Sin) : null;
+    <article class="atc-card is-@(red ? "ok" : "warn")">
+        <header class="atc-cab">
+            <div class="atc-tit"><b>@f.S("Prestador")</b><span>@f.S("Ciudad")@(f.S("Telefono") is string t ? " · " + t : "")@(f.S("Direccion") is string d ? " · " + d : "")</span></div>
+            <div class="atc-der"><span class="atc-tag is-@(red ? "ok" : "warn")">@(f.S("SuRed") ?? f.S("Convenio"))@(pctCard is decimal pc ? $" · cubre {P(pc)}" : "")</span></div>
+        </header>
+        <ul class="atc-lineas atf-lineas">
+            @foreach (var p in g.GroupBy(x => (x.S("Prestacion"), x.M("PrecioVigente"))).Select(x => x.First()))
+            {
+                var paga = Paga(p);
+                <li><span><b>@p.S("Prestacion")</b>
+                        <small>@p.S("Servicio")@(p.S("VigenteHasta") is string h && !h.StartsWith("2099") ? " · vigente hasta " + h : "")@(p.S("Nota") is string n ? " · " + n : "")</small>
+                        @if (p.S("Tarifa") is string tn)
+                        {
+                            <em class="atf-tarifa" title="Tipo de tarifa del precio (@p.S("TipoTarifa"))"><i class="fa fa-tag" aria-hidden="true"></i> @tn@if (p.S("Cobertura") is string cb) {<span class="is-@(cb.StartsWith("Hosp", StringComparison.OrdinalIgnoreCase) ? "hosp" : "amb")">@cb</span>}</em>
+                        }</span>
+                    <span class="atf-valor"><b class="atc-precio">@U(p.M("PrecioVigente"))</b>
+                        @if (paga is decimal pg) { <small class="atf-paga @(pg >= p.M("PrecioVigente") ? "is-todo" : "")" title="Aproximado: primero lo que le falta del deducible y del resto lo que no cubre su plan">paga ≈ @U(pg)</small> }</span></li>
+            }
+        </ul>
+    </article>
+}
+@await Html.PartialAsync("_Paginas", new PaginasVm(fil.Pagina, total, FiltroTarifario.Tam, "Páginas del tarifario"))
+<p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> Son precios de convenio del tarifario de Saludsa.@(cob?.HayNumeros == true ? " «Paga ≈» es aproximado: primero lo que le falta del deducible y del resto lo que no cubre su plan; la liquidación decide (otro seguro, topes, nivel del prestador)." : " Lo que paga el cliente depende de su plan (cobertura, deducible y copago).")</p>

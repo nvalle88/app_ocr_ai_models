@@ -48,6 +48,10 @@ public static class Funcionalidades
     public const string RolAnalistaTipo        = "Analista del clasificador";
     public const string RolResponsableZendesk  = "Responsable de Zendesk";
     public const string RolConsultaTipo        = "Consulta de clasificación";
+    public const string AtencionCliente  = "ATENCION_CLIENTE";
+
+    /// <summary>El rol del asesor que atiende llamadas: se crea solo, con «Atención al cliente».</summary>
+    public const string RolAsesor = "Asesor";
 
     public static readonly IReadOnlyList<Funcionalidad> Catalogo = new[]
     {
@@ -68,6 +72,7 @@ public static class Funcionalidades
         new Funcionalidad(TipoReembolsoIa,       "Tipo de reembolso: prompt de la IA", "Probar el prompt de la IA con sobres reales y guardar versiones nuevas."),
         new Funcionalidad(TipoReembolsoCorridas, "Tipo de reembolso: corridas",   "Lanzar y detener corridas sobre la bandeja, fijar sus topes de gasto (lectura de documentos e IA) y la revisión automática."),
         new Funcionalidad(TipoReembolsoZendesk,  "Tipo de reembolso: escritura en Zendesk", "Encender o apagar que Nexus escriba el tipo en los tickets, seguir los envíos y reintentar o cancelar los fallidos."),
+        new Funcionalidad(AtencionCliente,  "Atención al cliente",           "Buscar a un cliente por cédula, nombre, contrato o sobre y ver su ficha: contratos, beneficiarios, reembolsos, liquidaciones, crédito de farmacia y quejas. Solo consulta."),
         new Funcionalidad(Calidad,          "Calidad de los dictámenes",     "El tablero de calidad (acuerdo con la IA, motivos, comparación con Armonix) y los casos de control para probar un prompt o un modelo."),
     };
 
@@ -85,6 +90,8 @@ public static class Funcionalidades
         [RolAnalistaTipo]       = new[] { TipoReembolsoVer, TipoReembolsoReglas, TipoReembolsoIa, TipoReembolsoCorridas },
         [RolResponsableZendesk] = new[] { TipoReembolsoVer, TipoReembolsoZendesk },
         [RolConsultaTipo]       = new[] { TipoReembolsoVer },
+        // El asesor del call center: consulta la ficha del cliente; no audita ni usa la IA.
+        [RolAsesor]                 = new[] { AtencionCliente },
     };
 
     /// <summary>
@@ -131,6 +138,7 @@ public static class Funcionalidades
                                  => new[] { Sobres },
                 "cliente"        => new[] { PortalAfiliado },
                 "chatcliente"    => new[] { ConsultaAfiliado },
+                "atencioncliente" => new[] { AtencionCliente },
                 "diagnostico"    => new[] { Configuracion },
                 _                => null,
             };
@@ -161,6 +169,7 @@ public static class PermisosNexus
     public static readonly IReadOnlyList<(string[] Funcionalidades, string Url)> Modulos = new (string[], string)[]
     {
         (Funcionalidades.TipoReembolsoTodos, "/Studio/TipoReembolso"),
+        (new[] { Funcionalidades.AtencionCliente }, "/Studio/AtencionCliente"),   // el asesor entra directo a buscar al cliente
         (new[] { Funcionalidades.Calidad }, "/Studio/Calidad"),
         (new[] { Funcionalidades.BibliotecaVer, Funcionalidades.BibliotecaAdmin }, "/Studio/Anexos"),
         (new[] { Funcionalidades.Sobres }, "/Studio/Sobres"),

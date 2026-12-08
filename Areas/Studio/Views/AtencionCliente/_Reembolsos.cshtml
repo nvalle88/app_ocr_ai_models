@@ -1,0 +1,284 @@
+@using System.Globalization
+@using app_ocr_ai_models.Services.Atencion
+@using app_ocr_ai_models.Services.Sobres
+@model ReembolsosCliente
+@{
+    // Reembolsos y atenciones del cliente, juntos y en orden de fecha (el mismo cajón .hp de Auditoría):
+    //   · un sobre de reembolso por tarjeta: en qué va, la frase para el cliente, las cifras, sus liquidaciones, sus documentos con
+    //     miniatura (se abren en el visor) y su ticket de Zendesk (notas públicas e internas), que se pide cuando la tarjeta se ve;
+    //   · una atención en la red por tarjeta (pagada al prestador): de qué autorización nació (IMED, Portal u hospitalaria), su
+    //     liquidación y la carta de la autorización.
+    // Arriba, lo que se le negó y por qué.
+    var id = "atnReembolsos";
+    var llave = ViewData["llave"];
+    var conPdf = ViewData["conLiquidacionPdf"] as bool? == true;
+    var l = Model.Lista;
+    string[] meses = { "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic" };
+    string F(DateTime d) => d.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+    string N(int n, string uno, string varios) => n == 1 ? $"1 {uno}" : $"{n} {varios}";
+    string Usd(decimal v) => ReembolsoDeLlamada.Usd(v);
+    string Doc(SobrePrevio s, SoportePrevio p) => Url.Action("SoportePrevio", "AtencionCliente", new { area = "Studio", caseCode = llave, sobre = s.NumeroSobre, n = p.Posicion })!;
+    string Zd(SobrePrevio s) => Url.Action("GestionSobrePrevio", "AtencionCliente", new { area = "Studio", caseCode = llave, sobre = s.NumeroSobre })!;
+    string Liq(AtencionPrevia a) => Url.Action("LiquidacionPdf", "AtencionCliente", new { area = "Studio", caseCode = llave, reclamo = a.Reclamo, alcance = a.Alcance })!;
+    string Carta(AutorizacionDeLlamada a) => Url.Action("CartaAutorizacion", "AtencionCliente", new { area = "Studio", caseCode = llave, id = a.Id })!;
+    var red = Model.Red;
+    var total = l.Count + red.Select(e => e.A.Reclamo).Distinct().Count();
+    var redNoCub = red.GroupBy(e => e.A.Reclamo).Count(g => g.Any(e => e.A.NoCubierto > 0));
+    // La clase de una atención es la de su autorización (todas sus líneas nacen de la misma).
+    string ClaseDe(IEnumerable<AtencionEnRed> g) => (g.FirstOrDefault(z => z.Aut != null) ?? g.FirstOrDefault(z => z.NumeroAutorizacion != null) ?? g.First()).Clase;
+    int Cuenta(string clase) => red.GroupBy(e => e.A.Reclamo).Count(g => ClaseDe(g) == clase);
+    // Sobres y atenciones en la red, en un solo orden: lo más nuevo arriba.
+    var atenciones = red.GroupBy(e => e.A.Reclamo).Select(g => g.OrderBy(e => e.A.Alcance).ToList()).ToList();
+    var items = l.Select(r => (Fecha: r.Sobre.Enviado, Item: (object)r)).Concat(atenciones.Select(g => (Fecha: g.Max(e => e.A.Fecha), Item: (object)g)))
+                 .OrderByDescending(x => x.Fecha).Select(x => x.Item).ToList();
+    var abiertos = Model.EnRevision + Model.PorPagar;
+    var chip = total == 0 ? $"Sin reembolsos ni atenciones en los últimos {Model.Meses} meses"
+             : $"Reembolsos y atenciones: {total}"
+               + (Model.EnRevision > 0 ? $" · {Model.EnRevision} en revisión" : "")
+               + (Model.PorPagar > 0 ? $" · {Model.PorPagar} por pagar" : "")
+               + (Model.ConNoCubierto + redNoCub > 0 ? $" · {Model.ConNoCubierto + redNoCub} con algo no cubierto" : "");
+    // Lo que puede explicar la llamada: lo que sigue abierto y lo que no se le cubrió en los últimos dos meses.
+    var hoy = DateTime.Today;
+    var alertas = new List<AlertaVm>();
+    string Dm(DateTime? d) => d?.ToString("dd/MM", CultureInfo.InvariantCulture) ?? "";
+    List<(string, string?)> PasosDe(ReembolsoDeLlamada r) => new()
+    {
+        ("Enviado", Dm(r.Sobre.Enviado)), ("En revisión", null), ("Liquidado", null),
+        (r.Paso is "en_pago" ? "Enviado al banco" : r.Paso is "ventanilla" ? "Por ventanilla" : "Por pagar", null), ("Pagado", null),
+    };
+    string MotivoDe(ReembolsoDeLlamada r) => r.Negado.Count > 0 ? $"No cubierto: {r.Negado[0].Motivo}" : "El motivo de lo no cubierto está en la carta de liquidación.";
+    foreach (var r in l)
+    {
+        var n = r.Sobre.NumeroSobre;
+        var tipo = $"Reembolso {n} · enviado el {F(r.Sobre.Enviado)}";
+        var reciente = (hoy - r.Sobre.Enviado.Date).Days <= 60;
+        if (r.Paso == "en_revision")
+            alertas.Add(new("info", "fa-envelope-o", tipo, "Sigue", "en revisión", "Todavía no tiene liquidación.", r.Sobre.Enviado) { Pasos = PasosDe(r), Aqui = 1 });
+        else if (r.Paso is "en_pago" or "por_pagar" or "ventanilla")
+            alertas.Add(new("warn", "fa-envelope-o", tipo, $"Liquidado por {Usd(r.Pagado)},", "el pago todavía no le llega", r.Estado + ".", r.Sobre.Enviado) { Pasos = PasosDe(r), Aqui = 3 });
+        else if (reciente && r.Paso == "sin_pago")
+            alertas.Add(new("bad", "fa-envelope-o", tipo, "Se liquidó", "sin pago", $"No se cubrieron {Usd(r.NoCubierto)}. {MotivoDe(r)}", r.Sobre.Enviado));
+        else if (reciente && r.NoCubierto > 0)
+            alertas.Add(new("warn", "fa-envelope-o", tipo, "Se pagó", $"en parte: {Usd(r.Pagado)} de {Usd(r.Presentado)}", $"{Usd(r.NoCubierto)} no cubiertos. {MotivoDe(r)}", r.Sobre.Enviado));
+    }
+    foreach (var g in atenciones.Where(g => g.Any(e => e.A.NoCubierto > 0) && (hoy - g.Max(e => e.A.Fecha).Date).Days <= 60))
+    {
+        var una = g.FirstOrDefault(e => e.NumeroAutorizacion != null) ?? g[0];
+        alertas.Add(new("warn", "fa-hospital-o", $"Atención en la red{(una.NumeroAutorizacion != null ? $" · {una.ClaseTexto} · autorización {una.NumeroAutorizacion}" : "")}",
+            g[0].A.Prestador.Trim().TrimEnd('.') is { Length: > 0 } pr ? pr + ":" : "En su atención:", $"no se cubrieron {Usd(g.Sum(e => e.A.NoCubierto))}",
+            $"Saludsa pagó {Usd(g.Sum(e => e.A.Pagado))} de {Usd(g.Sum(e => e.A.Presentado))}.", g.Max(e => e.A.Fecha)));
+    }
+    var donde = $"últimos {Model.Meses} meses" + (Model.Fichas > 1 ? $" · sus {Model.Fichas} fichas de Armonix" : "");
+}
+<div data-atn="chip">
+    <button type="button" class="aud-visa-chip aud-chip-@(abiertos > 0 ? "warn" : "muted")" data-hist-abrir="@id" aria-controls="@id" aria-expanded="false"
+            title="Sus reembolsos y sus atenciones en la red (IMED, Portal, hospitalarias) de los @donde: en qué va cada uno, su liquidación, sus documentos y su ticket · clic para verlos">
+        <i class="fa fa-envelope-o" aria-hidden="true"></i> @chip
+        <i class="fa fa-caret-right aud-visa-flecha" aria-hidden="true"></i>
+    </button>
+</div>
+@await Html.PartialAsync("_Alertas", alertas)
+<div data-atn="panel">
+    <div class="hp hp-visa hp-atn" id="@id" hidden role="dialog" aria-modal="false" aria-labelledby="@(id)-tit"
+         data-atn-total="@total" data-atn-aviso="@abiertos">
+        <header class="hp-cab">
+            <span class="hp-cab-ico"><i class="fa fa-envelope-o" aria-hidden="true"></i></span>
+            <div class="hp-cab-txt">
+                <h3 id="@(id)-tit">Reembolsos y atenciones</h3>
+                <small>@(total == 0 ? "Ninguno" : $"{N(l.Count, "sobre", "sobres")} · {N(total - l.Count, "atención en la red", "atenciones en la red")}") · @donde</small>
+            </div>
+            <button type="button" class="hp-btn-ico" data-atn-reconsultar title="Volver a consultar" aria-label="Volver a consultar los reembolsos"><i class="fa fa-refresh" aria-hidden="true"></i></button>
+            <button type="button" class="hp-btn-ico" data-hist-ancho title="Más ancho / más angosto"><i class="fa fa-arrows-h" aria-hidden="true"></i></button>
+            <button type="button" class="hp-btn-ico" data-hist-cerrar title="Cerrar (Esc)" aria-label="Cerrar los reembolsos"><i class="fa fa-times" aria-hidden="true"></i></button>
+        </header>
+        <div class="hp-cuerpo aud-visa" aria-live="polite">
+            @if (total == 0)
+            {
+                <p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> No envió sobres de reembolso ni tuvo atenciones en la red en los últimos @Model.Meses meses. Se buscó por @(Model.Fichas > 1 ? $"sus {Model.Fichas} fichas de Armonix con la misma cédula" : "su ficha de Armonix").</p>
+            }
+            else
+            {
+                @if (Model.SinLiquidaciones)
+                {
+                    <div class="hp-senal is-warn" role="note"><i class="fa fa-plug" aria-hidden="true"></i>
+                        <div><b>Armonix no dio las liquidaciones</b><p>Los sobres salen sin su estado de pago: no le digas al cliente que están «en revisión». Vuelve a consultar con el botón de arriba.</p></div></div>
+                }
+                @if (Model.Negado.Count > 0)
+                {
+                    <details class="atc-porque is-bad atc-negado">
+                        <summary><b>Lo que se le negó y por qué</b> <small>@N(Model.Negado.Count, "motivo", "motivos") · @donde</small></summary>
+                        <ul>
+                            @foreach (var n in Model.Negado.Take(8))
+                            {
+                                <li><span>@(n.Concepto.Length > 0 ? n.Concepto + ": " : "")@n.Motivo <small class="atc-nota">(@n.Veces @(n.Veces == 1 ? "vez" : "veces"), la última el @F(n.Ultima)@(n.Sobre != null ? ", sobre " + n.Sobre : ""))</small></span><b>@Usd(n.Valor)</b></li>
+                            }
+                        </ul>
+                    </details>
+                }
+                <div class="hp-filtros" role="group" aria-label="Ver solo">
+                    <label class="hp-buscar"><i class="fa fa-search" aria-hidden="true"></i>
+                        <input type="search" data-atn-buscar placeholder="Buscar un sobre, una autorización, un diagnóstico o un prestador" aria-label="Buscar en los reembolsos y atenciones" autocomplete="off" /></label>
+                    @if (l.Count > 0 && red.Count > 0) { <button type="button" class="hp-chip" data-atn-filtro="sobre" aria-pressed="false">Reembolsos · @l.Count</button> }
+                    @if (Cuenta("imed") > 0) { <button type="button" class="hp-chip" data-atn-filtro="imed" aria-pressed="false">IMED · @Cuenta("imed")</button> }
+                    @if (Cuenta("portal") > 0) { <button type="button" class="hp-chip" data-atn-filtro="portal" aria-pressed="false">Portal · @Cuenta("portal")</button> }
+                    @if (Cuenta("hospitalaria") > 0) { <button type="button" class="hp-chip" data-atn-filtro="hospitalaria" aria-pressed="false">Hospitalarias · @Cuenta("hospitalaria")</button> }
+                    @if (Cuenta("red") + Cuenta("linea") > 0) { <button type="button" class="hp-chip" data-atn-filtro="sinaut" aria-pressed="false">En la red sin autorización · @(Cuenta("red") + Cuenta("linea"))</button> }
+                    @if (Model.EnRevision > 0) { <button type="button" class="hp-chip" data-atn-filtro="revision" aria-pressed="false">En revisión · @Model.EnRevision</button> }
+                    @if (Model.PorPagar > 0) { <button type="button" class="hp-chip" data-atn-filtro="porpagar" aria-pressed="false">Por pagar · @Model.PorPagar</button> }
+                    @if (l.Any(r => r.Paso == "pagado")) { <button type="button" class="hp-chip" data-atn-filtro="pagado" aria-pressed="false">Pagados · @l.Count(r => r.Paso == "pagado")</button> }
+                    @if (Model.ConNoCubierto + redNoCub > 0) { <button type="button" class="hp-chip" data-atn-filtro="nocubierto" aria-pressed="false">Con algo no cubierto · @(Model.ConNoCubierto + redNoCub)</button> }
+                </div>
+                <p class="hp-vacio" data-atn-sin hidden>Nada coincide con lo que buscas.</p>
+
+                @foreach (var item in items)
+                {
+                    if (item is ReembolsoDeLlamada r)
+                    {
+                    var s = r.Sobre;
+                    <article class="atc-card is-@r.Tono" data-atn-item data-atn-grupos="@r.Grupos sobre">
+                        <header class="atc-cab">
+                            <div class="atc-fecha" aria-label="Enviado el @F(s.Enviado)"><span>@meses[s.Enviado.Month - 1] @s.Enviado.ToString("yy")</span><b>@s.Enviado.Day</b></div>
+                            <div class="atc-tit">
+                                <b>@s.NumeroSobre</b>
+                                <span>enviado el @F(s.Enviado) · @N(s.Documentos.Count, "documento", "documentos")@(r.Liquidado is DateTime lq ? $" · atención del {F(lq)}" : "")</span>
+                            </div>
+                            <div class="atc-der">
+                                <span class="atc-tag is-@r.Tono">@(Model.SinLiquidaciones && r.Paso == "en_revision" ? "Sin dato de pago" : r.Estado)</span>
+                                @if (r.Ticket > 0) { <a class="atc-enlace" href="@r.TicketUrl" target="_blank" rel="noopener" title="Abrir el ticket de este sobre en Zendesk"><i class="fa fa-ticket" aria-hidden="true"></i> Zendesk #@r.Ticket</a> }
+                            </div>
+                        </header>
+
+                        @if (!(Model.SinLiquidaciones && r.Paso == "en_revision"))
+                        {
+                            <div class="atc-decir"><i class="fa fa-commenting-o" aria-hidden="true"></i>
+                                <div><small>Para decirle al cliente</small><p>@r.ParaElCliente</p></div></div>
+                        }
+
+                        @if (r.Liquidaciones.Count > 0)
+                        {
+                            <dl class="atc-cifras">
+                                <div><dt>Presentó</dt><dd>@Usd(r.Presentado)</dd></div>
+                                <div class="is-ok"><dt>Saludsa pagó</dt><dd>@Usd(r.Pagado)</dd></div>
+                                <div class="@(r.NoCubierto > 0 ? "is-bad" : "")"><dt>No cubierto</dt><dd>@Usd(r.NoCubierto)</dd></div>
+                                <div><dt>A cargo del cliente</dt><dd>@Usd(r.ACargo)</dd></div>
+                            </dl>
+                            <ul class="atc-lineas">
+                                @foreach (var a in r.Liquidaciones)
+                                {
+                                    <li>
+                                        <span><b>@(string.IsNullOrWhiteSpace(a.Prestador) ? "Prestador sin nombre" : a.Prestador)</b>@(a.Concepto.Length > 0 ? " · " + a.Concepto : "")
+                                            <small>reclamo @a.Reclamo-@a.Alcance · @F(a.Fecha) · @a.Estado · @Usd(a.Pagado) de @Usd(a.Presentado)</small></span>
+                                        @if (conPdf)
+                                        {
+                                            <button type="button" class="atc-enlace js-verfuente" data-url="@Liq(a)" data-nombre="Liquidación @(a.Reclamo)-@(a.Alcance).pdf"
+                                                    title="Abrir la carta de liquidación que recibió el cliente"><i class="fa fa-file-pdf-o" aria-hidden="true"></i> Liquidación</button>
+                                        }
+                                    </li>
+                                }
+                            </ul>
+                        }
+                        @if (r.Negado.Count > 0)
+                        {
+                            <div class="atc-porque is-bad">
+                                <b>Lo que no se cubrió y por qué</b>
+                                <ul>
+                                    @foreach (var n in r.Negado)
+                                    {
+                                        <li><span>@(n.Concepto.Length > 0 ? n.Concepto + ": " : "")@n.Motivo</span><b>@Usd(n.Valor)</b></li>
+                                    }
+                                </ul>
+                            </div>
+                        }
+                        else if (r.NoCubierto > 0)
+                        {
+                            <p class="atc-nota"><i class="fa fa-info-circle" aria-hidden="true"></i> El motivo de lo no cubierto consta en la carta de liquidación (el botón «Liquidación» de arriba).</p>
+                        }
+
+                        @if (s.Diagnosticos.Count > 0) { <p class="atc-dx">Diagnóstico: @string.Join(", ", s.Diagnosticos.Take(4).Select(Model.NombreDx))</p> }
+                        else if (!string.IsNullOrWhiteSpace(s.DiagnosticoCliente)) { <p class="atc-dx">El cliente escribió: «@(s.DiagnosticoCliente.Length > 160 ? s.DiagnosticoCliente[..160] + "…" : s.DiagnosticoCliente)»</p> }
+
+                        @if (s.Documentos.Count > 0)
+                        {
+                            <div class="atc-docs">
+                                @foreach (var p in s.Documentos)
+                                {
+                                    var url = Doc(s, p);
+                                    var ext = p.Extension.Length > 0 ? p.Extension : "pdf";
+                                    var nombre = $"{p.Nombre ?? $"{s.NumeroSobre}-{p.Posicion}"}.{ext}";
+                                    <button type="button" class="atc-doc js-verfuente" data-url="@url" data-nombre="@nombre" title="Abrir en el visor: @s.NumeroSobre, documento @p.Posicion">
+                                        @if (p.EsPdf) { <span class="atc-mini" data-atn-portada="@url"><i class="fa fa-file-pdf-o" aria-hidden="true"></i></span> }
+                                        else if (p.EsFoto) { <span class="atc-mini" data-atn-foto="@url"><i class="fa fa-file-image-o" aria-hidden="true"></i></span> }
+                                        else { <span class="atc-mini"><i class="fa fa-file-o" aria-hidden="true"></i></span> }
+                                        <span><b>@(p.EsFactura ? "Factura" : "Soporte") @p.Posicion</b><small>@(p.EsPdf ? "PDF" : p.EsFoto ? "Foto" : ext.ToUpperInvariant())</small></span>
+                                    </button>
+                                }
+                            </div>
+                        }
+                        else
+                        {
+                            <p class="atc-nota">El broker no registra documentos de este sobre.</p>
+                        }
+
+                        @* Lo que pasó en su ticket (notas, la respuesta al cliente, lo que llegó después): se pide cuando la tarjeta se ve. *@
+                        @* Lleva un texto desde el inicio: un .dp-zd vacío está oculto y nunca «se vería». *@
+                        @if (r.Ticket > 0) { <div class="dp-zd" data-atn-zd="@Zd(s)"><p class="dp-zd-espera"><i class="fa fa-clock-o" aria-hidden="true"></i> Lo que pasó en Zendesk se trae al llegar aquí…</p></div> }
+                    </article>
+                    }
+                    else
+                    {
+                        @* ── Una atención en la red: pagada al prestador, con la autorización de la que nació (IMED, Portal u hospitalaria) ── *@
+                        var g = (List<AtencionEnRed>)item;
+                        var e = g.FirstOrDefault(z => z.Aut != null) ?? g.FirstOrDefault(z => z.NumeroAutorizacion != null) ?? g[0];
+                        var a = g[0].A;
+                        var fecha = g.Max(z => z.A.Fecha);
+                        decimal pres = g.Sum(z => z.A.Presentado), pag = g.Sum(z => z.A.Pagado), noc = g.Sum(z => z.A.NoCubierto);
+                        var tonoR = pag <= 0 && noc > 0 ? "bad" : noc > 0 ? "warn" : "ok";
+                        var gruposR = "red " + e.Clase + (e.Clase is "red" or "linea" ? " sinaut" : "") + (noc > 0 ? " nocubierto" : "");
+                        var dxs = g.SelectMany(z => z.A.Diagnosticos).Distinct().Take(3).ToList();
+                        var prestador = string.IsNullOrWhiteSpace(a.Prestador) ? "Prestador sin nombre" : a.Prestador;
+                        <article class="atc-card is-@tonoR" data-atn-item data-atn-grupos="@gruposR">
+                            <header class="atc-cab">
+                                <div class="atc-fecha" aria-label="Atención del @F(fecha)"><span>@meses[fecha.Month - 1] @fecha.ToString("yy")</span><b>@fecha.Day</b></div>
+                                <div class="atc-tit">
+                                    <b>@prestador</b>
+                                    <span><span class="atc-clase is-@e.Clase">@e.ClaseTexto</span>@(e.NumeroAutorizacion != null ? $" · autorización {e.NumeroAutorizacion}" : "") · reclamo @a.Reclamo@(g.Count > 1 ? $" · {g.Count} líneas" : "")</span>
+                                </div>
+                                <div class="atc-der">
+                                    <span class="atc-tag is-@tonoR">@(char.ToUpper(a.Estado[0]) + a.Estado[1..])</span>
+                                </div>
+                            </header>
+                            <div class="atc-decir"><i class="fa fa-commenting-o" aria-hidden="true"></i>
+                                <div><small>Para decirle al cliente</small>
+                                    <p>@($"La atención del {F(fecha)} en {prestador} se cubrió directamente con el prestador{(e.Aut != null ? $" (autorización por {e.Aut.Clase})" : "")}: Saludsa pagó {Usd(pag)} de {Usd(pres)}.")@(noc > 0 ? $" No se cubrieron {Usd(noc)}: el motivo está en la liquidación." : "")</p></div></div>
+                            <dl class="atc-cifras">
+                                <div><dt>Presentado</dt><dd>@Usd(pres)</dd></div>
+                                <div class="is-ok"><dt>Saludsa pagó</dt><dd>@Usd(pag)</dd></div>
+                                <div class="@(noc > 0 ? "is-bad" : "")"><dt>No cubierto</dt><dd>@Usd(noc)</dd></div>
+                                <div><dt>A cargo del cliente</dt><dd>@Usd(Math.Max(0, pres - pag - noc))</dd></div>
+                            </dl>
+                            <ul class="atc-lineas">
+                                @foreach (var z in g)
+                                {
+                                    <li>
+                                        <span><b>@(z.A.Concepto.Length > 0 ? z.A.Concepto : "Atención")</b>
+                                            <small>reclamo @z.A.Reclamo-@z.A.Alcance · @F(z.A.Fecha) · @z.A.Estado · @Usd(z.A.Pagado) de @Usd(z.A.Presentado)@(z.A.NoCubierto > 0 ? $" · no cubierto {Usd(z.A.NoCubierto)}" : "")</small></span>
+                                        @if (conPdf) { <button type="button" class="atc-enlace js-verfuente" data-url="@Liq(z.A)" data-nombre="Liquidación @(z.A.Reclamo)-@(z.A.Alcance).pdf" title="Abrir la liquidación"><i class="fa fa-file-pdf-o" aria-hidden="true"></i> Liquidación</button> }
+                                    </li>
+                                }
+                            </ul>
+                            @if (dxs.Count > 0) { <p class="atc-dx">Diagnóstico: @string.Join(", ", dxs.Select(Model.NombreDx))</p> }
+                            @if (e.Aut != null)
+                            {
+                                <div class="atc-acciones">
+                                    <span class="atc-nota"><i class="fa fa-check-square-o" aria-hidden="true"></i> Autorización @e.Aut.Numero (@e.Aut.Clase) del @F(e.Aut.Fecha) · @e.Aut.Estado</span>
+                                    @if (e.Aut.ConCarta) { <button type="button" class="atc-enlace js-verfuente" data-url="@Carta(e.Aut)" data-nombre="Carta autorización @(e.Aut.Numero).pdf" title="Abrir la carta de la autorización"><i class="fa fa-envelope-o" aria-hidden="true"></i> Carta de la autorización</button> }
+                                </div>
+                            }
+                        </article>
+                    }
+                }
+                <p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> «A cargo del cliente» es lo presentado que ni se pagó ni figura como no cubierto: deducible, copago o topes de su plan. Fuente: sobres del broker, liquidaciones y autorizaciones de Armonix, documentos de M-Files y tickets de Zendesk.</p>
+            }
+        </div>
+    </div>
+</div>

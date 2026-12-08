@@ -37,6 +37,12 @@ public sealed class PreexistenciaFicha
     /// <summary>El lado del cuerpo que se fijó en la visación: DER | IZQ | BIL (los valores de Armonix); null = sin lado.
     /// Sale de salud.dbo.Cl07DiagnosticosNoCubiertosAdicional (salud34), no de Cl07: ver <see cref="ReglasPreexistencias.AplicaPorLado"/>.</summary>
     public string? Lado { get; set; }
+    /// <summary>Cl07.Observaciones: la nota de la visación («PINZAMIENTO CERVICAL 43% DISCAPACIDAD»).</summary>
+    public string? Observaciones { get; set; }
+    /// <summary>Cl07.PorcentajeDiscapacidad, solo si es mayor que 0 (viene en las de tipo discapacidad).</summary>
+    public long? PorcentajeDiscapacidad { get; set; }
+    /// <summary>Tipo 4 o 7: discapacidad (la del formulario o la del Registro Civil).</summary>
+    public bool EsDiscapacidad => Tipo is 4 or 7;
 }
 
 /// <summary>Las reglas con que Armonix decide si una preexistencia se cubre y desde cuándo.</summary>
@@ -62,7 +68,8 @@ public static class ReglasPreexistencias
         + "Negado, o Pago parcial sin esa parte. Si es solo una sospecha, sin fecha ni antigüedad que la ubique antes, recomienda Escalar. "
         + "Un antecedente que no tiene relación con lo facturado no cambia la resolución.";
 
-    public sealed record FilaCl07(string Codigo, string? Nombre, int Tipo, DateTime? Inicio, int? DiasCarencia, bool Congenito);
+    public sealed record FilaCl07(string Codigo, string? Nombre, int Tipo, DateTime? Inicio, int? DiasCarencia, bool Congenito,
+        string? Observaciones = null, long? PorcentajeDiscapacidad = null);
     public sealed record CoberturaPlan(string Codigo, int DiasAmb, int DiasHosp, decimal? Monto);
 
     /// <summary>
@@ -81,6 +88,8 @@ public static class ReglasPreexistencias
             Tipo = f.Tipo,
             Desde = f.Inicio?.ToString("yyyy-MM-dd"),
             Congenita = f.Congenito,
+            Observaciones = f.Observaciones,
+            PorcentajeDiscapacidad = f.PorcentajeDiscapacidad,
         };
         if (f.Tipo is 2 or 3)
         {

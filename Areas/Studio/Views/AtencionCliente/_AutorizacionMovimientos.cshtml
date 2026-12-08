@@ -1,0 +1,59 @@
+@using System.Globalization
+@using app_ocr_ai_models.Services.Atencion
+@model List<Fila>
+@{
+    // Los movimientos de una autorización, en orden: en qué estado quedó cada uno y qué campos cambiaron (de → a). Sale de la
+    // auditoría que guarda Armonix por cada cambio. Armonix no guarda la fecha de cada movimiento: solo la de creación. (4-dic-2026)
+    var ec = CultureInfo.GetCultureInfo("es-EC");
+    string Cap(string? s) { var t = (s ?? "").Trim().ToLowerInvariant(); return t.Length == 0 ? t : char.ToUpper(t[0]) + t[1..]; }
+    string Valor(string campo, string? v)
+    {
+        if (string.IsNullOrWhiteSpace(v) || v == "NULL") return "vacío";
+        if (campo.Contains("Monto", StringComparison.OrdinalIgnoreCase) && decimal.TryParse(v, NumberStyles.Any, CultureInfo.InvariantCulture, out var m))
+            return "US$ " + m.ToString("#,0.00", ec);
+        // Armonix guarda las listas (diagnósticos, procedimientos) como «-> uno<br/>-> otro»: un renglón por cada uno.
+        var t = System.Text.RegularExpressions.Regex.Replace(v, @"<br\s*/?>", "\n", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        t = System.Text.RegularExpressions.Regex.Replace(t, @"(^|\n)\s*->\s*", "$1• ");
+        return t.Trim();
+    }
+    // Los campos de texto largo se muestran con su valor nuevo completo (plegado), no como «de → a».
+    bool Largo(string campo, string? a, string? d) => (a?.Length ?? 0) > 60 || (d?.Length ?? 0) > 60
+        || campo.StartsWith("Observaci", StringComparison.OrdinalIgnoreCase) || campo.StartsWith("Diagn", StringComparison.OrdinalIgnoreCase)
+        || campo.StartsWith("Procedim", StringComparison.OrdinalIgnoreCase) || campo.Contains("Detalle", StringComparison.OrdinalIgnoreCase);
+    var movs = Model.GroupBy(f => f.I("NumeroMovimiento") ?? 0).OrderBy(g => g.Key).ToList();
+    var creada = Model.Select(f => f["FechaCreacionAutorizacion"] as DateTime?).FirstOrDefault(d => d != null);
+    var cartas = movs.Count(g => g.Any(f => f.I("Carta") == 1));
+}
+<div class="atc-mov-cuerpo">
+    <p class="atc-mov-res">@movs.Count movimiento@(movs.Count == 1 ? "" : "s")@(creada is DateTime cr ? $" · creada el {cr:dd/MM/yyyy HH:mm}" : "")@(cartas > 0 ? $" · carta enviada {cartas} {(cartas == 1 ? "vez" : "veces")}" : "")</p>
+    <ol class="atc-mov-lista">
+        @foreach (var g in movs)
+        {
+            var primero = g.First();
+            var cambios = g.Where(f => f.S("Campo") != null && f.S("Antes") != f.S("Despues")).ToList();
+            var cambioEstado = cambios.Any(f => f.S("Campo")!.StartsWith("Estado Autoriz", StringComparison.OrdinalIgnoreCase));
+            var carta = g.Any(f => f.I("Carta") == 1);
+            <li class="@(cambioEstado || g.Key == 1 ? "is-estado" : "")">
+                <p class="atc-mov-cab"><b>@(g.Key == 1 ? "Se creó" : $"Movimiento {g.Key}")</b> <span class="atc-tag is-info">@Cap(primero.S("Estado"))</span>
+                    @if (carta) { <span class="atc-tag is-ok" title="En este movimiento Armonix envió la carta por correo@(primero.S("TipoDocumento") is string td ? $" ({td})" : "")."><i class="fa fa-envelope-o" aria-hidden="true"></i> Carta enviada</span> }</p>
+                @if (cambios.Count == 0 && g.Key > 1) { <p class="atc-mov-nada">Se guardó sin cambiar ningún dato.</p> }
+                @foreach (var f in cambios)
+                {
+                    var campo = f.S("Campo")!;
+                    if (Largo(campo, f.S("Antes"), f.S("Despues")))
+                    {
+                        <div class="atc-mov-largo"><small>@campo @(string.IsNullOrWhiteSpace(f.S("Antes")) ? "(nuevo)" : "(cambió)")</small>
+                            <p class="atc-mov-txt">@Valor(campo, f.S("Despues"))</p>
+                            @if ((f.S("Despues")?.Length ?? 0) > 160) { <button type="button" class="atc-mov-ver" data-zd-ver aria-expanded="false">Ver completo</button> }
+                        </div>
+                    }
+                    else
+                    {
+                        <p class="atc-mov-campo"><small>@campo</small> <s>@Valor(campo, f.S("Antes"))</s> <i class="fa fa-long-arrow-right" aria-hidden="true"></i> <b>@Valor(campo, f.S("Despues"))</b></p>
+                    }
+                }
+            </li>
+        }
+    </ol>
+    <p class="atc-mov-pie">Armonix no guarda la fecha de cada movimiento, solo la de creación: van en el orden en que ocurrieron.</p>
+</div>

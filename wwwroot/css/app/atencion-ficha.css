@@ -1,0 +1,77 @@
+/* Atención al cliente — la tarjeta del paciente y sus fichas, IGUAL a la de Auditoría de Casos.
+   Estas reglas son una copia de las que la pantalla del caso lleva dentro de su vista (Views/AuditoriaCasos/Caso.cshtml,
+   bloque <style>: .aud-tabs, .aud-ficha…, .aud-chip-…, .aud-vinc…). Allá no están en una hoja aparte y esa pantalla no se
+   toca: si la ficha del caso cambia, se vuelve a copiar de ahí. Los colores son los de esa pantalla. */
+.aud-tabs { position:fixed; left:0; top:150px; z-index:50; display:flex; flex-direction:column; gap:5px; }
+.aud-reopen { display:none; position:relative; width:52px; background:#002F87; color:#fff; border:0; border-radius:0 8px 8px 0; padding:7px 2px 6px; font-size:10px; font-weight:700; line-height:1.1; text-align:center; cursor:pointer; box-shadow:2px 2px 8px rgba(0,0,0,.18); }
+.aud-reopen:hover { background:#0043b8; width:56px; }
+.aud-reopen.is-visible { display:flex; flex-direction:column; align-items:center; gap:3px; }
+.aud-reopen .fa { font-size:15px; }
+/* siempre en el mismo orden (el de los chips de la ficha), llegue primero la consulta que llegue */
+#audReopen { order:1; } .aud-reopen-zd { order:2; } .aud-reopen-contratos { order:3; } .aud-reopen-visa { order:4; }
+.aud-reopen-docprev { order:5; } .aud-reopen-quejas { order:6; } .aud-reopen-cf { order:7; } .aud-reopen-hist { order:8; }
+.aud-reopen-zd .fa { color:#FFD166; }  /* bloque_flujo.acento: el ticket de Zendesk */
+.aud-select { border:1px solid #d7dce3; border-radius:8px; padding:6px 10px; font-size:13px; max-width:200px; color:#2c3440; background:#fff; }
+.aud-ficha-pac.is-pendiente .aud-ficha-pac-ico { background:#fef3e0; color:#a15c00; }
+.aud-ficha-pac.is-alerta .aud-ficha-pac-ico { background:#fbe6e5; color:#b4231f; }
+.aud-ficha-pac .aud-select { display:block; margin-top:6px; width:100%; }
+.aud-select-mini { font-size:11.5px; padding:3px 8px; color:#5b6472; }
+.aud-ficha { background:#fff; border:1px solid #e6e9ee; border-left:4px solid #002F87; border-radius:10px; padding:14px 16px; margin-bottom:14px; box-shadow:0 1px 2px rgba(16,24,40,.04);
+             display:grid; grid-template-columns:minmax(0,1fr) minmax(220px,27%); gap:0 18px; align-items:start; }
+.aud-ficha-pac { grid-column:1; display:flex; align-items:flex-start; gap:12px; margin-bottom:12px; }
+/* La esquina derecha del paciente: contrato vigente, si es beneficiario e incluido desde, uno encima del otro. */
+.aud-ficha-estado { margin-left:auto; display:flex; flex-direction:column; align-items:flex-end; gap:5px; flex:none; }
+.aud-ficha-estado span { border-radius:12px; padding:3px 10px; font-size:11.5px; font-weight:600; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
+.aud-chip-info { background:#e7eefb; color:#0043b8; }
+.aud-ficha-pac-ico { width:40px; height:40px; border-radius:50%; background:#002F87; color:#fff; display:flex; align-items:center; justify-content:center; font-size:18px; flex:0 0 40px; }
+.aud-ficha-pac-id { display:flex; flex-direction:column; min-width:0; }
+.aud-ficha-pac-id label { font-size:10px; text-transform:uppercase; letter-spacing:.05em; color:#98a1af; }
+.aud-ficha-pac-id b { font-size:17px; color:#1f2733; line-height:1.15; }
+.aud-ficha-pac-id small { font-size:12px; color:#8a93a2; }
+.aud-ficha-chips { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:6px; margin:12px 0 10px; padding-top:12px; border-top:1px solid #f1f4f8; }
+.aud-ficha .aud-preex, .aud-ficha .aud-prest { grid-column:1 / -1; margin:0 0 10px; position:relative; padding-right:36px; }
+.aud-panel-cerrar { position:absolute; top:6px; right:6px; border:0; background:none; color:#8a93a2; border-radius:6px; padding:3px 7px; cursor:pointer; font-size:13px; line-height:1; }
+.aud-panel-cerrar:hover { background:#e6ebf2; color:#1f2733; }
+.aud-panel-cerrar:focus-visible { outline:2px solid #002F87; outline-offset:2px; }
+.aud-ficha-chips span { border-radius:12px; padding:3px 10px; font-size:11.5px; font-weight:600; display:inline-flex; align-items:center; gap:5px; }
+.aud-chip-ok { background:#e3f4e9; color:#127a3e; }
+.aud-chip-bad { background:#fbe6e5; color:#b4231f; }
+.aud-chip-warn { background:#fef3e0; color:#a15c00; }
+.aud-chip-muted { background:#eef2f8; color:#5b6472; }
+.aud-ficha-grid { grid-column:1; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px 16px; padding-top:10px; border-top:1px solid #f1f4f8; }
+/* Las carencias del contrato: una tablita (tipo · estado · desde/hasta y días), dos columnas de ancho. */
+.aud-ficha-car { grid-column:span 2; display:flex; flex-direction:column; }
+.aud-car-tabla { display:grid; grid-template-columns:auto auto minmax(0,1fr); gap:3px 10px; align-items:baseline; margin-top:2px; font-size:12.5px; }
+.aud-car-tipo { color:#1f2733; font-weight:600; }
+.aud-car-ok, .aud-car-bad, .aud-car-warn, .aud-car-muted { display:inline-flex; align-items:center; gap:4px; font-weight:600; white-space:nowrap; }
+.aud-car-ok { color:#127a3e; } .aud-car-bad { color:#b4231f; } .aud-car-warn { color:#a15c00; } .aud-car-muted { color:#8a93a2; }
+.aud-car-tabla small { font-size:11.5px; color:#8a93a2; }
+.aud-ficha-grid > div { display:flex; flex-direction:column; }
+.aud-ficha-grid label { font-size:10px; text-transform:uppercase; letter-spacing:.04em; color:#98a1af; }
+.aud-ficha-grid b { font-size:14px; color:#1f2733; line-height:1.2; }
+.aud-ficha-grid small { font-size:11px; color:#8a93a2; }
+
+/* Vinculación de documentos: control del auditor (ver / cambiar) */
+.aud-vinc { grid-column:2; grid-row:1 / span 2; align-self:stretch; margin:0; padding:0 0 0 16px; border-left:1px solid #f1f4f8; }
+.aud-vinc-info label, .aud-vinc-cambiar label { font-size:10px; text-transform:uppercase; letter-spacing:.04em; color:#98a1af; display:block; margin-bottom:3px; }
+.aud-vinc-linea { display:flex; align-items:center; gap:8px; }
+.aud-vinc-linea b { font-size:14.5px; color:#1f2733; }
+.aud-vinc-badge { font-size:10.5px; font-weight:700; border-radius:10px; padding:2px 8px; display:inline-flex; align-items:center; gap:4px; }
+.aud-vinc-badge.auto { background:#eef2f8; color:#33507d; }
+.aud-vinc-badge.manual { background:#e3f4e9; color:#127a3e; }
+.aud-vinc-badge.nok { background:#fbe6e5; color:#b4231f; }
+.aud-vinc-acciones { display:flex; flex-direction:column; align-items:stretch; gap:8px; margin-top:10px; }
+.aud-vinc-btn { display:inline-flex; align-items:center; gap:6px; border:1px solid #d7dce3; border-radius:9px;
+                background:#fff; color:#33507d; padding:8px 12px; font-size:12.5px; font-weight:600; cursor:pointer; }
+.aud-vinc-btn small { color:#98a1af; font-weight:400; }
+.aud-vinc-btn:hover { border-color:#0057c8; background:#eaf0fb; color:#002F87; }
+.aud-vinc-cambiar { margin:4px 0 0; }
+.aud-vinc-cambiar .aud-select { height:36px; border:1px solid #d7dce3; border-radius:9px; padding:0 10px; font-size:12.5px; color:#33507d; background:#fff; width:100%; }
+.aud-vinc-cambiar label { color:#a15c00; font-weight:600; text-transform:none; letter-spacing:0; font-size:11.5px; }
+
+/* Lo propio de esta pantalla: en una ventana angosta la tarjeta pasa a una columna (en el caso lo decide el ancho de su panel). */
+@media (max-width: 900px) {
+    .aud-ficha { grid-template-columns:1fr; }
+    .aud-ficha-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .aud-vinc { grid-column:1; grid-row:auto; border-left:0; border-top:1px solid #f1f4f8; padding:12px 0 0; margin-top:12px; }
+}

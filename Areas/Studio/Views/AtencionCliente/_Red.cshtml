@@ -1,0 +1,58 @@
+@using app_ocr_ai_models.Services.Atencion
+@{
+    // La red de atención del cliente: dónde atenderse con SU plan. Todos los filtros que tiene la red (ciudad, tipo, especialidad,
+    // sector, prestador, médicos de un centro, red y convenio) en combos de selección múltiple (red_opciones); arranca con la
+    // ciudad donde vive. Los resultados los pide atencion-cajones.js a RedBuscar, paginados en la base (red_atencion).
+    var llave = ViewData["llave"];
+    var p = ((string Producto, string? Plan, int? Version, int? Nivel))ViewData["plan"]!;
+    var nombrePlan = ViewData["nombrePlan"] as string;
+    var ciudad = ViewData["ciudadCliente"] as List<OpcionFiltro> ?? new List<OpcionFiltro>();
+    var url = Url.Action("RedBuscar", "AtencionCliente", new { area = "Studio", caseCode = llave })!;
+    var opciones = Url.Action("Opciones", "AtencionCliente", new { area = "Studio", caseCode = llave, catalogo = "red" })!;
+    string Fuente(string campo) => opciones + "&campo=" + campo;
+}
+@await Html.PartialAsync("_Cajon", new CajonVm
+{
+    Id = "atnRed", Icono = "fa-hospital-o", Titulo = "Red de atención", Subtitulo = $"dónde atenderse con {nombrePlan} · {p.Producto} {p.Plan}{(p.Version is int v ? $" v{v}" : "")}",
+    Chip = "Red de atención: buscar dónde atenderse", Tono = "info", Ayuda = "Busca prestadores y dice si están en la red de su plan", Reconsultar = false,
+    Cuerpo = @<text>
+        <form class="atf-f" data-atn-red="@url" data-atn-cargando="Buscando en la red de su plan…" autocomplete="off">
+            <div class="atf-f-q">
+                <div class="atf-f-prest">
+                    @await Html.PartialAsync("_Combo", new ComboVm("red-especialidad", "especialidad", Fuente("especialidad"), "Especialidad",
+                        "pediatría, traumatología, ginecología…", Ayuda: "Las especialidades que tienen los prestadores en convenio"))
+                </div>
+                <div class="atf-f-acc">
+                    <button type="submit" class="atf-f-buscar"><i class="fa fa-search" aria-hidden="true"></i> Buscar</button>
+                    <button type="reset" class="atf-f-limpiar">Limpiar</button>
+                </div>
+            </div>
+            <div class="atf-f-grid">
+                @await Html.PartialAsync("_Combo", new ComboVm("red-ciudad", "ciudad", Fuente("ciudad"), "Ciudad", "Todas", ciudad, "donde vive",
+                    "La del prestador o la de una de sus sucursales"))
+                @await Html.PartialAsync("_Combo", new ComboVm("red-sector", "sector", Fuente("sector"), "Sector", "Todos",
+                    Ayuda: "El sector de una sucursal (Norte, Sur, Cumbayá…). Con ciudad, el de esa ciudad"))
+                @await Html.PartialAsync("_Combo", new ComboVm("red-tipo", "tipo", Fuente("tipo"), "Qué busca", "Cualquiera"))
+                @await Html.PartialAsync("_Combo", new ComboVm("red-prestador", "prestador", Fuente("prestador"), "Prestador", "nombre o RUC",
+                    Ayuda: "También los que no tienen convenio: escribe al menos 4 letras"))
+                @await Html.PartialAsync("_Combo", new ComboVm("red-centro", "centro", Fuente("centro"), "Médicos del centro", "Veris, Metropolitano…",
+                    Ayuda: "Los médicos de staff de un centro o clínica: con ellos suele salir más barato"))
+
+                <fieldset class="atf-f-c atf-seg"><legend class="atf-f-l">Red de su plan</legend>
+                    <label><input type="radio" name="red" value="" checked /><span>Todos</span></label>
+                    <label title="En su red o, si su plan no tiene red propia, en convenio y de su nivel"><input type="radio" name="red" value="red" /><span>Le conviene</span></label>
+                    <label><input type="radio" name="red" value="fuera" /><span>Le cubren menos</span></label></fieldset>
+                <fieldset class="atf-f-c atf-seg"><legend class="atf-f-l">Convenio</legend>
+                    <label><input type="radio" name="convenio" value="si" checked /><span>En convenio</span></label>
+                    <label><input type="radio" name="convenio" value="no" /><span>Sin convenio</span></label>
+                    <label><input type="radio" name="convenio" value="" /><span>Todos</span></label></fieldset>
+                <label class="atf-f-c"><span class="atf-f-l">Ordenar</span>
+                    <select name="orden">
+                        <option value="red">Lo que le conviene primero</option>
+                        <option value="nombre">Por nombre (A-Z)</option>
+                    </select></label>
+            </div>
+        </form>
+        <div data-atn-red-res><p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> Elige una especialidad, un tipo, un prestador o solo la ciudad, y pulsa Buscar. Cada resultado dice si está en la red de su plan. Los combos aceptan varios valores: escribe y elige con Enter.</p></div>
+    </text>
+})

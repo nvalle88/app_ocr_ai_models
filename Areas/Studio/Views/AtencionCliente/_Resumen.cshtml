@@ -1,0 +1,45 @@
+@using System.Globalization
+@model app_ocr_ai_models.Areas.Studio.Controllers.ResumenLlamada
+@{
+    // El resumen para la llamada que armó la IA con lo que muestran los cajones: hasta cuatro temas (cada uno abre el cajón donde
+    // se verifica) y la sugerencia de qué decirle al cliente, como cita que se copia. Lo pide y lo coloca atencion-cliente.js.
+    string[] conCajon = { "Reembolsos", "Autorizaciones", "QuejasLlamada", "Citas", "Pagos" };
+    string Tono(string t) => t is "bad" or "warn" ? t : "info";
+    string Icono(string t) => t == "bad" ? "fa-times" : t == "warn" ? "fa-exclamation" : "fa-info";
+    string Ver(string c) => c switch { "Reembolsos" => "Reembolsos", "Autorizaciones" => "Autorizaciones", "QuejasLlamada" => "Quejas", "Citas" => "Citas", "Preexistencias" => "Preexistencias", _ => "Pagos" };
+    var urgentes = Model.Temas.Count(t => t.Tono is "bad" or "warn");
+}
+<header class="atr-cab">
+    <span class="atr-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2l1.9 5.6L19.5 9.5l-5.6 1.9L12 17l-1.9-5.6L4.5 9.5l5.6-1.9z"/><path fill="currentColor" opacity=".75" d="M19 14l.9 2.6 2.6.9-2.6.9L19 21l-.9-2.6-2.6-.9 2.6-.9z"/></svg></span>
+    <div class="atr-tit">
+        <b>Antes de hablar con el cliente</b>
+        <small>Resumen de la IA de las @Model.Generado.ToString("HH:mm", CultureInfo.InvariantCulture) · @(urgentes == 0 ? "nada urgente" : urgentes == 1 ? "1 tema para atender" : $"{urgentes} temas para atender") · verifica cada dato antes de decirlo</small>
+    </div>
+    <button type="button" class="atr-otra" data-atn-resumen-otra title="Volver a pedir el resumen (consume IA otra vez)"><i class="fa fa-refresh" aria-hidden="true"></i> Rehacer</button>
+</header>
+<ol class="atr-temas">
+    @foreach (var t in Model.Temas)
+    {
+        <li class="atq-item is-@Tono(t.Tono)">
+            <span class="atr-pt" aria-hidden="true"><i class="fa @Icono(t.Tono)"></i></span>
+            <div class="atr-txt">
+                @if (!string.IsNullOrWhiteSpace(t.Titulo)) { <b>@t.Titulo.TrimEnd('.', ':')</b> }
+                <p>@t.Texto</p>
+            </div>
+            @if (conCajon.Contains(t.Cajon)) { <button type="button" class="atq-ir" data-hist-abrir="atn@(t.Cajon)" aria-controls="atn@(t.Cajon)">@Ver(t.Cajon) ›</button> }
+            else if (t.Cajon == "Preexistencias") { <button type="button" class="atq-ir" data-atp-ver>Preexistencias ›</button> }
+        </li>
+    }
+</ol>
+@if (!string.IsNullOrWhiteSpace(Model.Decirle))
+{
+    <figure class="atr-decir">
+        <figcaption>Qué decirle <span>sugerencia de la IA: revísala</span></figcaption>
+        <blockquote data-atr-frase>@Model.Decirle</blockquote>
+        <button type="button" class="atr-copiar" data-atr-copiar><i class="fa fa-clone" aria-hidden="true"></i> <span>Copiar</span></button>
+    </figure>
+}
+@if (Model.SinLeer.Count > 0 || !string.IsNullOrWhiteSpace(Model.Falta))
+{
+    <p class="atr-falta"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> @(Model.SinLeer.Count > 0 ? $"Se armó sin {string.Join(", ", Model.SinLeer)}: esa fuente no respondió. " : "")@Model.Falta</p>
+}

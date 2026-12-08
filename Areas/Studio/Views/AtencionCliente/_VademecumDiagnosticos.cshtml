@@ -1,0 +1,19 @@
+@using app_ocr_ai_models.Services.Atencion
+@model List<Fila>
+@{
+    // Los diagnósticos con que el crédito de farmacia acepta UNA medicina, dentro de su tarjeta del vademécum: lista corta, sin
+    // salir a otro cajón (4-dic-2026: el salto a Correlaciones hacía perder el hilo). Mismos datos y reglas que Correlaciones.
+    string Nombre(string? s) { var t = (s ?? "").Trim().ToLowerInvariant(); return t.Length == 0 ? t : char.ToUpper(t[0]) + t[1..]; }
+    var reglas = ViewData["reglas"] as ReglasCorrelacion;
+    var total = (int)(Model.FirstOrDefault()?.M("Total") ?? Model.Count);
+}
+<ul class="vad-dx">
+    @foreach (var f in Model)
+    {
+        var conf = f.I("Confirmada") == 1;
+        var prob = f.I("Probabilidad");
+        <li><b>@(f.S("Diagnostico")?.ToUpperInvariant())</b><span>@Nombre(f.S("NombreDiagnostico"))</span>
+            <small title="@(conf ? "La confirmó una persona" : reglas != null ? $"El crédito de farmacia la acepta con más de {reglas.Corte:0} % de probabilidad" : "")">@(conf ? "confirmada" : prob is int p ? $"{p} %" : "")</small></li>
+    }
+</ul>
+@if (total > Model.Count) { <p class="vad-dx-pie">Se muestran @Model.Count de @total. Para ver todas, búsquela en Correlaciones.</p> }

@@ -1,0 +1,374 @@
+/* Atención al cliente — lo de adentro de los cajones propios (reembolsos, autorizaciones, citas médicas).
+   El cajón, su cabecera, los filtros y lo de Zendesk son los de Auditoría (.hp, .hp-cab, .hp-filtros, .dp-zd: aud-historial.css
+   y aud-preexistencias.css). Aquí, la tarjeta de cada cosa, pensada para la llamada: estado, la frase para el cliente, las
+   cifras y el porqué. Colores: las variables de Studio (--st-*). */
+
+.aud-reopen[data-atn-pestana] { position: relative; }
+.aud-reopen[data-atn-pestana] .aud-visa-badge { position: absolute; top: -7px; right: -7px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px;
+    writing-mode: horizontal-tb; font-size: 11px; line-height: 19px; text-align: center; font-weight: 700; background: var(--st-warn); color: #fff; box-shadow: 0 0 0 2px #fff; }
+.aud-reopen[data-atn-pestana] .aud-visa-badge.is-quieto { background: var(--st-muted); }
+
+/* La tarjeta */
+.atc-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; margin-bottom: 10px; background: #fff; border: 1px solid var(--st-line); border-left: 4px solid var(--st-line); border-radius: 10px; }
+.atc-card[hidden] { display: none; }
+.atc-card.is-ok { border-left-color: var(--st-ok); }
+.atc-card.is-bad { border-left-color: var(--st-err); }
+.atc-card.is-warn { border-left-color: var(--st-warn); }
+.atc-card.is-info { border-left-color: var(--st-blue); }
+.atc-cab { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.atc-fecha { flex: none; width: 46px; border: 1px solid var(--st-line); border-radius: 8px; overflow: hidden; text-align: center; background: #fff; }
+.atc-fecha span { display: block; background: var(--st-blue); color: #fff; font-size: 9.5px; font-weight: 700; text-transform: uppercase; padding: 1px 0; }
+.atc-fecha b { display: block; font-size: 16px; line-height: 1.5; color: var(--st-ink); }
+.atc-tit { flex: 1; min-width: 180px; display: flex; flex-direction: column; }
+.atc-tit b { font-size: 14px; color: var(--st-ink); }
+.atc-tit span { font-size: 12px; color: var(--st-muted); }
+.atc-der { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.atc-tag { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700; white-space: nowrap; background: var(--st-bg-soft); color: var(--st-muted); }
+.atc-tag.is-ok { background: color-mix(in srgb, var(--st-ok) 12%, #fff); color: var(--st-ok); }
+.atc-tag.is-bad { background: color-mix(in srgb, var(--st-err) 10%, #fff); color: var(--st-err); }
+.atc-tag.is-warn { background: color-mix(in srgb, var(--st-warn) 14%, #fff); color: var(--st-warn); }
+.atc-tag.is-info { background: color-mix(in srgb, var(--st-blue) 9%, #fff); color: var(--st-blue); }
+.atc-enlace { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border: 1px solid var(--st-line); border-radius: 8px; background: #fff; color: var(--st-blue); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: none; white-space: nowrap; }
+.atc-enlace:hover { border-color: var(--st-blue); color: var(--st-blue); text-decoration: none; }
+.atc-enlace:focus-visible, .atc-doc:focus-visible { outline: 2px solid var(--st-blue); outline-offset: 2px; }
+
+/* «Para decirle al cliente»: la respuesta, lo primero que se lee */
+.atc-decir { display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px; border-radius: 10px; background: color-mix(in srgb, var(--st-blue) 6%, #fff); border: 1px solid color-mix(in srgb, var(--st-blue) 22%, #fff); }
+.atc-decir > .fa { color: var(--st-blue); font-size: 16px; margin-top: 2px; }
+.atc-decir small { display: block; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--st-blue); }
+.atc-decir p { margin: 1px 0 0; font-size: 13.5px; line-height: 1.4; color: var(--st-ink); }
+.hp-cuerpo > .atc-decir { margin-bottom: 12px; }
+
+/* Las cifras del sobre */
+.atc-cifras { margin: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.atc-cifras > div { padding: 6px 10px; border: 1px solid var(--st-line); border-radius: 8px; background: var(--st-bg-soft); }
+.atc-cifras dt { font-size: 10.5px; font-weight: 400; color: var(--st-muted); }
+.atc-cifras dd { margin: 0; font-size: 14px; font-weight: 700; color: var(--st-ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.atc-cifras .is-ok dd { color: var(--st-ok); }
+.atc-cifras .is-bad dd { color: var(--st-err); }
+.atc-lineas { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.atc-lineas li { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; }
+.atc-lineas li > span { min-width: 0; }
+.atc-lineas small { display: block; font-size: 11.5px; color: var(--st-muted); }
+
+/* El porqué: lo que no se cubrió, lo que falta, el motivo de una negativa */
+.atc-porque { padding: 8px 12px; border-radius: 10px; font-size: 12.5px; }
+.atc-porque > b { display: block; font-size: 12px; margin-bottom: 2px; }
+.atc-porque p { margin: 0; color: var(--st-ink); }
+.atc-porque ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.atc-porque li { display: flex; justify-content: space-between; gap: 12px; color: var(--st-ink); }
+.atc-porque li b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.atc-porque.is-bad { background: color-mix(in srgb, var(--st-err) 6%, #fff); border: 1px solid color-mix(in srgb, var(--st-err) 28%, #fff); }
+.atc-porque.is-bad > b { color: var(--st-err); }
+.atc-porque.is-warn { background: color-mix(in srgb, var(--st-warn) 8%, #fff); border: 1px solid color-mix(in srgb, var(--st-warn) 35%, #fff); }
+.atc-porque.is-warn > b { color: var(--st-warn); }
+.atc-nota, .atc-dx { margin: 0; font-size: 12px; color: var(--st-muted); }
+.atc-dx { color: var(--st-ink); }
+
+/* Datos sueltos de una autorización o de una cita */
+.atc-datos { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.atc-datos > div { display: flex; flex-direction: column; min-width: 0; }
+.atc-datos dt { font-size: 10.5px; font-weight: 400; color: var(--st-muted); }
+.atc-datos dd { margin: 0; font-size: 12.5px; color: var(--st-ink); }
+.atc-grupo { margin: 14px 0 8px; font-size: 13px; font-weight: 700; color: var(--st-ink); }
+.atc-grupo small { font-weight: 400; color: var(--st-muted); font-size: 12px; }
+
+/* Los documentos del sobre, con su miniatura */
+.atc-docs { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px; }
+.atc-doc { display: flex; gap: 10px; align-items: center; min-width: 0; padding: 5px 10px 5px 5px; border: 1px solid var(--st-line); border-radius: 8px; background: #fff; font: inherit; text-align: left; cursor: pointer; }
+.atc-doc:hover, .atc-doc.is-active { border-color: var(--st-blue); background: color-mix(in srgb, var(--st-blue) 4%, #fff); }
+.atc-doc > span:last-child { display: grid; gap: 1px; min-width: 0; }
+.atc-doc b { font-size: 12.5px; color: var(--st-ink); }
+.atc-doc small { font-size: 11px; color: var(--st-muted); }
+.atc-mini { flex: none; width: 52px; height: 68px; border: 1px solid var(--st-line); border-radius: 4px; background: #fff center / cover no-repeat; display: grid; place-items: center; color: var(--st-muted); font-size: 18px; }
+.atc-mini.is-lista .fa { display: none; }
+
+
+/* El buscador de la red */
+.atc-red { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px 10px; align-items: end; padding: 10px 12px; margin-bottom: 12px; border: 1px solid var(--st-line); border-radius: 10px; background: var(--st-bg-soft); }
+.atc-red label { display: flex; flex-direction: column; gap: 3px; margin: 0; font-weight: 400; }
+.atc-red label > span { font-size: 11px; color: var(--st-muted); }
+.atc-red input[type=search], .atc-red select { height: 32px; border: 1px solid var(--st-line); border-radius: 8px; padding: 0 10px; font: inherit; font-size: 12.5px; background: #fff; color: var(--st-ink); }
+.atc-red input:focus, .atc-red select:focus { outline: 2px solid var(--st-blue); outline-offset: 0; }
+.atc-red .atc-red-check { flex-direction: row; align-items: center; gap: 6px; font-size: 12px; color: var(--st-ink); }
+.atc-red .atc-red-btn { height: 32px; justify-content: center; background: var(--st-blue); color: #fff; border-color: var(--st-blue); }
+.atc-red .atc-red-btn:hover { color: #fff; filter: brightness(1.1); }
+.atc-contacto dd { font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.atc-mal { color: var(--st-err) !important; }
+
+/* Crédito de farmacia (la ventana de Auditoría): aquí no hay sobre con el que comparar; las cifras quedan en tres. */
+#audCredito .hp-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#audCredito .hp-kpis .hp-kpi:nth-child(4), #audCredito .cf-senal-ok { display: none; }
+
+/* El tipo de autorización, lo primero que se lee: hospitalaria (la revisa un auditor), IMED o portal (en línea en el prestador). */
+.atc-clase { display: inline-flex; align-items: center; margin-right: 6px; padding: 1px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; vertical-align: 1px; letter-spacing: .02em; }
+.atc-clase.is-hospitalaria { background: var(--st-blue); color: #fff; }
+.atc-clase.is-imed { background: color-mix(in srgb, var(--st-ok) 14%, #fff); color: var(--st-ok); border: 1px solid color-mix(in srgb, var(--st-ok) 35%, #fff); }
+.atc-clase.is-portal, .atc-clase.is-linea { background: color-mix(in srgb, var(--st-blue) 9%, #fff); color: var(--st-blue); border: 1px solid color-mix(in srgb, var(--st-blue) 25%, #fff); }
+
+/* La liquidación de una autorización */
+.atc-liq { display: flex; flex-direction: column; gap: 8px; }
+.atc-liq-rec { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--st-line); border-radius: 8px; background: #fff; }
+.atc-liq-rec.is-anulado { opacity: .6; }
+.atc-liq-cab { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12.5px; }
+.atc-liq-cab span { flex: 1; color: var(--st-muted); }
+.atc-tabla { width: 100%; border-collapse: collapse; font-size: 12px; }
+.atc-tabla th { text-align: left; font-weight: 600; color: var(--st-muted); font-size: 11px; padding: 4px 6px; border-bottom: 1px solid var(--st-line); }
+.atc-tabla td { padding: 5px 6px; border-bottom: 1px solid var(--st-bg-soft); vertical-align: top; }
+.atc-tabla td b { display: block; font-weight: 600; color: var(--st-ink); }
+.atc-tabla td small { display: block; color: var(--st-muted); }
+.atc-tabla tr.is-neg td { background: color-mix(in srgb, var(--st-err) 4%, #fff); }
+.atc-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* Reembolsos y atenciones juntos: la atención en la red sin autorización, las acciones de la tarjeta y lo negado plegado. */
+.atc-clase.is-red { background: var(--st-bg-soft); color: var(--st-muted); border: 1px solid var(--st-line); }
+.atc-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 8px; }
+.atc-acciones .atc-nota { margin: 0; }
+.atc-negado { margin-bottom: 10px; }
+.atc-negado > summary { cursor: pointer; list-style: none; }
+.atc-negado > summary::-webkit-details-marker { display: none; }
+.atc-negado > summary::before { content: "\f105"; font-family: FontAwesome; display: inline-block; width: 12px; transition: transform .15s; }
+.atc-negado[open] > summary::before { transform: rotate(90deg); }
+.atc-negado > summary small { color: var(--st-muted); font-weight: 400; }
+.atc-negado ul { margin-top: 6px; }
+.atc-precio { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--st-ink); }
+
+/* ── Lo de Zendesk, separando lo que vio el cliente de lo que quedó adentro ──
+   La vista es la de Auditoría (_GestionSobrePrevio): la nota de una persona trae el lápiz; la respuesta al cliente, .is-resp;
+   el pedido de documentos, .is-pedido. Aquí cada una dice de qué lado está. */
+.hp-atn .dp-zd-item { padding: 7px 10px; border-left: 3px solid var(--st-line); border-radius: 6px; background: var(--st-bg-soft); }
+.hp-atn .dp-zd-item > span > b:first-child::before { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 4px; font-size: 10.5px; font-weight: 700; line-height: 1.6; vertical-align: 1px; }
+.hp-atn .dp-zd-item:has(> .fa-pencil) { border-left-color: var(--st-warn); background: color-mix(in srgb, var(--st-warn) 9%, var(--st-surface, #fff)); }
+.hp-atn .dp-zd-item:has(> .fa-pencil) > .fa { color: var(--st-warn); }
+.hp-atn .dp-zd-item:has(> .fa-pencil) > span > b:first-child::before { content: "Interna · el cliente no la ve"; background: color-mix(in srgb, var(--st-warn) 20%, var(--st-surface, #fff)); color: var(--st-ink); }
+.hp-atn .dp-zd-item.is-resp, .hp-atn .dp-zd-item.is-pedido { border-left-color: var(--st-blue); background: color-mix(in srgb, var(--st-blue) 6%, var(--st-surface, #fff)); }
+.hp-atn .dp-zd-item.is-resp > .fa, .hp-atn .dp-zd-item.is-pedido > .fa { color: var(--st-blue); }
+.hp-atn .dp-zd-item.is-resp > span > b:first-child::before, .hp-atn .dp-zd-item.is-pedido > span > b:first-child::before { content: "Lo recibió el cliente"; background: var(--st-blue); color: var(--st-surface, #fff); }
+.hp-atn .dp-zd-item:has(> .fa-paperclip) > span > b:first-child::before { content: "Documentos"; background: var(--st-line); color: var(--st-ink); }
+
+/* =============================================================================
+   COMBO MÚLTIPLE (combo-multiple.js): chips + caja donde se escribe para buscar, lista debajo.
+   ============================================================================= */
+.cmb { position: relative; }
+.cmb-caja { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 34px; padding: 3px 6px; border: 1px solid var(--st-line); border-radius: 9px; background: var(--st-surface, #fff); cursor: text; transition: border-color .15s, box-shadow .15s; }
+.cmb.is-abierto .cmb-caja, .cmb-caja:focus-within { border-color: var(--st-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--st-blue) 14%, transparent); }
+.cmb.con-valor .cmb-caja { background: color-mix(in srgb, var(--st-blue) 3%, var(--st-surface, #fff)); }
+.cmb-input { flex: 1 1 70px; min-width: 70px; height: 26px; border: 0; outline: 0; padding: 0 4px; font: inherit; font-size: 12.5px; background: transparent; color: var(--st-ink); }
+.cmb.con-valor .cmb-input::placeholder { color: transparent; }
+.cmb-chip { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; height: 24px; padding: 0 2px 0 9px; border-radius: 999px; background: var(--st-blue); color: var(--st-surface, #fff); font-size: 12px; font-weight: 600; }
+.cmb-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
+.cmb-quitar { display: inline-grid; place-items: center; width: 20px; height: 20px; border: 0; border-radius: 50%; background: transparent; color: inherit; font-size: 10px; cursor: pointer; opacity: .75; }
+.cmb-quitar:hover, .cmb-quitar:focus-visible { opacity: 1; background: color-mix(in srgb, var(--st-surface, #fff) 22%, transparent); outline: 0; }
+.cmb-lista { position: absolute; z-index: 40; left: 0; right: 0; top: calc(100% + 4px); max-height: 280px; overflow: auto; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--st-line); border-radius: 10px; background: var(--st-surface, #fff); box-shadow: 0 12px 28px color-mix(in srgb, var(--st-ink) 16%, transparent); }
+.cmb-lista[hidden] { display: none; }
+.cmb-tit { padding: 6px 8px 3px; font-size: 11px; font-weight: 700; color: var(--st-muted); }
+.cmb-op { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 8px; padding: 6px 8px; border-radius: 7px; cursor: pointer; font-size: 12.5px; color: var(--st-ink); }
+.cmb-op > small { grid-column: 1; font-size: 11px; color: var(--st-muted); }
+.cmb-op > .fa { grid-column: 2; grid-row: 1 / span 2; color: var(--st-blue); }
+.cmb-op.is-act { background: color-mix(in srgb, var(--st-blue) 9%, var(--st-surface, #fff)); }
+.cmb-op[aria-selected=true] .cmb-op-n { font-weight: 700; color: var(--st-blue); }
+.cmb-nada { padding: 10px 8px; font-size: 12px; color: var(--st-muted); }
+
+/* =============================================================================
+   TARIFARIO · los filtros (todos a la vista) y la cabecera / paginación de los resultados.
+   ============================================================================= */
+.atf-f { container-type: inline-size; margin-bottom: 14px; border: 1px solid var(--st-line); border-radius: 14px; background: var(--st-surface, #fff); }
+.atf-f-q { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; padding: 14px 14px 12px; border-radius: 14px 14px 0 0; background: linear-gradient(120deg, color-mix(in srgb, var(--st-blue) 7%, var(--st-surface, #fff)), color-mix(in srgb, var(--st-accent) 5%, var(--st-surface, #fff))); border-bottom: 1px solid var(--st-line); }
+.atf-f-prest { flex: 1 1 320px; display: flex; flex-direction: column; gap: 4px; margin: 0; font-weight: 400; }
+.atf-f-prest > span { font-size: 12px; font-weight: 700; color: var(--st-blue); }
+.atf-f-prest input { height: 40px; padding: 0 14px; border: 1px solid var(--st-line); border-radius: 10px; font: inherit; font-size: 14px; background: var(--st-surface, #fff); color: var(--st-ink); }
+.atf-f-prest input:focus { outline: 0; border-color: var(--st-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--st-blue) 14%, transparent); }
+/* El campo principal como combo (la especialidad de la red, el diagnóstico de correlaciones): la caja es la del combo, más alta. */
+.atf-f-prest > .atf-f-c > .atf-f-l { font-size: 12px; font-weight: 700; color: var(--st-blue); }
+.atf-f-prest .cmb-caja { min-height: 42px; padding: 4px 8px; border-radius: 10px; }
+.atf-f-prest .cmb-input, .atf-f-prest .cmb-input:focus { height: 32px; padding: 0 6px; border: 0; border-radius: 0; box-shadow: none; font-size: 14px; background: transparent; }
+.atf-f-acc { display: flex; gap: 6px; }
+.atf-f-buscar { height: 40px; padding: 0 20px; border: 0; border-radius: 10px; background: var(--st-blue); color: var(--st-surface, #fff); font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+.atf-f-buscar:hover { background: color-mix(in srgb, var(--st-blue) 85%, var(--st-ink)); }
+.atf-f-limpiar { height: 40px; padding: 0 14px; border: 1px solid var(--st-line); border-radius: 10px; background: var(--st-surface, #fff); color: var(--st-muted); font: inherit; font-size: 13px; cursor: pointer; }
+.atf-f-limpiar:hover { color: var(--st-ink); border-color: var(--st-muted); }
+.atf-f-buscar:focus-visible, .atf-f-limpiar:focus-visible { outline: 2px solid var(--st-accent); outline-offset: 2px; }
+.atf-f-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 14px; padding: 12px 14px 14px; }
+.atf-f-c { display: flex; flex-direction: column; gap: 4px; min-width: 0; margin: 0; padding: 0; border: 0; font-weight: 400; }
+.atf-f-l { padding: 0; margin: 0; font-size: 11.5px; font-weight: 600; color: var(--st-muted); border: 0; width: auto; }
+.atf-f-c select, .atf-precio input { height: 34px; border: 1px solid var(--st-line); border-radius: 9px; padding: 0 10px; font: inherit; font-size: 12.5px; background: var(--st-surface, #fff); color: var(--st-ink); min-width: 0; }
+.atf-f-c select:focus, .atf-precio input:focus { outline: 0; border-color: var(--st-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--st-blue) 14%, transparent); }
+/* Botones segmentados: las opciones de un vistazo, sin abrir nada. */
+.atf-seg { flex-direction: row; flex-wrap: wrap; }
+.atf-seg > legend { flex-basis: 100%; margin-bottom: 4px; }
+.atf-seg label { position: relative; flex: 1 1 0; margin: 0; font-weight: 400; }
+.atf-seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.atf-seg span { display: grid; place-items: center; height: 34px; padding: 0 8px; border: 1px solid var(--st-line); margin-left: -1px; font-size: 12px; color: var(--st-ink); white-space: nowrap; background: var(--st-surface, #fff); }
+.atf-seg label:first-of-type span { margin-left: 0; border-radius: 9px 0 0 9px; }
+.atf-seg label:last-of-type span { border-radius: 0 9px 9px 0; }
+.atf-seg input:checked + span { position: relative; z-index: 1; background: color-mix(in srgb, var(--st-blue) 10%, var(--st-surface, #fff)); border-color: var(--st-blue); color: var(--st-blue); font-weight: 700; }
+.atf-seg input:focus-visible + span { outline: 2px solid var(--st-accent); outline-offset: 1px; z-index: 2; }
+.atf-precio { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px; }
+.atf-precio > legend { flex-basis: 100%; margin-bottom: 4px; }
+.atf-precio input { flex: 1 1 0; width: 0; font-variant-numeric: tabular-nums; }
+.atf-precio > span { font-size: 12px; color: var(--st-muted); }
+.atf-f-chk { grid-column: span 3; flex-direction: row; flex-wrap: wrap; align-items: end; gap: 8px 18px; }
+.atf-f-chk label { display: inline-flex; align-items: center; gap: 7px; height: 34px; margin: 0; font-size: 12.5px; font-weight: 400; color: var(--st-ink); cursor: pointer; }
+.atf-f-chk input { width: 16px; height: 16px; margin: 0; accent-color: var(--st-blue); }
+/* Las columnas dependen del ancho del CAJÓN (que puede ser angosto o ancho), no de la pantalla. */
+@container (max-width: 1000px) { .atf-f-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .atf-f-chk { grid-column: 1 / -1; height: auto; } }
+@container (max-width: 520px) { .atf-f-grid { grid-template-columns: 1fr; } .atf-f-acc { flex: 1 1 100%; } .atf-f-buscar { flex: 1; } }
+
+.atf-res-cab { margin: 0 0 10px; }
+.atf-res-cab > p { margin: 0; font-size: 12.5px; color: var(--st-muted); }
+.atf-res-cab > p > b { font-size: 15px; color: var(--st-ink); font-variant-numeric: tabular-nums; }
+.atf-res-cab > p.atf-res-inf { margin-top: 4px; font-size: 12px; }
+.atf-res-inf .fa { color: var(--st-accent); }
+.atf-tarifa { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 3px; font-style: normal; font-size: 11px; color: var(--st-muted); }
+.atf-tarifa .fa { color: var(--st-blue); }
+.atf-tarifa > span { padding: 0 7px; border-radius: 999px; font-weight: 600; line-height: 17px; }
+.atf-tarifa > span.is-amb { background: color-mix(in srgb, var(--st-blue) 10%, var(--st-surface, #fff)); color: var(--st-blue); }
+.atf-tarifa > span.is-hosp { background: color-mix(in srgb, var(--st-accent) 12%, var(--st-surface, #fff)); color: color-mix(in srgb, var(--st-accent) 70%, var(--st-ink)); }
+.atf-pag { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px; margin: 14px 0 6px; }
+.atf-pag > button, .atf-pag > span { display: inline-grid; place-items: center; min-width: 32px; height: 32px; padding: 0 8px; border-radius: 8px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.atf-pag > button { border: 1px solid var(--st-line); background: var(--st-surface, #fff); color: var(--st-ink); cursor: pointer; font: inherit; font-size: 12.5px; }
+.atf-pag > button:hover:not(:disabled) { border-color: var(--st-blue); color: var(--st-blue); }
+.atf-pag > button:disabled { opacity: .4; cursor: default; }
+.atf-pag > button:focus-visible { outline: 2px solid var(--st-accent); outline-offset: 1px; }
+.atf-pag > span.is-act { background: var(--st-blue); color: var(--st-surface, #fff); font-weight: 700; }
+.atf-pag > span:not(.is-act) { color: var(--st-muted); min-width: 16px; padding: 0; }
+
+/* ── Preexistencias y exclusiones (cajón propio de Atención, #atnExclusiones) ─────────────────────────────────────────── */
+.axc-f { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--st-line); border-radius: 8px; background: var(--st-bg-soft); margin-bottom: 12px; }
+.axc-f-fila { display: flex; gap: 8px; align-items: stretch; }
+.axc-f-fila > .cmb { flex: 1 1 auto; min-width: 0; }
+.axc-f-ayuda { font-size: 11.5px; color: var(--st-muted); }
+.axc-sec { margin-top: 18px; }
+.axc-tit { margin: 0 0 8px; font-size: 13px; font-weight: 700; color: var(--st-ink); display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.axc-tit > small { font-weight: 400; font-size: 11.5px; color: var(--st-muted); }
+.axc-vacio { margin: 0; font-size: 12.5px; color: var(--st-muted); }
+
+/* El código del diagnóstico: una ficha fija a la izquierda, con el color de lo que significa. */
+.axc-cod { flex: 0 0 auto; min-width: 54px; text-align: center; padding: 3px 6px; border-radius: 4px; font-size: 12px; font-weight: 700;
+           font-variant-numeric: tabular-nums; letter-spacing: .02em; background: color-mix(in srgb, var(--st-blue) 10%, var(--st-surface, #fff)); color: var(--st-blue); }
+.t-bad > .axc-cod, .t-bad > header > .axc-cod { background: color-mix(in srgb, var(--st-err) 12%, var(--st-surface, #fff)); color: var(--st-err); }
+.t-warn > .axc-cod, .t-warn > header > .axc-cod { background: color-mix(in srgb, var(--st-warn) 18%, var(--st-surface, #fff)); color: color-mix(in srgb, var(--st-warn) 65%, var(--st-ink)); }
+.t-ok > .axc-cod, .t-ok > header > .axc-cod { background: color-mix(in srgb, var(--st-ok) 12%, var(--st-surface, #fff)); color: var(--st-ok); }
+.axc-tipo { font-size: 11px; font-weight: 600; color: var(--st-muted); }
+
+.axc-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.axc-it { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--st-line); }
+.axc-it:first-child { border-top: 0; }
+.axc-it p { margin: 0; font-size: 12.5px; color: var(--st-ink); }
+.axc-it small { display: block; margin-top: 2px; font-size: 11.5px; color: var(--st-muted); }
+.axc-it .axc-obs { color: var(--st-ink); font-style: italic; }
+/* La discapacidad: la misma de la insignia de la ficha, con su porcentaje. */
+.axc-disc { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: color-mix(in srgb, var(--st-blue) 9%, var(--st-surface, #fff)); color: var(--st-blue); }
+
+.axc-tabla { width: 100%; border-collapse: collapse; font-size: 12px; }
+.axc-tabla th, .axc-tabla td { padding: 5px 8px; text-align: left; border-bottom: 1px solid var(--st-line); vertical-align: top; }
+.axc-tabla thead th { font-size: 11px; font-weight: 600; color: var(--st-muted); }
+.axc-tabla td small { color: var(--st-muted); }
+.axc-tabla .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.axc-tabla tr.axc-cat th { padding-top: 10px; font-size: 11.5px; font-weight: 700; color: var(--st-blue); border-bottom: 0; }
+
+.axc-anexo { margin: 0; padding-left: 20px; font-size: 12.5px; color: var(--st-ink); }
+.axc-anexo li { padding: 3px 0; }
+.axc-anexo p { margin: 0; }
+.axc-anexo small { color: var(--st-muted); font-size: 11px; }
+
+/* La respuesta del buscador: el veredicto manda (es la frase para el cliente); las fuentes, debajo y en gris. */
+.axc-r { border: 1px solid var(--st-line); border-left: 4px solid var(--st-blue); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; background: var(--st-surface, #fff); }
+.axc-r.t-bad { border-left-color: var(--st-err); }
+.axc-r.t-warn { border-left-color: var(--st-warn); }
+.axc-r.t-ok { border-left-color: var(--st-ok); }
+.axc-r > header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.axc-r > header > h5 { margin: 0; font-size: 13px; font-weight: 700; color: var(--st-ink); flex: 1 1 200px; }
+.axc-r-ver { margin: 8px 0 6px; font-size: 13.5px; line-height: 1.45; color: var(--st-ink); }
+.axc-r-ver > i { margin-right: 4px; color: var(--st-blue); }
+.t-bad > .axc-r-ver > i { color: var(--st-err); }
+.t-warn > .axc-r-ver > i { color: var(--st-warn); }
+.t-ok > .axc-r-ver > i { color: var(--st-ok); }
+.axc-r-dl { display: grid; grid-template-columns: minmax(120px, 34%) 1fr; gap: 4px 12px; margin: 0; font-size: 12px; }
+.axc-r-dl dt { color: var(--st-muted); font-weight: 400; }
+.axc-r-dl dd { margin: 0; color: var(--st-ink); }
+.axc-r-dl ul { margin: 0; padding-left: 16px; }
+.axc-nota { margin: 6px 0 0; font-size: 11px; color: var(--st-muted); }
+@container (max-width: 520px) { .axc-r-dl { grid-template-columns: 1fr; } .axc-r-dl dd { margin-bottom: 4px; } }
+.axc-f-fila > .atf-f-buscar { flex: 0 0 auto; align-self: flex-start; white-space: nowrap; min-height: 38px; }
+
+/* =============================================================================
+   SUGERENCIA de los resultados de un buscador («En Daule no hay uno que le convenga. Cerca: + Sumar Guayaquil»): un clic suma el
+   valor al combo y vuelve a buscar (atencion-cajones.js, data-atn-sumar).
+   ============================================================================= */
+.atc-sugerir { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 0 12px; padding: 9px 12px; border: 1px dashed color-mix(in srgb, var(--st-blue) 40%, var(--st-line)); border-radius: 10px; background: color-mix(in srgb, var(--st-blue) 4%, var(--st-surface, #fff)); font-size: 12.5px; color: var(--st-ink); }
+.atc-sugerir > .fa { color: var(--st-blue); }
+.atc-sugerir > button { display: inline-flex; align-items: baseline; gap: 6px; height: 28px; padding: 0 12px; border: 1px solid var(--st-blue); border-radius: 999px; background: var(--st-surface, #fff); color: var(--st-blue); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; transition: background .15s, color .15s; }
+.atc-sugerir > button > small { font-weight: 400; font-size: 11px; opacity: .8; }
+.atc-sugerir > button:hover, .atc-sugerir > button:focus-visible { background: var(--st-blue); color: var(--st-surface, #fff); outline: 0; }
+
+/* =============================================================================
+   VADEMÉCUM y CORRELACIONES de la consola. La respuesta para el cliente se tiñe según el veredicto (va / no va); en cada medicina
+   manda lo que le cubre su plan (el número grande); en las correlaciones, una fila por par diagnóstico → prestación con su
+   probabilidad en barra, para leer de un vistazo cuáles son firmes.
+   ============================================================================= */
+.atc-tag.is-muted { background: var(--st-bg-soft); color: var(--st-muted); }
+.atc-decir.is-ok { background: color-mix(in srgb, var(--st-ok) 7%, var(--st-surface, #fff)); border-color: color-mix(in srgb, var(--st-ok) 30%, var(--st-surface, #fff)); }
+.atc-decir.is-ok > .fa, .atc-decir.is-ok small { color: var(--st-ok); }
+.atc-decir.is-bad { background: color-mix(in srgb, var(--st-err) 6%, var(--st-surface, #fff)); border-color: color-mix(in srgb, var(--st-err) 28%, var(--st-surface, #fff)); }
+.atc-decir.is-bad > .fa, .atc-decir.is-bad small { color: var(--st-err); }
+[data-atn-red-res] > .atc-decir { margin-bottom: 10px; }
+
+.vad-cuerpo { display: flex; gap: 14px; align-items: flex-start; }
+.vad-cuerpo > .atc-datos { flex: 1 1 auto; min-width: 0; }
+.vad-cob { flex: 0 0 auto; display: grid; grid-template-columns: auto; justify-items: center; min-width: 108px; padding: 8px 10px; border-radius: 12px;
+           background: color-mix(in srgb, var(--st-blue) 6%, var(--st-surface, #fff)); border: 1px solid color-mix(in srgb, var(--st-blue) 24%, var(--st-surface, #fff)); text-align: center; }
+.vad-cob > b { font-size: 24px; line-height: 1.05; font-weight: 800; color: var(--st-blue); font-variant-numeric: tabular-nums; }
+.vad-cob > span { font-size: 10.5px; line-height: 1.25; color: var(--st-muted); }
+.vad-cob > small { margin-top: 3px; font-size: 10.5px; color: var(--st-ink); }
+.vad-cob.is-warn { max-width: 220px; justify-items: start; text-align: left; background: color-mix(in srgb, var(--st-warn) 8%, var(--st-surface, #fff)); border-color: color-mix(in srgb, var(--st-warn) 30%, var(--st-surface, #fff)); }
+.vad-cob.is-warn > .fa { color: var(--st-warn); }
+.vad-cob.is-warn > span { font-size: 11.5px; color: var(--st-ink); }
+.vad-acc { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; border-top: 1px dashed var(--st-line); }
+.vad-acc > button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border: 1px solid color-mix(in srgb, var(--st-blue) 45%, var(--st-line)); border-radius: 999px;
+                    background: var(--st-surface, #fff); color: var(--st-blue); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; transition: background .15s, color .15s, border-color .15s; }
+.vad-acc > button:hover, .vad-acc > button:focus-visible { background: var(--st-blue); border-color: var(--st-blue); color: var(--st-surface, #fff); outline: 0; }
+@container (max-width: 480px) { .vad-cuerpo { flex-direction: column; } .vad-cob { justify-self: stretch; width: 100%; } }
+
+.cor-lista { list-style: none; margin: 0 0 10px; padding: 0; border: 1px solid var(--st-line); border-radius: 10px; overflow: hidden; background: var(--st-surface, #fff); }
+.cor-fila { display: grid; grid-template-columns: minmax(96px, 28%) minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 9px 12px; border-top: 1px solid var(--st-line); border-left: 3px solid transparent; }
+.cor-fila:first-child { border-top: 0; }
+.cor-fila.is-ok { border-left-color: var(--st-ok); }
+/* Registrada pero el crédito de farmacia no la acepta: se ve, pero apagada. */
+.cor-fila.is-no { border-left-color: var(--st-err); }
+.cor-fila.is-no .cor-pr b, .cor-fila.is-no .cor-dx > b { opacity: .62; }
+.cor-fila.is-no .cor-prob > span::after { background: var(--st-err); }
+.cor-est > small { font-size: 10.5px; color: var(--st-muted); }
+.cor-fila:hover { background: var(--st-bg-soft); }
+.cor-dx { min-width: 0; }
+.cor-dx > b { display: inline-block; padding: 1px 7px; border-radius: 6px; background: color-mix(in srgb, var(--st-blue) 9%, var(--st-surface, #fff)); color: var(--st-blue); font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.cor-dx > small { display: block; margin-top: 2px; font-size: 11px; line-height: 1.25; color: var(--st-muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.cor-pr { display: flex; gap: 8px; align-items: flex-start; min-width: 0; }
+.cor-pr > .fa { margin-top: 3px; color: var(--st-muted); }
+.cor-pr b { display: block; font-size: 13px; font-weight: 700; color: var(--st-ink); overflow-wrap: anywhere; }
+.cor-pr small { display: block; font-size: 11px; color: var(--st-muted); }
+.cor-pr small.cor-pri { color: var(--st-ink); font-weight: 600; }
+/* Lo del catálogo de prestaciones y de diagnósticos: códigos Salud/Harvard, beneficio, grupo y marcas. */
+.cor-pr small.cor-cod { font-variant-numeric: tabular-nums; }
+.cor-dx .cor-grp { display: block; margin-top: 2px; font-size: 11px; color: var(--st-ink); }
+.atc-tag.cor-marca { margin: 4px 4px 0 0; padding: 1px 8px; font-size: 10.5px; }
+.cor-ficha { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--st-line); border-radius: 8px; }
+.cor-ficha > .fa { margin-top: 3px; color: var(--st-muted); }
+.cor-ficha > div { flex: 1 1 220px; min-width: 0; }
+.cor-ficha b { display: block; font-size: 13px; color: var(--st-ink); }
+.cor-ficha small { display: block; font-size: 11.5px; color: var(--st-muted); font-variant-numeric: tabular-nums; }
+.cor-ficha > b.cor-ficha-dx { flex: 0 0 auto; padding: 1px 7px; border-radius: 6px; background: color-mix(in srgb, var(--st-blue) 9%, var(--st-surface, #fff)); color: var(--st-blue); font-size: 12px; font-weight: 800; }
+.cor-est { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.cor-prob { display: inline-flex; align-items: center; gap: 6px; }
+.cor-prob > span { position: relative; width: 52px; height: 6px; border-radius: 3px; background: var(--st-line); overflow: hidden; }
+.cor-prob > span::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--p, 0%); border-radius: 3px; background: var(--st-blue); }
+/* La marca del mínimo que pide el crédito de farmacia (--corte en la lista: 70 %). */
+.cor-prob > span::before { content: ""; position: absolute; top: -1px; bottom: -1px; left: var(--corte, 70%); width: 2px; background: var(--st-ink); opacity: .45; z-index: 1; }
+.cor-prob > b { min-width: 38px; text-align: right; font-size: 11.5px; font-weight: 700; color: var(--st-ink); font-variant-numeric: tabular-nums; }
+@container (max-width: 520px) { .cor-fila { grid-template-columns: minmax(0, 1fr) auto; } .cor-dx { grid-column: 1 / -1; } }
+[data-atn-red-res] { container-type: inline-size; }
+.cor-lista.sin-pr .cor-fila, .cor-lista.sin-dx .cor-fila { grid-template-columns: minmax(0, 1fr) auto; }
+.cor-lista.sin-pr .cor-dx { display: flex; align-items: baseline; gap: 10px; }
+.cor-lista.sin-pr .cor-dx > b { flex: 0 0 auto; min-width: 54px; text-align: center; }
+.cor-lista.sin-pr .cor-dx > small { margin: 0; font-size: 12.5px; color: var(--st-ink); -webkit-line-clamp: 3; }
+.vad-cob > em { margin-top: 4px; padding: 1px 6px; border-radius: 6px; font-style: normal; font-size: 10.5px; font-weight: 700; color: var(--st-warn); background: color-mix(in srgb, var(--st-warn) 12%, var(--st-surface, #fff)); }

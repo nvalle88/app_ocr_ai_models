@@ -28,10 +28,50 @@ namespace app_ocr_ai_models.Data
         /// <summary>REQ-046y: lo consultado al SRI, ARCSA, ACESS y a nuestra base sobre cada prestador, con su fecha y vigencia.</summary>
         public DbSet<app_ocr_ai_models.Services.Prestadores.VerificacionPrestador> VerificacionPrestador => Set<app_ocr_ai_models.Services.Prestadores.VerificacionPrestador>();
 
+        /// <summary>Atención al cliente: las atenciones y su historial de tickets (script AtencionCliente01_Atenciones.sql).</summary>
+        public DbSet<app_ocr_ai_models.Services.Atencion.Atencion> Atencion => Set<app_ocr_ai_models.Services.Atencion.Atencion>();
+        public DbSet<app_ocr_ai_models.Services.Atencion.AtencionTicket> AtencionTicket => Set<app_ocr_ai_models.Services.Atencion.AtencionTicket>();
+        public DbSet<app_ocr_ai_models.Services.Atencion.ResumenGuardadoDb> ResumenAtencion => Set<app_ocr_ai_models.Services.Atencion.ResumenGuardadoDb>();
+        public DbSet<app_ocr_ai_models.Services.Atencion.PreguntaAtencion> PreguntaAtencion => Set<app_ocr_ai_models.Services.Atencion.PreguntaAtencion>();
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
             modelBuilder.HasDbFunction(typeof(SqlJson).GetMethod(nameof(SqlJson.Valor))!).HasName("JSON_VALUE").IsBuiltIn();
+
+            modelBuilder.Entity<app_ocr_ai_models.Services.Atencion.Atencion>(e =>
+            {
+                e.ToTable("Atencion", "atencion");
+                e.HasKey(x => x.Id);
+                e.Property(x => x.Usuario).HasMaxLength(256).IsRequired();
+                e.Property(x => x.Nombre).HasMaxLength(200);
+                e.Property(x => x.Documento).HasMaxLength(20).IsUnicode(false);
+                e.Property(x => x.Estado).HasMaxLength(12).IsUnicode(false).IsRequired();
+                e.HasMany(x => x.Tickets).WithOne().HasForeignKey(t => t.AtencionId);
+                e.Ignore(x => x.Abierta);
+            });
+            modelBuilder.Entity<app_ocr_ai_models.Services.Atencion.AtencionTicket>(e =>
+            {
+                e.ToTable("AtencionTicket", "atencion");
+                e.HasKey(x => x.Id);
+            });
+            modelBuilder.Entity<app_ocr_ai_models.Services.Atencion.ResumenGuardadoDb>(e =>
+            {
+                e.ToTable("Resumen", "atencion");
+                e.HasKey(x => x.Id);
+                e.Property(x => x.Usuario).HasMaxLength(256).IsRequired();
+                e.Property(x => x.Modelo).HasMaxLength(80).IsUnicode(false);
+                e.Property(x => x.SinLeer).HasMaxLength(400);
+            });
+            modelBuilder.Entity<app_ocr_ai_models.Services.Atencion.PreguntaAtencion>(e =>
+            {
+                e.ToTable("Pregunta", "atencion");
+                e.HasKey(x => x.Id);
+                e.Property(x => x.Usuario).HasMaxLength(256).IsRequired();
+                e.Property(x => x.Texto).HasMaxLength(600).IsRequired();
+                e.Property(x => x.Cajon).HasMaxLength(40).IsUnicode(false);
+                e.Property(x => x.Modelo).HasMaxLength(80).IsUnicode(false);
+            });
 
 
             modelBuilder.Entity<IdentityRole>(entity =>

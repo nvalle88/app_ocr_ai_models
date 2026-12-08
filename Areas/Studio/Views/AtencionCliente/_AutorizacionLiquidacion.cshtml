@@ -1,0 +1,70 @@
+@using app_ocr_ai_models.Services.Atencion
+@model List<Fila>
+@{
+    // La liquidación de una autorización (consulta «liquidacion_de_autorizacion_bd» del chat del cliente): por cada reclamo, su
+    // TOTAL (presentado, no cubierto, deducible, copago, lo que paga Saludsa y lo que le corresponde al cliente) y debajo cada
+    // honorario médico y cada beneficio con su motivo. Va dentro de la tarjeta de la autorización.
+    var llave = ViewData["llave"];
+    var conPdf = ViewData["conPdf"] as bool? == true;
+    string U(decimal? v) => ReembolsoDeLlamada.Usd(v ?? 0);
+    (long Reclamo, int Alcance) Rec(string? r)
+    {
+        var p = (r ?? "").Split('-');
+        return (long.TryParse(p[0], out var n) ? n : 0, p.Length > 1 && int.TryParse(p[1], out var a) ? a : 0);
+    }
+    var totales = Model.Where(f => f.S("Fila") == "TOTAL").ToList();
+}
+<div class="atc-liq">
+    <p class="dp-zd-tit">Su liquidación <small>(Armonix: el reclamo que nació de esta autorización)</small></p>
+    @foreach (var t in totales)
+    {
+        var rec = t.S("Reclamo");
+        var anulado = (t.S("Estado") ?? "").StartsWith("ANULADO");
+        var cuadra = !(t.S("Concepto") ?? "").Contains("NO cuadra");
+        var (n, a) = Rec(rec);
+        <div class="atc-liq-rec @(anulado ? "is-anulado" : "")">
+            <div class="atc-liq-cab">
+                <b>Reclamo @rec</b>
+                <span>@(anulado ? "Anulado: ya no rige" : (t.S("Estado") ?? "").Replace("estado del reclamo: ", "").Split(", filas de detalle")[0])</span>
+                @if (conPdf && !anulado && n > 0)
+                {
+                    <button type="button" class="atc-enlace js-verfuente" data-url="@Url.Action("LiquidacionPdf", "AtencionCliente", new { area = "Studio", caseCode = llave, reclamo = n, alcance = a })"
+                            data-nombre="Liquidación @(rec).pdf" title="Abrir la carta de liquidación"><i class="fa fa-file-pdf-o" aria-hidden="true"></i> Liquidación</button>
+                }
+            </div>
+            @if (!anulado)
+            {
+                <dl class="atc-cifras">
+                    <div><dt>Presentado</dt><dd>@U(t.M("Presentado"))</dd></div>
+                    <div class="is-ok"><dt>Paga Saludsa</dt><dd>@U(t.M("PagaSaludsa"))</dd></div>
+                    <div class="@(t.M("NoCubierto") > 0 ? "is-bad" : "")"><dt>No cubierto</dt><dd>@U(t.M("NoCubierto"))</dd></div>
+                    <div><dt>Le corresponde al cliente</dt><dd>@U(t.M("LeCorrespondeAUsted"))</dd></div>
+                </dl>
+                <p class="atc-nota">Deducible @U(t.M("Deducible")) · copago @U(t.M("Copago"))@(t.M("GastoAdmFee") > 0 ? $" · gasto administrativo {U(t.M("GastoAdmFee"))}" : "")</p>
+                @if (!cuadra) { <p class="atc-nota atc-mal"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> Las cifras de este reclamo no cuadran entre sí: no le dé un total al cliente; que lo revise Liquidaciones.</p> }
+                var lineas = Model.Where(f => f.S("Reclamo") == rec && f.S("Fila") != "TOTAL").ToList();
+                if (lineas.Count > 0)
+                {
+                    <table class="atc-tabla">
+                        <thead><tr><th scope="col">Qué</th><th scope="col">Presentado</th><th scope="col">Paga Saludsa</th><th scope="col">No cubierto</th></tr></thead>
+                        <tbody>
+                            @foreach (var l in lineas)
+                            {
+                                <tr class="@(l.M("NoCubierto") > 0 ? "is-neg" : "")">
+                                    <td>
+                                        @if (l.S("Fila") == "HONORARIO") { <b>@l.S("Medico")</b><small>@(l.S("Rol") ?? "honorario") · @l.S("Concepto")</small> }
+                                        else { <b>@l.S("Concepto")</b> }
+                                        @if (l.S("MotivoNoCubierto") is string mo) { <small class="atc-mal">@mo</small> }
+                                    </td>
+                                    <td class="atc-num">@U(l.M("Presentado"))</td>
+                                    <td class="atc-num">@U(l.M("PagaSaludsa"))</td>
+                                    <td class="atc-num">@U(l.M("NoCubierto"))</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+            }
+        </div>
+    }
+</div>

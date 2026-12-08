@@ -25,6 +25,7 @@
         : Es("AuditoriaCasos")                           ? "casos"
         : Es("Anexos")                                   ? "anexos"
         : ctrl.StartsWith("TipoReembolso", StringComparison.OrdinalIgnoreCase) ? "tipo"
+        : Es("AtencionCliente")                          ? "atencion"
         : Es("Calidad")                                  ? "calidad"
         : Es("Cliente")                                  ? "portal"
         : Es("ChatCliente")                              ? "chat"
@@ -135,6 +136,13 @@
         {
             <a class="nx-nav-link nx-icono-3@(Activa("tipo"))" href="/Studio/TipoReembolso" title="Tipo de reembolso">
                 <i class="fa fa-tags"></i> <span>Tipo de reembolso</span>
+            </a>
+        }
+        @* Atención al cliente: el módulo del asesor que atiende llamadas (rol Asesor). *@
+        @if (Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.AtencionCliente))
+        {
+            <a class="nx-nav-link nx-icono-3@(Activa("atencion"))" href="/Studio/AtencionCliente" title="Atención al cliente">
+                <i class="fa fa-headphones"></i> <span>Atención al cliente</span>
             </a>
         }
         @if (Menu.Ve(User, app_ocr_ai_models.Services.Seguridad.Funcionalidades.Calidad))

@@ -13,9 +13,10 @@
     var titulo = ViewData["titulo"] as string ?? "Qué pasó con este reembolso";
     var vacio = ViewData["vacio"] as string ?? "En Zendesk no hay notas de personas ni respuesta al cliente para este sobre.";
     var accion = ViewData["adjuntoAccion"] as string ?? "AdjuntoSobrePrevio";
+    var controlador = ViewData["adjuntoControlador"] as string ?? "AuditoriaCasos";   // Atención al cliente sirve los suyos
     string F(string? iso) => DateTimeOffset.TryParse(iso, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var d)
         ? d.ToOffset(TimeSpan.FromHours(-5)).ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) : "";
-    string Abrir(AdjuntoZendesk a) => Url.Action(accion, "AuditoriaCasos", new { area = "Studio", caseCode, sobre, ticket, adjunto = a.Id })!;
+    string Abrir(AdjuntoZendesk a) => Url.Action(accion, controlador, new { area = "Studio", caseCode, sobre, ticket, adjunto = a.Id })!;
 
     // El texto entero; si es largo, en 5 líneas con «Ver completo» (aud-docprevios.js / aud-quejas.js lo abren).
     bool Largo(string? t) => (t?.Length ?? 0) > 320 || (t ?? "").Count(c => c == '\n') >= 5;
@@ -41,12 +42,28 @@
         </span>
     }
 }
-@if (g.Vacia)
+@{
+    // Los documentos con los que se abrió el ticket: solo cuando quien llama lo pide (las quejas de Atención al cliente).
+    var inicio = ViewData["conInicio"] is true ? g.Inicio : null;
+}
+@if (g.Vacia && inicio == null)
 {
     <p class="dp-zd-vacio"><i class="fa fa-ticket" aria-hidden="true"></i> @vacio</p>
     return;
 }
 <p class="dp-zd-tit">@titulo <small>(Zendesk)</small></p>
+@if (inicio != null)
+{
+    <div class="dp-zd-item">
+        <i class="fa fa-paperclip" aria-hidden="true"></i>
+        <span><b>@(inicio.DelAfiliado ? "Lo que mandó el cliente con la queja" : "Documentos con los que se abrió la queja")</b> · @F(inicio.Cuando)@{ Docs(inicio.Adjuntos); }</span>
+    </div>
+    if (g.Vacia)
+    {
+        <p class="dp-zd-vacio"><i class="fa fa-ticket" aria-hidden="true"></i> @vacio</p>
+        return;
+    }
+}
 @if (g.PidioDocumentos is { } pd)
 {
     <div class="dp-zd-item is-pedido">

@@ -1,0 +1,132 @@
+@using System.Globalization
+@using app_ocr_ai_models.Services.Atencion
+@model AutorizacionesCliente
+@{
+    // Las autorizaciones del cliente, para la llamada: el chip de la ficha y su cajón lateral. Primero las que siguen abiertas
+    // (en revisión, devueltas, aprobadas sin ingreso), que son por las que llaman. Cada una con su estado en palabras, la
+    // frase para decírselo al cliente, el porqué (lo que falta, el motivo de la negativa), las fechas y su carta.
+    var id = "atnAutorizaciones";
+    var llave = ViewData["llave"];
+    var l = Model.Lista;
+    string[] meses = { "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic" };
+    string F(DateTime? d) => d is DateTime x ? x.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) : "—";
+    string N(int n, string uno, string varios) => n == 1 ? $"1 {uno}" : $"{n} {varios}";
+    string Carta(AutorizacionDeLlamada a) => Url.Action("CartaAutorizacion", "AtencionCliente", new { area = "Studio", caseCode = llave, id = a.Id })!;
+    int De(string grupo) => l.Count(a => a.Grupo == grupo);
+    var abiertas = Model.Abiertas;
+    string Tipo(AutorizacionDeLlamada a) => $"Autorización {a.Numero.Trim()} · {a.Clase}{(a.Prestador != null ? " · " + a.Prestador.Trim().TrimEnd('.') : "")}";
+    string Dm(DateTime? d) => d?.ToString("dd/MM", CultureInfo.InvariantCulture) ?? "";
+    var alertas = l.Where(a => a.Abierta).Take(3)
+        .Select(a => new AlertaVm(a.EstadoId == 40 ? "warn" : "info", "fa-check-square-o", Tipo(a), a.TipoSolicitud ?? "Solicitud", a.Estado.ToLowerInvariant(), a.PorQue ?? "", a.Fecha)
+        {
+            Pasos = new() { ("Solicitada", Dm(a.Fecha)), ("En revisión", null), (a.EstadoId is 40 or 41 ? "Devuelta" : "Aprobada", null), ("Ingreso", Dm(a.Ingreso)), ("Alta", Dm(a.Alta)) },
+            Aqui = a.EstadoId is 35 ? 1 : a.EstadoId is 40 or 41 ? 2 : a.EstadoId is 4 or 37 ? 3 : 4,
+        })
+        .Concat(l.Where(a => a.Grupo == "negada" && (DateTime.Today - a.Fecha.Date).Days <= 60).Take(2)
+        .Select(a => new AlertaVm("bad", "fa-check-square-o", Tipo(a), a.TipoSolicitud ?? "Solicitud", a.Estado.ToLowerInvariant(), a.PorQue ?? "", a.Fecha))).ToList();
+    var chip = l.Count == 0 ? $"Sin autorizaciones en los últimos {Model.Meses} meses"
+             : $"Autorizaciones: {Model.Total}" + (abiertas > 0 ? $" · {N(abiertas, "abierta", "abiertas")}" : "") + (De("negada") > 0 ? $" · {N(De("negada"), "negada", "negadas")}" : "");
+}
+<div data-atn="chip">
+    <button type="button" class="aud-visa-chip aud-chip-@(abiertas > 0 ? "warn" : "muted")" data-hist-abrir="@id" aria-controls="@id" aria-expanded="false"
+            title="Sus solicitudes de cobertura de los últimos @Model.Meses meses, con su estado real y el porqué · clic para verlas">
+        <i class="fa fa-check-square-o" aria-hidden="true"></i> @chip
+        <i class="fa fa-caret-right aud-visa-flecha" aria-hidden="true"></i>
+    </button>
+</div>
+@await Html.PartialAsync("_Alertas", alertas)
+<div data-atn="panel">
+    <div class="hp hp-visa hp-atn" id="@id" hidden role="dialog" aria-modal="false" aria-labelledby="@(id)-tit"
+         data-atn-total="@Model.Total" data-atn-aviso="@abiertas">
+        <header class="hp-cab">
+            <span class="hp-cab-ico"><i class="fa fa-check-square-o" aria-hidden="true"></i></span>
+            <div class="hp-cab-txt">
+                <h3 id="@(id)-tit">Autorizaciones</h3>
+                <small>@(l.Count == 0 ? "Ninguna" : Model.Total > l.Count ? $"las {l.Count} más recientes de {Model.Total}" : N(l.Count, "solicitud", "solicitudes")) · últimos @Model.Meses meses · primero las abiertas</small>
+            </div>
+            <button type="button" class="hp-btn-ico" data-atn-reconsultar title="Volver a consultar" aria-label="Volver a consultar las autorizaciones"><i class="fa fa-refresh" aria-hidden="true"></i></button>
+            <button type="button" class="hp-btn-ico" data-hist-ancho title="Más ancho / más angosto"><i class="fa fa-arrows-h" aria-hidden="true"></i></button>
+            <button type="button" class="hp-btn-ico" data-hist-cerrar title="Cerrar (Esc)" aria-label="Cerrar las autorizaciones"><i class="fa fa-times" aria-hidden="true"></i></button>
+        </header>
+        <div class="hp-cuerpo aud-visa" aria-live="polite">
+            @if (l.Count == 0)
+            {
+                <p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> No tiene solicitudes de cobertura en los últimos @Model.Meses meses: ni programadas, ni de emergencia, ni atenciones en línea en un prestador.</p>
+            }
+            else
+            {
+                <div class="hp-filtros" role="group" aria-label="Ver solo">
+                    <label class="hp-buscar"><i class="fa fa-search" aria-hidden="true"></i>
+                        <input type="search" data-atn-buscar placeholder="Buscar un número, un prestador o un motivo" aria-label="Buscar en las autorizaciones" autocomplete="off" /></label>
+                    @if (abiertas > 0) { <button type="button" class="hp-chip" data-atn-filtro="abierta" aria-pressed="false">Abiertas · @abiertas</button> }
+                    @if (De("aprobada") > 0) { <button type="button" class="hp-chip" data-atn-filtro="aprobada" aria-pressed="false">Aprobadas · @De("aprobada")</button> }
+                    @if (De("negada") > 0) { <button type="button" class="hp-chip" data-atn-filtro="negada" aria-pressed="false">Negadas · @De("negada")</button> }
+                    @foreach (var g in l.GroupBy(a => (a.ClaseCorta, a.Clase)).OrderBy(g => g.Key.ClaseCorta == "hospitalaria" ? 0 : g.Key.ClaseCorta == "imed" ? 1 : 2))
+                    {
+                        <button type="button" class="hp-chip" data-atn-filtro="@g.Key.ClaseCorta" aria-pressed="false">@g.Key.Clase · @g.Count()</button>
+                    }
+                </div>
+                <p class="hp-vacio" data-atn-sin hidden>Ninguna autorización coincide con lo que buscas.</p>
+
+                @foreach (var a in l)
+                {
+                    var grupos = a.Grupo + (a.Abierta ? " abierta" : "") + " " + a.ClaseCorta;
+                    <article class="atc-card is-@a.Tono" data-atn-item data-atn-grupos="@grupos">
+                        <header class="atc-cab">
+                            <div class="atc-fecha" aria-label="Pedida el @F(a.Fecha)"><span>@meses[a.Fecha.Month - 1] @a.Fecha.ToString("yy")</span><b>@a.Fecha.Day</b></div>
+                            <div class="atc-tit">
+                                <b><span class="atc-clase is-@a.ClaseCorta">@a.Clase</span> Autorización @a.Numero</b>
+                                <span>@(a.EnLinea ? "" : a.Tipo)@(a.TipoCobertura != null ? " · " + a.TipoCobertura : "")@(!a.EnLinea && a.TipoAplicacion != null ? " · " + a.TipoAplicacion : "")@(a.Prestador != null ? " · " + a.Prestador : "")</span>
+                            </div>
+                            <div class="atc-der">
+                                <span class="atc-tag is-@a.Tono">@a.Estado</span>
+                                @if (a.ConCarta)
+                                {
+                                    <button type="button" class="atc-enlace js-verfuente" data-url="@Carta(a)" data-nombre="Carta_Autorizacion_@(a.Numero).pdf"
+                                            title="Abrir la carta de esta autorización"><i class="fa fa-file-pdf-o" aria-hidden="true"></i> Carta</button>
+                                }
+                            </div>
+                        </header>
+                        <div class="atc-decir"><i class="fa fa-commenting-o" aria-hidden="true"></i>
+                            <div><small>Para decirle al cliente</small><p>@a.ParaElCliente</p></div></div>
+                        @if (a.PorQue != null)
+                        {
+                            <div class="atc-porque is-@(a.Grupo == "negada" ? "bad" : "warn")"><b>@(a.Grupo == "negada" ? "Motivo" : "Detalle")</b><p>@a.PorQue</p></div>
+                        }
+                        @if (a.Condiciones != null && a.Condiciones != a.PorQue)
+                        {
+                            <p class="atc-nota"><i class="fa fa-pencil" aria-hidden="true"></i> Lo que anotó quien la revisó: @a.Condiciones</p>
+                        }
+                        <dl class="atc-datos">
+                            @if (!a.EnLinea && a.Ingreso != null) { <div><dt>Ingreso</dt><dd>@F(a.Ingreso)</dd></div> }
+                            @if (a.Alta != null) { <div><dt>Alta</dt><dd>@F(a.Alta)</dd></div> }
+                            @if (a.Grupo == "aprobada" && a.Cupo is decimal cupo)
+                            { <div title="El cupo que imprime la carta. No es lo que paga el cliente."><dt>Cupo autorizado</dt><dd>@ReembolsoDeLlamada.Usd(cupo)</dd></div> }
+                            @if (a.UltimoMovimiento != null) { <div><dt>Último movimiento</dt><dd>@F(a.UltimoMovimiento)</dd></div> }
+                            @if (a.EstadoEnSistema != null) { <div><dt>Estado en Armonix</dt><dd>@a.EstadoEnSistema</dd></div> }
+                        </dl>
+                        @* Todo lo que pasó con ella, movimiento por movimiento (4-dic-2026): antes solo se veía la fecha del último. Las que
+                           se aprueban en línea en el prestador (IMED, portal) nacen en un solo paso y casi nunca tienen movimientos: a esas
+                           no se les ofrece, salvo que después cambiaran de estado. *@
+                        @if (!a.EnLinea || a.Grupo is "anulada" or "en_tramite")
+                        {
+                        <details class="atc-mov" data-atn-bajo="@Url.Action("AutorizacionMovimientos", "AtencionCliente", new { area = "Studio", caseCode = llave, id = a.Id })"
+                                 data-atn-cargando="Leyendo sus movimientos en Armonix…" data-atn-vacio="Armonix no tiene movimientos registrados para esta autorización.">
+                            <summary><i class="fa fa-history" aria-hidden="true"></i> Ver movimientos</summary>
+                            <div data-atn-bajo-cuerpo></div>
+                        </details>
+                        }
+                        @* Su liquidación (el reclamo que nació de ella): se trae cuando la tarjeta se ve. *@
+                        @if (a.PuedeTenerLiquidacion)
+                        {
+                            <div class="dp-zd" data-atn-zd="@Url.Action("AutorizacionLiquidacion", "AtencionCliente", new { area = "Studio", caseCode = llave, id = a.Id })"
+                                 data-atn-cargando="Buscando su liquidación en Armonix…" data-atn-vacio="Todavía no tiene liquidación en Armonix.">
+                                <p class="dp-zd-espera"><i class="fa fa-clock-o" aria-hidden="true"></i> Su liquidación se trae al llegar aquí…</p></div>
+                        }
+                    </article>
+                }
+                <p class="vs-aviso"><i class="fa fa-info-circle" aria-hidden="true"></i> El estado sale del trámite en Armonix, no de «Cubierto / No cubierto»: una solicitud en revisión nace «No cubierto» y una anulada conserva su «Cubierto». «En línea en el prestador» son las que aprueba el sistema en la clínica o la farmacia (IMED y portal).</p>
+            }
+        </div>
+    </div>
+</div>

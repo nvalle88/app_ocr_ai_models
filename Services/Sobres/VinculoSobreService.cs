@@ -690,7 +690,13 @@ public sealed class VinculoSobreService
                     if (ad.TryGetProperty("content_url", out var cu) && cu.GetString() is { Length: > 0 } url) direcciones.Add((adj.Id, url, adj.Tipo, adj.Nombre));
                 }
             todos.Add(new ComentarioZendesk { Cuando = cuando, Publico = publico, Autor = autor, Texto = texto, DelAfiliado = delAfiliado, Adjuntos = adjuntos.Count });
-            if (primero) { primero = false; continue; }
+            if (primero)
+            {
+                // En un sobre sus documentos son los de M-Files; en una queja son lo que el cliente mandó al quejarse (Inicio).
+                primero = false;
+                if (adjuntos.Count > 0) g.Inicio = new NotaGestion { Cuando = cuando, Autor = autor, DelAfiliado = delAfiliado, Adjuntos = adjuntos };
+                continue;
+            }
             if (!publico && RxNotaAutomatica.IsMatch(texto)) continue;
             // La conversación del cliente con Samy (el asistente virtual) llega como nota de «Notificaciones Zendesk».
             if (texto.StartsWith("SAMY:", StringComparison.OrdinalIgnoreCase)) autor = "Samy";
@@ -964,6 +970,9 @@ public sealed class GestionTicket
     public List<NotaGestion> Llegaron { get; set; } = new();
     /// <summary>Si se le pidieron documentos al cliente, qué y qué pasó después.</summary>
     public PedidoDocumentos? PidioDocumentos { get; set; }
+    /// <summary>Los documentos del primer comentario (con los que se abrió el ticket). No cuenta para <see cref="Vacia"/>:
+    /// en un sobre son los de M-Files y no se muestran; solo las quejas de Atención al cliente los piden.</summary>
+    public NotaGestion? Inicio { get; set; }
     public bool Vacia => Notas.Count == 0 && Respuesta == null && Llegaron.Count == 0 && PidioDocumentos == null;
 }
 

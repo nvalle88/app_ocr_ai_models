@@ -1,0 +1,309 @@
+@using System.Globalization
+@using app_ocr_ai_models.Services.Afiliado
+@using app_ocr_ai_models.Services.Atencion
+@model FichaPlan
+@{
+    // La ficha del cliente para una llamada: primero el veredicto (¿puede usar su plan hoy?) en una línea, y debajo solo lo que
+    // cambia la respuesta y solo si aplica: deducible que le falta, topes por agotarse, lo que no le cubre. Lo que está normal
+    // no ocupa espacio. Después, lo que anotó Armonix. Lo pide atencion-cliente.js; las insignias (VIP…) van a la cabecera.
+    var m = Model;
+    var f = ViewData["ficha"] as FichaAfiliado;
+    var contrata = ViewData["contrata"] as bool? == true;
+    var vigente = ViewData["vigente"] as bool? ?? true;
+    var abierto = ViewData["abierto"] as bool? ?? true;
+    var ec = CultureInfo.GetCultureInfo("es-EC");
+    var hoy = DateTime.Today;
+    string F(DateTime? d) => d?.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) ?? "—";
+    string U(decimal v) => "US$ " + v.ToString("#,0.00", ec);
+    string N(decimal v) => v.ToString("#,0.##", ec);
+    string Nombre(string s) { var t = s.Trim().ToLowerInvariant(); return t.Length == 0 ? t : char.ToUpper(t[0]) + t[1..]; }
+    int Pct(decimal usado, decimal total) => total <= 0 ? 0 : (int)Math.Clamp(Math.Round(usado * 100 / total), 0, 100);
+    string Insignia(string codigo) => codigo switch { "VIP" or "XPR" => "vip", "COMP" => "comp", _ => "exc" };
+    string Icono(string codigo) => codigo switch { "VIP" or "XPR" => "fa-star", "COMP" => "fa-exclamation-triangle", _ => "fa-shield" };
+    // Una sola insignia VIP aunque venga por las dos vías (lista de clientes especiales y producto Experience).
+    var insignias = m.Especial.Where(e => !(e.Codigo == "XPR" && m.Especial.Any(o => o.Codigo == "VIP"))).ToList();
+    var anio = m.Desde is DateTime d0 ? $"desde el {F(d0)}" : "este año";
+
+    // ── Deducible: cada tipo con su monto y lo usado del año ──
+    var deducibles = new List<(string Tipo, decimal Monto, decimal Usado)>();
+    if (f != null && !contrata)
+    {
+        decimal Usado(string tipo) => tipo switch
+        {
+            "Ambulatorio" => m.DeducibleUsado.GetValueOrDefault("AMBULATORIO"),
+            "Hospitalario" => m.DeducibleUsado.GetValueOrDefault("HOSPITALARIO"),
+            _ => m.DeducibleUsado.Values.Sum(),
+        };
+        foreach (var x in f.Deducibles.Where(x => x.Monto > 0).GroupBy(x => x.Tipo ?? "Ambos").Select(g => g.First()))
+            deducibles.Add((x.Tipo ?? "Ambos", x.Monto!.Value, Usado(x.Tipo ?? "Ambos")));
+        if (deducibles.Count == 0 && f.DeducibleMonto is decimal dm && dm > 0) deducibles.Add(("Ambos", dm, Usado("Ambos")));
+    }
+    string NombreTipo(string t) => t switch { "Ambos" => "Ambulatorio y hospitalario", var x => x };
+
+    // ── Carencias: los días que lleva frente a los que pide el plan ──
+    var carencias = new List<(string Tipo, int Dias, bool? Cumplida, string? Hasta)>();
+    if (f != null && !contrata && f.PacienteEsBeneficiario != false)
+    {
+        if (f.DiasCarenciaAmbulatorio is int a) carencias.Add(("Ambulatoria", a, f.CarenciaAmbCumplida, f.CarenciaAmbHasta));
+        if (f.DiasCarenciaHospitalario is int h) carencias.Add(("Hospitalaria", h, f.CarenciaHospCumplida, f.CarenciaHospHasta));
+    }
+    var desdeInclusion = DateTime.TryParse(f?.PacienteDesde, out var di) ? di : (DateTime?)null;
+
+    var preex = f?.Preexistencias ?? new List<PreexistenciaFicha>();
+    var terapias = m.Topes.Where(t => t.EsTerapia).OrderByDescending(t => t.Usadas).ToList();
+    var usadas = terapias.Where(t => t.Usadas > 0).ToList();
+    var otros = m.Topes.Where(t => !t.EsTerapia).OrderByDescending(t => t.Usadas).ToList();
+    var bloqueado = m.Pagos?.S("Bloqueado") == "SI";
+    var enMora = m.Pagos?.I("CuotasEnMora") ?? 0;
+
+    void Barra(int pct, string tono, string etiqueta)
+    {
+        <div class="atk-barra is-@tono" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="@pct" aria-label="@etiqueta"><i style="width:@(pct)%"></i></div>
+    }
+}
+@{
+    // Discapacidad: la de Cl05 (el contrato); si ahí no hay porcentaje, el de su preexistencia de discapacidad (Cl07, tipo 4 o 7)
+    // o el de una exclusión de Cl32. La preexistencia dice además a qué diagnóstico corresponde (4-dic-2026).
+    var disc = m.Discapacidad;
+    var discPreex = preex.Where(p => p.EsDiscapacidad).OrderByDescending(p => p.PorcentajeDiscapacidad ?? 0).ToList();
+    var pctDisc = disc?.Porcentaje ?? discPreex.Select(p => p.PorcentajeDiscapacidad).FirstOrDefault(x => x != null)
+                  ?? m.Exclusiones.Where(x => x.PorcentajeDiscapacidad != null).Select(x => x.PorcentajeDiscapacidad).FirstOrDefault();
+    var dxDisc = discPreex.Select(p => p.Codigo.ToUpperInvariant()).Distinct().ToList();
+}
+@{
+    // VIP: sale de tres fuentes —la lista de clientes especiales de Armonix, el producto Experience y el perfil del cliente en
+    // Zendesk— y solo se muestra si lo es; si no es VIP no sale nada (7-dic-2026).
+    var zd = ViewData["zdPerfil"] as PerfilZendesk;
+    var vipArmonix = insignias.FirstOrDefault(e => e.Codigo is "VIP" or "XPR");
+    var fuentesVip = new List<string>();
+    if (insignias.Any(e => e.Codigo == "VIP")) fuentesVip.Add("la lista de clientes especiales de Armonix");
+    if (m.Especial.Any(e => e.Codigo == "XPR")) fuentesVip.Add("su producto Experience");
+    if (zd?.Vip == true) fuentesVip.Add("su perfil en Zendesk");
+}
+<div class="atf-insignias" data-atn-insignias>
+        @if (fuentesVip.Count > 0)
+        {
+            <span class="atf-insignia is-vip" title="Cliente VIP según @string.Join(" y ", fuentesVip).@(vipArmonix?.Observaciones is string ob && ob.Length > 0 ? " " + ob : "")"><i class="fa fa-star" aria-hidden="true"></i> Cliente VIP</span>
+        }
+        @foreach (var e in insignias.Where(e => e.Codigo is not ("VIP" or "XPR")))
+        {
+            <span class="atf-insignia is-@Insignia(e.Codigo)" title="@(e.Observaciones ?? e.Motivo)"><i class="fa @Icono(e.Codigo)" aria-hidden="true"></i> @(e.Codigo switch { "COMP" => "Cliente complicado", "EXC-COB" => "Excepciones de cobertura", _ => e.Motivo })</span>
+        }
+        @if (zd?.QuejaEnRedes == true)
+        {
+            <span class="atf-insignia is-comp" title="Su perfil en Zendesk dice que se quejó en redes sociales. Atiéndalo con cuidado."><i class="fa fa-bullhorn" aria-hidden="true"></i> Se quejó en redes sociales</span>
+        }
+        @if (zd?.CapacidadesEspeciales == true)
+        {
+            <span class="atf-insignia is-disc" title="Su perfil en Zendesk lo marca como cliente con capacidades especiales."><i class="fa fa-universal-access" aria-hidden="true"></i> Capacidades especiales</span>
+        }
+        @if (disc != null || discPreex.Count > 0)
+        {
+            var origen = disc != null ? $"Discapacidad registrada en el contrato, según el {disc.Fuente}." : "Discapacidad registrada como preexistencia.";
+            var deDx = discPreex.Count > 0 ? $" Corresponde a {string.Join(" y ", discPreex.Select(p => $"{Nombre(p.Nombre ?? p.Codigo)} ({p.Codigo.ToUpperInvariant()})"))}." : "";
+            var sinPct = pctDisc == null ? " No tiene porcentaje registrado: solo lo da el formulario de inclusión, no el Registro Civil." : disc?.Porcentaje == null ? " El porcentaje sale del diagnóstico registrado." : "";
+            <span class="atf-insignia is-disc" title="@origen@deDx@sinPct"><i class="fa fa-wheelchair" aria-hidden="true"></i> Discapacidad @(pctDisc is long pd ? $"{pd} %" : "· sin porcentaje")@(dxDisc.Count > 0 ? $" · {string.Join(", ", dxDisc)}" : "")</span>
+        }
+        @foreach (var k in carencias)
+        {
+            var cumplida = k.Dias <= 0 || k.Cumplida == true;
+            var fin = DateTime.TryParse(k.Hasta, out var kh) ? kh : (DateTime?)null;
+            var lleva = cumplida ? k.Dias : desdeInclusion is DateTime ki ? (int)Math.Clamp((hoy - ki.Date).TotalDays, 0, k.Dias) : 0;
+            <span class="aud-chip-@(cumplida ? "ok" : "warn")" title="Carencia @k.Tipo.ToLowerInvariant() del plan: @k.Dias días desde su inclusión"><i class="fa @(cumplida ? "fa-check" : "fa-clock-o")" aria-hidden="true"></i> Carencia @k.Tipo.ToLowerInvariant() @(k.Dias <= 0 ? "no tiene" : cumplida ? $"cumplida · {lleva} de {k.Dias} días" : $"hasta el {F(fin)} · {lleva} de {k.Dias} días")</span>
+        }
+        @{
+            // El porqué de cada marca, a la vista (4-dic-2026): la observación de la lista de clientes especiales de Armonix, quién
+            // la registró y desde cuándo, y la nota del perfil del cliente en Zendesk. Antes solo salía al pasar el mouse.
+            var porQue = new List<(string Tono, string Icono, string Titulo, string? Texto, string? Meta, string? Url)>();
+            foreach (var e in m.Especial.Where(e => !(e.Codigo == "XPR" && m.Especial.Any(o => o.Codigo == "VIP"))))
+            {
+                // La observación de la marca y, si dice otra cosa, la del cliente. Armonix suele copiar la misma con otra puntuación al
+                // final (y a veces una coma suelta: «N.º 41469725,»): se comparan sin ella, y si una contiene a la otra queda la más larga.
+                string? Sin(string? t) => t?.Trim().TrimEnd(',', ';', '.', ' ') is { Length: > 0 } x ? x : null;
+                var texto = Sin(e.Observaciones);
+                if (Sin(e.ObservacionCliente) is string oc)
+                {
+                    if (texto == null || oc.Contains(texto, StringComparison.OrdinalIgnoreCase)) texto = oc;
+                    else if (!texto.Contains(oc, StringComparison.OrdinalIgnoreCase)) texto += "\n" + oc;
+                }
+                var meta = new List<string>();
+                if (e.Codigo != "XPR" && (e.RegistradoPor != null || e.Desde != null))
+                    meta.Add("Lo registró " + (e.RegistradoPor ?? "Armonix") + (e.Desde is DateTime dd ? $" el {F(dd)}" : ""));
+                var refe = Sin(e.Referencia); var emp = Sin(e.Empresa);
+                if (refe != null) meta.Add("Ref. " + refe);
+                if (emp != null && emp != refe) meta.Add(emp);
+                var (tono, icono, titulo) = e.Codigo switch
+                {
+                    "VIP" => ("vip", "fa-star", "Por qué es VIP"),
+                    "XPR" => ("vip", "fa-star", "VIP por su contrato Experience"),
+                    "COMP" => ("comp", "fa-exclamation-triangle", "Por qué es cliente complicado"),
+                    "EXC-COB" => ("exc", "fa-shield", "Excepciones de cobertura"),
+                    _ => ("exc", "fa-info-circle", e.Motivo),
+                };
+                porQue.Add((tono, icono, titulo, texto ?? (e.Codigo == "XPR" ? null : "Armonix no anotó el motivo."), meta.Count > 0 ? string.Join(" · ", meta) : null, null));
+            }
+            if (zd?.Nota is string zn)
+                porQue.Add((zd.Vip ? "vip" : "exc", "fa-user-circle-o", "En su perfil de Zendesk", zn, null, zd.Url));
+            else if (zd?.Vip == true && !porQue.Any(x => x.Tono == "vip"))
+                porQue.Add(("vip", "fa-star", "VIP según su perfil de Zendesk", "El perfil no tiene nota con el motivo.", null, zd.Url));
+        }
+        @if (porQue.Count > 0)
+        {
+            <div class="atf-esp">
+                @foreach (var x in porQue)
+                {
+                    <div class="atf-esp-it is-@x.Tono">
+                        <i class="fa @x.Icono" aria-hidden="true"></i>
+                        <div>
+                            <b>@x.Titulo</b>
+                            @if (x.Texto != null) { <p class="atf-esp-txt">@x.Texto</p> }
+                            @if ((x.Texto?.Length ?? 0) > 260) { <button type="button" class="atf-esp-ver" data-zd-ver aria-expanded="false">Ver completo</button> }
+                            @if (x.Meta != null || x.Url != null)
+                            {
+                                <small>@x.Meta@if (x.Url != null) { @(x.Meta != null ? " · " : "")<a href="@x.Url" target="_blank" rel="noopener">abrir su perfil en Zendesk</a> }</small>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+
+@{
+    // ── El veredicto: ¿puede usar su plan hoy? Lo normal va en una sola línea verde; cada problema, en su propia línea. ──
+    var problemas = new List<(string Tono, string Icono, string Texto)>();
+    if (contrata) problemas.Add(("warn", "fa-user-times", "No es beneficiario de este contrato: lo paga para otras personas."));
+    else if (!vigente) problemas.Add(("bad", "fa-ban", "El contrato no está vigente: con este contrato no tiene cobertura."));
+    else if (!abierto) problemas.Add(("bad", "fa-user-times", "Salió de este contrato: ya no tiene cobertura con él."));
+    // Incluido con fecha futura (contrato nuevo que arranca en unos días): hasta esa fecha no tiene cobertura con él, y las
+    // carencias empiezan a contar desde ahí.
+    else if (desdeInclusion is DateTime futura && futura.Date > hoy)
+        problemas.Add(("bad", "fa-calendar", $"Su cobertura empieza el {F(futura)}: hasta entonces no tiene cobertura con este contrato."));
+    if (bloqueado) problemas.Add(("bad", "fa-lock", $"Contrato bloqueado por pagos{(enMora > 0 ? $": {enMora} cuota{(enMora == 1 ? "" : "s")} en mora, {U(m.Pagos!.M("MontoEnMora") ?? 0)}" : "")}."));
+    else if (enMora > 0) problemas.Add(("warn", "fa-exclamation-circle", $"{enMora} cuota{(enMora == 1 ? "" : "s")} en mora, {U(m.Pagos!.M("MontoEnMora") ?? 0)}."));
+    foreach (var c in carencias.Where(c => c.Dias > 0 && c.Cumplida != true))
+    {
+        var hasta = DateTime.TryParse(c.Hasta, out var ch) ? ch : (DateTime?)null;
+        var faltan = hasta is DateTime hh ? Math.Max(0, (hh.Date - hoy).Days) : (int?)null;
+        problemas.Add(("warn", "fa-clock-o", $"En carencia {c.Tipo.ToLowerInvariant()}{(faltan is int fd ? $": le faltan {fd} día{(fd == 1 ? "" : "s")}, hasta el {F(hasta)}" : "")}."));
+    }
+    // Lo que está en orden, dicho solo con lo que de verdad se sabe.
+    var enOrden = new List<string>();
+    if (!contrata && vigente && abierto) enOrden.Add("contrato vigente");
+    if (m.Pagos != null && !bloqueado && enMora == 0) enOrden.Add("al día en pagos");
+    if (carencias.Count > 0 && carencias.All(c => c.Dias <= 0 || c.Cumplida == true)) enOrden.Add("carencias cumplidas");
+    if (deducibles.Count > 0 && deducibles.All(d => d.Usado >= d.Monto)) enOrden.Add("deducible del año ya cubierto");
+
+    // ── Los detalles que cambian lo que se le responde (solo si aplican) ──
+    var debe = deducibles.Where(d => d.Usado < d.Monto).ToList();
+    var topes = m.Topes.Where(t => t.Usadas > 0 && t.Tope > 0 && t.Usadas >= t.Tope * 0.8m).OrderByDescending(t => t.Usadas / (decimal)t.Tope).ToList();
+    // La discapacidad va en su propio chip: sumada a «todavía no» se perdía entre las declaradas.
+    var noCubre = preex.Where(p => !p.EsDiscapacidad && ReglasPreexistencias.TonoDe(p, hoy) == "bad").Select(p => (Nombre: p.Nombre ?? p.Codigo, Codigo: p.Codigo.ToUpperInvariant(), Cuando: (string?)null))
+        .Concat(m.Exclusiones.Select(x => (Nombre: x.Nombre ?? x.Codigo, Codigo: x.Codigo, Cuando: (string?)null))).ToList();
+    var todavia = preex.Where(p => !p.EsDiscapacidad && ReglasPreexistencias.TonoDe(p, hoy) == "warn").ToList();
+    var yaCubiertas = preex.Count(p => !p.EsDiscapacidad && ReglasPreexistencias.TonoDe(p, hoy) == "ok");
+    string Dx(string? nombre, string codigo) => $"{Nombre(nombre ?? codigo)} ({codigo})";
+}
+@{
+    var malo = problemas.Any(x => x.Tono == "bad");
+    var tonoV = problemas.Count == 0 ? "ok" : malo ? "bad" : "warn";
+    var iconoV = problemas.Count == 0 ? "fa-check" : problemas[0].Icono;
+}
+@* ── El veredicto: el disco del riel (atencion-cliente.js lo pone arriba, junto al plan). Cada problema, en su línea. ── *@
+<div class="fx-puede t-@tonoV" data-atn-veredicto-src>
+    <span class="fx-disco"><i class="fa @iconoV" aria-hidden="true"></i></span>
+    <span>
+        <b>@(problemas.Count == 0 ? "Puede usar su plan" : malo ? "No puede usar su plan" : "Puede usar su plan, con cuidado")</b>
+        @if (problemas.Count == 0)
+        {
+            <small>@(enOrden.Count > 0 ? char.ToUpper(string.Join(", ", enOrden)[0]) + string.Join(", ", enOrden)[1..] + "." : "")@(m.Pagos == null ? " No se pudo ver si está al día en pagos." : "")</small>
+        }
+        else
+        {
+            @foreach (var (_, _, texto) in problemas) { <small>@texto</small> }
+        }
+    </span>
+</div>
+
+@* ── Lo que lleva usado: deducible y terapias con su barra y su cifra, siempre «X de Y» (también cuando ya se cumplió). ── *@
+@{
+    var todosTopes = terapias.Concat(otros).Where(t => t.Tope > 0).ToList();
+    var conUso = todosTopes.Where(t => t.Usadas > 0).OrderByDescending(t => t.Usadas / (decimal)t.Tope).ToList();
+    var sinUso = todosTopes.Where(t => t.Usadas <= 0).ToList();
+    var yaCubre = preex.Where(p => !p.EsDiscapacidad && ReglasPreexistencias.TonoDe(p, hoy) == "ok").ToList();
+}
+@if (!contrata && (deducibles.Count > 0 || todosTopes.Count > 0))
+{
+    <p class="fx-r-tit">Lo que lleva usado @(m.Desde is DateTime ? $"desde el {F(m.Desde)}" : "este año")</p>
+    <div class="fx-uso">
+        @foreach (var d in deducibles)
+        {
+            var cubierto = d.Usado >= d.Monto;
+            <div class="fx-uso-it t-@(cubierto ? "ok" : "muted")">
+                <p><span>Deducible <small>@NombreTipo(d.Tipo).ToLowerInvariant()</small></span><b>@U(Math.Min(d.Usado, d.Monto)) de @U(d.Monto)</b></p>
+                <div class="fx-barra" role="img" aria-label="Deducible: @U(Math.Min(d.Usado, d.Monto)) de @U(d.Monto)"><i style="width:@(Pct(d.Usado, d.Monto))%"></i></div>
+                <small>@(cubierto ? "Ya lo cubrió" : d.Usado <= 0 ? $"Todavía no lo usa: le faltan {U(d.Monto)}" : $"Le faltan {U(d.Monto - d.Usado)}")</small>
+            </div>
+        }
+        @foreach (var t in conUso)
+        {
+            var tono = t.PasoElTope ? "bad" : t.Quedan <= 0 ? "warn" : "info";
+            <div class="fx-uso-it t-@tono">
+                <p><span>@Nombre(t.Nombre)</span><b>@N(t.Usadas) de @t.Tope</b></p>
+                <div class="fx-barra" role="img" aria-label="@Nombre(t.Nombre): @N(t.Usadas) de @t.Tope"><i style="width:@(Pct(t.Usadas, t.Tope))%"></i></div>
+                <small>@(t.PasoElTope ? "Pasó el tope" : t.Quedan <= 0 ? "Llegó al tope" : $"Le quedan {N(t.Quedan)}")</small>
+                @if (t.TieneDesglose)
+                {
+                    // Cómo quedaron las sesiones que presentó: lo pagado, lo que sigue en trámite, lo anulado (no cuenta) y lo caducado.
+                    var partes = new List<(string Tono, string Texto, string Ayuda)>();
+                    if (t.Pagadas > 0) partes.Add(("ok", $"{N(t.Pagadas)} pagada{(t.Pagadas == 1 ? "" : "s")}", "Reclamo pagado: cuentan para el tope."));
+                    if (t.Pendientes > 0) partes.Add(("warn", $"{N(t.Pendientes)} en trámite", "Reclamo todavía en trámite (por liquidar o en revisión): cuentan para el tope si se pagan."));
+                    if (t.Anuladas > 0) partes.Add(("bad", $"{N(t.Anuladas)} anulada{(t.Anuladas == 1 ? "" : "s")}", "Reclamo anulado: no cuentan para el tope."));
+                    if (t.Caducadas > 0) partes.Add(("muted", $"{N(t.Caducadas)} caducada{(t.Caducadas == 1 ? "" : "s")}", "Reclamo caducado: se presentó fuera de plazo."));
+                    if (t.Otras > 0) partes.Add(("muted", $"{N(t.Otras)} en otro estado", "Reclamo en un estado distinto: ábralo en «Ver sesiones»."));
+                    <p class="fx-ter-est">@foreach (var pt in partes) { <span class="t-@pt.Tono" title="@pt.Ayuda">@pt.Texto</span> }</p>
+                    <details class="fx-ter-ver" data-atn-bajo="@Url.Action("TerapiaSesiones", "AtencionCliente", new { area = "Studio", caseCode = ViewContext.HttpContext.Request.Query["caseCode"].ToString(), beneficio = t.Codigo, desde = m.Desde?.ToString("yyyy-MM-dd") })"
+                             data-atn-cargando="Leyendo sus sesiones…" data-atn-vacio="No hay sesiones registradas en este periodo.">
+                        <summary>Ver sesiones</summary>
+                        <div data-atn-bajo-cuerpo></div>
+                    </details>
+                }
+            </div>
+        }
+        @if (sinUso.Count > 0)
+        {
+            <details class="fx-sinuso">
+                <summary>@(conUso.Count > 0 ? "Otras " : "")@sinUso.Count terapias y topes sin usar</summary>
+                <ul>@foreach (var t in sinUso) { <li><span>@Nombre(t.Nombre)</span><b>0 de @t.Tope</b></li> }</ul>
+            </details>
+        }
+    </div>
+}
+@if (!contrata && (noCubre.Count > 0 || todavia.Count > 0 || yaCubre.Count > 0 || discPreex.Count > 0))
+{
+    <p class="fx-r-tit">Preexistencias y exclusiones</p>
+    <div class="fx-chs">
+        @if (discPreex.Count > 0)
+        {
+            var tDisc = discPreex.Any(p => ReglasPreexistencias.TonoDe(p, hoy) == "warn") ? "warn" : "ok";
+            var pctTxt = discPreex.Select(p => p.PorcentajeDiscapacidad).FirstOrDefault(x => x != null) ?? pctDisc;
+            <button type="button" class="fx-ch t-@tDisc" data-atp-ver title="Discapacidad: @string.Join(" · ", discPreex.Select(p => $"{Dx(p.Nombre, p.Codigo.ToUpperInvariant())}{(p.PorcentajeDiscapacidad is long x ? $", {x} %" : "")}, {(ReglasPreexistencias.TonoDe(p, hoy) == "ok" ? "ya se le cubre" : $"se le cubre desde el {F(DateTime.TryParse(p.CubreAmbDesde, out var cd2) ? cd2 : null)}")}"))"><i class="fa fa-wheelchair" aria-hidden="true"></i> @(discPreex.Count == 1 ? "1 discapacidad" : $"{discPreex.Count} discapacidades")@(pctTxt is long pt ? $" · {pt} %" : "")</button>
+        }
+        @if (noCubre.Count > 0) { <button type="button" class="fx-ch t-bad" data-atp-ver title="No se le cubre: @string.Join(" · ", noCubre.Select(x => Dx(x.Nombre, x.Codigo)))">@noCubre.Count no le cubre</button> }
+        @if (todavia.Count > 0) { <button type="button" class="fx-ch t-warn" data-atp-ver title="Todavía no se le cubre: @string.Join(" · ", todavia.Select(p => $"{Dx(p.Nombre, p.Codigo.ToUpperInvariant())}, desde el {F(DateTime.TryParse(p.CubreAmbDesde, out var cd) ? cd : null)}"))">@todavia.Count todavía no</button> }
+        @if (yaCubre.Count > 0) { <button type="button" class="fx-ch t-ok" data-atp-ver title="Ya se le cubre: @string.Join(" · ", yaCubre.Select(p => Dx(p.Nombre, p.Codigo.ToUpperInvariant())))">@yaCubre.Count ya le cubre</button> }
+        <button type="button" class="fx-ver" data-atp-ver>ver cuáles ›</button>
+    </div>
+}
+
+@* ── Lo que anotaron en Armonix: se lee entero, es lo que el asesor tiene que saber. La nota de cliente especial ya sale arriba, junto
+   a su marca, con quién la registró (4-dic-2026): aquí no se repite. ── *@
+@if (m.Observaciones.Count > 0)
+{
+    <div class="fx-nota">
+        <i class="fa fa-info-circle" aria-hidden="true"></i>
+        <div>
+            @foreach (var o in m.Observaciones) { <p><b>Anotado en Armonix:</b> @o</p> }
+        </div>
+    </div>
+}
