@@ -42,7 +42,8 @@ public sealed class TipoReembolsoReglasController : Controller
     {
         [MotorTipoReembolso.Onco] = (Array.Empty<string>(), new[] { "PRODUCTO_ONCO", "DX_CANCER" }),
         [MotorTipoReembolso.Ambulatorio] = (new[] { "MONTO_ZONA", "DIAS_MISMO_EVENTO" }, Array.Empty<string>()),
-        [MotorTipoReembolso.Hospitalario] = (new[] { "FECHAS_MAX_DIAS", "DIAS_MISMO_EVENTO" }, new[] { "DX_PARTO" }),
+        [MotorTipoReembolso.Hospitalario] = (new[] { "FECHAS_MAX_DIAS", "DIAS_MISMO_EVENTO" }, new[] { TipoReembolsoService.ListaCobroInternacion, "DX_PARTO" }),
+        [MotorTipoReembolso.HospitalDia] = (Array.Empty<string>(), new[] { TipoReembolsoService.ListaCobroQuirofano }),
         [MotorTipoReembolso.HH] = (Array.Empty<string>(), new[] { "DX_HH" }),
         [MotorTipoReembolso.Mixto] = (new[] { "DIAS_MISMO_EVENTO" }, Array.Empty<string>()),
     };
@@ -81,6 +82,8 @@ public sealed class TipoReembolsoReglasController : Controller
         ["DX_CANCER"] = new("Diagnósticos de cáncer", "Se buscan escritos en los documentos, por el inicio del código: «C» abarca de C00 a C97. También cuentan palabras como carcinoma, linfoma o leucemia.", "Busca el diagnóstico o escribe su inicio (C, D0)", "prefijo"),
         ["DX_PARTO"] = new("Diagnósticos de Hospitalario", "Uno de estos diagnósticos escrito en los documentos, con una factura de hospital o clínica, hace el sobre Hospitalario aunque falten las fechas. Las palabras «cesárea» y «parto normal» también cuentan.", "Busca el diagnóstico por código o nombre", "dx"),
         ["DX_HH"] = new("Diagnósticos de HH", "Hospital del día con uno de estos diagnósticos escrito en los documentos es HH. El que pone el cliente en el App no cuenta.", "Busca el diagnóstico por código o nombre", "dx"),
+        [TipoReembolsoService.ListaCobroInternacion] = new("Lo que cobra internación", "Un renglón de la factura con una de estas palabras y un valor es un cobro de internación: con una noche en los documentos hace el sobre Hospitalario, y no deja confirmar Ambulatorio. Se buscan sin tildes y sin importar mayúsculas. Tiene que quedar al menos uno.", "Palabra o frase de la factura (día cama)", "frase"),
+        [TipoReembolsoService.ListaCobroQuirofano] = new("Lo que cobra quirófano", "Un renglón de la factura con una de estas palabras y un valor es un cobro de quirófano: con ingreso y alta el mismo día hace pensar en Hospital del día o HH, y no deja confirmar Ambulatorio. Se buscan sin tildes y sin importar mayúsculas. Tiene que quedar al menos uno.", "Palabra o frase de la factura (derecho de sala)", "frase"),
         ["DX"] = new("Diagnósticos que dicen el tipo", "Un sobre con uno de estos diagnósticos (o uno que empiece así) vota por este tipo.", "Código o inicio (O82, C, D0)", "prefijo"),
         ["PRODUCTO"] = new("Productos que dicen el tipo", "Un sobre de uno de estos productos vota por este tipo.", "Código del producto (ONC)", "producto"),
         ["FRASE"] = new("Frases del documento", "Se buscan sin tildes y sin importar mayúsculas. En HH son sus procedimientos y cuentan como el diagnóstico HH; en los demás tipos se muestran en el análisis del sobre y no deciden.", "Palabra o frase (epicrisis)", "frase"),
@@ -146,11 +149,13 @@ public sealed class TipoReembolsoReglasController : Controller
         var de = new (string Tipo, string Lista)[]
         {
             (MotorTipoReembolso.HH, "DX_HH"), (MotorTipoReembolso.HH, "FRASE"),
-            (MotorTipoReembolso.Hospitalario, "DX_PARTO"),
+            (MotorTipoReembolso.Hospitalario, TipoReembolsoService.ListaCobroInternacion), (MotorTipoReembolso.Hospitalario, "DX_PARTO"),
+            (MotorTipoReembolso.HospitalDia, TipoReembolsoService.ListaCobroQuirofano),
             (MotorTipoReembolso.Onco, "DX_CANCER"), (MotorTipoReembolso.Onco, "PRODUCTO_ONCO"),
         };
         var listas = await _db.Set<TipoReembolsoLista>().AsNoTracking()
                               .Where(x => x.Activa && (x.Lista == "DX_HH" || x.Lista == "DX_PARTO" || x.Lista == "DX_CANCER" || x.Lista == "PRODUCTO_ONCO"
+                                                        || x.Lista == TipoReembolsoService.ListaCobroInternacion || x.Lista == TipoReembolsoService.ListaCobroQuirofano
                                                         || (x.Lista == "FRASE" && x.Categoria == MotorTipoReembolso.HH)))
                               .ToListAsync(ct);
         var grupos = new List<ReglasTipoVM.GrupoOtroTipo>();
@@ -163,6 +168,8 @@ public sealed class TipoReembolsoReglasController : Controller
                     {
                         "FRASE" => ("Procedimiento: " + (x.Etiqueta ?? x.Valor), "Escrito en los documentos"),
                         "PRODUCTO_ONCO" => ("Producto " + x.Valor, x.Etiqueta),
+                        TipoReembolsoService.ListaCobroInternacion => ("Factura que cobra " + (x.Etiqueta ?? x.Valor), "Cobro de internación"),
+                        TipoReembolsoService.ListaCobroQuirofano => ("Factura que cobra " + (x.Etiqueta ?? x.Valor), "Cobro de quirófano"),
                         _ => (x.Valor, CatalogoCie10.Describir(x.Valor)),
                     });
             if (items.Count > 0) grupos.Add(new(t, cats.FirstOrDefault(c => c.Codigo == t)?.Nombre ?? t, items));
@@ -354,6 +361,10 @@ public sealed class TipoReembolsoReglasController : Controller
         if (!PuedeReglas) return Forbid();
         var it = await _db.Set<TipoReembolsoLista>().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (it is null || it.Activa == activa) return Volver(tipo);
+        // De lo que cobra la factura tiene que quedar al menos uno: sin ninguno el motor vuelve a los de siempre.
+        if (!activa && it.Lista is TipoReembolsoService.ListaCobroInternacion or TipoReembolsoService.ListaCobroQuirofano
+            && !await _db.Set<TipoReembolsoLista>().AnyAsync(x => x.Lista == it.Lista && x.Activa && x.Id != it.Id, ct))
+        { TempData["Error"] = $"«{it.Etiqueta ?? it.Valor}» es el último de «{Listas[it.Lista].Nombre}»: agrega otro antes de apagarlo."; return Volver(tipo); }
         Bitacora("TipoReembolsoLista", $"{it.Lista} {it.Valor}", it.Activa ? "activo" : "apagado", activa ? "activo" : "apagado");
         it.Activa = activa; it.ModificadoPor = Usuario; it.Modificado = DateTime.UtcNow;
         await GuardarAsync(ct);

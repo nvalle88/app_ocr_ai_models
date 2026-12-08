@@ -67,6 +67,11 @@ public sealed class ConfiguracionTipoReembolso
     public List<(string Etiqueta, Regex Rx)> Frases { get; set; } = new();
     /// <summary>Las frases de la lista de cada tipo (FRASE con categoría): las del HH son sus procedimientos.</summary>
     public Dictionary<string, List<(string Etiqueta, Regex Rx)>> FrasesPorTipo { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>Lo que, cobrado en una factura, es internación (lista COBRO_INTERNACION, en Hospitalario). Sin filas en la
+    /// base, los de siempre.</summary>
+    public List<(string Nombre, Regex Rx)> CobroInternacion { get; set; } = LecturaDocumentos.Internacion.ToList();
+    /// <summary>Lo que, cobrado en una factura, es quirófano (lista COBRO_QUIROFANO, en Hospital del día).</summary>
+    public List<(string Nombre, Regex Rx)> CobroQuirofano { get; set; } = LecturaDocumentos.Quirofano.ToList();
     public List<ReglaSenal> Reglas { get; set; } = new();
     public Dictionary<string, string> NombreCategoria { get; set; } = new(StringComparer.Ordinal);
     /// <summary>Hasta dónde llega cada tipo activo. Vacío = todo permitido con los umbrales generales (pruebas).</summary>
@@ -198,7 +203,7 @@ public sealed class FechasOcr
 
 public static class MotorTipoReembolso
 {
-    public const string VersionMotor = "2026.12.8";
+    public const string VersionMotor = "2026.12.9";
 
     public const string Ambulatorio = "AMBULATORIO", Hospitalario = "HOSPITALARIO", HospitalDia = "HOSPITAL_DIA",
                         HH = "HH", Mixto = "MIXTO", Onco = "ONCO";
