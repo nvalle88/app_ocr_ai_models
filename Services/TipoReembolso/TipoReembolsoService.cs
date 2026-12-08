@@ -828,9 +828,22 @@ public sealed class TipoReembolsoService
         var listas = await _db.Set<TipoReembolsoLista>().AsNoTracking().Where(x => x.Activa).ToListAsync(ct);
         var reglas = await _db.Set<TipoReembolsoRegla>().AsNoTracking().Where(x => x.Activa).ToListAsync(ct);
         var cats = await _db.Set<TipoReembolsoCategoria>().AsNoTracking().Where(x => x.Activa).OrderBy(x => x.Orden).ToListAsync(ct);
+        c = ArmarConfiguracion(p, listas.Where(x => x.Activa).ToList(), reglas.Where(x => x.Activa).ToList(), cats, _log);
+        _cache.Set(ClaveConfig, c, VidaConfig);
+        return c;
+    }
+
+    /// <summary>
+    /// La configuración del motor a partir de lo que hay en las tablas (listas y reglas prendidas, categorías activas en su
+    /// orden). Pura: la usan el servicio y el medidor del banco de prueba, para que midan exactamente lo mismo.
+    /// </summary>
+    public static ConfiguracionTipoReembolso ArmarConfiguracion(IReadOnlyDictionary<string, string> p, IReadOnlyList<TipoReembolsoLista> listas,
+                                                               IReadOnlyList<TipoReembolsoRegla> reglas, IReadOnlyList<TipoReembolsoCategoria> cats,
+                                                               ILogger? log = null)
+    {
         HashSet<string> Lista(string n) => listas.Where(x => x.Lista == n).Select(x => x.Valor.Trim().ToUpperInvariant()).ToHashSet(StringComparer.Ordinal);
 
-        c = new ConfiguracionTipoReembolso
+        var c = new ConfiguracionTipoReembolso
         {
             VersionReglas = Entero(p, "VERSION_REGLAS", 1),
             MontoAteHos = Decimal(p, "MONTO_ATE_HOS", 500m), MontoZona = Decimal(p, "MONTO_ZONA", 3000m),
@@ -868,21 +881,20 @@ public sealed class TipoReembolsoService
                     l.Add((f.Etiqueta ?? f.Valor, rx));
                 }
             }
-            catch (ArgumentException ex) { _log.LogWarning(ex, "Frase {Id} del clasificador con expresión no válida; se ignora.", f.Id); }
+            catch (ArgumentException ex) { log?.LogWarning(ex, "Frase {Id} del clasificador con expresión no válida; se ignora.", f.Id); }
         }
         c.Reglas = reglas.Where(r => c.NombreCategoria.ContainsKey(r.Categoria))
                          .Select(r => new ConfiguracionTipoReembolso.ReglaSenal(r.Id, r.Senal,
                              r.Senal.Split(" & ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
                              r.Categoria, r.PrecisionMinima, r.Precision))
                          .OrderByDescending(r => r.PrecisionMinima ?? 1m).ToList();
-        _cache.Set(ClaveConfig, c, VidaConfig);
         return c;
     }
 
-    private static int Entero(Dictionary<string, string> p, string k, int def) =>
+    private static int Entero(IReadOnlyDictionary<string, string> p, string k, int def) =>
         p.TryGetValue(k, out var v) && int.TryParse(v, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : def;
 
-    private static decimal Decimal(Dictionary<string, string> p, string k, decimal def) =>
+    private static decimal Decimal(IReadOnlyDictionary<string, string> p, string k, decimal def) =>
         p.TryGetValue(k, out var v) && decimal.TryParse(v.Replace(',', '.'), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : def;
 
     // ------------------------------------------------------------------ lecturas externas (solo lectura)

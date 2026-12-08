@@ -96,7 +96,19 @@ public static class LecturaDocumentos
     };
 
     private static readonly Regex RxMontoEnLinea = R(@"(?<![\d.,])\d{1,3}(?:[.,]\d{3})*[.,]\d{2}(?!\d)|(?<![\d.,])\d+[.,]\d{2}(?!\d)");
-    private static readonly Regex RxTotal = R(@"(?:valor\s+total|importe\s+total|total\s+a\s+pagar|total\s+factura|total\s+general|\btotal\b)[^\d\n]{0,15}(?:\n[^\d\n]{0,6}){0,2}(?<v>\d{1,3}(?:[.,]\d{3})+[.,]\d{2}|\d+[.,]\d{2})(?!\d)");
+    // El total con «$» o «USD» delante y con dos o cuatro decimales («12,5000»: así lo imprimen varios sistemas de
+    // facturación). Con solo dos decimales, 629 facturas del banco de prueba (8-dic-2026) quedaban sin total.
+    private static readonly Regex RxTotal = R(@"(?:valor\s+total|importe\s*total|total\s+a\s+pagar|total\s+factura|total\s+general|\btotal\b)(?:\s*\(?\s*(?:usd|us\$|\$)\s*\)?)?[^\d\n]{0,15}(?:\n[^\d\n]{0,6}){0,2}(?<v>\d{1,3}(?:[.,]\d{3})+[.,]\d{2}(?:\d{2})?|\d+[.,]\d{2}(?:\d{2})?)(?!\d)");
+    /// <summary>El total del XML del SRI, cuando el cliente sube el comprobante electrónico.</summary>
+    private static readonly Regex RxImporteTotalXml = R(@"<importetotal>\s*(?<v>\d+(?:\.\d{1,6})?)\s*<");
+    // Es factura aunque no traiga «factura» con su total: el XML del SRI, la clave de acceso de 49 dígitos, el número de
+    // comprobante (001-001-000000123) con el RUC del emisor o una palabra de cobro, o «factura» con RUC y subtotal o IVA.
+    // Medido en el banco de prueba (4.435 sobres, 8-dic-2026): 59 documentos más y 19 sobres que salen de «sin factura».
+    private static readonly Regex RxXmlSri = R(@"<\s*(?:infofactura|importetotal|totalsinimpuestos)\b|<\s*factura\b");
+    private static readonly Regex RxClaveAcceso = R(@"(?<!\d)\d{49}(?!\d)");
+    private static readonly Regex RxPalabraCobro = R(@"\bfactura\b|\bsub\s*-?\s*total\b|\biva\b|valor\s+a\s+pagar|recibo\s+de\s+cobro|comprobante\s+de\s+venta");
+    private static readonly Regex RxPalabraFactura = R(@"\bfactura\b");
+    private static readonly Regex RxSubtotalOIva = R(@"\bsub\s*-?\s*total\b|\biva\b|valor\s+total|total\s+a\s+pagar");
     private static readonly Regex RxEmision = R(@"fecha\s*(?:y\s*hora\s*)?(?:de\s*)?(?:la\s*)?(?:emision|factura)\s*[:.\-]?\s*[^\d\n]{0,20}?" + MotorTipoReembolso.PatronFecha);
     private static readonly Regex RxNumero = R(@"(?<!\d)(\d{3})\s*-\s*(\d{3})\s*-\s*(\d{9})(?!\d)");
     private static readonly Regex RxRuc = R(@"(?<!\d)(\d{10}001)(?!\d)");
@@ -117,6 +129,7 @@ public static class LecturaDocumentos
         if (t.Length == 0) return d;
         foreach (var (clase, rx) in Clases)
             if (Hay(rx, t)) d.Clases.Add(clase);
+        if (!d.EsFactura && FacturaPorComprobante(t)) d.Clases.Insert(0, ClaseDocumento.Factura);
 
         if (d.EsFactura)
         {
@@ -126,7 +139,10 @@ public static class LecturaDocumentos
             var n = Coincidencia(RxNumero, t);
             if (n != null) d.NumeroFactura = $"{n.Groups[1].Value}-{n.Groups[2].Value}-{n.Groups[3].Value}";
             d.FechaFactura = MotorTipoReembolso.LeerFechas(RxEmision, t, referencia.Date.AddMonths(-18), referencia.Date.AddDays(1)).Cast<DateTime?>().FirstOrDefault();
-            d.TotalFactura = Todas(RxTotal, t).Select(m => Monto(m.Groups["v"].Value)).Where(x => x != null).Max();
+            var xml = Todas(RxImporteTotalXml, t)
+                .Select(m => decimal.TryParse(m.Groups["v"].Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var v) ? v : (decimal?)null)
+                .Where(x => x != null).Max();
+            d.TotalFactura = xml ?? Todas(RxTotal, t).Select(m => Monto(m.Groups["v"].Value)).Where(x => x != null).Max();
             var lineas = Lineas(t);
             d.CobraInternacion = Cobros(lineas, Internacion);
             d.CobraQuirofano = Cobros(lineas, Quirofano);
@@ -140,13 +156,22 @@ public static class LecturaDocumentos
         return d;
     }
 
-    /// <summary>«1.234,56», «1,234.56», «430,00» → número. Sin dos decimales no es un monto.</summary>
+    private static bool FacturaPorComprobante(string t)
+    {
+        if (Hay(RxXmlSri, t) || Hay(RxClaveAcceso, t)) return true;
+        var ruc = Hay(RxRuc, t);
+        if (Hay(RxNumero, t) && (ruc || Hay(RxPalabraCobro, t))) return true;
+        return ruc && Hay(RxPalabraFactura, t) && Hay(RxSubtotalOIva, t);
+    }
+
+    /// <summary>«1.234,56», «1,234.56», «430,00», «12,5000» → número. Con dos o cuatro decimales; con otro número de
+    /// decimales no es un monto («1.234» es mil doscientos o uno con algo: no se adivina).</summary>
     public static decimal? Monto(string? s)
     {
         if (string.IsNullOrWhiteSpace(s)) return null;
         s = s.Replace(" ", "");
         var k = s.LastIndexOfAny(new[] { '.', ',' });
-        if (k < 0 || s.Length - k - 1 != 2) return null;
+        if (k < 0 || (s.Length - k - 1 != 2 && s.Length - k - 1 != 4)) return null;
         var entero = s[..k].Replace(".", "").Replace(",", "");
         return decimal.TryParse(entero + "." + s[(k + 1)..], NumberStyles.Number, CultureInfo.InvariantCulture, out var v) ? v : null;
     }

@@ -882,6 +882,21 @@
             ],
             "novedades": [
                 {
+                    "id": "tipo-reembolso-lee-mejor-la-factura-2026-12-08",
+                    "fecha": "2026-12-08",
+                    "titulo": "Lee mejor la factura",
+                    "resumen": "Reconoce como factura el comprobante electrónico del SRI, el que trae la clave de acceso y el que trae el número de comprobante (001-001-000000123) con el RUC, aunque no diga «total a pagar». Y lee el total cuando viene con «$» o con cuatro decimales (12,5000). Probado en 4.435 sobres de la corrida: las facturas leídas sin total bajaron de 191 sobres a 54, y los sobres sin factura de 226 a 207.",
+                    "pantalla": "/Studio/TipoReembolsoReglas",
+                    "ir": "/Studio/TipoReembolsoReglas?tipo=AMBULATORIO",
+                    "pasos": [
+                        {
+                            "el": ".tr-pasos",
+                            "titulo": "Cómo llega a Ambulatorio",
+                            "texto": "Las facturas que se leen aquí son ahora más: también el XML del SRI y las fotos con número de comprobante."
+                        }
+                    ]
+                },
+                {
                     "id": "tipo-reembolso-documentos-y-cliente-2026-12-08",
                     "fecha": "2026-12-08",
                     "titulo": "El tipo se decide con dos análisis: los documentos y lo que puso el cliente",

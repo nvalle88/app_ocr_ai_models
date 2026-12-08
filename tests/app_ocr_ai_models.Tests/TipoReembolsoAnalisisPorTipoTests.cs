@@ -104,8 +104,29 @@ public class TipoReembolsoAnalisisPorTipoTests
     [InlineData("1,234.56", 1234.56)]
     [InlineData("430,00", 430.00)]
     [InlineData("12500.5", null)]
+    [InlineData("12,5000", 12.50)]
+    [InlineData("1.234,5600", 1234.56)]
+    [InlineData("1.234", null)]
     public void Montos_con_coma_o_con_punto(string texto, double? esperado) =>
         Assert.Equal(esperado is double e ? (decimal)e : null, LecturaDocumentos.Monto(texto));
+
+    [Theory]
+    [InlineData("LABORATORIO XYZ\nRECIBO DE COBRO No. 001-002-000004567\nCONTRIBUYENTE ESPECIAL\nPERFIL LIPIDICO 1 25,00\nTOTAL $\n25,0000", 25.00)]
+    [InlineData("CLINICA DEL SUR\nR.U.C.: 1799999999001\nDOCUMENTO: 001-001-000000321\nCONSULTA 45,00", null)]
+    [InlineData("<factura id=\"comprobante\">\n<infoTributaria><ruc>1799999999001</ruc></infoTributaria>\n<infoFactura>\n<totalSinImpuestos>60.0000</totalSinImpuestos>\n<importeTotal>60.00</importeTotal>\n</infoFactura>", 60.00)]
+    [InlineData("CENTRO MEDICO\n1234567890123456789012345678901234567890123456789\nECOGRAFIA ABDOMINAL 1 80.00", null)]
+    public void Es_factura_por_el_comprobante_aunque_no_diga_total_a_pagar(string texto, double? total)
+    {
+        var d = LecturaDocumentos.Leer("f.jpg", texto, Cfg(), new DateTime(2026, 12, 5));
+        Assert.True(d.EsFactura);
+        Assert.Equal(total is double e ? (decimal)e : null, d.TotalFactura);
+    }
+
+    [Theory]
+    [InlineData("INFORME DE RESULTADOS\nNº ORDEN 1234567\nCOLESTEROL TOTAL 180.00 mg/dl\nPROTEINAS TOTALES 7.10")]
+    [InlineData("EPICRISIS\nHistoria clínica 123456\nCédula 1712345678\nDiagnóstico: K80.2")]
+    public void Un_examen_o_una_epicrisis_con_numeros_no_es_factura(string texto) =>
+        Assert.False(LecturaDocumentos.Leer("d.pdf", texto, Cfg(), new DateTime(2026, 12, 5)).EsFactura);
 
     [Theory]
     [InlineData(EpicrisisNoche, ClaseDocumento.Epicrisis)]
