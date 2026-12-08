@@ -144,6 +144,7 @@
                         break;
                     case MotorTipoReembolso.Ambulatorio:
                         <li><b>Todas las facturas</b> sin internación ni quirófano, <b>y que sumen hasta @Usd("MONTO_ZONA")</b> (el total de las facturas leído en los documentos).</li>
+                        <li><b>Y nada de otro tipo en los documentos:</b> ningún diagnóstico de las listas de HH, Hospitalario o cáncer, ningún procedimiento HH escrito, y un producto que no sea oncológico. Si hay algo de eso, no se confirma Ambulatorio: el sobre va <b>para revisión</b> con el motivo, porque puede ser una consulta de control o una atención de ese otro tipo.</li>
                         <li>Una epicrisis de otra atención adjunta no lo impide. Una internación en las mismas fechas de las facturas (± <b>@V("DIAS_MISMO_EVENTO") días</b>), sí: entonces no lo deciden los documentos.</li>
                         break;
                     case MotorTipoReembolso.Mixto:

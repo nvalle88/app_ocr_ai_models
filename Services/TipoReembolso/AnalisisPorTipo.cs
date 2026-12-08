@@ -407,8 +407,28 @@ public static class AnalisisPorTipo
         var enLasFechas = nocheDelEvento && facturas.Any(DelEvento);
         if (!descartaAm && enLasFechas)
             am.EnContra.Add(new($"Hay una internación en las mismas fechas de la factura ({Lista(noches.Select(n => n.Que.ToLowerInvariant()))})", fechasDoc));
+        // Facturas sin internación ni quirófano no bastan: si los documentos traen algo de otro tipo (un diagnóstico de
+        // las listas de HH, Hospitalario o cáncer, o un procedimiento HH) o el producto es oncológico, Ambulatorio no se
+        // confirma y lo ve una persona. No se descarta: esos diagnósticos también salen en consultas de control
+        // (Néstor, 8-dic-2026: medido en producción, de los Ambulatorio confirmados con tipo del agente, 17 de 62 eran
+        // Onco, HH u Hospitalario).
+        var deOtroTipo = new List<Hallazgo>();
+        foreach (var doc in docs)
+        {
+            foreach (var dx in doc.Diagnosticos.Where(c.DxHH.Contains).Distinct())
+                deOtroTipo.Add(new($"Diagnóstico {dx} de la lista de HH", doc.Nombre));
+            foreach (var dx in doc.Diagnosticos.Where(c.DxParto.Contains).Distinct())
+                deOtroTipo.Add(new($"Diagnóstico {dx} de la lista de Hospitalario", doc.Nombre));
+            foreach (var dx in doc.Diagnosticos.Where(z => c.DxCancerPrefijos.Any(p => z.StartsWith(p, StringComparison.Ordinal))).Distinct())
+                deOtroTipo.Add(new($"Diagnóstico {dx} de la lista de cáncer", doc.Nombre));
+        }
+        deOtroTipo.AddRange(procHH);
+        if (!string.IsNullOrEmpty(s.Producto) && c.ProductosOnco.Contains(s.Producto))
+            deOtroTipo.Add(new($"El producto del contrato ({s.Producto}) es oncológico", null));
+        var otroTipo = !descartaAm && deOtroTipo.Count > 0;
+        if (otroTipo) am.EnContra.AddRange(deOtroTipo.DistinctBy(z => z.Que));
         am.Resultado = descartaAm ? ResultadoAnalisis.Descartado
-                     : facturas.Count == 0 || enLasFechas ? ResultadoAnalisis.Probable
+                     : facturas.Count == 0 || enLasFechas || otroTipo ? ResultadoAnalisis.Probable
                      : ResultadoAnalisis.Confirmado;
 
         // ---- Mixto: un evento hospitalario o de hospital del día y facturas ambulatorias fuera de sus fechas.
@@ -492,7 +512,10 @@ public static class AnalisisPorTipo
         }
         if (conf.Count > 1) return (null, $"Los documentos confirman más de un tipo ({string.Join(" y ", conf.Select(N))}).");
         var prob = activos.Where(a => a.Resultado == ResultadoAnalisis.Probable).Select(a => N(a.Tipo)).ToList();
-        return (null, "Los documentos no confirman ningún tipo" + (prob.Count > 0 ? $"; pueden ser: {Lista(prob)}." : "."));
+        // Ambulatorio probable con algo en contra: se dice qué, para que la persona sepa qué mirar.
+        var amb = activos.FirstOrDefault(a => a.Tipo == MotorTipoReembolso.Ambulatorio && a.Resultado == ResultadoAnalisis.Probable && a.EnContra.Count > 0);
+        return (null, "Los documentos no confirman ningún tipo" + (prob.Count > 0 ? $"; pueden ser: {Lista(prob)}." : ".")
+                      + (amb != null ? $" {N(amb.Tipo)} no se confirma: {Resumen(amb.EnContra)}." : ""));
     }
 
     /// <summary>El mejor candidato si nadie decide: el confirmado (cuando hay más de uno, el primero) o el probable.</summary>

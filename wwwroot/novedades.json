@@ -882,6 +882,21 @@
             ],
             "novedades": [
                 {
+                    "id": "tipo-reembolso-ambulatorio-sin-diagnosticos-de-otro-tipo-2026-12-08",
+                    "fecha": "2026-12-08",
+                    "titulo": "Ambulatorio ya no se confirma con un diagnóstico de otro tipo",
+                    "resumen": "Que las facturas no cobren internación ni quirófano ya no basta para Ambulatorio. Si los documentos traen un diagnóstico de las listas de HH, Hospitalario o cáncer, un procedimiento HH, o el producto es oncológico (OncoCare), el sobre va para revisión y el motivo dice qué se encontró: por ejemplo, «Diagnóstico H25 de la lista de HH». Las listas son las de cada tipo: lo que agregas o quitas ahí cambia también esto.",
+                    "pantalla": "/Studio/TipoReembolsoReglas",
+                    "ir": "/Studio/TipoReembolsoReglas?tipo=AMBULATORIO",
+                    "pasos": [
+                        {
+                            "el": ".tr-pasos",
+                            "titulo": "Cómo llega a Ambulatorio",
+                            "texto": "Facturas sin internación ni quirófano, hasta el máximo, y nada de otro tipo en los documentos."
+                        }
+                    ]
+                },
+                {
                     "id": "tipo-reembolso-diagnosticos-del-catalogo-2026-12-08",
                     "fecha": "2026-12-08",
                     "titulo": "Diagnósticos del catálogo CIE-10 y la IA tal como está",

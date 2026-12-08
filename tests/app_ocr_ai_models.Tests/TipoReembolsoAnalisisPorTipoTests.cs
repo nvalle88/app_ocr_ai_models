@@ -227,6 +227,30 @@ public class TipoReembolsoAnalisisPorTipoTests
         Assert.Equal("AMBULATORIO", MotorTipoReembolso.Evaluar(SobreApp(9000, null, null, null, FacturaConsulta), c).Categoria);
     }
 
+    [Theory]
+    [InlineData("Diagnóstico: H25.1 Catarata senil", "Diagnóstico H25 de la lista de HH")]
+    [InlineData("Diagnóstico: O82 Cesárea", "Diagnóstico O82 de la lista de Hospitalario")]
+    [InlineData("Diagnóstico: C50.9 Tumor maligno de mama", "Diagnóstico C50 de la lista de cáncer")]
+    public void Un_diagnostico_de_otro_tipo_en_los_documentos_no_deja_confirmar_ambulatorio(string nota, string motivo)
+    {
+        var r = MotorTipoReembolso.Evaluar(Sobre("CERTIFICADO MEDICO\n" + nota, FacturaConsulta), Cfg());
+        Assert.Null(r.Categoria);                                       // lo ve una persona
+        var am = Analisis(r, "AMBULATORIO");
+        Assert.Equal(ResultadoAnalisis.Probable, am.Resultado);         // no se descarta: puede ser una consulta de control
+        Assert.Contains(am.EnContra, x => x.Que == motivo);
+        Assert.Contains("Ambulatorio no se confirma", r.Explicacion);
+    }
+
+    [Fact]
+    public void Con_producto_oncologico_ambulatorio_no_se_confirma()
+    {
+        var r = MotorTipoReembolso.Evaluar(SobreApp(40, null, null, "ONC", FacturaConsulta), Cfg());
+        Assert.Null(r.Categoria);
+        Assert.Contains(Analisis(r, "AMBULATORIO").EnContra, x => x.Que.Contains("(ONC) es oncológico"));
+        // Con otro producto y sin diagnósticos de las listas, sigue siendo Ambulatorio.
+        Assert.Equal("AMBULATORIO", MotorTipoReembolso.Evaluar(SobreApp(40, null, null, "IND", FacturaConsulta), Cfg()).Categoria);
+    }
+
     [Fact]
     public void Una_epicrisis_vieja_adjunta_no_descarta_ambulatorio()
     {

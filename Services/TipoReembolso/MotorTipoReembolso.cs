@@ -189,7 +189,7 @@ public sealed class FechasOcr
 
 public static class MotorTipoReembolso
 {
-    public const string VersionMotor = "2026.12.5";
+    public const string VersionMotor = "2026.12.6";
 
     public const string Ambulatorio = "AMBULATORIO", Hospitalario = "HOSPITALARIO", HospitalDia = "HOSPITAL_DIA",
                         HH = "HH", Mixto = "MIXTO", Onco = "ONCO";
