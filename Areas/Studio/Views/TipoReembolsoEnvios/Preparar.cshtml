@@ -104,7 +104,7 @@
         @if (va.Count > 0) { <span class="tr-est ok">@(deshacer ? Cuantos(va.Count, "vuelve a lo de antes", "vuelven a lo de antes") : Cuantos(va.Count, "se pone", "se ponen"))</span> }
         @if (sob.Count > 0) { <span class="tr-est pend">@Cuantos(sob.Count, "sobrescribe otro tipo", "sobrescriben otro tipo")</span> }
         @if (nFuera > 0) { <span class="tr-est">@Cuantos(nFuera, "no se toca", "no se tocan")</span> }
-        <span class="tr-suave">@(Model.LeidoAhora ? "Lo que tiene cada ticket se leyó de Zendesk ahora." : $"Son más de {PlanEnvioZendesk.LeerAhoraHasta.ToString("N0", es)}: lo que tiene cada ticket es lo último que se sabe.")</span>
+        <span class="tr-suave">@(Model.LeidoAhora ? "Lo que tiene cada ticket se leyó de Zendesk ahora." : Model.NoLeido)</span>
     </div>
 
     <form method="post" asp-action="Confirmar" data-tr-plan data-base="@va.Count" data-verbo="@verbo" data-donde="@donde" data-por-minuto="@Model.Config.PorMinuto">

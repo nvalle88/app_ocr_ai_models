@@ -56,6 +56,9 @@ public sealed partial class TipoReembolsoController : Controller
     // (cabecera X-Tr-Zonas: trLista): dos consultas —los conteos juntos y la página— y la barra de filtros no se rearma.
     public async Task<IActionResult> Index([FromQuery] FiltroBandeja f, int pagina = 1, CancellationToken ct = default)
     {
+        // Al abrir (sin fechas en la dirección): los evaluados en los últimos 15 días. Si se borran las fechas y se busca,
+        // llegan vacías y no se filtra por fecha.
+        if (!Request.Query.ContainsKey("desde") && !Request.Query.ContainsKey("hasta")) f.PonerFechasPorDefecto();
         var cfg = await _svc.ConfiguracionAsync(ct);
         var conteo = await ContarBandeja(FiltrarBandeja(Bandeja(), f, conEstado: false), ct);
         var total = conteo.TryGetValue(f.Estado ?? "", out var n) ? n : conteo[""];
@@ -63,10 +66,11 @@ public sealed partial class TipoReembolsoController : Controller
         var vm = new BandejaVM
         {
             F = f, Pagina = pagina, Total = total, PorPagina = PorPaginaBandeja, EsAdmin = PuedeCorridas, Categorias = cfg.NombreCategoria,
-            PuedeRevisar = PuedeRevisar, Conteo = conteo,
+            PuedeRevisar = PuedeRevisar, Conteo = conteo, PuedeEnviar = PuedeZendesk,
             Filas = await FiltrarBandeja(Bandeja(), f, conEstado: true).OrderByDescending(x => x.Evaluado).ThenBy(x => x.NumeroSobre)
                           .Skip((pagina - 1) * PorPaginaBandeja).Take(PorPaginaBandeja).ToListAsync(ct),
         };
+        vm.Envios = await _envios.UltimosAsync(vm.Filas.Select(x => x.NumeroSobre).ToList(), ct);
         if (Request.Headers["X-Tr-Zonas"] == "trLista") return PartialView("_BandejaLista", vm);
 
         // Solo al abrir la pantalla: las opciones de los filtros.
@@ -124,13 +128,17 @@ public sealed partial class TipoReembolsoController : Controller
     /// <remarks>El último ticket y la última revisión van con un OUTER APPLY cada uno (Take(1) + DefaultIfEmpty), no con un
     /// FirstOrDefault por columna: así son columnas de verdad, la consulta es una sola por tabla y los conteos pueden ir en
     /// un solo COUNT(CASE …) (SQL Server no agrega sobre subconsultas).</remarks>
-    private IQueryable<FilaBandeja> Bandeja() =>
+    private IQueryable<FilaBandeja> Bandeja() => Bandeja(_db);
+
+    internal static IQueryable<FilaBandeja> Bandeja(ApplicationDbContext _db) =>
         from e in _db.Set<TipoReembolsoEvaluacion>().AsNoTracking()
         where e.Vigente
         from it in _db.Set<TipoReembolsoLoteItem>().AsNoTracking().Where(i => i.NumeroSobre == e.NumeroSobre)
                       .OrderByDescending(i => i.Id).Take(1).DefaultIfEmpty()
         from rv in _db.Set<TipoReembolsoRevision>().AsNoTracking().Where(r => r.NumeroSobre == e.NumeroSobre)
                       .OrderByDescending(r => r.Id).Take(1).DefaultIfEmpty()
+        from en in _db.Set<TipoReembolsoEnvio>().AsNoTracking().Where(x => x.NumeroSobre == e.NumeroSobre)
+                      .OrderByDescending(x => x.Id).Take(1).DefaultIfEmpty()
         select new FilaBandeja
         {
             NumeroSobre = e.NumeroSobre, Categoria = e.Categoria, Paso = e.Paso, Explicacion = e.Explicacion, Evaluado = e.FechaHora,
@@ -141,6 +149,7 @@ public sealed partial class TipoReembolsoController : Controller
             Ticket = it != null ? it.Ticket : e.TicketZendesk, Beneficiario = it!.Beneficiario, Agente = it.Agente, EstadoTicket = it.EstadoTicket, Valor = it.ValorZendesk,
             RevisionId = rv != null ? rv.Id : null, RevCategoria = rv!.Categoria, RevMotor = rv.CategoriaMotor, RevMotivo = rv.Motivo,
             RevisoUsuario = rv.Usuario, RevisoNombre = rv.Nombre, Revisado = rv != null ? rv.FechaHora : null,
+            EnvioEstado = en != null ? en.Estado : null,
         };
 
     private static IQueryable<FilaBandeja> FiltrarEstado(IQueryable<FilaBandeja> q, string? estado) => estado switch
@@ -152,7 +161,7 @@ public sealed partial class TipoReembolsoController : Controller
         _ => q,
     };
 
-    private static IQueryable<FilaBandeja> FiltrarBandeja(IQueryable<FilaBandeja> q, FiltroBandeja f, bool conEstado)
+    internal static IQueryable<FilaBandeja> FiltrarBandeja(IQueryable<FilaBandeja> q, FiltroBandeja f, bool conEstado)
     {
         if (conEstado) q = FiltrarEstado(q, f.Estado);
         // Selección múltiple: el sobre pasa si cumple cualquiera de lo marcado en cada filtro.
@@ -174,9 +183,18 @@ public sealed partial class TipoReembolsoController : Controller
                                              && x.CategoriaZendesk != (x.RevisionId != null ? x.RevCategoria : x.Categoria)); break;
             case "vacio": q = q.Where(x => x.CategoriaZendesk == null); break;
         }
-        // Fechas en hora de Ecuador, sobre la última evaluación.
-        if (f.Desde is DateTime d) { var u = HoraEcuador.AUtc(d.Date); q = q.Where(x => x.Evaluado >= u); }
-        if (f.Hasta is DateTime h) { var u = HoraEcuador.AUtc(h.Date.AddDays(1)); q = q.Where(x => x.Evaluado < u); }
+        // El envío a Zendesk: lo último que se mandó del sobre. «Sin enviar» = nunca, o se canceló.
+        switch (f.Envio)
+        {
+            case "sin": q = q.Where(x => x.EnvioEstado == null || x.EnvioEstado == EstadoEnvio.Cancelado); break;
+            case "cola": q = q.Where(x => x.EnvioEstado == EstadoEnvio.Pendiente || x.EnvioEstado == EstadoEnvio.Fallido); break;
+            case "escrito": q = q.Where(x => x.EnvioEstado == EstadoEnvio.Escrito); break;
+            case "omitido": q = q.Where(x => x.EnvioEstado == EstadoEnvio.Omitido); break;
+        }
+        // Fechas en hora de Ecuador, sobre la última evaluación. Al buscar un sobre o un ticket no se miran: se busca ese.
+        var buscaUno = f.BuscaUno;
+        if (!buscaUno && f.Desde is DateTime d) { var u = HoraEcuador.AUtc(d.Date); q = q.Where(x => x.Evaluado >= u); }
+        if (!buscaUno && f.Hasta is DateTime h) { var u = HoraEcuador.AUtc(h.Date.AddDays(1)); q = q.Where(x => x.Evaluado < u); }
         var agentes = f.Agentes;
         if (agentes.Count > 0) q = q.Where(x => x.Agente != null && agentes.Contains(x.Agente));
         if (!string.IsNullOrWhiteSpace(f.Q))
@@ -299,10 +317,7 @@ public sealed partial class TipoReembolsoController : Controller
             Categorias = (await _svc.ConfiguracionAsync(ct)).NombreCategoria, EsAdmin = PuedeCorridas, PuedeEnviar = PuedeZendesk,
         };
         // Lo último que se mandó a Zendesk de cada sobre de la página.
-        var nums = vm.Filas.Where(f => f.NumeroSobre != null).Select(f => f.NumeroSobre!).ToList();
-        if (nums.Count > 0)
-            vm.Envios = (await _db.Set<TipoReembolsoEnvio>().AsNoTracking().Where(e => nums.Contains(e.NumeroSobre)).ToListAsync(ct))
-                        .GroupBy(e => e.NumeroSobre).ToDictionary(g => g.Key, g => g.OrderByDescending(e => e.Id).First());
+        vm.Envios = await _envios.UltimosAsync(vm.Filas.Where(f => f.NumeroSobre != null).Select(f => f.NumeroSobre!).ToList(), ct);
         return View(vm);
     }
 
@@ -526,8 +541,35 @@ public sealed class FiltroBandeja
     public List<string> Como { get; set; } = new();
     public List<string> Agente { get; set; } = new();
     public string? Zendesk { get; set; }
+    /// <summary>El último envío a Zendesk: sin (nunca o cancelado) | cola | escrito | omitido.</summary>
+    public string? Envio { get; set; }
     public DateTime? Desde { get; set; }
     public DateTime? Hasta { get; set; }
+
+    /// <summary>Al abrir la bandeja: los evaluados en los últimos días.</summary>
+    public const int DiasPorDefecto = 15;
+    public void PonerFechasPorDefecto()
+    {
+        var hoy = HoraEcuador.DeUtc(DateTime.UtcNow).Date;
+        Desde = hoy.AddDays(-DiasPorDefecto); Hasta = hoy;
+    }
+
+    /// <summary>Busca un sobre (NA-…) o un ticket: las fechas no cuentan, para que siempre aparezca.</summary>
+    public bool BuscaUno => Q?.Trim() is { Length: > 0 } t && (long.TryParse(t, out _) || t.StartsWith("NA-", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>El filtro que viene en una consulta como la de <see cref="Qs(int)"/> (la vista previa del envío lo recibe así).</summary>
+    public static FiltroBandeja DeQs(string? qs)
+    {
+        var p = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(qs ?? "");
+        string? U(string k) => p.TryGetValue(k, out var v) && !string.IsNullOrWhiteSpace(v.ToString()) ? v.ToString().Trim() : null;
+        List<string> V(string k) => p.TryGetValue(k, out var v) ? v.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!.Trim()).ToList() : new();
+        DateTime? D(string k) => DateTime.TryParseExact(U(k), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
+        return new()
+        {
+            Q = U("q"), Estado = U("estado"), Tipo = V("tipo"), Como = V("como"), Agente = V("agente"), Zendesk = U("zendesk"), Envio = U("envio"),
+            Desde = D("desde"), Hasta = D("hasta"),
+        };
+    }
 
     private static List<string> Puestos(List<string>? v) =>
         (v ?? new()).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct(StringComparer.Ordinal).ToList();
@@ -535,7 +577,7 @@ public sealed class FiltroBandeja
     public List<string> Comos => Puestos(Como);
     public List<string> Agentes => Puestos(Agente);
 
-    public bool Hay => !string.IsNullOrWhiteSpace(Q) || Estado != null || Tipos.Count > 0 || Comos.Count > 0 || Zendesk != null
+    public bool Hay => !string.IsNullOrWhiteSpace(Q) || Estado != null || Tipos.Count > 0 || Comos.Count > 0 || Zendesk != null || Envio != null
                        || Desde != null || Hasta != null || Agentes.Count > 0;
 
     /// <summary>La consulta de estos filtros (solo los puestos), con otra página u otro estado: «?q=…&amp;tipo=A&amp;tipo=B».</summary>
@@ -548,7 +590,7 @@ public sealed class FiltroBandeja
         foreach (var v in Tipos) Pon("tipo", v);
         foreach (var v in Comos) Pon("como", v);
         foreach (var v in Agentes) Pon("agente", v);
-        Pon("zendesk", Zendesk); Pon("desde", Desde?.ToString("yyyy-MM-dd")); Pon("hasta", Hasta?.ToString("yyyy-MM-dd"));
+        Pon("zendesk", Zendesk); Pon("envio", Envio); Pon("desde", Desde?.ToString("yyyy-MM-dd")); Pon("hasta", Hasta?.ToString("yyyy-MM-dd"));
         if (pagina > 1) Pon("pagina", pagina.ToString(CultureInfo.InvariantCulture));
         return new Microsoft.AspNetCore.Http.Extensions.QueryBuilder(p).ToString();
     }
@@ -557,6 +599,8 @@ public sealed class FiltroBandeja
 public sealed class FilaBandeja
 {
     public string NumeroSobre { get; set; } = "";
+    /// <summary>Estado del último envío a Zendesk del sobre (null = nunca se envió).</summary>
+    public string? EnvioEstado { get; set; }
     public string? Categoria { get; set; }
     public string Paso { get; set; } = "";
     public string? Explicacion { get; set; }
@@ -600,6 +644,10 @@ public sealed class BandejaVM
     public int PorPagina { get; set; }
     public bool EsAdmin { get; set; }
     public bool PuedeRevisar { get; set; }
+    /// <summary>Puede mandar el tipo a Zendesk: la bandeja muestra las casillas y «Enviar…».</summary>
+    public bool PuedeEnviar { get; set; }
+    /// <summary>Lo último que se mandó a Zendesk de cada sobre de la página.</summary>
+    public Dictionary<string, TipoReembolsoEnvio> Envios { get; set; } = new();
     public Dictionary<string, string> Categorias { get; set; } = new();
 }
 

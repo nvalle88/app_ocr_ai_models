@@ -595,6 +595,31 @@ public sealed class EnviosZendeskTipo
 
     public static bool EsCerrado(string? estado) => estado is not null && (estado.Equals("closed", StringComparison.OrdinalIgnoreCase) || estado == "Cerrado");
 
+    /// <summary>Lo último que se mandó a Zendesk de cada sobre (para el sello de la bandeja y de la corrida).</summary>
+    public async Task<Dictionary<string, TipoReembolsoEnvio>> UltimosAsync(IReadOnlyCollection<string> sobres, CancellationToken ct) =>
+        sobres.Count == 0 ? new()
+        : (await _db.Set<TipoReembolsoEnvio>().AsNoTracking().Where(e => sobres.Contains(e.NumeroSobre)).ToListAsync(ct))
+          .GroupBy(e => e.NumeroSobre).ToDictionary(g => g.Key, g => g.OrderByDescending(e => e.Id).First());
+
+    /// <summary>
+    /// El sello del último envío de un sobre, en pocas palabras: texto, clase (ok, curso, mal, pend) y el detalle para el
+    /// título. <paramref name="tipoActual"/> es el tipo que tiene hoy el sobre: si se envió otro, lo dice.
+    /// </summary>
+    public static (string Texto, string Cls, string Titulo) Sello(TipoReembolsoEnvio e, string? tipoActual, Func<string?, string> nombre)
+    {
+        var tipo = e.Origen == OrigenDeshacer ? "lo de antes" : "«" + nombre(e.Categoria) + "»";
+        var otro = e.Origen != OrigenDeshacer && e.Categoria != tipoActual;
+        var cuando = HoraEcuador.DeUtc(e.Escrito ?? e.Actualizado).ToString("dd/MM/yyyy HH:mm");
+        return e.Estado switch
+        {
+            EstadoEnvio.Escrito => (otro ? $"Se envió {tipo}" : "Enviado a Zendesk", "ok", $"Se escribió {tipo} en Zendesk el {cuando}."),
+            EstadoEnvio.Pendiente => ("En la cola de envío", "curso", $"Se va a escribir {tipo} en Zendesk."),
+            EstadoEnvio.Fallido => ("Falló el envío", "mal", e.Motivo ?? "Zendesk no aceptó el cambio."),
+            EstadoEnvio.Omitido => ("No se envió", "pend", e.Motivo ?? "No se escribió en Zendesk."),
+            _ => ("Envío cancelado", "", $"Se canceló el envío de {tipo} el {cuando}."),
+        };
+    }
+
     /// <summary>El estado del ticket para la pantalla: «Cerrado», «Abierto»… (la corrida ya lo guarda así; la lectura en vivo no).</summary>
     public static string? EstadoTexto(string? estado) => estado is null ? null : BandejaZendesk.EstadoEs.GetValueOrDefault(estado, estado);
 
@@ -733,12 +758,15 @@ public sealed class EnviosZendeskTipo
 
     /// <summary>
     /// Para la vista previa (y al confirmar): si son pocos, lee de Zendesk ahora lo que tiene cada ticket, de a 100 por
-    /// pedido. Devuelve false si no se leyó (muchos, o Zendesk no respondió): queda lo último que se sabía.
+    /// pedido. Devuelve null si se leyó; si no, por qué (muchos, ninguno con ticket o Zendesk no respondió): queda lo
+    /// último que se sabía.
     /// </summary>
-    public async Task<bool> LeerAhoraAsync(IReadOnlyList<CandidatoEnvio> cs, CancellationToken ct)
+    public async Task<string?> LeerAhoraAsync(IReadOnlyList<CandidatoEnvio> cs, CancellationToken ct)
     {
+        const string queda = "lo que tiene cada ticket es lo último que se sabe.";
         var tickets = cs.Where(c => c.Ticket != null).Select(c => c.Ticket!.Value).Distinct().ToList();
-        if (tickets.Count == 0 || tickets.Count > PlanEnvioZendesk.LeerAhoraHasta) return false;
+        if (tickets.Count == 0) return "Ninguno tiene ticket de Zendesk.";
+        if (tickets.Count > PlanEnvioZendesk.LeerAhoraHasta) return $"Son más de {PlanEnvioZendesk.LeerAhoraHasta:N0}: {queda}";
         try
         {
             var cfg = await ConfigAsync(ct);
@@ -756,12 +784,12 @@ public sealed class EnviosZendeskTipo
                                       System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var mod))
                     c.TicketModificado = mod;
             }
-            return true;
+            return null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _log.LogWarning(ex, "No se pudieron leer {N} tickets de Zendesk para la vista previa; queda lo último que se sabía.", tickets.Count);
-            return false;
+            return $"No se pudo leer Zendesk en este momento: {queda} Vuelve a abrir la lista para intentarlo de nuevo.";
         }
     }
 

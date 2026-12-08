@@ -8,6 +8,12 @@
     {
         ("datos", "Con los datos del sobre"), ("documentos", "Con los documentos"), ("ia", "Con la IA"), ("persona", "Lo revisó una persona"),
     };
+    var envios = new (string?, string)[]
+    {
+        (null, "Cualquiera"), ("sin", "Sin enviar"), ("cola", "En la cola de envío"), ("escrito", "Ya enviados"), ("omitido", "No se enviaron"),
+    };
+    // Las fechas con que abre la bandeja: «Limpiar filtros» vuelve a ellas.
+    var defecto = new FiltroBandeja(); defecto.PonerFechasPorDefecto();
 }
 @section Styles {
     <link rel="stylesheet" href="~/css/app/aud-historial.css" asp-append-version="true" />
@@ -42,8 +48,14 @@
             <partial name="_FiltroMultiple" model="@(new FiltroMultipleVM("tipo", "Tipo", "Todos los tipos", Model.Categorias.Select(c => (c.Key, c.Value)), f.Tipos))" />
             <partial name="_FiltroMultiple" model="@(new FiltroMultipleVM("como", "Cómo se decidió", "De cualquier forma", comos, f.Comos))" />
             <partial name="_FiltroMultiple" model="@(new FiltroMultipleVM("agente", "Agente", "Cualquiera", Model.Agentes.Select(a => (a, a)), f.Agentes))" />
-            <label>Evaluado desde <input type="date" name="desde" value="@f.Desde?.ToString("yyyy-MM-dd")" class="tr-sel" /></label>
-            <label>hasta <input type="date" name="hasta" value="@f.Hasta?.ToString("yyyy-MM-dd")" class="tr-sel" /></label>
+            <label>Envío a Zendesk
+                <select name="envio" class="tr-sel">
+                    @foreach (var (v, t) in envios) { <option value="@v" selected="@(f.Envio == v)">@t</option> }
+                </select></label>
+            <label>Evaluado desde <input type="date" name="desde" value="@f.Desde?.ToString("yyyy-MM-dd")" class="tr-sel" data-tr-defecto="@defecto.Desde?.ToString("yyyy-MM-dd")" /></label>
+            <label>hasta <input type="date" name="hasta" value="@f.Hasta?.ToString("yyyy-MM-dd")" class="tr-sel" data-tr-defecto="@defecto.Hasta?.ToString("yyyy-MM-dd")" /></label>
+            <p class="tr-filtros-nota">Al abrir salen los evaluados en los últimos @FiltroBandeja.DiasPorDefecto días; para ver los anteriores, cambia o borra las fechas.
+                Al buscar un sobre o un ticket no se miran las fechas.</p>
         </div>
     </form>
 

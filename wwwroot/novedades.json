@@ -885,7 +885,7 @@
                     "id": "tipo-reembolso-enviar-a-zendesk-2026-12-07",
                     "fecha": "2026-12-07",
                     "titulo": "Mandar el tipo a Zendesk: uno, los marcados o todos los de un filtro",
-                    "resumen": "En una corrida se marcan los tickets (o se eligen todos los del filtro) y «Enviar…» muestra antes qué se pone, qué tickets ya tienen otro tipo y se sobrescribirán —uno por uno, con su casilla para dejarlo como está— y qué no se toca. En lote van solo los que aún no se han enviado. Cada ticket de la lista dice en qué estado está en Zendesk, a nombre de quién y se abre con un clic; uno cerrado ya no se puede cambiar, y el sobre ya no ofrece mandarlo. Desde un sobre se manda ese solo. En «Envíos a Zendesk» se buscan los envíos por fecha, tipo, producto, quién, cómo se pidió o tanda, y se pueden volver a enviar o volver atrás: de cada envío queda lo que el ticket tenía antes y lo que contestó Zendesk.",
+                    "resumen": "En la bandeja se marcan los sobres (o se eligen todos los del filtro) y «Enviar…» muestra antes qué se pone, qué tickets ya tienen otro tipo y se sobrescribirán —uno por uno, con su casilla para dejarlo como está— y qué no se toca. En lote van solo los que aún no se han enviado. Cada ticket de la lista dice en qué estado está en Zendesk, a nombre de quién y se abre con un clic; uno cerrado ya no se puede cambiar, y el sobre ya no ofrece mandarlo. Desde un sobre se manda ese solo. En «Envíos a Zendesk» se buscan los envíos por fecha, tipo, producto, quién, cómo se pidió o tanda, y se pueden volver a enviar o volver atrás: de cada envío queda lo que el ticket tenía antes y lo que contestó Zendesk.",
                     "pantalla": "/Studio/TipoReembolsoEnvios",
                     "ir": "/Studio/TipoReembolsoEnvios",
                     "pasos": [
@@ -907,18 +907,27 @@
                     ]
                 },
                 {
-                    "id": "tipo-reembolso-enviar-desde-la-corrida-2026-12-07",
+                    "id": "tipo-reembolso-enviar-desde-la-bandeja-2026-12-07",
                     "fecha": "2026-12-07",
-                    "titulo": "Desde la corrida: marcar y enviar a Zendesk",
-                    "resumen": "Cada ticket tiene su casilla y dice si ya se envió a Zendesk. «Enviar los marcados» o «Enviar los N del filtro» llevan a la lista de lo que va a pasar; nada se manda sin confirmarlo ahí.",
-                    "pantalla": "/Studio/TipoReembolso/Lote",
-                    "ir": null,
-                    "irTexto": "Se muestra cuando abras una corrida.",
+                    "titulo": "Desde la bandeja: marcar y enviar a Zendesk",
+                    "resumen": "Cada sobre tiene su casilla y dice si ya se envió a Zendesk. «Enviar los marcados» o «Enviar los N del filtro» llevan a la lista de lo que va a pasar; nada se manda sin confirmarlo ahí. El filtro «Envío a Zendesk › Sin enviar» deja solo lo que falta. La bandeja abre con los últimos 15 días.",
+                    "pantalla": "/Studio/TipoReembolso",
+                    "ir": "/Studio/TipoReembolso",
                     "pasos": [
                         {
-                            "el": "#trSelLote",
+                            "el": "[name=envio]",
+                            "titulo": "Lo que falta enviar",
+                            "texto": "Elige «Sin enviar» y Buscar: quedan los sobres que todavía no se han mandado a Zendesk."
+                        },
+                        {
+                            "el": "#trSelBandeja",
                             "titulo": "Enviar a Zendesk",
-                            "texto": "Marca tickets o usa todos los del filtro. Van solo los que aún no se han enviado."
+                            "texto": "Marca sobres o usa todos los del filtro. Van solo los que aún no se han enviado; antes de mandar ves la lista."
+                        },
+                        {
+                            "el": ".tr-filtros-nota",
+                            "titulo": "Los últimos 15 días",
+                            "texto": "La bandeja abre con los evaluados en los últimos 15 días. Para ver los anteriores, cambia o borra las fechas."
                         }
                     ]
                 },

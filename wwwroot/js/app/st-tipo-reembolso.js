@@ -293,7 +293,8 @@
             if (i.hasAttribute('data-tr-fijo') || i.type === 'submit' || i.type === 'button') return;
             if (i.type === 'checkbox' || i.type === 'radio') i.checked = false;
             else if (i.tagName === 'SELECT') i.selectedIndex = 0;
-            else i.value = '';
+            // Las fechas con valor por defecto (los últimos 15 días de la bandeja) vuelven a él, no quedan vacías.
+            else i.value = i.getAttribute('data-tr-defecto') || '';
         });
         f.querySelectorAll('details[data-tr-multi]').forEach(function (d) { buscarEnMulti(d, ''); pintarMulti(d); d.removeAttribute('open'); });
         if (f.requestSubmit) f.requestSubmit(); else f.submit();

@@ -21,22 +21,9 @@
     };
     string PasoTxt(string? p) => p == null ? "" : p[0] switch { '0' => "Onco", '1' => "Monto o parto", '2' => "Reglas", '3' => "Documentos", '4' => "IA", '5' => "Revisión", _ => p };
     var total = Model.ConteoTipo.Values.Sum();
-    // Lo último que se mandó a Zendesk de un sobre, en pocas palabras.
-    (string Texto, string Cls, string Titulo)? Envio(FilaLote f)
-    {
-        if (f.NumeroSobre == null || !Model.Envios.TryGetValue(f.NumeroSobre, out var e)) return null;
-        var tipo = e.Origen == EnviosZendeskTipo.OrigenDeshacer ? "lo de antes" : "«" + N(e.Categoria) + "»";
-        var otro = e.Origen != EnviosZendeskTipo.OrigenDeshacer && e.Categoria != f.Categoria;
-        var cuando = HoraEcuador.DeUtc(e.Escrito ?? e.Actualizado).ToString("dd/MM/yyyy HH:mm");
-        return e.Estado switch
-        {
-            EstadoEnvio.Escrito => (otro ? $"Se envió {tipo}" : "Enviado a Zendesk", "ok", $"Se escribió {tipo} en Zendesk el {cuando}."),
-            EstadoEnvio.Pendiente => ("En la cola de envío", "curso", $"Se va a escribir {tipo} en Zendesk."),
-            EstadoEnvio.Fallido => ("Falló el envío", "mal", e.Motivo ?? "Zendesk no aceptó el cambio."),
-            EstadoEnvio.Omitido => ("No se envió", "pend", e.Motivo ?? "No se escribió en Zendesk."),
-            _ => ("Envío cancelado", "", $"Se canceló el envío de {tipo} el {cuando}."),
-        };
-    }
+    // Lo último que se mandó a Zendesk de un sobre, en pocas palabras (el mismo sello de la bandeja).
+    (string Texto, string Cls, string Titulo)? Envio(FilaLote f) =>
+        f.NumeroSobre != null && Model.Envios.TryGetValue(f.NumeroSobre, out var e) ? EnviosZendeskTipo.Sello(e, f.Categoria, N) : null;
     var envia = Model.PuedeEnviar && Model.Total > 0;
     var todosDelFiltro = Url.Action("Preparar", "TipoReembolsoEnvios", new { accion = AccionTanda.Enviar, lote = l.Id, cat = Model.Cat, paso = Model.Paso, q = Model.Q, todos = true });
 }

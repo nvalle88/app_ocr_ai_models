@@ -195,7 +195,28 @@ public sealed class TipoReembolsoEnviosController : Controller
 
         List<CandidatoEnvio> cs;
         var enLote = false;
-        if (s.Lote is null && s.Sobre is null)
+        if (s.Bandeja)
+        {
+            // Desde la bandeja: los sobres marcados o todos los del filtro (el mismo filtro que se veía). Como en una
+            // corrida, en lote van solo los que no se han enviado.
+            if (accion == AccionTanda.Deshacer) return (null, "Volver atrás se hace desde Envíos a Zendesk.");
+            List<string> sobres;
+            var fb = FiltroBandeja.DeQs(s.Fb);
+            if (s.Todos)
+                sobres = await TipoReembolsoController.FiltrarBandeja(TipoReembolsoController.Bandeja(_db), fb, conEstado: true)
+                                                      .OrderByDescending(x => x.Evaluado).Select(x => x.NumeroSobre).Take(20000).ToListAsync(ct);
+            else
+            {
+                sobres = s.Sb.Select(x => x.Trim().ToUpperInvariant()).Where(x => x.Length > 0).Distinct().Take(20000).ToList();
+                if (sobres.Count == 0) return (null, "No se marcó ningún sobre.");
+            }
+            if (sobres.Count == 0) return (null, "Ningún sobre con esos filtros.");
+            enLote = true;
+            vm.Origen = "Bandeja · " + (s.Todos ? $"{DescribirBandeja(fb, nombres)} ({sobres.Count.ToString("N0", es)} sobre{(sobres.Count == 1 ? "" : "s")})"
+                                                : $"{sobres.Count.ToString("N0", es)} marcado{(sobres.Count == 1 ? "" : "s")}");
+            cs = await _envios.CandidatosAsync(sobres, null, ct);
+        }
+        else if (s.Lote is null && s.Sobre is null)
         {
             // Desde «Envíos a Zendesk»: los envíos marcados o todos los del filtro.
             var q = _db.Set<TipoReembolsoEnvio>().AsNoTracking();
@@ -239,7 +260,7 @@ public sealed class TipoReembolsoEnviosController : Controller
             cs = await _envios.CandidatosAsync(new[] { numero }, null, ct);
         }
 
-        vm.LeidoAhora = await _envios.LeerAhoraAsync(cs, ct);
+        vm.NoLeido = await _envios.LeerAhoraAsync(cs, ct);
         vm.Lineas = cs.Select(c => accion == AccionTanda.Deshacer ? PlanEnvioZendesk.DecidirDeshacer(c, Nombre, Codigo) : PlanEnvioZendesk.Decidir(c, enLote, Nombre))
                       .OrderBy(l => l.Caso).ThenBy(l => l.C.NumeroSobre, StringComparer.Ordinal).ToList();
         vm.EnLote = enLote;
@@ -254,6 +275,21 @@ public sealed class TipoReembolsoEnviosController : Controller
         if (s.Paso != null) p.Add("paso " + s.Paso);
         if (!string.IsNullOrWhiteSpace(s.Q)) p.Add($"«{s.Q.Trim()}»");
         return p.Count == 0 ? "todos" : string.Join(", ", p);
+    }
+
+    /// <summary>Los filtros de la bandeja en pocas palabras, para decir de dónde salió la lista.</summary>
+    private static string DescribirBandeja(FiltroBandeja f, IReadOnlyDictionary<string, string> nombres)
+    {
+        var p = new List<string>();
+        if (!string.IsNullOrWhiteSpace(f.Q)) p.Add($"«{f.Q.Trim()}»");
+        if (f.Estado != null) p.Add(f.Estado switch
+            { "revision" => "para revisión", "nexus" => "decididos por Nexus", "confirmados" => "confirmados", "corregidos" => "corregidos", _ => f.Estado });
+        if (f.Tipos.Count > 0) p.Add(string.Join(", ", f.Tipos.Select(t => nombres.GetValueOrDefault(t, t))));
+        if (f.Envio != null) p.Add(f.Envio switch
+            { "sin" => "sin enviar", "cola" => "en la cola", "escrito" => "ya enviados", "omitido" => "que no se enviaron", _ => f.Envio });
+        if (f.Agentes.Count > 0) p.Add("de " + string.Join(", ", f.Agentes));
+        if (!f.BuscaUno && (f.Desde != null || f.Hasta != null)) p.Add($"evaluados {f.Desde:dd/MM/yyyy}–{f.Hasta:dd/MM/yyyy}");
+        return p.Count == 0 ? "todos" : string.Join(" · ", p);
     }
 
     private static readonly Dictionary<string, string> EstadoTexto = new()
@@ -433,6 +469,10 @@ public sealed class SeleccionEnvio : FiltroEnvios
     public string? Sobre { get; set; }
     /// <summary>A dónde volver al terminar (la página del sobre).</summary>
     public string? Volver { get; set; }
+    /// <summary>Desde la bandeja: los sobres marcados (sb) o, con Todos, los del filtro de la bandeja (fb, su consulta).</summary>
+    public bool Bandeja { get; set; }
+    public List<string> Sb { get; set; } = new();
+    public string? Fb { get; set; }
 
     /// <summary>La selección completa como pares: los campos ocultos al confirmar, la descarga y volver a la vista previa.</summary>
     public List<KeyValuePair<string, string>> Seleccion()
@@ -446,6 +486,9 @@ public sealed class SeleccionEnvio : FiltroEnvios
         foreach (var x in Id.Distinct()) Pon("id", x.ToString(CultureInfo.InvariantCulture));
         if (Todos) Pon("todos", "true");
         Pon("sobre", Sobre); Pon("volver", Volver);
+        if (Bandeja) Pon("bandeja", "true");
+        foreach (var x in Sb.Distinct()) Pon("sb", x);
+        Pon("fb", Fb);
         return p;
     }
 
@@ -487,7 +530,9 @@ public sealed class PrepararVM
     public int? LoteId { get; set; }
     public bool EnLote { get; set; }
     /// <summary>Lo que tiene cada ticket se leyó de Zendesk ahora (si no, es lo último que se sabía).</summary>
-    public bool LeidoAhora { get; set; }
+    public bool LeidoAhora => NoLeido is null;
+    /// <summary>Por qué no se leyó de Zendesk ahora (null = se leyó).</summary>
+    public string? NoLeido { get; set; }
     public List<LineaPlan> Lineas { get; set; } = new();
     public EnviosZendeskTipo.Config Config { get; set; } = null!;
     public Dictionary<string, string> Categorias { get; set; } = new();

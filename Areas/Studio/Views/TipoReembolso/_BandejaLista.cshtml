@@ -1,6 +1,7 @@
 @model app_ocr_ai_models.Areas.Studio.Controllers.BandejaVM
 @using app_ocr_ai_models.Services
 @using app_ocr_ai_models.Areas.Studio.Controllers
+@using app_ocr_ai_models.Services.TipoReembolso
 @* La lista de la bandeja: lo único que cambia al buscar, limpiar, tocar un chip o pasar de página. La barra de filtros
    (#trFiltros, en Index) no se rearma: el controlador devuelve solo esta zona cuando se la pide (X-Tr-Zonas: trLista). *@
 @{
@@ -16,6 +17,12 @@
         return m < 1 ? BitacoraVista.Duracion(x.Inicio, t) : m < 60 ? $"{m:0} min" : m < 48 * 60 ? $"{m / 60:0.#} h" : $"{m / 1440:0} días";
     }
     var paginas = Math.Max(1, (Model.Total + Model.PorPagina - 1) / Model.PorPagina);
+    // Mandar a Zendesk desde aquí: quien tiene el permiso marca sobres o usa todos los del filtro; la vista previa dice
+    // antes qué se pone y qué se sobrescribe. En lote van solo los que aún no se han enviado.
+    var envia = Model.PuedeEnviar && Model.Total > 0;
+    var volver = inicio + f.Qs(Model.Pagina);
+    var todosDelFiltro = Url.Action("Preparar", "TipoReembolsoEnvios") + new Microsoft.AspNetCore.Http.Extensions.QueryBuilder
+        { { "accion", AccionTanda.Enviar }, { "bandeja", "true" }, { "todos", "true" }, { "fb", f.Qs() }, { "volver", volver } }.ToString();
     var estados = new (string? Clave, string Texto, string Cls)[]
     {
         (null, "Todos", ""), ("revision", "Para revisión", "is-rev"), ("nexus", "Decididos por Nexus", ""),
@@ -38,6 +45,22 @@
         <a class="tr-btn is-chico" href="@Url.Action("BandejaCsv")@f.Qs()"><i class="fa fa-download" aria-hidden="true"></i> Descargar</a>
     </div>
 
+    @if (envia)
+    {
+        @* Las casillas de las filas son de este formulario (atributo form): lleva a la vista previa con los marcados. *@
+        <form id="trSelBandeja" method="get" asp-controller="TipoReembolsoEnvios" asp-action="Preparar" class="tr-sel-barra" data-tr-sel>
+            <input type="hidden" name="accion" value="@AccionTanda.Enviar" />
+            <input type="hidden" name="bandeja" value="true" />
+            <input type="hidden" name="fb" value="@f.Qs()" />
+            <input type="hidden" name="volver" value="@volver" />
+            <label class="tr-check"><input type="checkbox" data-tr-sel-pagina /> Marcar esta página</label>
+            <span class="tr-sel-n" data-tr-sel-n aria-live="polite">Ninguno marcado</span>
+            <button class="tr-btn-p is-chico" data-tr-sel-btn disabled><i class="fa fa-paper-plane" aria-hidden="true"></i> Enviar los marcados a Zendesk…</button>
+            <a class="tr-btn is-chico" href="@todosDelFiltro">Enviar los @Model.Total.ToString("N0", es) del filtro…</a>
+            <span class="tr-sel-todos">Van solo los que aún no se han enviado. Antes de mandar se ve qué se pone y qué se sobrescribe.</span>
+        </form>
+    }
+
     <div class="tr-lista">
         @if (Model.Filas.Count == 0)
         {
@@ -47,6 +70,15 @@
         @foreach (var x in Model.Filas)
         {
             var ui = EstadoUi(x.Estado);
+            var env = Model.Envios.TryGetValue(x.NumeroSobre, out var en) ? EnviosZendeskTipo.Sello(en, x.TipoFinal, N) : ((string, string, string)?)null;
+            <div class="tr-con-marca">
+            @if (envia)
+            {
+                @* Sin ticket o con el ticket cerrado no hay a dónde mandarlo. *@
+                var noSe = x.Ticket == null ? "No tiene ticket de Zendesk" : EnviosZendeskTipo.EsCerrado(x.EstadoTicket) ? "Cerrado en Zendesk: ya no se le puede cambiar el tipo" : null;
+                <label class="tr-marca-celda" title="@noSe"><input type="checkbox" class="tr-marca" name="sb" value="@x.NumeroSobre" form="trSelBandeja"
+                       disabled="@(noSe != null)" aria-label="@(noSe ?? $"Marcar el sobre {x.NumeroSobre}")" /></label>
+            }
             <a class="tr-fila" asp-action="Sobre" asp-route-numero="@x.NumeroSobre" data-tr-sobre="@x.NumeroSobre">
                 <span class="tr-ico @(x.Estado == "revision" ? "is-warn" : x.Estado == "corregidos" ? "is-err" : "is-ok")"><i class="fa @ui.Ico" aria-hidden="true"></i></span>
                 <span class="tr-txt">
@@ -74,9 +106,13 @@
                     @if (x.RevisionId != null) { <span style="display:block">@(x.RevisoNombre ?? x.RevisoUsuario)</span> }
                     @if (x.Estado == "corregidos") { <span style="display:block">Nexus dijo: @(x.RevMotor == null ? "sin sugerencia" : N(x.RevMotor))@(x.Confianza is decimal nc ? $" ({nc.ToString("P0", es)})" : "")</span> }
                 </span>
-                <span class="tr-est @ui.Cls">@x.EstadoTexto</span>
+                <span class="tr-lado" style="flex-direction:column;align-items:flex-end">
+                    <span class="tr-est @ui.Cls">@x.EstadoTexto</span>
+                    @if (env is { } ev) { <span class="tr-est @ev.Item2" title="@ev.Item3"><i class="fa fa-paper-plane-o" aria-hidden="true"></i> @ev.Item1</span> }
+                </span>
                 <i class="fa fa-chevron-right tr-flecha" aria-hidden="true"></i>
             </a>
+            </div>
         }
     </div>
 
