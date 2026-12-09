@@ -42,6 +42,9 @@ public class TipoReembolsoBancoMedidor
             Activa = x.GetProperty("activa").GetBoolean(), Orden = x.GetProperty("orden").GetInt32(),
         }).Where(x => x.Activa).OrderBy(x => x.Orden).ToList();
         var c = TipoReembolsoService.ArmarConfiguracion(p, listas, reglas, cats);
+        // El motor se mide sin el modelo, y el modelo aparte sobre lo que el motor dejó en revisión (campos modelo y
+        // modeloTipo): así la salida sirve para entrenar y para comparar las probabilidades con las de Python.
+        c.ModeloDecide = false;
 
         // Las facturas electrónicas de cada sobre (TR_BANCO_FACTURAS: jsonl con sobre y facturas[clave, ruc, emisor, tipo,
         // renglones[d, c, v]]), como las traería LectorFacturasSobre del repositorio. Sin el archivo, el motor no las tiene.
@@ -56,6 +59,15 @@ public class TipoReembolsoBancoMedidor
                     f.GetProperty("clave").GetString()!, S(f, "ruc"), S(f, "emisor"), S(f, "tipo"),
                     f.GetProperty("renglones").EnumerateArray().Select(x => new RenglonFactura(S(x, "d") ?? "", D(x, "c"), D(x, "v") ?? 0m,
                                                                                                 CobroRenglon.Clase(S(x, "d")))).ToList())).ToList();
+            }
+
+        // Si el paciente tuvo antes un sobre cerrado como Oncológico (TR_BANCO_HISTORIAL: jsonl con sobre y oncoAntes).
+        var oncoAntes = new Dictionary<string, bool>(StringComparer.Ordinal);
+        if (Environment.GetEnvironmentVariable("TR_BANCO_HISTORIAL") is { Length: > 0 } hx && File.Exists(hx))
+            foreach (var l in File.ReadLines(hx))
+            {
+                var e = JsonDocument.Parse(l).RootElement;
+                oncoAntes[e.GetProperty("sobre").GetString()!] = e.GetProperty("oncoAntes").GetBoolean();
             }
 
         using var w = new StreamWriter(salida);
@@ -75,6 +87,7 @@ public class TipoReembolsoBancoMedidor
             foreach (var x in e.GetProperty("diagnosticos").EnumerateArray()) s.Diagnosticos.Add(x.GetString()!);
             if (e.TryGetProperty("marcas", out var mk)) foreach (var x in mk.EnumerateArray()) s.Marcas.Add(x.GetString()!);
             if (facturas.TryGetValue(s.NumeroSobre, out var fs)) s.Facturas = fs;
+            if (oncoAntes.TryGetValue(s.NumeroSobre, out var oa)) s.OncoAntes = oa;
             var r =MotorTipoReembolso.Evaluar(s, c);
             var docs = r.Evidencia.Documentos;
             w.WriteLine(JsonSerializer.Serialize(new
@@ -102,6 +115,8 @@ public class TipoReembolsoBancoMedidor
                 tratamiento = docs.SelectMany(d => d.TratamientoOnco).Distinct().ToList(),
                 parto = docs.Any(d => d.Parto),
                 frases = r.Evidencia.Analisis.SelectMany(a => a.Frases.Select(f => a.Tipo + ":" + f.Que)).Distinct().ToList(),
+                modelo = ModeloTipoReembolso.Probabilidades(s, r).ToDictionary(x => x.Key, x => Math.Round(x.Value, 6)),
+                modeloTipo = r.Categoria == null ? ModeloTipoReembolso.Decidir(s, r, c)?.Tipo : null,
             }));
         }
     }

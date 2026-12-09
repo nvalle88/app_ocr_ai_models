@@ -45,6 +45,7 @@
     <None Remove="tests/**" />
     <EmbeddedResource Remove="tests/**" />
     <EmbeddedResource Include="Data/Catalogos/cie10-categorias.json" />
+    <EmbeddedResource Include="Data/Modelos/tipo-reembolso-modelo.json" />
     <!-- Plantillas de Azure (Logic App del despertador): no van en el sitio publicado. -->
     <Content Remove="Infra/**" />
     <None Remove="Infra/**" />

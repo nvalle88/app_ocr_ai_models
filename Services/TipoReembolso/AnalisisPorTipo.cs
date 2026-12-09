@@ -280,6 +280,8 @@ public sealed class AnalisisCliente
     public bool ProductoOnco { get; set; }
     /// <summary>Marcó «Gasto oncológico».</summary>
     public bool GastoOncologico { get; set; }
+    /// <summary>El paciente tuvo antes un sobre cerrado como Oncológico (null = no se sabe).</summary>
+    public bool? OncoAntes { get; set; }
 }
 
 /// <summary>Lo que dijo el cliente en el App frente a lo que muestran los documentos. Solo para estadísticas.</summary>
@@ -569,6 +571,7 @@ public static class AnalisisPorTipo
             DxCancer = DxCancerCliente(s, c),
             ProductoOnco = !string.IsNullOrEmpty(s.Producto) && c.ProductosOnco.Contains(s.Producto),
             GastoOncologico = s.Marcas.Contains("onco"),
+            OncoAntes = s.OncoAntes,
         };
         static string DxDe(ConfiguracionTipoReembolso.ReglaSenal r) => r.Partes[0][3..].Trim().ToUpperInvariant();
         var fuertes = c.Reglas.Where(r => r.Partes.Length == 1 && r.Partes[0].StartsWith("dx ", StringComparison.Ordinal)
@@ -720,6 +723,20 @@ public static class AnalisisPorTipo
                     $"{N(MotorTipoReembolso.Ambulatorio)}: los documentos hablan de hospital ({Resumen(amX.EnContra)}), pero las facturas"
                     + $" electrónicas solo cobran {facturas.Cobros()} (facturan: {facturas.Emisores()}), y el cliente no puso nada de otro tipo.",
                     ReglaFija.AmbXml);
+        // Lo único en contra de Ambulatorio es cáncer (un diagnóstico de la lista o el producto oncológico del contrato), pero
+        // todas las facturas del sobre son electrónicas y ninguna cobra tratamiento oncológico ni hospital, el cliente no marcó
+        // gasto oncológico ni puso nada más de otro tipo, y el paciente no tuvo antes un sobre cerrado como Oncológico. Es el
+        // control del paciente que ya terminó su tratamiento, o el cáncer de piel que se trata en consultorio. Medido el
+        // 8-dic-2026 en mayo-septiembre (simulación sobre el banco): 97 % Ambulatorio; sin el historial del paciente, 95 %,
+        // porque deja pasar como Ambulatorio la consulta de quien está en tratamiento. Por eso sin historial no decide.
+        if (cliente is { OncoAntes: false, GastoOncologico: false } && facturas is { SinElectronica.Count: 0, SinCobroDeHospital: true }
+            && !facturas.Electronicas.Any(f => f.Emisor != null && RxEmisorOncologico.IsMatch(f.Emisor))
+            && conf.Count == 0 && amX is { EnContra.Count: > 0 } && amX.EnContra.All(h => DeCancer(h.Que))
+            && cliente.DeOtroTipo.All(DeCancer))
+            return (MotorTipoReembolso.Ambulatorio,
+                    $"{N(MotorTipoReembolso.Ambulatorio)}: hay cáncer ({Resumen(amX.EnContra)}), pero las facturas electrónicas solo cobran"
+                    + $" {facturas.Cobros()} (facturan: {facturas.Emisores()}), y el paciente no tuvo antes un reembolso oncológico.",
+                    ReglaFija.AmbCancerXml);
         // Ambulatorio probable con algo en contra: se dice qué, para que la persona sepa qué mirar.
         var amb = activos.FirstOrDefault(a => a.Tipo == MotorTipoReembolso.Ambulatorio && a.Resultado == ResultadoAnalisis.Probable && a.EnContra.Count > 0);
         var delApp = amb == null && ambP != null && cliente is { DeOtroTipo.Count: > 0 }
@@ -735,6 +752,15 @@ public static class AnalisisPorTipo
          && (h.Que.Contains(" cobra internación", StringComparison.Ordinal) || h.Que.Contains(" cobra quirófano", StringComparison.Ordinal)))
         || h.Que.StartsWith("Parto o cesárea con factura", StringComparison.Ordinal)
         || h.Que.StartsWith("Hay una internación en las mismas fechas", StringComparison.Ordinal);
+
+    /// <summary>Hospitales oncológicos: lo que facturan es tratamiento de cáncer aunque el renglón diga «servicios».</summary>
+    private static readonly System.Text.RegularExpressions.Regex RxEmisorOncologico = new(@"lucha contra el c.ncer|\bsolca\b|oncol",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    /// <summary>Lo que solo dice cáncer: un diagnóstico de la lista de cáncer o el producto oncológico del contrato.</summary>
+    private static bool DeCancer(string que) =>
+        (que.StartsWith("Diagnóstico ", StringComparison.Ordinal) && que.Contains(" de la lista de cáncer", StringComparison.Ordinal))
+        || (que.StartsWith("El producto del contrato", StringComparison.Ordinal) && que.EndsWith("es oncológico", StringComparison.Ordinal));
 
     /// <summary>El mejor candidato si nadie decide: el confirmado (cuando hay más de uno, el primero) o el probable.</summary>
     public static string? Candidato(IReadOnlyList<AnalisisTipo> analisis, ConfiguracionTipoReembolso c)

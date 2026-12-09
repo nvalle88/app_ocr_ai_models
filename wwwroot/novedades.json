@@ -882,6 +882,22 @@
             ],
             "novedades": [
                 {
+                    "id": "tipo-reembolso-nexus-decide-todo-2026-12-09",
+                    "fecha": "2026-12-09",
+                    "titulo": "Nexus clasifica todos los sobres, sin IA",
+                    "resumen": "Lo que los documentos no alcanzan a decidir ya no va a revisión: lo decide un modelo aprendido de los sobres ya revisados, con el tipo de Zendesk corregido según las definiciones de negocio (una noche o habitación cobrada es Hospitalario; parto con recién nacido es Mixto; hormonoterapia, cirugía o paliativos de un cáncer son Oncológico). Oncológico solo si hay tratamiento en los documentos o en la factura electrónica. Medido en julio, agosto y septiembre con lo aprendido de los meses anteriores: acierta 98,8 de cada 100 sobres. En el sobre, el paso dice «modelo» y la explicación cuenta qué veían los documentos.",
+                    "pantalla": "/Studio/TipoReembolso",
+                    "ir": null,
+                    "irTexto": "Lo ves al abrir un sobre que Nexus clasificó desde hoy.",
+                    "pasos": [
+                        {
+                            "el": "#trTiposAnalisis",
+                            "titulo": "Lo que veían los documentos",
+                            "texto": "Cuando ningún tipo queda confirmado, el modelo decide con todo esto: lo encontrado y lo que está en contra de cada tipo."
+                        }
+                    ]
+                },
+                {
                     "id": "tipo-reembolso-facturas-electronicas-2026-12-08",
                     "fecha": "2026-12-08",
                     "titulo": "Nexus lee las facturas electrónicas del sobre",

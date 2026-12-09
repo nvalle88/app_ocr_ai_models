@@ -3,8 +3,8 @@ using Xunit;
 
 namespace app_ocr_ai_models.Tests;
 
-/// <summary>Facturas electrónicas del sobre (motores 2026.12.12 y 2026.12.13): clave de acceso, tipo de cobro de cada renglón
-/// y las reglas AMB_FACTURAS y AMB_XML.</summary>
+/// <summary>Facturas electrónicas del sobre (motores 2026.12.12 a 2026.12.14): clave de acceso, tipo de cobro de cada renglón
+/// y las reglas AMB_FACTURAS, AMB_XML y AMB_CANCER_XML.</summary>
 public class TipoReembolsoFacturasTests
 {
     private const string Clave = "0103202601099147521400120010040001967580019675810";
@@ -17,6 +17,10 @@ public class TipoReembolsoFacturasTests
     [InlineData("HEMOGRAMA COMPLETO", CobroRenglon.Laboratorio)]
     [InlineData("Consulta médica especialidad", CobroRenglon.Consulta)]
     [InlineData("QUIMIOTERAPIA CICLO 3", CobroRenglon.Onco)]
+    [InlineData("TAXUS COMP 20MG CAJ*30", CobroRenglon.Onco)]
+    [InlineData("XALUT 40MG (ENZALUTAMIDA) CAP.X120", CobroRenglon.Onco)]
+    [InlineData("PET CT CUERPO TOTAL", CobroRenglon.Onco)]
+    [InlineData("INSTILACION VESICAL DE QT", CobroRenglon.Onco)]
     [InlineData("algo que no se sabe", CobroRenglon.SinClasificar)]
     public void Clasifica_el_renglon(string descripcion, string cobro) => Assert.Equal(cobro, CobroRenglon.Clase(descripcion));
 
@@ -137,5 +141,50 @@ public class TipoReembolsoFacturasTests
                                            new AnalisisCliente { Valor = 15m, DeOtroTipo = { "Marcó «Atención hospitalaria»" } }, f).Tipo);
         Assert.Null(AnalisisPorTipo.Elegir(AmbulatorioEnContra("La factura cobra internación: hospitalización"), C,
                                            new AnalisisCliente { Valor = 15m, GastoOncologico = true }, f).Tipo);
+    }
+
+    // ---- AMB_CANCER_XML: hay cáncer, pero las facturas electrónicas no cobran tratamiento ni hospital.
+
+    private const string DxC50 = "Diagnóstico C50 de la lista de cáncer";
+
+    private static AnalisisCliente ClienteConCancer(bool? oncoAntes) =>
+        new() { Valor = 40m, DxCancer = { "C50" }, DeOtroTipo = { DxC50 }, OncoAntes = oncoAntes };
+
+    [Fact]
+    public void Cancer_sin_tratamiento_en_el_xml_y_sin_historia_oncologica_decide_Ambulatorio()
+    {
+        var r = AnalisisPorTipo.Elegir(AmbulatorioEnContra(DxC50), C, ClienteConCancer(false), Resumen(("Consulta médica especialidad", 40m)));
+        Assert.Equal(MotorTipoReembolso.Ambulatorio, r.Tipo);
+        Assert.Equal(ReglaFija.AmbCancerXml, r.Regla);
+        Assert.Contains("no tuvo antes un reembolso oncológico", r.Motivo);
+    }
+
+    [Fact]
+    public void Cancer_con_historia_oncologica_o_sin_saberla_no_decide()
+    {
+        var f = Resumen(("Consulta médica especialidad", 40m));
+        Assert.Null(AnalisisPorTipo.Elegir(AmbulatorioEnContra(DxC50), C, ClienteConCancer(true), f).Tipo);
+        Assert.Null(AnalisisPorTipo.Elegir(AmbulatorioEnContra(DxC50), C, ClienteConCancer(null), f).Tipo);
+    }
+
+    [Fact]
+    public void Cancer_con_tratamiento_en_el_xml_o_factura_de_hospital_oncologico_no_decide()
+    {
+        Assert.Null(AnalisisPorTipo.Elegir(AmbulatorioEnContra(DxC50), C, ClienteConCancer(false), Resumen(("TAXUS COMP 20MG CAJ*30", 40m))).Tipo);
+        var solca = new FacturaElectronica(Clave, "0990000000001", "SOCIEDAD DE LUCHA CONTRA EL CANCER DEL ECUADOR", "Clínica/Hospital",
+                                           new[] { new RenglonFactura("Consulta médica especialidad", 1, 40m, CobroRenglon.Consulta) });
+        var f = ResumenFacturas.Armar(new[] { solca }, new[] { ("factura.pdf", "FACTURA clave de acceso " + Clave) },
+                                      new[] { new LecturaDocumento { Nombre = "factura.pdf", Clases = { ClaseDocumento.Factura } } });
+        Assert.Null(AnalisisPorTipo.Elegir(AmbulatorioEnContra(DxC50), C, ClienteConCancer(false), f).Tipo);
+    }
+
+    [Fact]
+    public void Cancer_con_otra_cosa_en_contra_o_factura_sin_electronica_no_decide()
+    {
+        Assert.Null(AnalisisPorTipo.Elegir(AmbulatorioEnContra(DxC50, "La factura cobra quirófano: quirófano"), C, ClienteConCancer(false),
+                                           Resumen(("Consulta médica especialidad", 40m))).Tipo);
+        Assert.Null(AnalisisPorTipo.Elegir(AmbulatorioEnContra(DxC50), C, ClienteConCancer(false), ConUnaSinXml(("HEMOGRAMA", 15m))).Tipo);
+        var marco = ClienteConCancer(false); marco.DeOtroTipo.Add("Marcó «Atención hospitalaria»");
+        Assert.Null(AnalisisPorTipo.Elegir(AmbulatorioEnContra(DxC50), C, marco, Resumen(("Consulta médica especialidad", 40m))).Tipo);
     }
 }

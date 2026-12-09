@@ -39,6 +39,9 @@ public sealed class DatosSobreTipo
     /// <summary>Las facturas electrónicas del sobre, del repositorio de comprobantes (las claves salen del texto de los
     /// documentos). Vacío = no se buscaron o no hay.</summary>
     public List<FacturaElectronica> Facturas { get; set; } = new();
+    /// <summary>Si el paciente tuvo antes un sobre que el agente cerró como Oncológico: true sí, false no, null no se sabe.
+    /// Sin saberlo, un diagnóstico de cáncer o un producto oncológico no deja pasar el sobre a Ambulatorio.</summary>
+    public bool? OncoAntes { get; set; }
 }
 
 /// <summary>Parámetros, listas y reglas vigentes (lo que editan los mantenedores).</summary>
@@ -54,6 +57,9 @@ public sealed class ConfiguracionTipoReembolso
     /// Vacío por defecto; ArmarConfiguracion pone Hospitalario y HH si la base no dice otra cosa.</summary>
     public HashSet<string> RevisarSiempre { get; set; } = new(StringComparer.Ordinal);
     public decimal MontoAlto { get; set; } = 10000m;
+    /// <summary>Si el modelo aprendido decide lo que el motor deja en revisión (paso «3 modelo», MODELO_DECIDE). Apagado
+    /// por defecto para las pruebas que arman la configuración a mano; ArmarConfiguracion lo enciende si la base no dice 0.</summary>
+    public bool ModeloDecide { get; set; }
     public decimal PrecisionMinima { get; set; } = 0.80m;
     /// <summary>Precisión que debe tener una regla aprendida de un diagnóstico para que el diagnóstico del cliente cuente
     /// en su análisis (CLIENTE_PRECISION).</summary>
@@ -129,7 +135,8 @@ public static class ReglaFija
     public const string Onco = "ONCO", Parto = "PARTO", AmbMonto = "AMB_MONTO", MontoAlto = "MONTO_ALTO",
                         OcrIngresoAlta = "OCR_INGRESO_ALTA", OcrNotas = "OCR_NOTAS", OcrDias = "OCR_DIAS",
                         OcrMismoDiaHH = "OCR_MISMO_DIA_HH", OcrMismoDia = "OCR_MISMO_DIA", Ia = "IA",
-                        AmbCliente = "AMB_CLIENTE", AmbSoloPosible = "AMB_SOLO_POSIBLE", AmbFacturas = "AMB_FACTURAS", AmbXml = "AMB_XML";
+                        AmbCliente = "AMB_CLIENTE", AmbSoloPosible = "AMB_SOLO_POSIBLE", AmbFacturas = "AMB_FACTURAS", AmbXml = "AMB_XML",
+                        AmbCancerXml = "AMB_CANCER_XML";
     /// <summary>Los diagnósticos, productos y frases de la lista de un tipo (votan como una sola regla).</summary>
     public static string Lista(string tipo) => "LISTA_" + tipo;
     public static string Aprendida(int id) => "REGLA_" + id;
@@ -158,6 +165,8 @@ public static class ReglaFija
         if (regla == AmbCliente) return "Ni los documentos ni el cliente traen nada de otro tipo";
         if (regla == AmbFacturas) return "Las facturas electrónicas solo cobran cosas de Ambulatorio";
         if (regla == AmbXml) return "El OCR habla de hospital, pero las facturas electrónicas no lo cobran";
+        if (regla == AmbCancerXml) return "Hay cáncer en el diagnóstico o en el producto, pero las facturas electrónicas no cobran tratamiento ni hospital";
+        if (regla == ModeloTipoReembolso.Regla) return "El modelo aprendido de los sobres ya revisados";
         if (regla == AmbSoloPosible) return "Solo Ambulatorio es posible y el cliente no puso nada hospitalario ni oncológico";
         if (regla.StartsWith("LISTA_", StringComparison.Ordinal))
         {
@@ -217,7 +226,7 @@ public sealed class FechasOcr
 
 public static class MotorTipoReembolso
 {
-    public const string VersionMotor = "2026.12.13";
+    public const string VersionMotor = "2026.12.15";
 
     public const string Ambulatorio = "AMBULATORIO", Hospitalario = "HOSPITALARIO", HospitalDia = "HOSPITAL_DIA",
                         HH = "HH", Mixto = "MIXTO", Onco = "ONCO";
@@ -253,7 +262,11 @@ public static class MotorTipoReembolso
         ev.Cliente = AnalisisPorTipo.AnalizarCliente(s, c);
         ev.Facturas = ResumenFacturas.Armar(s.Facturas, s.Documentos, lectura.Documentos);
         if (textos.Count == 0)
-            return Fin(r, null, "5 revisión", "El sobre no tiene texto de documentos. Lo que llenó el cliente en el App no basta para decidir.");
+        {
+            Fin(r, null, "5 revisión", "El sobre no tiene texto de documentos. Lo que llenó el cliente en el App no basta para decidir.");
+            Sugerir(r, c);
+            return DecidirConModelo(s, r, c);
+        }
 
         // Se decide con los dos análisis: el de los documentos y el del cliente.
         var (tipo, motivo, decide) = AnalisisPorTipo.Elegir(ev.Analisis, c, ev.Cliente, ev.Facturas);
@@ -264,9 +277,20 @@ public static class MotorTipoReembolso
             return r;
         }
 
-        // 5 · Revisión (antes pasa por la IA, en TipoReembolsoService).
+        // 3 · Modelo: lo que los documentos y el cliente no alcanzan, lo decide el modelo aprendido (sin IA).
+        // 5 · Revisión, si el modelo está apagado (antes pasa por la IA, en TipoReembolsoService).
         Fin(r, null, "5 revisión", motivo);
         Sugerir(r, c);
+        return DecidirConModelo(s, r, c);
+    }
+
+    private static ResultadoTipo DecidirConModelo(DatosSobreTipo s, ResultadoTipo r, ConfiguracionTipoReembolso c)
+    {
+        if (!c.ModeloDecide || ModeloTipoReembolso.Decidir(s, r, c) is not { } m) return r;
+        var antes = r.Explicacion;
+        Fin(r, m.Tipo, "3 modelo", $"{c.NombreCategoria.GetValueOrDefault(m.Tipo, m.Tipo)}: es lo más probable según los sobres ya revisados "
+                                  + $"({m.Probabilidad.ToString("P0", CultureInfo.GetCultureInfo("es-EC"))}). Lo que veían los documentos: {Minuscula(antes)}");
+        r.Regla = ModeloTipoReembolso.Regla; r.Confianza = Math.Round((decimal)m.Probabilidad, 4); r.Sugerencia = null;
         return r;
     }
 
