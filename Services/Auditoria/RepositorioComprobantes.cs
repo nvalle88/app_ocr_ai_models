@@ -38,8 +38,8 @@ public sealed record FacturaEnRepositorio(string Clave, bool? Existe, string? Ru
     /// <summary>El estado que devolvió el SRI («AUTORIZADO», «NO AUTORIZADO»…) y cuándo se autorizó.</summary>
     public string? EstadoSri { get; init; }
     public DateTime? FechaAutorizacion { get; init; }
-    /// <summary>Las líneas de la factura (descripción y cantidad), del XML del SRI que guarda el repositorio.</summary>
-    public IReadOnlyList<(string Descripcion, decimal? Cantidad)> Lineas { get; init; } = Array.Empty<(string, decimal?)>();
+    /// <summary>Las líneas de la factura (descripción, cantidad y valor sin impuestos), del XML del SRI que guarda el repositorio.</summary>
+    public IReadOnlyList<(string Descripcion, decimal? Cantidad, decimal? Valor)> Lineas { get; init; } = Array.Empty<(string, decimal?, decimal?)>();
 
     /// <summary>
     /// ¿Existe? Sí, si está en el repositorio (solo guarda facturas autorizadas por el SRI) o si el SRI la devolvió AUTORIZADA.
@@ -179,12 +179,12 @@ public sealed class RepositorioComprobantes
                 string? S(JsonElement o, string p) => o.ValueKind == JsonValueKind.Object && o.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
                 decimal? N(JsonElement o, string p) => o.ValueKind == JsonValueKind.Object && o.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDecimal() : null;
                 DateTime? fecha = DateTime.TryParse(S(f, "FechaEmision"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var x) ? x.Date : null;
-                var lineas = new List<(string, decimal?)>();
+                var lineas = new List<(string, decimal?, decimal?)>();
                 if (datos.TryGetProperty("InfoDetalle", out var det) && det.ValueKind == JsonValueKind.Object
                     && det.TryGetProperty("Detalles", out var ds) && ds.ValueKind == JsonValueKind.Array)
                     // Topes: el XML es de un tercero (una factura de farmacia trae decenas de líneas, no miles).
                     foreach (var l in ds.EnumerateArray().Take(200))
-                        if (S(l, "Descripcion") is { Length: > 0 } desc) lineas.Add((desc.Length > 200 ? desc[..200] : desc, N(l, "Cantidad")));
+                        if (S(l, "Descripcion") is { Length: > 0 } desc) lineas.Add((desc.Length > 200 ? desc[..200] : desc, N(l, "Cantidad"), N(l, "PrecioTotalSinImpuesto")));
                 return new(clave, true, S(it, "Ruc"), S(it, "RazonSocial"), S(it, "NumeroDocumento"), fecha, N(f, "ImporteTotal"),
                            S(f, "IdentificacionComprador"), S(f, "RazonSocialComprador")) { Lineas = lineas };
             }

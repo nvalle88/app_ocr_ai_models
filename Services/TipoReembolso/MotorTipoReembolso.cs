@@ -36,6 +36,9 @@ public sealed class DatosSobreTipo
     public HashSet<string> Marcas { get; set; } = new(StringComparer.Ordinal);
     /// <summary>Texto OCR de cada documento (nombre, texto).</summary>
     public List<(string Nombre, string Texto)> Documentos { get; set; } = new();
+    /// <summary>Las facturas electrónicas del sobre, del repositorio de comprobantes (las claves salen del texto de los
+    /// documentos). Vacío = no se buscaron o no hay.</summary>
+    public List<FacturaElectronica> Facturas { get; set; } = new();
 }
 
 /// <summary>Parámetros, listas y reglas vigentes (lo que editan los mantenedores).</summary>
@@ -126,7 +129,7 @@ public static class ReglaFija
     public const string Onco = "ONCO", Parto = "PARTO", AmbMonto = "AMB_MONTO", MontoAlto = "MONTO_ALTO",
                         OcrIngresoAlta = "OCR_INGRESO_ALTA", OcrNotas = "OCR_NOTAS", OcrDias = "OCR_DIAS",
                         OcrMismoDiaHH = "OCR_MISMO_DIA_HH", OcrMismoDia = "OCR_MISMO_DIA", Ia = "IA",
-                        AmbCliente = "AMB_CLIENTE", AmbSoloPosible = "AMB_SOLO_POSIBLE";
+                        AmbCliente = "AMB_CLIENTE", AmbSoloPosible = "AMB_SOLO_POSIBLE", AmbFacturas = "AMB_FACTURAS", AmbXml = "AMB_XML";
     /// <summary>Los diagnósticos, productos y frases de la lista de un tipo (votan como una sola regla).</summary>
     public static string Lista(string tipo) => "LISTA_" + tipo;
     public static string Aprendida(int id) => "REGLA_" + id;
@@ -153,6 +156,8 @@ public static class ReglaFija
         foreach (var f in Fijas) if (f.Clave == regla) return f.Nombre;
         if (regla == Ia) return "La IA leyendo los documentos";
         if (regla == AmbCliente) return "Ni los documentos ni el cliente traen nada de otro tipo";
+        if (regla == AmbFacturas) return "Las facturas electrónicas solo cobran cosas de Ambulatorio";
+        if (regla == AmbXml) return "El OCR habla de hospital, pero las facturas electrónicas no lo cobran";
         if (regla == AmbSoloPosible) return "Solo Ambulatorio es posible y el cliente no puso nada hospitalario ni oncológico";
         if (regla.StartsWith("LISTA_", StringComparison.Ordinal))
         {
@@ -187,6 +192,8 @@ public sealed class EvidenciaTipo
     public List<AnalisisTipo> Analisis { get; set; } = new();
     /// <summary>Lo que dijo el cliente en el App frente a lo que muestran los documentos.</summary>
     public ComparacionApp? Comparacion { get; set; }
+    /// <summary>Las facturas electrónicas: quién factura y qué cobra cada renglón.</summary>
+    public ResumenFacturas? Facturas { get; set; }
     /// <summary>El análisis de lo que llenó el cliente: el tipo que dice su diagnóstico y lo que puso de otro tipo.</summary>
     public AnalisisCliente? Cliente { get; set; }
 
@@ -210,7 +217,7 @@ public sealed class FechasOcr
 
 public static class MotorTipoReembolso
 {
-    public const string VersionMotor = "2026.12.11";
+    public const string VersionMotor = "2026.12.13";
 
     public const string Ambulatorio = "AMBULATORIO", Hospitalario = "HOSPITALARIO", HospitalDia = "HOSPITAL_DIA",
                         HH = "HH", Mixto = "MIXTO", Onco = "ONCO";
@@ -244,11 +251,12 @@ public static class MotorTipoReembolso
         ev.Analisis = AnalisisPorTipo.Analizar(lectura, s, c);
         ev.Comparacion = AnalisisPorTipo.Comparar(s, lectura, ev.Analisis);
         ev.Cliente = AnalisisPorTipo.AnalizarCliente(s, c);
+        ev.Facturas = ResumenFacturas.Armar(s.Facturas, s.Documentos, lectura.Documentos);
         if (textos.Count == 0)
             return Fin(r, null, "5 revisión", "El sobre no tiene texto de documentos. Lo que llenó el cliente en el App no basta para decidir.");
 
         // Se decide con los dos análisis: el de los documentos y el del cliente.
-        var (tipo, motivo, decide) = AnalisisPorTipo.Elegir(ev.Analisis, c, ev.Cliente);
+        var (tipo, motivo, decide) = AnalisisPorTipo.Elegir(ev.Analisis, c, ev.Cliente, ev.Facturas);
         if (tipo != null)
         {
             Fin(r, tipo, decide == ReglaFija.Documentos(tipo) ? "3 documentos" : "3 documentos y cliente", motivo);
@@ -423,7 +431,8 @@ public static class MotorTipoReembolso
           .Append(string.Join(",", s.Categorias.OrderBy(x => x, StringComparer.Ordinal))).Append('|')
           .Append(string.Join(",", s.Diagnosticos.OrderBy(x => x, StringComparer.Ordinal))).Append('|')
           .Append(s.Producto).Append('|')
-          .Append(string.Join(",", s.Marcas.OrderBy(x => x, StringComparer.Ordinal))).Append('|');
+          .Append(string.Join(",", s.Marcas.OrderBy(x => x, StringComparer.Ordinal))).Append('|')
+          .Append(string.Join(",", s.Facturas.Select(f => f.Clave + ":" + f.Renglones.Count).OrderBy(x => x, StringComparer.Ordinal))).Append('|');
         foreach (var (n, t) in s.Documentos.OrderBy(d => d.Nombre, StringComparer.Ordinal))
             sb.Append(n).Append(':').Append(t?.Length ?? 0).Append(';');
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()))).ToLowerInvariant();

@@ -68,6 +68,7 @@ public sealed class TipoReembolsoService
     private readonly IConfiguration _config;
     private readonly ParametrosZendesk _zendesk;
     private readonly IHttpClientFactory _http;
+    private readonly LectorFacturasSobre _facturas;
     private readonly IMemoryCache _cache;
     private readonly ILogger<TipoReembolsoService> _log;
     private readonly IServiceScopeFactory _scopes;
@@ -80,8 +81,10 @@ public sealed class TipoReembolsoService
 
     public TipoReembolsoService(ApplicationDbContext db, OCRDbContext ocr, IConfiguration config, ParametrosZendesk zendesk,
                                 IHttpClientFactory http, IMemoryCache cache, ILogger<TipoReembolsoService> log,
-                                IServiceScopeFactory scopes, AiCompletionServiceFactory ia, EnviosZendeskTipo envios)
+                                IServiceScopeFactory scopes, AiCompletionServiceFactory ia, EnviosZendeskTipo envios,
+                                LectorFacturasSobre facturas)
     {
+        _facturas = facturas;
         _db = db; _ocr = ocr; _config = config; _zendesk = zendesk; _http = http; _cache = cache; _log = log; _scopes = scopes; _ia = ia;
         _envios = envios;
     }
@@ -217,6 +220,8 @@ public sealed class TipoReembolsoService
             datos.Documentos = (await DocumentosDelSobreAsync(numeroSobre, caseCode, ct)).Docs;
         }
 
+        // Las facturas electrónicas de los documentos: quién factura y qué cobra cada renglón.
+        datos.Facturas = await _facturas.LeerAsync(datos.Documentos, ct);
         var cfg = await ConfiguracionAsync(ct);
         var huella = MotorTipoReembolso.Huella(datos, cfg.VersionReglas);
 
@@ -761,6 +766,7 @@ public sealed class TipoReembolsoService
         sim.Encontrado = true;
         var datos = SobreZendesk.Datos(tz, sim.NumeroSobre, out _);
         datos.Documentos = await DocumentosAsync(sim.NumeroSobre, vigente?.CaseCode, ct);
+        datos.Facturas = await _facturas.LeerAsync(datos.Documentos, ct);
         var cfg = await ConfiguracionAsync(ct);
         sim.Datos = datos;
         sim.Motor = MotorTipoReembolso.Evaluar(datos, cfg);

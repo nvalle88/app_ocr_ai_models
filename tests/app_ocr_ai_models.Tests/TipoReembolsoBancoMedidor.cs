@@ -43,6 +43,21 @@ public class TipoReembolsoBancoMedidor
         }).Where(x => x.Activa).OrderBy(x => x.Orden).ToList();
         var c = TipoReembolsoService.ArmarConfiguracion(p, listas, reglas, cats);
 
+        // Las facturas electrónicas de cada sobre (TR_BANCO_FACTURAS: jsonl con sobre y facturas[clave, ruc, emisor, tipo,
+        // renglones[d, c, v]]), como las traería LectorFacturasSobre del repositorio. Sin el archivo, el motor no las tiene.
+        var facturas = new Dictionary<string, List<FacturaElectronica>>(StringComparer.Ordinal);
+        if (Environment.GetEnvironmentVariable("TR_BANCO_FACTURAS") is { Length: > 0 } fx && File.Exists(fx))
+            foreach (var l in File.ReadLines(fx))
+            {
+                var e = JsonDocument.Parse(l).RootElement;
+                static string? S(JsonElement o, string p) => o.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+                static decimal? D(JsonElement o, string p) => o.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDecimal() : null;
+                facturas[e.GetProperty("sobre").GetString()!] = e.GetProperty("facturas").EnumerateArray().Select(f => new FacturaElectronica(
+                    f.GetProperty("clave").GetString()!, S(f, "ruc"), S(f, "emisor"), S(f, "tipo"),
+                    f.GetProperty("renglones").EnumerateArray().Select(x => new RenglonFactura(S(x, "d") ?? "", D(x, "c"), D(x, "v") ?? 0m,
+                                                                                                CobroRenglon.Clase(S(x, "d")))).ToList())).ToList();
+            }
+
         using var w = new StreamWriter(salida);
         foreach (var linea in File.ReadLines(Path.Combine(dir, "entrada.jsonl")))
         {
@@ -59,6 +74,7 @@ public class TipoReembolsoBancoMedidor
             foreach (var x in e.GetProperty("categorias").EnumerateArray()) s.Categorias.Add(x.GetString()!);
             foreach (var x in e.GetProperty("diagnosticos").EnumerateArray()) s.Diagnosticos.Add(x.GetString()!);
             if (e.TryGetProperty("marcas", out var mk)) foreach (var x in mk.EnumerateArray()) s.Marcas.Add(x.GetString()!);
+            if (facturas.TryGetValue(s.NumeroSobre, out var fs)) s.Facturas = fs;
             var r =MotorTipoReembolso.Evaluar(s, c);
             var docs = r.Evidencia.Documentos;
             w.WriteLine(JsonSerializer.Serialize(new
@@ -78,6 +94,7 @@ public class TipoReembolsoBancoMedidor
                 // Lo leído de los documentos, junto, para estudiar las fallas sin volver a leer el texto.
                 totalFacturas = AnalisisPorTipo.FacturasUnaVez(docs).Where(x => x.Total != null).Sum(x => x.Total!.Value),
                 emisorHospital = docs.Any(d => d.EsFactura && d.EmisorHospital),
+                xml = r.Evidencia.Facturas is { } rf ? new { n = rf.Electronicas.Count, sinXml = rf.SinElectronica.Count, otro = rf.DeOtroTipo, rf.Noches } : null,
                 internacion = docs.SelectMany(d => d.CobraInternacion).Distinct().ToList(),
                 quirofano = docs.SelectMany(d => d.CobraQuirofano).Distinct().ToList(),
                 dxDocs = docs.SelectMany(d => d.Diagnosticos).Distinct().ToList(),

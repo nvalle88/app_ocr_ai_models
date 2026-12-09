@@ -220,6 +220,8 @@ namespace app_ocr_ai_models
             builder.Services.AddScoped<app_ocr_ai_models.Services.Calidad.CalidadDictamenService>();
             // Clasificador de tipo de reembolso (embudo de 6 categorías; tablas TipoReembolso*).
             builder.Services.AddScoped<app_ocr_ai_models.Services.TipoReembolso.TipoReembolsoService>();
+            // Sus facturas electrónicas: repositorio de comprobantes y catálogo de convenios, solo lectura.
+            builder.Services.AddScoped<app_ocr_ai_models.Services.TipoReembolso.LectorFacturasSobre>();
             builder.Services.AddScoped<app_ocr_ai_models.Services.TipoReembolso.BandejaZendesk>();
             // Escritura del tipo en Zendesk (apagada por defecto: ZD_ESCRIBIR), trazada y con reintentos.
             builder.Services.AddScoped<app_ocr_ai_models.Services.TipoReembolso.EnviosZendeskTipo>();

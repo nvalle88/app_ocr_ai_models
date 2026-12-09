@@ -882,6 +882,22 @@
             ],
             "novedades": [
                 {
+                    "id": "tipo-reembolso-facturas-electronicas-2026-12-08",
+                    "fecha": "2026-12-08",
+                    "titulo": "Nexus lee las facturas electrónicas del sobre",
+                    "resumen": "En cada sobre, Nexus lee las facturas electrónicas: quién factura, qué es en convenios y qué cobra cada renglón (medicinas, laboratorio, habitación, quirófano, honorarios…), con las noches de habitación cobradas. Lo que dice la factura electrónica pesa más que las palabras que lee el OCR: si el OCR habla de hospitalización, quirófano o parto pero las facturas electrónicas no cobran nada de hospital, y el cliente no puso nada de otro tipo, el sobre es Ambulatorio. Medido en mayo a septiembre contra el tipo que quedó en Zendesk: en septiembre los sobres a revisión bajan de 72 a 62 al día, con los mismos errores (4,5 al día).",
+                    "pantalla": "/Studio/TipoReembolso",
+                    "ir": null,
+                    "irTexto": "Lo ves al abrir un sobre que Nexus clasificó desde hoy.",
+                    "pasos": [
+                        {
+                            "el": "#trFacturas",
+                            "titulo": "Las facturas electrónicas",
+                            "texto": "Quién factura, qué es en convenios y qué cobra. Las facturas sin electrónica se nombran abajo: de esas no se sabe qué cobran."
+                        }
+                    ]
+                },
+                {
                     "id": "tipo-reembolso-hospitalario-hh-a-revision-2026-12-08",
                     "fecha": "2026-12-08",
                     "titulo": "Hospitalario y HH ahora los revisa una persona",

@@ -44,6 +44,7 @@
         if (l.TratamientoOnco.Count > 0) p.Add("Tratamiento: " + string.Join(", ", l.TratamientoOnco));
         return string.Join(". ", p) + ".";
     }
+    string Mayus(string t) => t.Length == 0 ? t : char.ToUpper(t[0], es) + t[1..];
     string Color(string? c) => c == null ? "var(--st-warn)" : "var(--st-blue)";
     var v = Model.Evaluaciones.FirstOrDefault(e => e.Vigente);
     EvidenciaTipo? ev = null;
@@ -228,6 +229,39 @@ else
                 </details>
             }
         </div>
+
+        @if (ev.Facturas is { } fx && (fx.Electronicas.Count > 0 || fx.SinElectronica.Count > 0))
+        {
+            @* Las facturas electrónicas del sobre: quién factura y qué cobra. Pesan más que lo que lee el OCR. *@
+            <h5 class="tr-sec" id="trFacturas">Las facturas electrónicas</h5>
+            <p class="tr-suave" style="margin:0 0 6px">Lo que cobra cada factura según la factura electrónica. Pesa más que las palabras que lee el OCR.</p>
+            @if (fx.Electronicas.Count > 0)
+            {
+                <table class="tr-tabla">
+                    <thead><tr><th>Quién factura</th><th>Qué es en convenios</th><th>Qué cobra</th><th class="tr-tab">Valor</th></tr></thead>
+                    <tbody>
+                        @foreach (var f in fx.Electronicas)
+                        {
+                            var cobros = f.Renglones.GroupBy(r => r.Cobro).Select(g => (Cobro: g.Key, Valor: g.Sum(r => r.Valor))).OrderByDescending(x => x.Valor);
+                            <tr>
+                                <td>@(f.Emisor ?? "Sin nombre")@if (f.Ruc != null) { <small style="display:block">RUC @f.Ruc</small> }</td>
+                                <td>@(f.TipoPrestador ?? "No está en convenios")</td>
+                                <td>@(f.Renglones.Count == 0 ? "La factura no trae renglones" : Mayus(string.Join(", ", cobros.Select(x => $"{CobroRenglon.Nombre(x.Cobro)} (US$ {x.Valor.ToString("N2", es)})"))))</td>
+                                <td class="tr-tab">US$ @f.Total.ToString("N2", es)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            @if (fx.Noches > 0)
+            {
+                <p>Noches de habitación cobradas: @fx.Noches.ToString("0.#", es).</p>
+            }
+            @if (fx.SinElectronica.Count > 0)
+            {
+                <p class="tr-suave">Sin factura electrónica, no se sabe qué cobran: @string.Join(", ", fx.SinElectronica).</p>
+            }
+        }
 
         @if (ev.Comparacion is { } k)
         {

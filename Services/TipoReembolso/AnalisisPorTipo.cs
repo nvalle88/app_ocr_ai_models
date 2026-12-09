@@ -628,9 +628,9 @@ public static class AnalisisPorTipo
     /// </list>
     /// </summary>
     public static (string? Tipo, string Motivo, string? Regla) Elegir(IReadOnlyList<AnalisisTipo> analisis, ConfiguracionTipoReembolso c,
-                                                                     AnalisisCliente? cliente = null)
+                                                                     AnalisisCliente? cliente = null, ResumenFacturas? facturas = null)
     {
-        var r = ElegirSinRevisarMonto(analisis, c, cliente);
+        var r = ElegirSinRevisarMonto(analisis, c, cliente, facturas);
         // Un Hospitalario con pocos documentos se escapa como Ambulatorio. Medido el 8-dic-2026 en mayo-septiembre: de los
         // Ambulatorio decididos con «Atención hospitalaria» marcada y US$ 1.500 o más declarados, 6 de cada 10 eran
         // Hospitalario, HH, Hospital del día u Onco para el agente.
@@ -646,7 +646,8 @@ public static class AnalisisPorTipo
     }
 
     private static (string? Tipo, string Motivo, string? Regla) ElegirSinRevisarMonto(IReadOnlyList<AnalisisTipo> analisis,
-                                                                                     ConfiguracionTipoReembolso c, AnalisisCliente? cliente)
+                                                                                     ConfiguracionTipoReembolso c, AnalisisCliente? cliente,
+                                                                                     ResumenFacturas? facturas)
     {
         string N(string t) => c.NombreCategoria.GetValueOrDefault(t, t);
         var activos = analisis.Where(a => c.Activo(a.Tipo)).ToList();
@@ -698,6 +699,27 @@ public static class AnalisisPorTipo
                        : ambP.NoEncontrado.Count > 0 ? $" (falta: {Lista(ambP.NoEncontrado.Select(Minuscula))})" : "")
                     + ", y el cliente no marcó atención hospitalaria, no puso diagnóstico de cáncer y declaró hasta el máximo de Ambulatorio.",
                     ReglaFija.AmbSoloPosible);
+        // Las facturas electrónicas solo cobran cosas de Ambulatorio (medicinas, laboratorio, imagen, consulta…), todas las
+        // facturas del sobre son electrónicas, los documentos no confirman otro tipo y el cliente no marcó atención
+        // hospitalaria ni puso nada oncológico. Medido el 8-dic-2026 en mayo-septiembre: 99 % Ambulatorio.
+        if (cliente != null && facturas is { SoloAmbulatorio: true } && conf.Count == 0 && !cliente.AtencionHospitalaria
+            && cliente.DxCancer.Count == 0 && !cliente.ProductoOnco && !cliente.GastoOncologico)
+            return (MotorTipoReembolso.Ambulatorio,
+                    $"{N(MotorTipoReembolso.Ambulatorio)}: las facturas electrónicas solo cobran {facturas.Cobros()}"
+                    + $" (facturan: {facturas.Emisores()}), y el cliente no marcó atención hospitalaria ni puso nada oncológico.",
+                    ReglaFija.AmbFacturas);
+        // Lo único en contra de Ambulatorio son palabras de hospital que el OCR leyó en las facturas (hospitalización,
+        // quirófano, parto, una internación en esas fechas), pero las facturas electrónicas del sobre no cobran nada de
+        // hospital, y el cliente no puso nada de otro tipo. El OCR lee el encabezado del laboratorio, la endoscopia en
+        // consultorio o la epicrisis de otra atención; el XML dice lo que se cobró. Medido el 8-dic-2026 en mayo-septiembre
+        // (simulación sobre el banco): 98 % Ambulatorio; los que no, cobraban solo honorarios de una internación.
+        var amX = activos.FirstOrDefault(a => a.Tipo == MotorTipoReembolso.Ambulatorio);
+        if (cliente != null && facturas is { SinCobroDeHospital: true } && conf.Count == 0 && amX is { EnContra.Count: > 0 }
+            && amX.EnContra.All(PalabraDeHospitalEnFactura) && cliente.DeOtroTipo.Count == 0 && !cliente.GastoOncologico)
+            return (MotorTipoReembolso.Ambulatorio,
+                    $"{N(MotorTipoReembolso.Ambulatorio)}: los documentos hablan de hospital ({Resumen(amX.EnContra)}), pero las facturas"
+                    + $" electrónicas solo cobran {facturas.Cobros()} (facturan: {facturas.Emisores()}), y el cliente no puso nada de otro tipo.",
+                    ReglaFija.AmbXml);
         // Ambulatorio probable con algo en contra: se dice qué, para que la persona sepa qué mirar.
         var amb = activos.FirstOrDefault(a => a.Tipo == MotorTipoReembolso.Ambulatorio && a.Resultado == ResultadoAnalisis.Probable && a.EnContra.Count > 0);
         var delApp = amb == null && ambP != null && cliente is { DeOtroTipo.Count: > 0 }
@@ -705,6 +727,14 @@ public static class AnalisisPorTipo
         return (null, "Los documentos no confirman ningún tipo" + (prob.Count > 0 ? $"; pueden ser: {Lista(prob)}." : ".")
                       + (amb != null ? $" {N(amb.Tipo)} no se confirma: {Resumen(amb.EnContra)}." : "") + delApp, null);
     }
+
+    /// <summary>Lo que el OCR leyó en una factura y deja a Ambulatorio en contra: que cobra internación o quirófano, un
+    /// parto con factura de hospital o una internación en las fechas de la factura.</summary>
+    private static bool PalabraDeHospitalEnFactura(Hallazgo h) =>
+        (h.Que.StartsWith("La factura", StringComparison.Ordinal)
+         && (h.Que.Contains(" cobra internación", StringComparison.Ordinal) || h.Que.Contains(" cobra quirófano", StringComparison.Ordinal)))
+        || h.Que.StartsWith("Parto o cesárea con factura", StringComparison.Ordinal)
+        || h.Que.StartsWith("Hay una internación en las mismas fechas", StringComparison.Ordinal);
 
     /// <summary>El mejor candidato si nadie decide: el confirmado (cuando hay más de uno, el primero) o el probable.</summary>
     public static string? Candidato(IReadOnlyList<AnalisisTipo> analisis, ConfiguracionTipoReembolso c)
