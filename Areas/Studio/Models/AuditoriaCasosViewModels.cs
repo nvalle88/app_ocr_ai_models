@@ -83,16 +83,19 @@ public sealed class HistorialCasosVM
     /// <summary>Ve todos los casos (supervisor): solo entonces se filtra por auditor.</summary>
     public bool VeTodos { get; set; }
     public int Pagina { get; set; } = 1;
-    public int Paginas { get; set; } = 1;
     public int PorPagina { get; set; } = 25;
-    /// <summary>Casos que cumplen la búsqueda y todos los filtros (todas las páginas).</summary>
-    public int Total { get; set; }
+    /// <summary>Casos de esta página. El total y las demás páginas llegan por detrás, con los números (HistorialConteos).</summary>
+    public int EnPagina { get; set; }
+    /// <summary>Hay una página siguiente (la base devolvió una fila de más).</summary>
+    public bool HayMas { get; set; }
     /// <summary>Se muestra la barra de revisión (la página trae dictámenes o se filtra por revisión).</summary>
     public bool HayRevision { get; set; }
     /// <summary>Las resoluciones del filtro. Sus números, como los demás de la barra, llegan por detrás (HistorialConteos).</summary>
     public List<(string Clave, string Nombre)> Resoluciones { get; set; } = new();
-    public int PrimeraFila => Total == 0 ? 0 : (Pagina - 1) * PorPagina + 1;
-    public int UltimaFila => Math.Min(Total, Pagina * PorPagina);
+    public int PrimeraFila => EnPagina == 0 ? 0 : (Pagina - 1) * PorPagina + 1;
+    public int UltimaFila => (Pagina - 1) * PorPagina + EnPagina;
+    /// <summary>«Mostrando 26–50» al llegar la lista; la pantalla le suma « de 622 casos» cuando llega el total.</summary>
+    public string TextoConteo => EnPagina == 0 ? "0 casos" : $"Mostrando {PrimeraFila}–{UltimaFila}";
     public bool HayFiltros => Q != null || FechaDesde != null || FechaHasta != null || Resolucion != null || Auditor != null
                               || RiesgoAlto || SinDocumentos || ConFalla || Rev != null;
 

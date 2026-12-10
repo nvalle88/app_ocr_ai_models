@@ -28,8 +28,6 @@ public sealed class FilaCasoAuditoria
     public bool RequiereSupervisor { get; set; }
     public bool TieneSupervisor { get; set; }
     public string? VeredictoFinal { get; set; }
-    /// <summary>Casos que cumplen la búsqueda y los filtros, en todas las páginas (el mismo número en cada fila).</summary>
-    public int Total { get; set; }
 }
 
 /// <summary>
@@ -124,22 +122,28 @@ public static class FiltroHistorialCasos
         db.Database.SqlQueryRaw<ConteoHistorial>(ConsultaConteos(f), Parametros(proceso, f, soloDe, 0, 0)).ToListAsync(ct);
 
     /// <summary>
-    /// Una página: <paramref name="cuantos"/> casos desde el <paramref name="salto"/>, del más reciente al más viejo, con el
-    /// total de casos que cumplen los filtros en cada fila (<see cref="FilaCasoAuditoria.Total"/>). UNA consulta por clic, y
-    /// solo con lo necesario: la ficha del afiliado y el dictamen guardado se abren solo si la búsqueda o un filtro los usa;
-    /// si no, solo para las filas de la página.
+    /// Una página: <paramref name="cuantos"/> casos desde el <paramref name="salto"/>, del más reciente al más viejo. UNA
+    /// consulta por clic, que no cuenta: el total llega con los números (<see cref="ContarAsync"/>). Sin filtros que miren el
+    /// dictamen (<see cref="BastanLasLlaves"/>), la base elige la página solo con fecha, sobre y dueño, y abre el resto solo
+    /// para esas filas.
     /// </summary>
     public static Task<List<FilaCasoAuditoria>> PaginaAsync(OCRDbContext db, string proceso, FiltrosHistorial f, string? soloDe,
                                                            int salto, int cuantos, CancellationToken ct = default) =>
         db.Database.SqlQueryRaw<FilaCasoAuditoria>(ConsultaPagina(f), Parametros(proceso, f, soloDe, salto, cuantos)).ToListAsync(ct);
 
     /// <summary>El SQL de la página para estos filtros (público para medirlo y probarlo fuera de la app).</summary>
-    public static string ConsultaPagina(FiltrosHistorial f) =>
-        Marcado(ficha: PrepararBusqueda(f.Q).Texto != null, legado: f.Resolucion != null || f.RiesgoAlto) + "\n" + Pagina;
+    public static string ConsultaPagina(FiltrosHistorial f) => BastanLasLlaves(f)
+        ? Llaves + "\n" + Marcado(ficha: false, legado: false, soloLlaves: true) + "\n" + Elegidas + Salida
+        : Marcado(ficha: PrepararBusqueda(f.Q).Texto != null, legado: f.Resolucion != null || f.RiesgoAlto, soloLlaves: false) + "\n" + Filtrado + Salida;
+
+    /// <summary>La página se elige sin abrir el dictamen: solo hay fechas y auditor (ni búsqueda ni filtros de resultado,
+    /// riesgo, documentos, fallas o revisión, que se calculan del dictamen de cada caso).</summary>
+    public static bool BastanLasLlaves(FiltrosHistorial f) =>
+        PrepararBusqueda(f.Q).Texto == null && f.Resolucion == null && !f.RiesgoAlto && !f.SinDocumentos && !f.ConFalla && f.Rev == null;
 
     /// <summary>El SQL de los conteos para estos filtros.</summary>
     public static string ConsultaConteos(FiltrosHistorial f) =>
-        Marcado(ficha: PrepararBusqueda(f.Q).Texto != null, legado: true) + "\n" + Conteos;
+        Marcado(ficha: PrepararBusqueda(f.Q).Texto != null, legado: true, soloLlaves: false) + "\n" + Conteos;
 
     /// <summary>Parámetros nuevos en cada consulta (un SqlParameter no se comparte entre comandos).</summary>
     private static object[] Parametros(string proceso, FiltrosHistorial f, string? soloDe, int salto, int cuantos)
@@ -175,8 +179,11 @@ public static class FiltroHistorialCasos
     // «base»: el dueño (la última reasignación DuenoCaso o quien cargó el sobre: «auditoria-casos|yvalle@saludsa.com.ec» →
     // «yvalle»). «uno»: uno por sobre. «cand»: búsqueda y fechas; la revisión de la versión vigente. «marcado»: si cumple cada
     // filtro (1/0), para contar cada opción con los demás puestos.
-    private static string Marcado(bool ficha, bool legado)
+    // Con soloLlaves, todo lo de abajo trabaja solo con los casos de la página, ya elegidos en @llaves.
+    private static string Marcado(bool ficha, bool legado, bool soloLlaves)
     {
+        var enPagina = soloLlaves ? "AND c.CaseCode IN (SELECT k.CaseCode FROM @llaves k)" : "";
+        var notaEnPagina = soloLlaves ? "AND pc.CaseCode IN (SELECT k.CaseCode FROM @llaves k)" : "";
         var colFicha = ficha
             ? """
                    CASE WHEN n.Title = N'FichaAfiliado' AND ISJSON(n.Detail) = 1 THEN JSON_VALUE(n.Detail, '$.TitularNombre') END AS TitularNombre,
@@ -202,7 +209,7 @@ public static class FiltroHistorialCasos
                 FROM dbo.ProcessCase c
                 OUTER APPLY (SELECT TOP 1 x.Id, x.Resolucion, x.RiesgoLegal, x.HerramientasConFalla FROM dbo.DictamenVersion x
                              WHERE x.CaseCode = c.CaseCode ORDER BY x.Numero DESC) v
-                WHERE c.DefinitionCode = @proceso AND (@desde IS NULL OR c.StartDate >= @desde)
+                WHERE c.DefinitionCode = @proceso AND (@desde IS NULL OR c.StartDate >= @desde) {{enPagina}}
             ), notas AS (
                 -- Lo que se usa de cada nota se saca del JSON ANTES de ordenar: el orden no arrastra los documentos enteros.
                 SELECT n.CaseCode, n.Title,
@@ -219,7 +226,7 @@ public static class FiltroHistorialCasos
                                           ORDER BY CASE WHEN n.Title = N'ContextoSobre' THEN n.CreatedAt END, n.CreatedAt DESC) AS K
                 FROM dbo.Notes n
                 JOIN dbo.ProcessCase pc ON pc.CaseCode = n.CaseCode AND pc.DefinitionCode = @proceso
-                                       AND (@desde IS NULL OR pc.StartDate >= @desde)
+                                       AND (@desde IS NULL OR pc.StartDate >= @desde) {{notaEnPagina}}
                 WHERE n.Title IN (N'ContextoSobre', N'FichaAfiliado', N'DuenoCaso', N'AuditoriaCasos')
             ), nota AS (
                 SELECT n.CaseCode, MAX(n.Sobre) AS Sobre, MAX(n.Contrato) AS Contrato, MAX(n.TitularCtx) AS TitularCtx,
@@ -239,12 +246,7 @@ public static class FiltroHistorialCasos
                 FROM casos c
                 LEFT JOIN nota t ON t.CaseCode = c.CaseCode
                 {{joinLegado}}
-                CROSS APPLY (SELECT COALESCE(NULLIF(LTRIM(RTRIM(t.Reasignado)), N''),
-                                             CASE WHEN CHARINDEX(N'|', t.CreadoPor) > 0
-                                                  THEN RIGHT(t.CreadoPor, CHARINDEX(N'|', REVERSE(t.CreadoPor)) - 1) ELSE t.CreadoPor END) AS U) u1
-                CROSS APPLY (SELECT LTRIM(RTRIM(CASE WHEN CHARINDEX(N'\', u1.U) > 0
-                                                     THEN RIGHT(u1.U, CHARINDEX(N'\', REVERSE(u1.U)) - 1) ELSE u1.U END)) AS U) u2
-                CROSS APPLY (SELECT NULLIF(LOWER(CASE WHEN u2.U LIKE N'%@saludsa.com.ec' THEN LEFT(u2.U, LEN(u2.U) - 15) ELSE u2.U END), N'') AS Auditor) us
+                {{Dueno}}
                 WHERE @yo IS NULL OR us.Auditor = @yo
             ), uno AS (
                 SELECT b.*, ROW_NUMBER() OVER (PARTITION BY COALESCE(b.Sobre, CONVERT(nvarchar(36), b.CaseCode))
@@ -325,18 +327,78 @@ public static class FiltroHistorialCasos
                ISNULL(SUM(m.MRes * m.MAlto * m.MDocs * m.MFalla * m.MRev), 0) AS DelAuditor
         FROM marcado m
         GROUP BY GROUPING SETS ((), (m.Auditor))
+        OPTION (RECOMPILE)
         """;
 
-    // La página: el total va en cada fila (COUNT(*) OVER, antes del OFFSET) y lo que solo se pinta —la ficha (titular,
-    // paciente, relación), el dictamen guardado de los casos sin versión y el último veredicto— se abre SOLO para estas
-    // filas: cada nota por su clave primaria (FichaId, DictamenId), que ubicó el único recorrido de Notes sin abrirlas.
-    private const string Pagina = """
+    // RECOMPILE en cada consulta: el plan armado para «7 días» reusado en «Todas» tardaba 4 s en vez de 1,2 s.
+    // El dueño del caso: la última reasignación (DuenoCaso) o quien cargó el sobre, sin dominio ni correo (t.Reasignado,
+    // t.CreadoPor → us.Auditor).
+    private const string Dueno = """
+        CROSS APPLY (SELECT COALESCE(NULLIF(LTRIM(RTRIM(t.Reasignado)), N''),
+                                     CASE WHEN CHARINDEX(N'|', t.CreadoPor) > 0
+                                          THEN RIGHT(t.CreadoPor, CHARINDEX(N'|', REVERSE(t.CreadoPor)) - 1) ELSE t.CreadoPor END) AS U) u1
+        CROSS APPLY (SELECT LTRIM(RTRIM(CASE WHEN CHARINDEX(N'\', u1.U) > 0
+                                             THEN RIGHT(u1.U, CHARINDEX(N'\', REVERSE(u1.U)) - 1) ELSE u1.U END)) AS U) u2
+        CROSS APPLY (SELECT NULLIF(LOWER(CASE WHEN u2.U LIKE N'%@saludsa.com.ec' THEN LEFT(u2.U, LEN(u2.U) - 15) ELSE u2.U END), N'') AS Auditor) us
+        """;
+
+    // Las llaves de la página, sin abrir dictámenes ni fichas: de cada caso, su fecha, su sobre (ContextoSobre, ~400 bytes)
+    // y su dueño; uno por sobre (el más reciente), las fechas y el auditor, y la base corta la página. Quedan en una
+    // variable de tabla (vive en la sesión) para que el resto se calcule una vez y solo para ellas.
+    private const string Llaves = $$"""
+        SET NOCOUNT ON;
+        DECLARE @llaves TABLE (CaseCode uniqueidentifier PRIMARY KEY);
+        WITH lc AS (
+            SELECT c.CaseCode, c.StartDate FROM dbo.ProcessCase c
+            WHERE c.DefinitionCode = @proceso AND (@desde IS NULL OR c.StartDate >= @desde)
+        ), ln AS (
+            SELECT n.CaseCode,
+                   CASE WHEN n.Title = N'ContextoSobre' AND ISJSON(n.Detail) = 1 THEN JSON_VALUE(n.Detail, '$.numeroSobre') END AS Sobre,
+                   CASE WHEN n.Title = N'ContextoSobre' THEN n.CreatedBy END AS CreadoPor,
+                   CASE WHEN n.Title = N'DuenoCaso' THEN CAST(n.Detail AS nvarchar(4000)) END AS Reasignado,
+                   ROW_NUMBER() OVER (PARTITION BY n.CaseCode, n.Title
+                                      ORDER BY CASE WHEN n.Title = N'ContextoSobre' THEN n.CreatedAt END, n.CreatedAt DESC) AS K
+            FROM dbo.Notes n JOIN lc ON lc.CaseCode = n.CaseCode
+            WHERE n.Title IN (N'ContextoSobre', N'DuenoCaso')
+        ), lb AS (
+            SELECT lc.CaseCode, lc.StartDate, t.Sobre, us.Auditor
+            FROM lc
+            LEFT JOIN (SELECT x.CaseCode, MAX(x.Sobre) AS Sobre, MAX(x.CreadoPor) AS CreadoPor, MAX(x.Reasignado) AS Reasignado
+                       FROM ln x WHERE x.K = 1 GROUP BY x.CaseCode) t ON t.CaseCode = lc.CaseCode
+            {{Dueno}}
+            WHERE @yo IS NULL OR us.Auditor = @yo
+        ), lu AS (
+            SELECT b.CaseCode, b.StartDate, b.Auditor,
+                   ROW_NUMBER() OVER (PARTITION BY COALESCE(b.Sobre, CONVERT(nvarchar(36), b.CaseCode))
+                                      ORDER BY b.StartDate DESC, b.CaseCode) AS Orden
+            FROM lb b
+        )
+        INSERT INTO @llaves (CaseCode)
+        SELECT u.CaseCode FROM lu u
+        WHERE u.Orden = 1 AND (@hasta IS NULL OR u.StartDate < @hasta) AND (@aud IS NULL OR u.Auditor = @aud)
+        ORDER BY u.StartDate DESC, u.CaseCode
+        OFFSET @salto ROWS FETCH NEXT @cuantos ROWS ONLY
+        OPTION (RECOMPILE);
+        """;
+
+    // Las filas de la página ya elegidas por sus llaves.
+    private const string Elegidas = """
+        , filtrado AS (SELECT m.* FROM marcado m)
+        """;
+
+    // Con filtros que miran el dictamen: se marca todo y la base corta la página. Sin contar: el total va con los números.
+    private const string Filtrado = """
         , filtrado AS (
-            SELECT m.*, COUNT(*) OVER () AS Total FROM marcado m
+            SELECT m.* FROM marcado m
             WHERE m.MRes = 1 AND m.MAud = 1 AND m.MAlto = 1 AND m.MDocs = 1 AND m.MFalla = 1 AND m.MRev = 1
             ORDER BY m.StartDate DESC, m.CaseCode
             OFFSET @salto ROWS FETCH NEXT @cuantos ROWS ONLY
         )
+        """;
+
+    // Lo que solo se pinta —la ficha (titular, paciente, relación), el dictamen guardado de los casos sin versión y el último
+    // veredicto— se abre SOLO para las filas de la página: cada nota por su clave primaria (FichaId, DictamenId).
+    private const string Salida = """
         SELECT p.CaseCode, p.StartDate, p.Sobre,
                COALESCE(NULLIF(LTRIM(RTRIM(CASE WHEN ISJSON(f.Detail) = 1 THEN JSON_VALUE(f.Detail, '$.TitularNombre') END)), N''), p.Titular) AS Titular,
                COALESCE(p.PacienteNombre, CASE WHEN ISJSON(f.Detail) = 1 THEN JSON_VALUE(f.Detail, '$.PacienteNombre') END) AS PacienteNombre,
@@ -344,12 +406,13 @@ public static class FiltroHistorialCasos
                p.Auditor, p.Documentos, p.TieneAuditoria,
                COALESCE(p.ResolucionIa, CASE WHEN ISJSON(l.Detail) = 1 THEN JSON_VALUE(l.Detail, '$.recomendacion.resolucion') END) AS Resolucion,
                COALESCE(p.RiesgoIa, CASE WHEN ISJSON(l.Detail) = 1 THEN JSON_VALUE(l.Detail, '$.recomendacion.riesgoLegal.nivel') END) AS Riesgo,
-               p.EstadoRevision, p.Revisiones, p.Discrepan, p.RequiereSupervisor, p.TieneSupervisor, vf.Veredicto AS VeredictoFinal, p.Total
+               p.EstadoRevision, p.Revisiones, p.Discrepan, p.RequiereSupervisor, p.TieneSupervisor, vf.Veredicto AS VeredictoFinal
         FROM filtrado p
         LEFT JOIN dbo.Notes f ON f.NoteId = p.FichaId
         LEFT JOIN dbo.Notes l ON l.NoteId = p.DictamenId AND p.LeerDictamen = 1
         OUTER APPLY (SELECT TOP 1 r.Veredicto FROM dbo.RevisionDictamen r WHERE r.VersionId = p.VersionId
                      ORDER BY r.EsSupervisor DESC, COALESCE(r.Modificado, r.FechaHora) DESC) vf
         ORDER BY p.StartDate DESC, p.CaseCode
+        OPTION (RECOMPILE)
         """;
 }

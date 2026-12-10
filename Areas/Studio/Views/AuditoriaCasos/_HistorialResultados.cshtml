@@ -11,11 +11,10 @@
         var x when x.StartsWith("neg") => "is-bad", var x when x.StartsWith("escal") => "is-warn",
         var x when x.StartsWith("aprob") || x.StartsWith("pago") => "is-ok", _ => "is-muted"
     };
-    // Las páginas que se muestran: la primera, la última y dos a cada lado de la actual; el resto, «…».
-    var paginas = Enumerable.Range(1, m.Paginas).Where(n => n == 1 || n == m.Paginas || Math.Abs(n - m.Pagina) <= 2).ToList();
 }
-@* Los números entre paréntesis (data-axh-n) llegan por detrás desde HistorialConteos: la lista no los espera. *@
-<div data-axh-conteos="@Url.Action("HistorialConteos", m.Ruta(m.Rev, 1))" data-axh-conteo="@(m.Total == 0 ? "0 casos" : $"Mostrando {m.PrimeraFila}–{m.UltimaFila} de {m.Total} caso{(m.Total == 1 ? "" : "s")}")">
+@* Los números entre paréntesis (data-axh-n), el total y las páginas llegan por detrás desde HistorialConteos: la lista no
+   los espera. *@
+<div data-axh-conteos="@Url.Action("HistorialConteos", m.Ruta(m.Rev, 1))" data-axh-conteo="@m.TextoConteo">
     <div class="axh-filtros">
         <div class="axh-grupo" role="group" aria-label="Fecha del caso">
             <span class="axh-grupo-tit"><i class="fa fa-calendar" aria-hidden="true"></i> Fecha</span>
@@ -50,17 +49,15 @@
     </div>
     @if (m.Rev != null) { <input type="hidden" name="rev" value="@m.Rev" /> }
 
-    @* Se ve si la página trae dictámenes; los números la muestran u ocultan al llegar (conDictamen). *@
-    {
-        @* En qué va la revisión humana: lo pendiente de revisar se encuentra de un clic (sobre todos los casos). *@
-        <nav class="axh-revfiltro" aria-label="Filtrar por revisión" hidden="@(!m.HayRevision)" data-axh-revnav="@(m.Rev != null ? "fijo" : "")">
+    @* En qué va la revisión humana: lo pendiente de revisar se encuentra de un clic (sobre todos los casos).
+       Se ve si la página trae dictámenes; los números la muestran u ocultan al llegar (conDictamen). *@
+    <nav class="axh-revfiltro" aria-label="Filtrar por revisión" hidden="@(!m.HayRevision)" data-axh-revnav="@(m.Rev != null ? "fijo" : "")">
             <a class="@(m.Rev == null ? "is-activo" : "")" href="@Url_(null, 1)" data-axh-nav>Toda revisión<span data-axh-n="todos"></span></a>
             <a class="@(m.Rev == "sinrevisar" ? "is-activo" : "")" href="@Url_("sinrevisar", 1)" data-axh-nav>Sin revisar<span data-axh-n="sinRevisar"></span></a>
             <a class="@(m.Rev == "faltasup" ? "is-activo" : "")" href="@Url_("faltasup", 1)" data-axh-nav>Falta supervisor<span data-axh-n="faltaSupervisor"></span></a>
             <a class="@(m.Rev == "discrepa" ? "is-activo" : "")" href="@Url_("discrepa", 1)" data-axh-nav>Con discrepancia<span data-axh-n="conDiscrepancia"></span></a>
             <a class="@(m.Rev == "revisado" ? "is-activo" : "")" href="@Url_("revisado", 1)" data-axh-nav>Revisados<span data-axh-n="revisados"></span></a>
         </nav>
-    }
 
     @if (!m.Casos.Any())
     {
@@ -129,19 +126,14 @@
                 </div>
             }
         </div>
-        @if (m.Paginas > 1)
+        @if (m.Pagina > 1 || m.HayMas)
         {
-            <nav class="axh-pag" aria-label="Páginas">
+            @* Anterior y Siguiente salen con la lista; los números de página, cuando llega el total (data-axh-pag). *@
+            <nav class="axh-pag" aria-label="Páginas" data-axh-pag="@Url_(m.Rev, 1)" data-axh-actual="@m.Pagina" data-axh-por="@m.PorPagina">
                 @if (m.Pagina > 1) { <a class="axh-pag-btn" href="@Url_(m.Rev, m.Pagina - 1)" rel="prev" data-axh-nav><i class="fa fa-angle-left" aria-hidden="true"></i> Anterior</a> }
                 else { <span class="axh-pag-btn is-off" aria-disabled="true"><i class="fa fa-angle-left" aria-hidden="true"></i> Anterior</span> }
-                @for (var i = 0; i < paginas.Count; i++)
-                {
-                    if (i > 0 && paginas[i] - paginas[i - 1] > 1) { <span class="axh-pag-hueco" aria-hidden="true">…</span> }
-                    var n = paginas[i];
-                    if (n == m.Pagina) { <span class="axh-pag-num is-actual" aria-current="page">@n</span> }
-                    else { <a class="axh-pag-num" href="@Url_(m.Rev, n)" data-axh-nav>@n</a> }
-                }
-                @if (m.Pagina < m.Paginas) { <a class="axh-pag-btn" href="@Url_(m.Rev, m.Pagina + 1)" rel="next" data-axh-nav>Siguiente <i class="fa fa-angle-right" aria-hidden="true"></i></a> }
+                <span class="axh-pag-nums" data-axh-nums><span class="axh-pag-num is-actual" aria-current="page">@m.Pagina</span></span>
+                @if (m.HayMas) { <a class="axh-pag-btn" href="@Url_(m.Rev, m.Pagina + 1)" rel="next" data-axh-nav>Siguiente <i class="fa fa-angle-right" aria-hidden="true"></i></a> }
                 else { <span class="axh-pag-btn is-off" aria-disabled="true">Siguiente <i class="fa fa-angle-right" aria-hidden="true"></i></span> }
             </nav>
         }

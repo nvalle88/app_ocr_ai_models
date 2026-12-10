@@ -195,9 +195,9 @@ public sealed partial class AuditoriaCasosController : Controller
 
     // GET /Studio/AuditoriaCasos/Historial — TODOS los casos auditados, uno por sobre. La base busca (sobre, cédula del
     // titular o del paciente, contrato, nombre), filtra (fechas, resolución, auditor, riesgo alto, sin documentos, consulta
-    // que falló, revisión) y pagina en UNA consulta: llegan los 25 casos de la página con el total, no el índice entero. Los
-    // números de la barra no frenan la lista: la pantalla los pide después, por detrás (HistorialConteos). Todo va en la
-    // dirección: «Volver» desde un caso regresa a la misma página con los mismos filtros.
+    // que falló, revisión) y pagina en UNA consulta: llega solo la página (una fila de más para saber si hay siguiente). El
+    // total, las páginas y los números de la barra no frenan la lista: la pantalla los pide después, por detrás
+    // (HistorialConteos). Todo va en la dirección: «Volver» desde un caso regresa a la misma página con los mismos filtros.
     [HttpGet]
     public async Task<IActionResult> Historial(string? q = null, string? periodo = null, DateTime? desde = null, DateTime? hasta = null,
         string? res = null, string? auditor = null, string? riesgo = null, string? sindocs = null, string? falla = null,
@@ -208,26 +208,25 @@ public sealed partial class AuditoriaCasosController : Controller
         var (filtros, soloDe, veTodos, per) = FiltrosDelHistorial(q, periodo, desde, hasta, res, auditor, riesgo, sindocs, falla, rev);
         pagina = Math.Max(1, pagina);
         var filas = await app_ocr_ai_models.Services.Auditoria.FiltroHistorialCasos.PaginaAsync(
-            _db, ProcesoAuditoria, filtros, soloDe, (pagina - 1) * PorPagina, PorPagina, ct);
+            _db, ProcesoAuditoria, filtros, soloDe, (pagina - 1) * PorPagina, PorPagina + 1, ct);
         // Una página que ya no existe (se filtró desde una página alta): la primera.
         if (filas.Count == 0 && pagina > 1)
         {
             pagina = 1;
-            filas = await app_ocr_ai_models.Services.Auditoria.FiltroHistorialCasos.PaginaAsync(_db, ProcesoAuditoria, filtros, soloDe, 0, PorPagina, ct);
+            filas = await app_ocr_ai_models.Services.Auditoria.FiltroHistorialCasos.PaginaAsync(_db, ProcesoAuditoria, filtros, soloDe, 0, PorPagina + 1, ct);
         }
+        var hayMas = filas.Count > PorPagina;
+        if (hayMas) filas.RemoveAt(filas.Count - 1);
         var vm = new HistorialCasosVM
         {
             Q = filtros.Q, Periodo = per, FechaDesde = filtros.Desde, FechaHasta = filtros.Hasta,
             Resolucion = filtros.Resolucion, Auditor = filtros.Auditor, RiesgoAlto = filtros.RiesgoAlto,
             SinDocumentos = filtros.SinDocumentos, ConFalla = filtros.ConFalla, Rev = filtros.Rev, VeTodos = veTodos,
-            PorPagina = PorPagina,
+            PorPagina = PorPagina, Pagina = pagina, EnPagina = filas.Count, HayMas = hayMas,
             Resoluciones = app_ocr_ai_models.Services.Auditoria.FiltroHistorialCasos.Resoluciones.ToList(),
-            Total = filas.Count > 0 ? filas[0].Total : 0,
             // La barra de revisión se ve si la página trae dictámenes; los números la corrigen al llegar.
             HayRevision = filtros.Rev != null || filas.Any(f => f.TieneAuditoria),
         };
-        vm.Paginas = Math.Max(1, (int)Math.Ceiling(vm.Total / (double)PorPagina));
-        vm.Pagina = Math.Clamp(pagina, 1, vm.Paginas);
         var enCurso = _generaciones?.CasosEnCurso() ?? new HashSet<Guid>();
         vm.Casos = filas.Select(f => new CasoAuditoriaReciente
         {
@@ -261,7 +260,7 @@ public sealed partial class AuditoriaCasosController : Controller
                 ? conteos.Where(c => c.EsTotal == 0 && !string.IsNullOrWhiteSpace(c.Auditor))
                     .OrderByDescending(c => c.DelAuditor).ThenBy(c => c.Auditor).Select(c => new { usuario = c.Auditor, n = c.DelAuditor }).ToList()
                 : null,
-            riesgoAlto = t.RiesgoAlto, sinDocumentos = t.SinDocumentos, conFalla = t.ConFalla,
+            total = t.Total, riesgoAlto = t.RiesgoAlto, sinDocumentos = t.SinDocumentos, conFalla = t.ConFalla,
             todos = t.Todos, sinRevisar = t.SinRevisar, faltaSupervisor = t.FaltaSupervisor, conDiscrepancia = t.ConDiscrepancia,
             revisados = t.Revisados, conDictamen = t.ConDictamen,
         });

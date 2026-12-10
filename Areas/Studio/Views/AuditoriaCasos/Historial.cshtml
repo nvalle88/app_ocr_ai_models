@@ -39,7 +39,7 @@
         <div class="axh-filtro">
             <input type="search" name="q" id="axhFiltro" value="@m.Q" placeholder="Sobre, cédula del titular o del paciente, contrato o nombre…" autocomplete="off" aria-label="Buscar casos" />
             <button type="submit" class="axh-buscar" id="axhBuscar"><i class="fa fa-search" aria-hidden="true"></i> <span>Buscar</span></button>
-            <span class="axh-conteo" id="axhConteo" role="status" aria-live="polite">@(m.Total == 0 ? "0 casos" : $"Mostrando {m.PrimeraFila}–{m.UltimaFila} de {m.Total} caso{(m.Total == 1 ? "" : "s")}")</span>
+            <span class="axh-conteo" id="axhConteo" role="status" aria-live="polite">@m.TextoConteo</span>
         </div>
         <div class="axh-zona" id="axhResultados">
             <partial name="_HistorialResultados" model="m" />
@@ -72,6 +72,7 @@
                             padding: 0 15px; font-size: 14px; color: #1f2733; background: #fff; }
         .axh-filtro input:focus { outline: none; border-color: #0057c8; box-shadow: 0 0 0 3px rgba(0,87,200,.14); }
         .axh-conteo { font-size: 12px; color: #8a93a2; white-space: nowrap; }
+        .axh-pag-nums { display: contents; }
         .axh-buscar { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 18px; border: 0; border-radius: 10px;
                       background: #002F87; color: #fff; font-size: 13.5px; font-weight: 700; cursor: pointer; }
         .axh-buscar:hover { background: #0043b8; }
@@ -187,6 +188,31 @@
             // Los números de la barra, por detrás: se piden cuando la lista ya está en pantalla y se pintan al llegar. Si
             // fallan, la lista sigue sirviendo (los paréntesis quedan vacíos).
             var ctlN = null;
+
+            // Los números del paginador, con el total: la primera, la última y dos a cada lado de la actual; el resto, «…».
+            function paginas(pag, total) {
+                var actual = +pag.getAttribute('data-axh-actual'), por = +pag.getAttribute('data-axh-por'),
+                    ultima = Math.max(1, Math.ceil(total / por)), nums = pag.querySelector('[data-axh-nums]'), lista = [];
+                for (var p = 1; p <= ultima; p++) if (p === 1 || p === ultima || Math.abs(p - actual) <= 2) lista.push(p);
+                nums.textContent = '';
+                lista.forEach(function (p, i) {
+                    if (i > 0 && p - lista[i - 1] > 1) {
+                        var h = document.createElement('span');
+                        h.className = 'axh-pag-hueco'; h.setAttribute('aria-hidden', 'true'); h.textContent = '…';
+                        nums.appendChild(h);
+                    }
+                    var el;
+                    if (p === actual) { el = document.createElement('span'); el.className = 'axh-pag-num is-actual'; el.setAttribute('aria-current', 'page'); }
+                    else {
+                        var u = new URL(pag.getAttribute('data-axh-pag'), location.href);
+                        if (p > 1) u.searchParams.set('pagina', p); else u.searchParams.delete('pagina');
+                        el = document.createElement('a'); el.className = 'axh-pag-num'; el.href = u.pathname + u.search; el.setAttribute('data-axh-nav', '');
+                    }
+                    el.textContent = p;
+                    nums.appendChild(el);
+                });
+            }
+
             function numeros() {
                 var cont = zona.querySelector('[data-axh-conteos]');
                 if (!cont) return;
@@ -217,6 +243,12 @@
                         }
                         var nav = cont.querySelector('[data-axh-revnav]');
                         if (nav && nav.getAttribute('data-axh-revnav') !== 'fijo') nav.hidden = !(n.conDictamen > 0);
+                        // El total: «Mostrando 26–50» pasa a «Mostrando 26–50 de 622 casos», y el paginador recibe sus números.
+                        var base = cont.getAttribute('data-axh-conteo');
+                        if (n.total != null && base.indexOf('Mostrando') === 0)
+                            conteo.textContent = base + ' de ' + n.total + ' caso' + (n.total === 1 ? '' : 's');
+                        var pag = cont.querySelector('[data-axh-pag]');
+                        if (pag && n.total != null) paginas(pag, n.total);
                     })
                     .catch(function () { /* sin números: la lista ya está */ });
             }
