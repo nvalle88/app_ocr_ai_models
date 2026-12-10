@@ -184,6 +184,43 @@
                 return form.getAttribute('action') + (s ? '?' + s : '');
             }
 
+            // Los números de la barra, por detrás: se piden cuando la lista ya está en pantalla y se pintan al llegar. Si
+            // fallan, la lista sigue sirviendo (los paréntesis quedan vacíos).
+            var ctlN = null;
+            function numeros() {
+                var cont = zona.querySelector('[data-axh-conteos]');
+                if (!cont) return;
+                if (ctlN) ctlN.abort();
+                ctlN = window.AbortController ? new AbortController() : null;
+                fetch(cont.getAttribute('data-axh-conteos'), { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' }, signal: ctlN ? ctlN.signal : undefined })
+                    .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
+                    .then(function (n) {
+                        if (!zona.contains(cont)) return;   // ya se cambió de página
+                        cont.querySelectorAll('[data-axh-n]').forEach(function (s) {
+                            var v = n[s.getAttribute('data-axh-n')];
+                            s.textContent = v == null ? '' : ' (' + v + ')';
+                        });
+                        cont.querySelectorAll('option[data-axh-res]').forEach(function (o) {
+                            var v = n.resoluciones && n.resoluciones[o.getAttribute('data-axh-res')];
+                            o.textContent = o.getAttribute('data-nombre') + (v == null ? '' : ' (' + v + ')');
+                        });
+                        var sel = cont.querySelector('select[data-axh-auditores]');
+                        if (sel && n.auditores) {
+                            var elegido = sel.value;
+                            while (sel.options.length > 1) sel.remove(1);
+                            n.auditores.forEach(function (a) {
+                                var o = new Option(a.usuario + ' (' + a.n + ')', a.usuario);
+                                if (a.usuario.toLowerCase() === elegido.toLowerCase()) o.selected = true;
+                                sel.add(o);
+                            });
+                            if (elegido && sel.value.toLowerCase() !== elegido.toLowerCase()) sel.add(new Option(elegido + ' (0)', elegido, true, true));
+                        }
+                        var nav = cont.querySelector('[data-axh-revnav]');
+                        if (nav && nav.getAttribute('data-axh-revnav') !== 'fijo') nav.hidden = !(n.conDictamen > 0);
+                    })
+                    .catch(function () { /* sin números: la lista ya está */ });
+            }
+
             function esperando(si) {
                 zona.classList.toggle('is-cargando', si);
                 zona.setAttribute('aria-busy', si ? 'true' : 'false');
@@ -209,6 +246,7 @@
                         if (nuevo) conteo.textContent = nuevo.getAttribute('data-axh-conteo');
                         if (guardar) history.pushState({ axh: 1 }, '', url);
                         esperando(false);
+                        numeros();
                         // Paginando desde abajo: los resultados nuevos se ven desde su comienzo.
                         if (form.getBoundingClientRect().top < 0) form.scrollIntoView({ block: 'start' });
                     })
@@ -254,6 +292,7 @@
             });
             window.addEventListener('popstate', function () { inp.value = textoDe(location.href); cargar(location.href, false); });
             history.replaceState({ axh: 1 }, '', location.href);
+            numeros();
             if (inp.value) { inp.focus(); var n = inp.value.length; try { inp.setSelectionRange(n, n); } catch (e) { /* type=search */ } }
         })();
     </script>

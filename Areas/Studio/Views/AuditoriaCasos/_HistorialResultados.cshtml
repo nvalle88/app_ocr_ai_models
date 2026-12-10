@@ -1,4 +1,4 @@
-@model HistorialCasosVM
+﻿@model HistorialCasosVM
 @{
     // La sección del historial que cambia al buscar, filtrar o paginar: los filtros con sus números, la revisión, la lista y
     // el paginador. Llega sola (fetch) sin recargar la página; la primera vez, dentro de Historial.cshtml.
@@ -14,7 +14,8 @@
     // Las páginas que se muestran: la primera, la última y dos a cada lado de la actual; el resto, «…».
     var paginas = Enumerable.Range(1, m.Paginas).Where(n => n == 1 || n == m.Paginas || Math.Abs(n - m.Pagina) <= 2).ToList();
 }
-<div data-axh-conteo="@(m.Total == 0 ? "0 casos" : $"Mostrando {m.PrimeraFila}–{m.UltimaFila} de {m.Total} caso{(m.Total == 1 ? "" : "s")}")">
+@* Los números entre paréntesis (data-axh-n) llegan por detrás desde HistorialConteos: la lista no los espera. *@
+<div data-axh-conteos="@Url.Action("HistorialConteos", m.Ruta(m.Rev, 1))" data-axh-conteo="@(m.Total == 0 ? "0 casos" : $"Mostrando {m.PrimeraFila}–{m.UltimaFila} de {m.Total} caso{(m.Total == 1 ? "" : "s")}")">
     <div class="axh-filtros">
         <div class="axh-grupo" role="group" aria-label="Fecha del caso">
             <span class="axh-grupo-tit"><i class="fa fa-calendar" aria-hidden="true"></i> Fecha</span>
@@ -29,37 +30,35 @@
         </div>
         <select name="res" class="axh-sel" aria-label="Resolución del dictamen">
             <option value="">Toda resolución</option>
-            @foreach (var (clave, nombre, n) in m.Resoluciones)
+            @foreach (var (clave, nombre) in m.Resoluciones)
             {
-                <option value="@clave" selected="@Sel(m.Resolucion == clave)">@nombre (@n)</option>
+                <option value="@clave" selected="@Sel(m.Resolucion == clave)" data-axh-res="@clave" data-nombre="@nombre">@nombre</option>
             }
         </select>
-        @if (m.VeTodos && m.Auditores.Count > 0)
+        @if (m.VeTodos)
         {
-            <select name="auditor" class="axh-sel" aria-label="Auditor">
+            @* Los auditores llegan con los números; mientras, solo el elegido. *@
+            <select name="auditor" class="axh-sel" aria-label="Auditor" data-axh-auditores>
                 <option value="">Todos los auditores</option>
-                @foreach (var (usuario, n) in m.Auditores)
-                {
-                    <option value="@usuario" selected="@Sel(string.Equals(m.Auditor, usuario, StringComparison.OrdinalIgnoreCase))">@usuario (@n)</option>
-                }
+                @if (m.Auditor != null) { <option value="@m.Auditor" selected>@m.Auditor</option> }
             </select>
         }
-        <label class="axh-chip is-riesgo @(m.RiesgoAlto ? "is-on" : "")"><input type="checkbox" name="riesgo" value="alto" checked="@m.RiesgoAlto" /> Riesgo alto (@m.NumRiesgoAlto)</label>
-        <label class="axh-chip @(m.SinDocumentos ? "is-on" : "")" title="Casos sin documentos leídos: hay que volver a traerlos"><input type="checkbox" name="sindocs" value="1" checked="@m.SinDocumentos" /> Sin documentos (@m.NumSinDocumentos)</label>
-        <label class="axh-chip @(m.ConFalla ? "is-on" : "")" title="El dictamen se hizo con alguna consulta que falló"><input type="checkbox" name="falla" value="1" checked="@m.ConFalla" /> Falló una consulta (@m.NumConFalla)</label>
+        <label class="axh-chip is-riesgo @(m.RiesgoAlto ? "is-on" : "")"><input type="checkbox" name="riesgo" value="alto" checked="@m.RiesgoAlto" /> Riesgo alto<span data-axh-n="riesgoAlto"></span></label>
+        <label class="axh-chip @(m.SinDocumentos ? "is-on" : "")" title="Casos sin documentos leídos: hay que volver a traerlos"><input type="checkbox" name="sindocs" value="1" checked="@m.SinDocumentos" /> Sin documentos<span data-axh-n="sinDocumentos"></span></label>
+        <label class="axh-chip @(m.ConFalla ? "is-on" : "")" title="El dictamen se hizo con alguna consulta que falló"><input type="checkbox" name="falla" value="1" checked="@m.ConFalla" /> Falló una consulta<span data-axh-n="conFalla"></span></label>
         @if (m.HayFiltros) { <a class="axh-limpiar" asp-area="Studio" asp-controller="AuditoriaCasos" asp-action="Historial" data-axh-nav>Limpiar filtros</a> }
     </div>
     @if (m.Rev != null) { <input type="hidden" name="rev" value="@m.Rev" /> }
 
-    @if (m.HayRevision)
+    @* Se ve si la página trae dictámenes; los números la muestran u ocultan al llegar (conDictamen). *@
     {
         @* En qué va la revisión humana: lo pendiente de revisar se encuentra de un clic (sobre todos los casos). *@
-        <nav class="axh-revfiltro" aria-label="Filtrar por revisión">
-            <a class="@(m.Rev == null ? "is-activo" : "")" href="@Url_(null, 1)" data-axh-nav>Toda revisión (@m.Todos)</a>
-            <a class="@(m.Rev == "sinrevisar" ? "is-activo" : "")" href="@Url_("sinrevisar", 1)" data-axh-nav>Sin revisar (@m.SinRevisar)</a>
-            <a class="@(m.Rev == "faltasup" ? "is-activo" : "")" href="@Url_("faltasup", 1)" data-axh-nav>Falta supervisor (@m.FaltaSupervisor)</a>
-            <a class="@(m.Rev == "discrepa" ? "is-activo" : "")" href="@Url_("discrepa", 1)" data-axh-nav>Con discrepancia (@m.ConDiscrepancia)</a>
-            <a class="@(m.Rev == "revisado" ? "is-activo" : "")" href="@Url_("revisado", 1)" data-axh-nav>Revisados (@m.Revisados)</a>
+        <nav class="axh-revfiltro" aria-label="Filtrar por revisión" hidden="@(!m.HayRevision)" data-axh-revnav="@(m.Rev != null ? "fijo" : "")">
+            <a class="@(m.Rev == null ? "is-activo" : "")" href="@Url_(null, 1)" data-axh-nav>Toda revisión<span data-axh-n="todos"></span></a>
+            <a class="@(m.Rev == "sinrevisar" ? "is-activo" : "")" href="@Url_("sinrevisar", 1)" data-axh-nav>Sin revisar<span data-axh-n="sinRevisar"></span></a>
+            <a class="@(m.Rev == "faltasup" ? "is-activo" : "")" href="@Url_("faltasup", 1)" data-axh-nav>Falta supervisor<span data-axh-n="faltaSupervisor"></span></a>
+            <a class="@(m.Rev == "discrepa" ? "is-activo" : "")" href="@Url_("discrepa", 1)" data-axh-nav>Con discrepancia<span data-axh-n="conDiscrepancia"></span></a>
+            <a class="@(m.Rev == "revisado" ? "is-activo" : "")" href="@Url_("revisado", 1)" data-axh-nav>Revisados<span data-axh-n="revisados"></span></a>
         </nav>
     }
 

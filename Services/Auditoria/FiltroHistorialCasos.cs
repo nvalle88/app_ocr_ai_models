@@ -1,4 +1,4 @@
-using System.Data;
+﻿using System.Data;
 using System.Globalization;
 using System.Text;
 using app_ocr_ai_models.Data;
@@ -28,6 +28,8 @@ public sealed class FilaCasoAuditoria
     public bool RequiereSupervisor { get; set; }
     public bool TieneSupervisor { get; set; }
     public string? VeredictoFinal { get; set; }
+    /// <summary>Casos que cumplen la búsqueda y los filtros, en todas las páginas (el mismo número en cada fila).</summary>
+    public int Total { get; set; }
 }
 
 /// <summary>
@@ -115,15 +117,29 @@ public static class FiltroHistorialCasos
         return sb.ToString().Normalize(NormalizationForm.FormC);
     }
 
-    /// <summary>Los números de la barra: la fila del total y una por auditor.</summary>
+    /// <summary>Los números de la barra: la fila del total y una por auditor. No los necesita la página para pintarse: la
+    /// pantalla los pide aparte, por detrás, después de mostrar los casos (<c>HistorialConteos</c>).</summary>
     public static Task<List<ConteoHistorial>> ContarAsync(OCRDbContext db, string proceso, FiltrosHistorial f, string? soloDe,
                                                           CancellationToken ct = default) =>
-        db.Database.SqlQueryRaw<ConteoHistorial>(Marcado + "\n" + Conteos, Parametros(proceso, f, soloDe, 0, 0)).ToListAsync(ct);
+        db.Database.SqlQueryRaw<ConteoHistorial>(ConsultaConteos(f), Parametros(proceso, f, soloDe, 0, 0)).ToListAsync(ct);
 
-    /// <summary>Una página: <paramref name="cuantos"/> casos desde el <paramref name="salto"/>, del más reciente al más viejo.</summary>
+    /// <summary>
+    /// Una página: <paramref name="cuantos"/> casos desde el <paramref name="salto"/>, del más reciente al más viejo, con el
+    /// total de casos que cumplen los filtros en cada fila (<see cref="FilaCasoAuditoria.Total"/>). UNA consulta por clic, y
+    /// solo con lo necesario: la ficha del afiliado y el dictamen guardado se abren solo si la búsqueda o un filtro los usa;
+    /// si no, solo para las filas de la página.
+    /// </summary>
     public static Task<List<FilaCasoAuditoria>> PaginaAsync(OCRDbContext db, string proceso, FiltrosHistorial f, string? soloDe,
                                                            int salto, int cuantos, CancellationToken ct = default) =>
-        db.Database.SqlQueryRaw<FilaCasoAuditoria>(Marcado + "\n" + Pagina, Parametros(proceso, f, soloDe, salto, cuantos)).ToListAsync(ct);
+        db.Database.SqlQueryRaw<FilaCasoAuditoria>(ConsultaPagina(f), Parametros(proceso, f, soloDe, salto, cuantos)).ToListAsync(ct);
+
+    /// <summary>El SQL de la página para estos filtros (público para medirlo y probarlo fuera de la app).</summary>
+    public static string ConsultaPagina(FiltrosHistorial f) =>
+        Marcado(ficha: PrepararBusqueda(f.Q).Texto != null, legado: f.Resolucion != null || f.RiesgoAlto) + "\n" + Pagina;
+
+    /// <summary>El SQL de los conteos para estos filtros.</summary>
+    public static string ConsultaConteos(FiltrosHistorial f) =>
+        Marcado(ficha: PrepararBusqueda(f.Q).Texto != null, legado: true) + "\n" + Conteos;
 
     /// <summary>Parámetros nuevos en cada consulta (un SqlParameter no se comparte entre comandos).</summary>
     private static object[] Parametros(string proceso, FiltrosHistorial f, string? soloDe, int salto, int cuantos)
@@ -147,129 +163,145 @@ public static class FiltroHistorialCasos
     private static SqlParameter Bit(string n, bool v) => new(n, SqlDbType.Bit) { Value = v };
 
     // ── El SQL ────────────────────────────────────────────────────────────────────────────────────────────────────
-    // «casos» y «nota»: Notes no tiene índice por caso, así que se lee UNA vez (no una por caso y por nota, que eran ~108 mil
-    // páginas por consulta): de cada caso, la primera ContextoSobre y la última de las demás. El dictamen guardado (~17 KB)
-    // solo se abre en los casos sin versión, que son los únicos que lo necesitan.
-    // «base»: cada caso con lo que se busca y se filtra. El dueño: la última reasignación (DuenoCaso) o quien cargó el sobre
-    // («auditoria-casos|yvalle@saludsa.com.ec» → «yvalle»). La resolución y el riesgo: de la versión vigente del dictamen;
-    // los casos de antes de las versiones, del dictamen guardado (nota AuditoriaCasos).
-    // «cand»: uno por sobre, con la búsqueda y la fecha; la revisión de la versión vigente.
-    // «marcado»: si cumple cada filtro (1/0), para contar cada opción con los demás puestos.
-    private const string Marcado = """
-        WITH casos AS (
-            SELECT c.CaseCode, c.StartDate, v.Id AS VersionId, v.Resolucion AS ResolucionIa, v.RiesgoLegal AS RiesgoIa, v.HerramientasConFalla,
-                   CASE WHEN v.Resolucion IS NULL OR v.RiesgoLegal IS NULL THEN 1 ELSE 0 END AS LeerDictamen,
-                   (SELECT COUNT(*) FROM dbo.DataFile d WHERE d.CaseCode = c.CaseCode) AS Documentos
-            FROM dbo.ProcessCase c
-            OUTER APPLY (SELECT TOP 1 x.Id, x.Resolucion, x.RiesgoLegal, x.HerramientasConFalla FROM dbo.DictamenVersion x
-                         WHERE x.CaseCode = c.CaseCode ORDER BY x.Numero DESC) v
-            WHERE c.DefinitionCode = @proceso
-        ), notas AS (
-            -- Lo que se usa de cada nota se saca del JSON ANTES de ordenar: el orden no arrastra los documentos enteros.
-            SELECT n.CaseCode, n.Title,
-                   CASE WHEN n.Title = N'ContextoSobre' AND ISJSON(n.Detail) = 1 THEN JSON_VALUE(n.Detail, '$.numeroSobre') END AS Sobre,
-                   CASE WHEN n.Title = N'ContextoSobre' AND ISJSON(n.Detail) = 1 THEN JSON_VALUE(n.Detail, '$.numeroContrato') END AS Contrato,
-                   CASE WHEN n.Title = N'ContextoSobre' AND ISJSON(n.Detail) = 1 THEN JSON_VALUE(n.Detail, '$.nombreTitular') END AS TitularCtx,
-                   CASE WHEN n.Title = N'ContextoSobre' THEN n.CreatedBy END AS CreadoPor,
+    // La fecha «desde» se aplica AL PRINCIPIO (casos y notas): de cada sobre se muestra su caso más reciente, y si ese es
+    // anterior a «desde» el sobre quedaba fuera igual — el resultado no cambia y no se leen los casos viejos. «Hasta» no se
+    // puede adelantar: un caso más nuevo fuera del rango es el que manda en su sobre.
+    // «casos»: la versión vigente del dictamen (resolución, riesgo, consultas que fallaron) y los documentos, por índice.
+    // «notas»/«nota»: Notes no tiene índice por caso, así que se recorre UNA sola vez: de cada caso, la primera ContextoSobre
+    // y la última de las demás, con la clave de su ficha y de su dictamen. La ficha (cédulas y nombres) se abre ahí solo si
+    // hay búsqueda; si no, después y por su clave, solo para las 25 filas de la página.
+    // El dictamen guardado (~17 KB), con la resolución y el riesgo de los casos de antes de las versiones: se abre ahí solo si
+    // se filtra por resolución o riesgo, o para los conteos; si no, también solo para las filas de la página.
+    // «base»: el dueño (la última reasignación DuenoCaso o quien cargó el sobre: «auditoria-casos|yvalle@saludsa.com.ec» →
+    // «yvalle»). «uno»: uno por sobre. «cand»: búsqueda y fechas; la revisión de la versión vigente. «marcado»: si cumple cada
+    // filtro (1/0), para contar cada opción con los demás puestos.
+    private static string Marcado(bool ficha, bool legado)
+    {
+        var colFicha = ficha
+            ? """
                    CASE WHEN n.Title = N'FichaAfiliado' AND ISJSON(n.Detail) = 1 THEN JSON_VALUE(n.Detail, '$.TitularNombre') END AS TitularNombre,
                    CASE WHEN n.Title = N'FichaAfiliado' AND ISJSON(n.Detail) = 1 THEN JSON_VALUE(n.Detail, '$.TitularCedula') END AS TitularCedula,
                    CASE WHEN n.Title = N'FichaAfiliado' AND ISJSON(n.Detail) = 1 THEN JSON_VALUE(n.Detail, '$.PacienteNombre') END AS PacienteNombre,
                    CASE WHEN n.Title = N'FichaAfiliado' AND ISJSON(n.Detail) = 1 THEN JSON_VALUE(n.Detail, '$.PacienteCedula') END AS PacienteCedula,
                    CASE WHEN n.Title = N'FichaAfiliado' AND ISJSON(n.Detail) = 1 THEN JSON_VALUE(n.Detail, '$.PacienteRelacion') END AS PacienteRelacion,
-                   CASE WHEN n.Title = N'DuenoCaso' THEN CAST(n.Detail AS nvarchar(4000)) END AS Reasignado,
-                   CASE WHEN n.Title = N'AuditoriaCasos' AND n.Detail IS NOT NULL THEN 1 ELSE 0 END AS TieneAuditoria,
-                   ROW_NUMBER() OVER (PARTITION BY n.CaseCode, n.Title
-                                      ORDER BY CASE WHEN n.Title = N'ContextoSobre' THEN n.CreatedAt END, n.CreatedAt DESC) AS K
-            FROM dbo.Notes n JOIN dbo.ProcessCase pc ON pc.CaseCode = n.CaseCode AND pc.DefinitionCode = @proceso
-            WHERE n.Title IN (N'ContextoSobre', N'FichaAfiliado', N'DuenoCaso', N'AuditoriaCasos')
-        ), nota AS (
-            SELECT n.CaseCode, MAX(n.Sobre) AS Sobre, MAX(n.Contrato) AS Contrato, MAX(n.TitularCtx) AS TitularCtx,
-                   MAX(n.CreadoPor) AS CreadoPor, MAX(n.TitularNombre) AS TitularNombre, MAX(n.TitularCedula) AS TitularCedula,
-                   MAX(n.PacienteNombre) AS PacienteNombre, MAX(n.PacienteCedula) AS PacienteCedula,
-                   MAX(n.PacienteRelacion) AS PacienteRelacion, MAX(n.Reasignado) AS Reasignado, MAX(n.TieneAuditoria) AS TieneAuditoria
-            FROM notas n WHERE n.K = 1 GROUP BY n.CaseCode
-        ), legado AS (
-            -- Resolución y riesgo de los casos dictaminados antes de las versiones: se ubica su último dictamen guardado sin
-            -- abrirlo (NoteId) y solo ESOS se leen, por la clave primaria.
-            SELECT l.CaseCode, CASE WHEN ISJSON(d.Detail) = 1 THEN JSON_VALUE(d.Detail, '$.recomendacion.resolucion') END AS ResolucionNota,
-                   CASE WHEN ISJSON(d.Detail) = 1 THEN JSON_VALUE(d.Detail, '$.recomendacion.riesgoLegal.nivel') END AS RiesgoNota
-            FROM (SELECT n.CaseCode, n.NoteId, ROW_NUMBER() OVER (PARTITION BY n.CaseCode ORDER BY n.CreatedAt DESC) AS K
-                  FROM dbo.Notes n JOIN casos c ON c.CaseCode = n.CaseCode AND c.LeerDictamen = 1
-                  WHERE n.Title = N'AuditoriaCasos') l
-            JOIN dbo.Notes d ON d.NoteId = l.NoteId
-            WHERE l.K = 1
-        ), base AS (
-            SELECT c.CaseCode, c.StartDate, t.Sobre, t.Contrato,
-                   COALESCE(NULLIF(LTRIM(RTRIM(t.TitularNombre)), N''), t.TitularCtx) AS Titular,
-                   t.TitularCedula, t.PacienteNombre, t.PacienteCedula, t.PacienteRelacion,
-                   us.Auditor, c.Documentos,
-                   CAST(ISNULL(t.TieneAuditoria, 0) AS bit) AS TieneAuditoria,
-                   COALESCE(c.ResolucionIa, lg.ResolucionNota) AS Resolucion, COALESCE(c.RiesgoIa, lg.RiesgoNota) AS Riesgo,
-                   c.HerramientasConFalla, c.VersionId, c.ResolucionIa, c.RiesgoIa
-            FROM casos c
-            LEFT JOIN nota t ON t.CaseCode = c.CaseCode
-            LEFT JOIN legado lg ON lg.CaseCode = c.CaseCode
-            CROSS APPLY (SELECT COALESCE(NULLIF(LTRIM(RTRIM(t.Reasignado)), N''),
-                                         CASE WHEN CHARINDEX(N'|', t.CreadoPor) > 0
-                                              THEN RIGHT(t.CreadoPor, CHARINDEX(N'|', REVERSE(t.CreadoPor)) - 1) ELSE t.CreadoPor END) AS U) u1
-            CROSS APPLY (SELECT LTRIM(RTRIM(CASE WHEN CHARINDEX(N'\', u1.U) > 0
-                                                 THEN RIGHT(u1.U, CHARINDEX(N'\', REVERSE(u1.U)) - 1) ELSE u1.U END)) AS U) u2
-            CROSS APPLY (SELECT NULLIF(LOWER(CASE WHEN u2.U LIKE N'%@saludsa.com.ec' THEN LEFT(u2.U, LEN(u2.U) - 15) ELSE u2.U END), N'') AS Auditor) us
-            WHERE @yo IS NULL OR us.Auditor = @yo
-        ), uno AS (
-            SELECT b.*, ROW_NUMBER() OVER (PARTITION BY COALESCE(b.Sobre, CONVERT(nvarchar(36), b.CaseCode))
-                                           ORDER BY b.StartDate DESC, b.CaseCode) AS Orden
-            FROM base b
-        ), cand AS (
-            SELECT u.CaseCode, u.StartDate, u.Sobre, u.Titular, u.PacienteNombre, u.PacienteRelacion, u.Auditor, u.Documentos,
-                   u.TieneAuditoria, u.Resolucion, u.Riesgo, u.VersionId,
-                   CASE WHEN u.TieneAuditoria = 0 OR NULLIF(r.R, N'') IS NULL THEN 'sindictamen'
-                        WHEN r.R LIKE N'aprob%' THEN 'aprobado' WHEN r.R LIKE N'pago%' THEN 'pagoparcial' WHEN r.R LIKE N'neg%' THEN 'negado'
-                        WHEN r.R LIKE N'devol%' THEN 'devolucion' WHEN r.R LIKE N'escal%' THEN 'escalar' ELSE 'otra' END AS ClaveRes,
-                   CASE WHEN LTRIM(RTRIM(u.Riesgo)) COLLATE Latin1_General_CI_AI = N'alto' THEN 1 ELSE 0 END AS EsAlto,
-                   CASE WHEN NULLIF(LTRIM(RTRIM(u.HerramientasConFalla)), N'') IS NOT NULL
-                             AND LTRIM(RTRIM(u.HerramientasConFalla)) NOT IN (N'[]', N'0') THEN 1 ELSE 0 END AS ConFalla,
-                   ISNULL(rs.N, 0) AS Revisiones, ISNULL(rs.NDisc, 0) AS Discrepan, CAST(ISNULL(SIGN(rs.NSup), 0) AS bit) AS TieneSupervisor,
-                   CAST(CASE WHEN ia.Negado = 1 OR ia.Alto = 1 OR ISNULL(rs.NNeg, 0) > 0 THEN 1 ELSE 0 END AS bit) AS RequiereSupervisor
-            FROM uno u
-            CROSS APPLY (SELECT LTRIM(RTRIM(u.Resolucion)) COLLATE Latin1_General_CI_AI AS R) r
-            CROSS APPLY (SELECT CASE WHEN u.ResolucionIa COLLATE Latin1_General_CI_AI NOT LIKE N'%parcial%'
-                                      AND (u.ResolucionIa COLLATE Latin1_General_CI_AI LIKE N'%negad%' OR u.ResolucionIa COLLATE Latin1_General_CI_AI LIKE N'%rechaz%')
-                                     THEN 1 ELSE 0 END AS Negado,
-                                CASE WHEN LTRIM(RTRIM(u.RiesgoIa)) COLLATE Latin1_General_CI_AI = N'alto' THEN 1 ELSE 0 END AS Alto) ia
-            OUTER APPLY (SELECT COUNT(*) AS N, SUM(CASE WHEN rv.EsSupervisor = 1 THEN 1 ELSE 0 END) AS NSup,
-                                SUM(CASE WHEN rv.Discrepa = 1 THEN 1 ELSE 0 END) AS NDisc,
-                                SUM(CASE WHEN rv.Veredicto COLLATE Latin1_General_CI_AI NOT LIKE N'%parcial%'
-                                          AND (rv.Veredicto COLLATE Latin1_General_CI_AI LIKE N'%negad%' OR rv.Veredicto COLLATE Latin1_General_CI_AI LIKE N'%rechaz%')
-                                         THEN 1 ELSE 0 END) AS NNeg
-                         FROM dbo.RevisionDictamen rv WHERE rv.VersionId = u.VersionId) rs
-            WHERE u.Orden = 1
-              AND (@desde IS NULL OR u.StartDate >= @desde) AND (@hasta IS NULL OR u.StartDate < @hasta)
-              AND (@q IS NULL
-                   OR (@cedula IS NOT NULL AND (SUBSTRING(u.TitularCedula, PATINDEX(N'%[^0]%', u.TitularCedula + N'.'), 20) = @cedula
-                                             OR SUBSTRING(u.PacienteCedula, PATINDEX(N'%[^0]%', u.PacienteCedula + N'.'), 20) = @cedula))
-                   OR u.Sobre COLLATE Latin1_General_CI_AI LIKE @patron ESCAPE N'\'
-                   OR LTRIM(RTRIM(u.Contrato)) COLLATE Latin1_General_CI_AI = @q
-                   OR u.PacienteNombre COLLATE Latin1_General_CI_AI LIKE @patron ESCAPE N'\'
-                   OR u.Titular COLLATE Latin1_General_CI_AI LIKE @patron ESCAPE N'\')
-        ), estado AS (
-            SELECT c.*,
-                   CASE WHEN c.TieneAuditoria = 0 THEN 'sindictamen' WHEN c.Revisiones = 0 THEN 'sinrevisar'
-                        WHEN c.RequiereSupervisor = 1 AND c.TieneSupervisor = 0 THEN 'faltasup' ELSE 'revisado' END AS EstadoRevision,
-                   CASE WHEN c.TieneAuditoria = 1 AND c.Discrepan > 0 THEN 1 ELSE 0 END AS ConDiscrepancia
-            FROM cand c
-        ), marcado AS (
-            SELECT e.*,
-                   CASE WHEN @res IS NULL OR e.ClaveRes = @res THEN 1 ELSE 0 END AS MRes,
-                   CASE WHEN @aud IS NULL OR e.Auditor = @aud THEN 1 ELSE 0 END AS MAud,
-                   CASE WHEN @alto = 0 OR e.EsAlto = 1 THEN 1 ELSE 0 END AS MAlto,
-                   CASE WHEN @sindocs = 0 OR e.Documentos = 0 THEN 1 ELSE 0 END AS MDocs,
-                   CASE WHEN @falla = 0 OR e.ConFalla = 1 THEN 1 ELSE 0 END AS MFalla,
-                   CASE WHEN @rev IS NULL OR (@rev = 'discrepa' AND e.ConDiscrepancia = 1) OR (@rev <> 'discrepa' AND e.EstadoRevision = @rev)
-                        THEN 1 ELSE 0 END AS MRev
-            FROM estado e
-        )
-        """;
+            """
+            : """
+                   CAST(NULL AS nvarchar(4000)) AS TitularNombre, CAST(NULL AS nvarchar(4000)) AS TitularCedula,
+                   CAST(NULL AS nvarchar(4000)) AS PacienteNombre, CAST(NULL AS nvarchar(4000)) AS PacienteCedula,
+                   CAST(NULL AS nvarchar(4000)) AS PacienteRelacion,
+            """;
+        // El dictamen guardado (legado) se abre por su clave, ya ubicada en «nota»: sin otro recorrido de Notes.
+        var joinLegado = legado ? "LEFT JOIN dbo.Notes lg ON lg.NoteId = t.DictamenId AND c.LeerDictamen = 1" : "";
+        var resLegado = legado ? "CASE WHEN ISJSON(lg.Detail) = 1 THEN JSON_VALUE(lg.Detail, '$.recomendacion.resolucion') END" : "NULL";
+        var riesgoLegado = legado ? "CASE WHEN ISJSON(lg.Detail) = 1 THEN JSON_VALUE(lg.Detail, '$.recomendacion.riesgoLegal.nivel') END" : "NULL";
+        return $$"""
+            WITH casos AS (
+                SELECT c.CaseCode, c.StartDate, v.Id AS VersionId, v.Resolucion AS ResolucionIa, v.RiesgoLegal AS RiesgoIa, v.HerramientasConFalla,
+                       CASE WHEN v.Resolucion IS NULL OR v.RiesgoLegal IS NULL THEN 1 ELSE 0 END AS LeerDictamen,
+                       (SELECT COUNT(*) FROM dbo.DataFile d WHERE d.CaseCode = c.CaseCode) AS Documentos
+                FROM dbo.ProcessCase c
+                OUTER APPLY (SELECT TOP 1 x.Id, x.Resolucion, x.RiesgoLegal, x.HerramientasConFalla FROM dbo.DictamenVersion x
+                             WHERE x.CaseCode = c.CaseCode ORDER BY x.Numero DESC) v
+                WHERE c.DefinitionCode = @proceso AND (@desde IS NULL OR c.StartDate >= @desde)
+            ), notas AS (
+                -- Lo que se usa de cada nota se saca del JSON ANTES de ordenar: el orden no arrastra los documentos enteros.
+                SELECT n.CaseCode, n.Title,
+                       CASE WHEN n.Title = N'ContextoSobre' AND ISJSON(n.Detail) = 1 THEN JSON_VALUE(n.Detail, '$.numeroSobre') END AS Sobre,
+                       CASE WHEN n.Title = N'ContextoSobre' AND ISJSON(n.Detail) = 1 THEN JSON_VALUE(n.Detail, '$.numeroContrato') END AS Contrato,
+                       CASE WHEN n.Title = N'ContextoSobre' AND ISJSON(n.Detail) = 1 THEN JSON_VALUE(n.Detail, '$.nombreTitular') END AS TitularCtx,
+                       CASE WHEN n.Title = N'ContextoSobre' THEN n.CreatedBy END AS CreadoPor,
+            {{colFicha}}
+                       CASE WHEN n.Title = N'DuenoCaso' THEN CAST(n.Detail AS nvarchar(4000)) END AS Reasignado,
+                       CASE WHEN n.Title = N'AuditoriaCasos' AND n.Detail IS NOT NULL THEN 1 ELSE 0 END AS TieneAuditoria,
+                       CASE WHEN n.Title = N'FichaAfiliado' THEN n.NoteId END AS FichaId,
+                       CASE WHEN n.Title = N'AuditoriaCasos' THEN n.NoteId END AS DictamenId,
+                       ROW_NUMBER() OVER (PARTITION BY n.CaseCode, n.Title
+                                          ORDER BY CASE WHEN n.Title = N'ContextoSobre' THEN n.CreatedAt END, n.CreatedAt DESC) AS K
+                FROM dbo.Notes n
+                JOIN dbo.ProcessCase pc ON pc.CaseCode = n.CaseCode AND pc.DefinitionCode = @proceso
+                                       AND (@desde IS NULL OR pc.StartDate >= @desde)
+                WHERE n.Title IN (N'ContextoSobre', N'FichaAfiliado', N'DuenoCaso', N'AuditoriaCasos')
+            ), nota AS (
+                SELECT n.CaseCode, MAX(n.Sobre) AS Sobre, MAX(n.Contrato) AS Contrato, MAX(n.TitularCtx) AS TitularCtx,
+                       MAX(n.CreadoPor) AS CreadoPor, MAX(n.TitularNombre) AS TitularNombre, MAX(n.TitularCedula) AS TitularCedula,
+                       MAX(n.PacienteNombre) AS PacienteNombre, MAX(n.PacienteCedula) AS PacienteCedula,
+                       MAX(n.PacienteRelacion) AS PacienteRelacion, MAX(n.Reasignado) AS Reasignado, MAX(n.TieneAuditoria) AS TieneAuditoria,
+                       MAX(n.FichaId) AS FichaId, MAX(n.DictamenId) AS DictamenId
+                FROM notas n WHERE n.K = 1 GROUP BY n.CaseCode
+            ), base AS (
+                SELECT c.CaseCode, c.StartDate, t.Sobre, t.Contrato,
+                       COALESCE(NULLIF(LTRIM(RTRIM(t.TitularNombre)), N''), t.TitularCtx) AS Titular,
+                       t.TitularCedula, t.PacienteNombre, t.PacienteCedula, t.PacienteRelacion,
+                       us.Auditor, c.Documentos,
+                       CAST(ISNULL(t.TieneAuditoria, 0) AS bit) AS TieneAuditoria,
+                       COALESCE(c.ResolucionIa, {{resLegado}}) AS Resolucion, COALESCE(c.RiesgoIa, {{riesgoLegado}}) AS Riesgo,
+                       c.HerramientasConFalla, c.VersionId, c.ResolucionIa, c.RiesgoIa, t.FichaId, t.DictamenId, c.LeerDictamen
+                FROM casos c
+                LEFT JOIN nota t ON t.CaseCode = c.CaseCode
+                {{joinLegado}}
+                CROSS APPLY (SELECT COALESCE(NULLIF(LTRIM(RTRIM(t.Reasignado)), N''),
+                                             CASE WHEN CHARINDEX(N'|', t.CreadoPor) > 0
+                                                  THEN RIGHT(t.CreadoPor, CHARINDEX(N'|', REVERSE(t.CreadoPor)) - 1) ELSE t.CreadoPor END) AS U) u1
+                CROSS APPLY (SELECT LTRIM(RTRIM(CASE WHEN CHARINDEX(N'\', u1.U) > 0
+                                                     THEN RIGHT(u1.U, CHARINDEX(N'\', REVERSE(u1.U)) - 1) ELSE u1.U END)) AS U) u2
+                CROSS APPLY (SELECT NULLIF(LOWER(CASE WHEN u2.U LIKE N'%@saludsa.com.ec' THEN LEFT(u2.U, LEN(u2.U) - 15) ELSE u2.U END), N'') AS Auditor) us
+                WHERE @yo IS NULL OR us.Auditor = @yo
+            ), uno AS (
+                SELECT b.*, ROW_NUMBER() OVER (PARTITION BY COALESCE(b.Sobre, CONVERT(nvarchar(36), b.CaseCode))
+                                               ORDER BY b.StartDate DESC, b.CaseCode) AS Orden
+                FROM base b
+            ), cand AS (
+                SELECT u.CaseCode, u.StartDate, u.Sobre, u.Titular, u.PacienteNombre, u.PacienteRelacion, u.Auditor, u.Documentos,
+                       u.TieneAuditoria, u.Resolucion, u.Riesgo, u.VersionId, u.ResolucionIa, u.RiesgoIa,
+                       u.FichaId, u.DictamenId, u.LeerDictamen,
+                       CASE WHEN u.TieneAuditoria = 0 OR NULLIF(r.R, N'') IS NULL THEN 'sindictamen'
+                            WHEN r.R LIKE N'aprob%' THEN 'aprobado' WHEN r.R LIKE N'pago%' THEN 'pagoparcial' WHEN r.R LIKE N'neg%' THEN 'negado'
+                            WHEN r.R LIKE N'devol%' THEN 'devolucion' WHEN r.R LIKE N'escal%' THEN 'escalar' ELSE 'otra' END AS ClaveRes,
+                       CASE WHEN LTRIM(RTRIM(u.Riesgo)) COLLATE Latin1_General_CI_AI = N'alto' THEN 1 ELSE 0 END AS EsAlto,
+                       CASE WHEN NULLIF(LTRIM(RTRIM(u.HerramientasConFalla)), N'') IS NOT NULL
+                                 AND LTRIM(RTRIM(u.HerramientasConFalla)) NOT IN (N'[]', N'0') THEN 1 ELSE 0 END AS ConFalla,
+                       ISNULL(rs.N, 0) AS Revisiones, ISNULL(rs.NDisc, 0) AS Discrepan, CAST(ISNULL(SIGN(rs.NSup), 0) AS bit) AS TieneSupervisor,
+                       CAST(CASE WHEN ia.Negado = 1 OR ia.Alto = 1 OR ISNULL(rs.NNeg, 0) > 0 THEN 1 ELSE 0 END AS bit) AS RequiereSupervisor
+                FROM uno u
+                CROSS APPLY (SELECT LTRIM(RTRIM(u.Resolucion)) COLLATE Latin1_General_CI_AI AS R) r
+                CROSS APPLY (SELECT CASE WHEN u.ResolucionIa COLLATE Latin1_General_CI_AI NOT LIKE N'%parcial%'
+                                          AND (u.ResolucionIa COLLATE Latin1_General_CI_AI LIKE N'%negad%' OR u.ResolucionIa COLLATE Latin1_General_CI_AI LIKE N'%rechaz%')
+                                         THEN 1 ELSE 0 END AS Negado,
+                                    CASE WHEN LTRIM(RTRIM(u.RiesgoIa)) COLLATE Latin1_General_CI_AI = N'alto' THEN 1 ELSE 0 END AS Alto) ia
+                OUTER APPLY (SELECT COUNT(*) AS N, SUM(CASE WHEN rv.EsSupervisor = 1 THEN 1 ELSE 0 END) AS NSup,
+                                    SUM(CASE WHEN rv.Discrepa = 1 THEN 1 ELSE 0 END) AS NDisc,
+                                    SUM(CASE WHEN rv.Veredicto COLLATE Latin1_General_CI_AI NOT LIKE N'%parcial%'
+                                              AND (rv.Veredicto COLLATE Latin1_General_CI_AI LIKE N'%negad%' OR rv.Veredicto COLLATE Latin1_General_CI_AI LIKE N'%rechaz%')
+                                             THEN 1 ELSE 0 END) AS NNeg
+                             FROM dbo.RevisionDictamen rv WHERE rv.VersionId = u.VersionId) rs
+                WHERE u.Orden = 1
+                  AND (@desde IS NULL OR u.StartDate >= @desde) AND (@hasta IS NULL OR u.StartDate < @hasta)
+                  AND (@q IS NULL
+                       OR (@cedula IS NOT NULL AND (SUBSTRING(u.TitularCedula, PATINDEX(N'%[^0]%', u.TitularCedula + N'.'), 20) = @cedula
+                                                 OR SUBSTRING(u.PacienteCedula, PATINDEX(N'%[^0]%', u.PacienteCedula + N'.'), 20) = @cedula))
+                       OR u.Sobre COLLATE Latin1_General_CI_AI LIKE @patron ESCAPE N'\'
+                       OR LTRIM(RTRIM(u.Contrato)) COLLATE Latin1_General_CI_AI = @q
+                       OR u.PacienteNombre COLLATE Latin1_General_CI_AI LIKE @patron ESCAPE N'\'
+                       OR u.Titular COLLATE Latin1_General_CI_AI LIKE @patron ESCAPE N'\')
+            ), estado AS (
+                SELECT c.*,
+                       CASE WHEN c.TieneAuditoria = 0 THEN 'sindictamen' WHEN c.Revisiones = 0 THEN 'sinrevisar'
+                            WHEN c.RequiereSupervisor = 1 AND c.TieneSupervisor = 0 THEN 'faltasup' ELSE 'revisado' END AS EstadoRevision,
+                       CASE WHEN c.TieneAuditoria = 1 AND c.Discrepan > 0 THEN 1 ELSE 0 END AS ConDiscrepancia
+                FROM cand c
+            ), marcado AS (
+                SELECT e.*,
+                       CASE WHEN @res IS NULL OR e.ClaveRes = @res THEN 1 ELSE 0 END AS MRes,
+                       CASE WHEN @aud IS NULL OR e.Auditor = @aud THEN 1 ELSE 0 END AS MAud,
+                       CASE WHEN @alto = 0 OR e.EsAlto = 1 THEN 1 ELSE 0 END AS MAlto,
+                       CASE WHEN @sindocs = 0 OR e.Documentos = 0 THEN 1 ELSE 0 END AS MDocs,
+                       CASE WHEN @falla = 0 OR e.ConFalla = 1 THEN 1 ELSE 0 END AS MFalla,
+                       CASE WHEN @rev IS NULL OR (@rev = 'discrepa' AND e.ConDiscrepancia = 1) OR (@rev <> 'discrepa' AND e.EstadoRevision = @rev)
+                            THEN 1 ELSE 0 END AS MRev
+                FROM estado e
+            )
+            """;
+    }
 
     // Cada número: la opción, con todos los DEMÁS filtros puestos. La revisión se cuenta sin su propio filtro.
     private const string Conteos = """
@@ -295,15 +327,29 @@ public static class FiltroHistorialCasos
         GROUP BY GROUPING SETS ((), (m.Auditor))
         """;
 
+    // La página: el total va en cada fila (COUNT(*) OVER, antes del OFFSET) y lo que solo se pinta —la ficha (titular,
+    // paciente, relación), el dictamen guardado de los casos sin versión y el último veredicto— se abre SOLO para estas
+    // filas: cada nota por su clave primaria (FichaId, DictamenId), que ubicó el único recorrido de Notes sin abrirlas.
     private const string Pagina = """
-        SELECT m.CaseCode, m.StartDate, m.Sobre, m.Titular, m.PacienteNombre, m.PacienteRelacion, m.Auditor, m.Documentos,
-               m.TieneAuditoria, m.Resolucion, m.Riesgo, m.EstadoRevision, m.Revisiones, m.Discrepan, m.RequiereSupervisor,
-               m.TieneSupervisor, vf.Veredicto AS VeredictoFinal
-        FROM marcado m
-        OUTER APPLY (SELECT TOP 1 r.Veredicto FROM dbo.RevisionDictamen r WHERE r.VersionId = m.VersionId
+        , filtrado AS (
+            SELECT m.*, COUNT(*) OVER () AS Total FROM marcado m
+            WHERE m.MRes = 1 AND m.MAud = 1 AND m.MAlto = 1 AND m.MDocs = 1 AND m.MFalla = 1 AND m.MRev = 1
+            ORDER BY m.StartDate DESC, m.CaseCode
+            OFFSET @salto ROWS FETCH NEXT @cuantos ROWS ONLY
+        )
+        SELECT p.CaseCode, p.StartDate, p.Sobre,
+               COALESCE(NULLIF(LTRIM(RTRIM(CASE WHEN ISJSON(f.Detail) = 1 THEN JSON_VALUE(f.Detail, '$.TitularNombre') END)), N''), p.Titular) AS Titular,
+               COALESCE(p.PacienteNombre, CASE WHEN ISJSON(f.Detail) = 1 THEN JSON_VALUE(f.Detail, '$.PacienteNombre') END) AS PacienteNombre,
+               COALESCE(p.PacienteRelacion, CASE WHEN ISJSON(f.Detail) = 1 THEN JSON_VALUE(f.Detail, '$.PacienteRelacion') END) AS PacienteRelacion,
+               p.Auditor, p.Documentos, p.TieneAuditoria,
+               COALESCE(p.ResolucionIa, CASE WHEN ISJSON(l.Detail) = 1 THEN JSON_VALUE(l.Detail, '$.recomendacion.resolucion') END) AS Resolucion,
+               COALESCE(p.RiesgoIa, CASE WHEN ISJSON(l.Detail) = 1 THEN JSON_VALUE(l.Detail, '$.recomendacion.riesgoLegal.nivel') END) AS Riesgo,
+               p.EstadoRevision, p.Revisiones, p.Discrepan, p.RequiereSupervisor, p.TieneSupervisor, vf.Veredicto AS VeredictoFinal, p.Total
+        FROM filtrado p
+        LEFT JOIN dbo.Notes f ON f.NoteId = p.FichaId
+        LEFT JOIN dbo.Notes l ON l.NoteId = p.DictamenId AND p.LeerDictamen = 1
+        OUTER APPLY (SELECT TOP 1 r.Veredicto FROM dbo.RevisionDictamen r WHERE r.VersionId = p.VersionId
                      ORDER BY r.EsSupervisor DESC, COALESCE(r.Modificado, r.FechaHora) DESC) vf
-        WHERE m.MRes = 1 AND m.MAud = 1 AND m.MAlto = 1 AND m.MDocs = 1 AND m.MFalla = 1 AND m.MRev = 1
-        ORDER BY m.StartDate DESC, m.CaseCode
-        OFFSET @salto ROWS FETCH NEXT @cuantos ROWS ONLY
+        ORDER BY p.StartDate DESC, p.CaseCode
         """;
 }

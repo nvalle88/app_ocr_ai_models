@@ -195,8 +195,9 @@ public sealed partial class AuditoriaCasosController : Controller
 
     // GET /Studio/AuditoriaCasos/Historial — TODOS los casos auditados, uno por sobre. La base busca (sobre, cédula del
     // titular o del paciente, contrato, nombre), filtra (fechas, resolución, auditor, riesgo alto, sin documentos, consulta
-    // que falló, revisión), cuenta y pagina: de ella llegan la fila de conteos y los 25 casos de la página, no el índice
-    // entero. Todo va en la dirección: «Volver» desde un caso regresa a la misma página con los mismos filtros.
+    // que falló, revisión) y pagina en UNA consulta: llegan los 25 casos de la página con el total, no el índice entero. Los
+    // números de la barra no frenan la lista: la pantalla los pide después, por detrás (HistorialConteos). Todo va en la
+    // dirección: «Volver» desde un caso regresa a la misma página con los mismos filtros.
     [HttpGet]
     public async Task<IActionResult> Historial(string? q = null, string? periodo = null, DateTime? desde = null, DateTime? hasta = null,
         string? res = null, string? auditor = null, string? riesgo = null, string? sindocs = null, string? falla = null,
@@ -204,8 +205,75 @@ public sealed partial class AuditoriaCasosController : Controller
     {
         const int PorPagina = 25;
         var ct = HttpContext.RequestAborted;
+        var (filtros, soloDe, veTodos, per) = FiltrosDelHistorial(q, periodo, desde, hasta, res, auditor, riesgo, sindocs, falla, rev);
+        pagina = Math.Max(1, pagina);
+        var filas = await app_ocr_ai_models.Services.Auditoria.FiltroHistorialCasos.PaginaAsync(
+            _db, ProcesoAuditoria, filtros, soloDe, (pagina - 1) * PorPagina, PorPagina, ct);
+        // Una página que ya no existe (se filtró desde una página alta): la primera.
+        if (filas.Count == 0 && pagina > 1)
+        {
+            pagina = 1;
+            filas = await app_ocr_ai_models.Services.Auditoria.FiltroHistorialCasos.PaginaAsync(_db, ProcesoAuditoria, filtros, soloDe, 0, PorPagina, ct);
+        }
+        var vm = new HistorialCasosVM
+        {
+            Q = filtros.Q, Periodo = per, FechaDesde = filtros.Desde, FechaHasta = filtros.Hasta,
+            Resolucion = filtros.Resolucion, Auditor = filtros.Auditor, RiesgoAlto = filtros.RiesgoAlto,
+            SinDocumentos = filtros.SinDocumentos, ConFalla = filtros.ConFalla, Rev = filtros.Rev, VeTodos = veTodos,
+            PorPagina = PorPagina,
+            Resoluciones = app_ocr_ai_models.Services.Auditoria.FiltroHistorialCasos.Resoluciones.ToList(),
+            Total = filas.Count > 0 ? filas[0].Total : 0,
+            // La barra de revisión se ve si la página trae dictámenes; los números la corrigen al llegar.
+            HayRevision = filtros.Rev != null || filas.Any(f => f.TieneAuditoria),
+        };
+        vm.Paginas = Math.Max(1, (int)Math.Ceiling(vm.Total / (double)PorPagina));
+        vm.Pagina = Math.Clamp(pagina, 1, vm.Paginas);
+        var enCurso = _generaciones?.CasosEnCurso() ?? new HashSet<Guid>();
+        vm.Casos = filas.Select(f => new CasoAuditoriaReciente
+        {
+            CaseCode = f.CaseCode, CargadoPor = f.Auditor, Estado = "—", StartDate = f.StartDate, Documentos = f.Documentos,
+            NumeroSobre = f.Sobre, NombreTitular = f.Titular, NombrePaciente = f.PacienteNombre, PacienteRelacion = f.PacienteRelacion,
+            TieneAuditoria = f.TieneAuditoria, DictamenEnCurso = enCurso.Contains(f.CaseCode), Revision = Revision(f),
+            Resolucion = f.TieneAuditoria ? f.Resolucion : null, Riesgo = f.Riesgo,
+        }).ToList();
+        // Buscar, filtrar o paginar desde la página: solo la sección de resultados (la página no se recarga). La misma dirección
+        // sirve la página entera o la sección: que el navegador no guarde la sección y la muestre suelta al volver con «Atrás».
+        Response.Headers.Vary = "X-Requested-With";
+        if (Request.Headers.XRequestedWith != "XMLHttpRequest") return View(vm);
+        Response.Headers.CacheControl = "no-store";
+        return PartialView("_HistorialResultados", vm);
+    }
+
+    // GET /Studio/AuditoriaCasos/HistorialConteos — los números de la barra (cada opción con los DEMÁS filtros puestos) y los
+    // auditores. Los pide la pantalla por detrás, cuando ya mostró la lista; mismos parámetros que Historial.
+    [HttpGet]
+    public async Task<IActionResult> HistorialConteos(string? q = null, string? periodo = null, DateTime? desde = null, DateTime? hasta = null,
+        string? res = null, string? auditor = null, string? riesgo = null, string? sindocs = null, string? falla = null, string? rev = null)
+    {
+        var (filtros, soloDe, veTodos, _) = FiltrosDelHistorial(q, periodo, desde, hasta, res, auditor, riesgo, sindocs, falla, rev);
+        var conteos = await app_ocr_ai_models.Services.Auditoria.FiltroHistorialCasos.ContarAsync(_db, ProcesoAuditoria, filtros, soloDe, HttpContext.RequestAborted);
+        var t = conteos.FirstOrDefault(c => c.EsTotal == 1) ?? new app_ocr_ai_models.Services.Auditoria.ConteoHistorial();
+        Response.Headers.CacheControl = "no-store";
+        return Json(new
+        {
+            resoluciones = app_ocr_ai_models.Services.Auditoria.FiltroHistorialCasos.Resoluciones.ToDictionary(r => r.Clave, r => t.DeResolucion(r.Clave)),
+            auditores = veTodos
+                ? conteos.Where(c => c.EsTotal == 0 && !string.IsNullOrWhiteSpace(c.Auditor))
+                    .OrderByDescending(c => c.DelAuditor).ThenBy(c => c.Auditor).Select(c => new { usuario = c.Auditor, n = c.DelAuditor }).ToList()
+                : null,
+            riesgoAlto = t.RiesgoAlto, sinDocumentos = t.SinDocumentos, conFalla = t.ConFalla,
+            todos = t.Todos, sinRevisar = t.SinRevisar, faltaSupervisor = t.FaltaSupervisor, conDiscrepancia = t.ConDiscrepancia,
+            revisados = t.Revisados, conDictamen = t.ConDictamen,
+        });
+    }
+
+    /// <summary>Lo elegido en la barra, igual para la página y para sus números. Un rango de fechas a mano manda sobre los
+    /// accesos rápidos. Quien no ve todos, solo sus casos (sin usuario en la sesión: ninguno).</summary>
+    private (app_ocr_ai_models.Services.Auditoria.FiltrosHistorial Filtros, string? SoloDe, bool VeTodos, string? Periodo) FiltrosDelHistorial(
+        string? q, string? periodo, DateTime? desde, DateTime? hasta, string? res, string? auditor, string? riesgo, string? sindocs,
+        string? falla, string? rev)
+    {
         var hoy = app_ocr_ai_models.Services.HoraEcuador.DeUtc(DateTime.UtcNow).Date;
-        // Accesos rápidos de fecha; un rango escrito a mano manda sobre ellos.
         if (desde == null && hasta == null)
             (desde, hasta) = periodo switch
             {
@@ -222,48 +290,8 @@ public sealed partial class AuditoriaCasosController : Controller
             string.IsNullOrWhiteSpace(res) ? null : res.Trim(),
             veTodos ? app_ocr_ai_models.Services.Seguridad.AccesoCasos.UsuarioDe(auditor) : null,
             riesgo == "alto", sindocs == "1", falla == "1", string.IsNullOrWhiteSpace(rev) ? null : rev.Trim());
-        // Quien no ve todos, solo sus casos (sin usuario en la sesión: ninguno).
         var soloDe = veTodos ? null : app_ocr_ai_models.Services.Seguridad.AccesoCasos.Yo(User) ?? string.Empty;
-
-        var conteos = await app_ocr_ai_models.Services.Auditoria.FiltroHistorialCasos.ContarAsync(_db, ProcesoAuditoria, filtros, soloDe, ct);
-        var tot = conteos.FirstOrDefault(c => c.EsTotal == 1) ?? new app_ocr_ai_models.Services.Auditoria.ConteoHistorial();
-        var vm = new HistorialCasosVM
-        {
-            Q = filtros.Q, Periodo = periodo, FechaDesde = filtros.Desde, FechaHasta = filtros.Hasta,
-            Resolucion = filtros.Resolucion, Auditor = filtros.Auditor, RiesgoAlto = filtros.RiesgoAlto,
-            SinDocumentos = filtros.SinDocumentos, ConFalla = filtros.ConFalla, Rev = filtros.Rev, VeTodos = veTodos,
-            PorPagina = PorPagina,
-            HayRevision = tot.ConDictamen > 0,
-            Resoluciones = app_ocr_ai_models.Services.Auditoria.FiltroHistorialCasos.Resoluciones
-                .Select(r => (r.Clave, r.Nombre, tot.DeResolucion(r.Clave))).ToList(),
-            Auditores = veTodos
-                ? conteos.Where(c => c.EsTotal == 0 && !string.IsNullOrWhiteSpace(c.Auditor))
-                    .Select(c => (c.Auditor!, c.DelAuditor)).OrderByDescending(x => x.Item2).ThenBy(x => x.Item1).ToList()
-                : new(),
-            NumRiesgoAlto = tot.RiesgoAlto, NumSinDocumentos = tot.SinDocumentos, NumConFalla = tot.ConFalla,
-            Todos = tot.Todos, SinRevisar = tot.SinRevisar, FaltaSupervisor = tot.FaltaSupervisor,
-            ConDiscrepancia = tot.ConDiscrepancia, Revisados = tot.Revisados,
-            Total = tot.Total,
-        };
-        vm.Paginas = Math.Max(1, (int)Math.Ceiling(vm.Total / (double)PorPagina));
-        vm.Pagina = Math.Clamp(pagina, 1, vm.Paginas);
-        var filas = vm.Total == 0 ? new List<app_ocr_ai_models.Services.Auditoria.FilaCasoAuditoria>()
-            : await app_ocr_ai_models.Services.Auditoria.FiltroHistorialCasos.PaginaAsync(
-                _db, ProcesoAuditoria, filtros, soloDe, (vm.Pagina - 1) * PorPagina, PorPagina, ct);
-        var enCurso = _generaciones?.CasosEnCurso() ?? new HashSet<Guid>();
-        vm.Casos = filas.Select(f => new CasoAuditoriaReciente
-        {
-            CaseCode = f.CaseCode, CargadoPor = f.Auditor, Estado = "—", StartDate = f.StartDate, Documentos = f.Documentos,
-            NumeroSobre = f.Sobre, NombreTitular = f.Titular, NombrePaciente = f.PacienteNombre, PacienteRelacion = f.PacienteRelacion,
-            TieneAuditoria = f.TieneAuditoria, DictamenEnCurso = enCurso.Contains(f.CaseCode), Revision = Revision(f),
-            Resolucion = f.TieneAuditoria ? f.Resolucion : null, Riesgo = f.Riesgo,
-        }).ToList();
-        // Buscar, filtrar o paginar desde la página: solo la sección de resultados (la página no se recarga). La misma dirección
-        // sirve la página entera o la sección: que el navegador no guarde la sección y la muestre suelta al volver con «Atrás».
-        Response.Headers.Vary = "X-Requested-With";
-        if (Request.Headers.XRequestedWith != "XMLHttpRequest") return View(vm);
-        Response.Headers.CacheControl = "no-store";
-        return PartialView("_HistorialResultados", vm);
+        return (filtros, soloDe, veTodos, periodo);
     }
 
     /// <summary>El chip de la revisión, con lo que la página ya trajo de la base (sin otra consulta).</summary>

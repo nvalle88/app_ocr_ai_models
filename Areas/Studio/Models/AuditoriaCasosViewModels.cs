@@ -87,18 +87,10 @@ public sealed class HistorialCasosVM
     public int PorPagina { get; set; } = 25;
     /// <summary>Casos que cumplen la búsqueda y todos los filtros (todas las páginas).</summary>
     public int Total { get; set; }
+    /// <summary>Se muestra la barra de revisión (la página trae dictámenes o se filtra por revisión).</summary>
     public bool HayRevision { get; set; }
-    // Cuántos quedarían al elegir cada opción (con los demás filtros puestos).
-    public List<(string Clave, string Nombre, int N)> Resoluciones { get; set; } = new();
-    public List<(string Usuario, int N)> Auditores { get; set; } = new();
-    public int NumRiesgoAlto { get; set; }
-    public int NumSinDocumentos { get; set; }
-    public int NumConFalla { get; set; }
-    public int Todos { get; set; }
-    public int SinRevisar { get; set; }
-    public int FaltaSupervisor { get; set; }
-    public int ConDiscrepancia { get; set; }
-    public int Revisados { get; set; }
+    /// <summary>Las resoluciones del filtro. Sus números, como los demás de la barra, llegan por detrás (HistorialConteos).</summary>
+    public List<(string Clave, string Nombre)> Resoluciones { get; set; } = new();
     public int PrimeraFila => Total == 0 ? 0 : (Pagina - 1) * PorPagina + 1;
     public int UltimaFila => Math.Min(Total, Pagina * PorPagina);
     public bool HayFiltros => Q != null || FechaDesde != null || FechaHasta != null || Resolucion != null || Auditor != null
